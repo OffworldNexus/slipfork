@@ -4764,3 +4764,8 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:45 [M3.221] (lead) base ae9e9721ea098a8be8b7227fcba439aaa236fba1
 - 2026-11-29T18:45 [M3.221] (lead) status active -> done
 - 2026-11-29T18:45 [M3.221] (conductor) status done -> done
+- 2026-11-29T18:47 [M3] (conductor) status active -> active
+- 2026-11-29T18:47 [M3.222] (conductor) created (task) Tutorial step 5: teach features hands-on first (list, off, reset, -F) then leverage for dev/prod stages
+- 2026-11-29T18:47 [M3.222] (conductor) status ready -> active
+- 2026-11-29T18:50 [M3.222] (lead) status active -> done
+- 2026-11-29T18:50 [M3.222] (conductor) status done -> done
