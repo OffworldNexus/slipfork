@@ -86,10 +86,17 @@ guard:
 test-tools:
 	$(UV) run --no-project -m unittest discover -s tools/tests
 
-# A strict build treats any warning as a failure; the honesty gate then proves
-# every published `slipfork <verb>` exists in `slipfork --help`.
+# A strict build treats any warning as a failure; the highlight check then proves
+# the built pages carry coloured `forkfile` tokens (the `.mjs` lives under
+# `docs/javascripts/` but `exclude_docs` keeps it off the published site); the
+# honesty gate last proves every published `slipfork <verb>` exists in `--help`.
+FORKFILE_CHECK := docs/javascripts/forkfile-highlight.check.mjs
+FORKFILE_CHECK_RUN ?= $(shell command -v node 2>/dev/null || command -v bun 2>/dev/null)
+
 docs-check:
 	$(UVX) zensical build --strict
+	@test -n "$(FORKFILE_CHECK_RUN)" || { echo "docs-check: node or bun is missing; next: install Node.js to run $(FORKFILE_CHECK)" >&2; exit 1; }
+	@$(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK) || { echo "docs-check: forkfile highlighting regressed; next: $(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK)" >&2; exit 1; }
 	$(UV) run --no-project tools/check_docs_honesty.py
 
 $(SLIPFORK_BIN):
