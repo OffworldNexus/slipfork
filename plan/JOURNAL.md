@@ -4721,3 +4721,11 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:29 [M3.214] (lead) status active -> review
 - 2026-11-29T18:29 [M3.214] (lead) status review -> done
 - 2026-11-29T18:29 [M3.214] (conductor) status done -> done
+- 2026-11-29T18:30 [M3] (conductor) status active -> active
+- 2026-11-29T18:30 [M3.216] (conductor) created (task) Tutorial: prominent Btrfs callout (check command, dev workspace image, install on Btrfs recommendation)
+- 2026-11-29T18:30 [M3.216] (conductor) status ready -> active
+- 2026-11-29T18:30 [M3.216] (lead) attempt 1/3 started
+- 2026-11-29T18:30 [M3.216] (lead) base c54e0aea6e813a041d0d935f18baf06eb2ace03a
+- 2026-11-29T18:31 [M3.216] (lead) status active -> review
+- 2026-11-29T18:31 [M3.216] (lead) status review -> done
+- 2026-11-29T18:31 [M3.216] (conductor) status done -> done
