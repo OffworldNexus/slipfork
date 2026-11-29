@@ -85,7 +85,7 @@ image hello . {
     port 8000
     route /
 
-    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
+    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 }
 ```
@@ -102,11 +102,14 @@ image hello . {
 - `route /` gives every path on the world domain to this service.
 - `run:` is the service's boot command, replacing its own `CMD`.
 - `$port` becomes the declared port inside that command.
+- `@uv` is a prequel: Slipfork runs the lockfile's `uv sync` once for this image
+  as its own cached step, then starts the installed binary — dependencies
+  install once, not inside every start.
 
 `WORKDIR` is where your checkout appears live, so edits reach the pod without a
-rebuild; `uv run` syncs the project environment from `pyproject.toml`/`uv.lock`
-the first time it boots inside that mount, so a new dependency needs only a
-restart, no image rebuild.
+rebuild. `uv run` on its own would sync implicitly at each start; the `@uv`
+prequel makes that install an explicit, stamp-gated step, so a new dependency
+needs only a restart, no image rebuild.
 
 ```console
 $ slipfork up
@@ -131,7 +134,7 @@ image hello . {
     port 8000
     route /
 
-    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
+    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 }
 ```
@@ -186,7 +189,7 @@ $ npx sv create front
 ```
 
 That creates `hello/front`. Install once so it writes `pnpm-lock.yaml`, which
-later boots install frozen from:
+later boots install from:
 
 ```console
 $ cd front && pnpm install && cd ..
@@ -212,7 +215,7 @@ image frontend ./front {
     port 5173
     route /
 
-    run: pnpm install --frozen-lockfile && pnpm dev --host 0.0.0.0 --port $port
+    run: @pnpm exec vite dev --host 0.0.0.0 --port $port
   }
 }
 ```
@@ -225,7 +228,7 @@ the `/api` prefix:
     port 8000
     route /api
 
-    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
+    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 ```
 
@@ -235,8 +238,8 @@ the `/api` prefix:
 - `service front` is a second id, and service ids are unique across the file.
 - `port 5173` is Vite's port, declared on the service.
 - `route /` is the catch-all route for the domain.
-- `run:` installs the frozen lockfile, then starts Vite's dev server on the
-  service port.
+- `@pnpm` is the same prequel: one `pnpm install` for the image as a cached
+  step, then `node_modules/.bin/vite` starts on the service port.
 - `route /api` on `web` claims that prefix and forwards it unchanged to the API.
 
 The ingress picks the longest match, so `/` still reaches the front. Each image
@@ -367,11 +370,9 @@ image frontend ./front {
   is needed to choose.
 - `on dev { … }` applies its lines only when the `dev` feature is on — here
   the `dev` stage, `--reload`, and the front.
-- `@uv` / `@pnpm` are boot prequels: one deduplicated, stamp-gated sync step
-  ordered before the command, including dev dependencies. For the front it is
-  also the only thing that installs pnpm deps, and both sit inside `on dev`
-  because dependency sync belongs to the development loop, while prod installed
-  from the lockfile at build time.
+- `@uv` / `@pnpm` are the boot prequels from steps 1 and 3; they belong inside
+  `on dev` because they install dev dependencies, while `prod` installs from
+  the lockfile at build time and its `CMD` passes `--no-sync`.
 - `--reload` is uvicorn's own watcher over the mounted checkout: that is the dev
   loop (edit → reload), and prod's `CMD` has no watcher.
 - `on dev { service front { … } }` declares the front only while `dev` is on,
