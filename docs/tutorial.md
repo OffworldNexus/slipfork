@@ -12,8 +12,8 @@ image](install.md) first.
 
 Dockerfiles are familiar and have a large ecosystem of useful base images, so
 Slipfork builds your environment from one. Slipfork never uses Docker: no daemon
-and no containers — the image layers are unpacked and the processes run natively
-under `crun` on Btrfs.
+and no containers — the image layers are unpacked and the processes run
+natively under `crun` on Btrfs.
 
 You create an environment for the project in the `Dockerfile`: base image,
 system packages and runtime. You describe the infrastructure the project needs
@@ -62,7 +62,7 @@ FROM python:3.13-slim
 # uv is the dependency manager and runner inside the world
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-# `dev` mounts your live checkout here
+# your live checkout is mounted here
 WORKDIR /project
 ```
 
@@ -76,9 +76,7 @@ image hello . {
     port 8000
     route /
 
-    on dev {
-      run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
-    }
+    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 }
 ```
@@ -86,21 +84,20 @@ image hello . {
 **What this says**
 
 - `image hello .` names an image and builds the `Dockerfile` here.
-- `FROM python:3.13-slim` is the base image and runtime; no project code is baked in.
-- `COPY --from=…uv…` puts `uv` in the image, so the `@uv` line finds it.
+- `FROM python:3.13-slim` is the base image and runtime; no project code is
+  baked in.
+- `COPY --from=…uv…` puts `uv` in the image, so `run:` finds it.
 - `WORKDIR /project` is where your live checkout is mounted.
 - `service web` declares the pod that runs your app; `web` is its id.
 - `port 8000` is the public port, injected as `PORT` and read as `$port`.
 - `route /` gives every path on the world domain to this service.
-- `on dev { … }` gates lines on the built-in `dev` feature; here it
-  changes what runs, not how the image is built.
-- `run:` is the boot command for this service, replacing its own `CMD`.
-- `@uv` installs the locked dependencies at boot, before the command runs.
+- `run:` is the service's boot command, replacing its own `CMD`.
 - `$port` becomes the declared port inside that command.
 
 `WORKDIR` is where your checkout appears live, so edits reach the pod without a
-rebuild. `@uv` reads `pyproject.toml` and `uv.lock` at boot, so a new dependency
-needs no image rebuild either, only a restart.
+rebuild; `uv run` syncs the project environment from `pyproject.toml`/`uv.lock`
+the first time it boots inside that mount, so a new dependency needs only a
+restart, no image rebuild.
 
 ```console
 $ slipfork up
@@ -125,12 +122,14 @@ image hello . {
     port 8000
     route /
 
-    on dev {
-      run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
-    }
+    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 }
 ```
+
+Declaring `postgres pg` in the `Forkfile` means Slipfork creates it, wires its
+URL into `env`, and snapshots its data with the world — nothing to install or
+connect by hand.
 
 **What this says**
 
@@ -177,7 +176,14 @@ Still in `hello/`, scaffold the app next to `app.py`, choosing pnpm when asked:
 $ npx sv create front
 ```
 
-That creates `hello/front`; save its Dockerfile as `hello/front/Dockerfile`:
+That creates `hello/front`. Install once so it writes `pnpm-lock.yaml`, which
+later boots install frozen from:
+
+```console
+$ cd front && pnpm install && cd ..
+```
+
+Save its Dockerfile as `hello/front/Dockerfile`:
 
 ```dockerfile
 # hello/front/Dockerfile
@@ -185,7 +191,7 @@ FROM node:22-slim
 
 RUN corepack enable
 
-# `dev` mounts `hello/front` here
+# `hello/front` is mounted here
 WORKDIR /project/front
 ```
 
@@ -197,9 +203,7 @@ image frontend ./front {
     port 5173
     route /
 
-    on dev {
-      run: @pnpm exec vite dev --host 0.0.0.0 --port $port
-    }
+    run: pnpm install --frozen-lockfile && pnpm dev --host 0.0.0.0 --port $port
   }
 }
 ```
@@ -212,9 +216,7 @@ the `/api` prefix:
     port 8000
     route /api
 
-    on dev {
-      run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
-    }
+    run: uv run uvicorn app:api --host 0.0.0.0 --port $port
   }
 ```
 
@@ -222,9 +224,10 @@ the `/api` prefix:
 
 - `image frontend ./front` builds and works from `./front`, next to the API.
 - `service front` is a second id, and service ids are unique across the file.
-- `port 5173` is Vite's port, declared on the service, not under `on dev`.
+- `port 5173` is Vite's port, declared on the service.
 - `route /` is the catch-all route for the domain.
-- `@pnpm` runs a lockfile-watched install before the dev server starts.
+- `run:` installs the frozen lockfile, then starts Vite's dev server on the
+  service port.
 - `route /api` on `web` claims that prefix and forwards it unchanged to the API.
 
 The ingress picks the longest match, so `/` still reaches the front. Each image
@@ -263,10 +266,14 @@ $ slipfork drop try-it
 
 This deletes the fork and its snapshots; the parent's data stays.
 
-## 5. One base, a dev and a prod stage
+## 5. One Dockerfile for development and production
 
-Rewriting `hello/Dockerfile` splits the shared runtime from two ways to run the
-code:
+Development wants a dev server, hot module replacement, and a source tree you
+can mount. Production wants compiled artifacts, no dev dependencies, and nothing
+watching for edits.
+
+Two Dockerfiles drift apart, so one multi-stage Dockerfile plus feature switches
+keeps a single source of truth:
 
 ```dockerfile
 # hello/Dockerfile
@@ -285,7 +292,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --no-dev --frozen
 COPY . .
-CMD ["uv", "run", "--no-dev", "uvicorn", "app:api", "--host", "0.0.0.0"]
+CMD ["uv", "run", "--no-sync", "uvicorn", "app:api", "--host", "0.0.0.0"]
 ```
 
 Keep the virtualenv and forks out of that copy. Save `hello/.dockerignore`:
@@ -297,7 +304,7 @@ Keep the virtualenv and forks out of that copy. Save `hello/.dockerignore`:
 ```
 
 Save `hello/Forkfile` so `dev` boots pick the `dev` stage, and the front exists
-only in `dev`:
+only while `dev` is on:
 
 ```forkfile
 # forkfile: 0.1
@@ -336,18 +343,54 @@ image frontend ./front {
 
 **What this says**
 
-- `AS base` holds what both stages share: the base image, `uv`, and no project code.
-- `FROM base AS dev` keeps `WORKDIR /project`, the mount point for `dev`.
-- `FROM base AS prod` is the final stage, so a boot without a pick uses it.
-- `RUN uv sync --no-dev --frozen` installs exactly the locked runtime deps.
-- `COPY . .` puts the code in the image; `CMD` serves it on uvicorn's default
-  8000.
-- `on dev: stage dev` sends `dev` boots of `hello` to the `dev` stage.
-- `on dev { service front { … } }` declares the front only while `dev` is on.
+- `AS base` shares the base image and `uv` with no project code: one source of
+  truth for both stages.
+- `FROM base AS dev` keeps `/project` as the mount point, because dev needs
+  source it can mount.
+- `FROM base AS prod` is final, so a boot without a pick uses it; prod is what
+  ships.
+- `RUN uv sync --no-dev --frozen` installs only locked runtime deps: smaller
+  image, faster start, no dev-only code.
+- `COPY . .` puts the code in the image and `CMD` serves it on uvicorn's default
+  8000; `--no-sync` because prod installed at build time and must not sync or
+  install dev deps at boot.
+- `on dev: stage dev` picks the dev stage only while `dev` is on, so no rebuild
+  is needed to choose.
+- `on dev { … }` applies its lines only when the `dev` feature is on — here
+  the `dev` stage, `--reload`, and the front.
+- `@uv` / `@pnpm` are boot prequels: one deduplicated, stamp-gated sync step
+  ordered before the command, including dev dependencies. For the front it is
+  also the only thing that installs pnpm deps, and both sit inside `on dev`
+  because dependency sync belongs to the development loop, while prod installed
+  from the lockfile at build time.
+- `--reload` is uvicorn's own watcher over the mounted checkout: that is the dev
+  loop (edit → reload), and prod's `CMD` has no watcher.
+- `on dev { service front { … } }` declares the front only while `dev` is on,
+  because a built front is a static artifact, not a dev server.
 
-In `prod` nothing is mounted: the code was copied in and the image's `CMD`
-runs, so an edit needs a rebuild. In `dev` the `WORKDIR /project` bind wins and
-both dev servers hot-reload every change.
+In `dev` the checkout is bind-mounted, so an edit reaches hot reload with no
+rebuild; in `prod` the code was copied in, so an edit needs a rebuild.
+
+### Features are named switches
+
+1. A feature is a named on/off switch; `dev` is built in and on for local
+   commands, and `on <expr>` gates Forkfile lines — stages, `arg`s, `run:`
+   commands, dev-only services — so one file serves every shape.
+2. `on <expr>` accepts `dev`, `!dev`, `dev & mail`, and `staging | preview`, so
+   one source of truth expresses several configurations without copying files;
+   `on dev { … } else { … }` covers the negative case in one block.
+3. Groups imply members: `features { dev = [mail] mail }` turns `mail` on with
+   `dev`, so you toggle one switch instead of five.
+4. Declare your own with `features { seed }`, then gate lines with
+   `on seed { … }`, so project-specific behaviour stays opt-in without
+   touching the shared path.
+5. `-F <feature>` edits the set for one command (`-F seed`, `-F +seed`,
+   `-F -dev`, `-F dev,mail`) and `--no-default-features` starts empty, so you
+   reproduce the prod shape or toggle one behaviour without editing files.
+6. `slipfork features` prints the resolved set with what implies what, and
+   `slipfork features +seed` / `-dev` / `reset` persist the edits in
+   `.slipfork/features.json`, so the choice survives the next command instead of
+   being retyped.
 
 Build the production shape by turning the built-in `dev` feature off:
 
