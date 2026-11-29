@@ -273,6 +273,7 @@ mod tests {
             env: BTreeMap::from([("XDG_DATA_HOME".to_owned(), data_home.display().to_string())]),
             config_dir: scratch.join("config"),
             registry_credentials: RegistryCredentials::default(),
+            store_override: None,
         };
         let store_root = data_home.join("slipfork").join("store");
         assert!(

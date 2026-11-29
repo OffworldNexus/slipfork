@@ -86,7 +86,7 @@ impl Core {
         let features =
             WorldFeatures::from_params(params).map_err(|error| Failure::new("feature", error))?;
         Ok(ForkTarget {
-            store_root: self.host.store_root_for(&project),
+            store_root: self.store_root(&project),
             project,
             world,
             pods_dir,

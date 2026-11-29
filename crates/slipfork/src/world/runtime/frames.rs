@@ -18,6 +18,9 @@ pub(crate) const UP_NOTE_ENV: &str = "SLIPFORK_UP_NOTE";
 /// Frame-kind marker for the one log-rotation note; the frame vocabulary owns every kind name.
 pub(crate) const ROTATION_NOTE: &str = "log-rotation";
 
+/// Frame-kind marker for the one informational line a moved checkout adoption prints.
+pub(crate) const ADOPTION_NOTE: &str = "adoption";
+
 impl StepPin<'_> {
     /// Parses a `step` frame's `phase` label through the one wire vocabulary owned here.
     #[cfg(test)]

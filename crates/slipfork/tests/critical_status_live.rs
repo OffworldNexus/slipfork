@@ -11,6 +11,8 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -50,6 +52,11 @@ const DEAD_SERVICE_FORKFILE: &str = "# forkfile: 0.1\n\
 image box from python:3.13-slim {\n\
 \x20 service web {\n    run: sh -c 'if [ -e /tmp/once ]; then exit 7; fi; touch /tmp/once; sleep 0.8; exit 7'\n  }\n\
 }\n";
+
+/// One routed HTTP service, so a moved checkout's URL can be proven through the real ingress.
+const MOVED_FORKFILE: &str = "# forkfile: 0.1\n\
+image box from python:3.13-slim {\n\
+\x20 service web {\n    port 8101\n    route /\n    run: python3 -m http.server 8101\n  }\n}\n";
 
 const ONE_SERVICE: &str = "# forkfile: 0.1\n\
 postgres pg {\n  version 18\n}\n\
@@ -2230,6 +2237,214 @@ fn live_boots_once_paints_the_panel_reconciles_orphans_and_replays_logs() {
         "service failure prints exactly one `next:`:\n{svc_shown}"
     );
     let _ = run(&project, &env, &["down"]);
+}
+
+/// Hands one accepted `:80` descriptor to the daemon and returns the raw response.
+fn moved_ingress(runtime: &Path, request: &str) -> String {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind the ingress probe listener");
+    let mut client = TcpStream::connect(listener.local_addr().expect("probe address"))
+        .expect("connect the ingress probe");
+    let (accepted, _) = listener.accept().expect("accept the probe connection");
+    let daemon = UnixStream::connect(runtime.join("daemon.sock")).expect("daemon.sock");
+    slipfork_ingress::IngressHandoff::new(1)
+        .send(&daemon, accepted.as_fd())
+        .expect("hand the accepted :80 descriptor to the daemon");
+    drop(accepted);
+    client
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .expect("configure the ingress probe");
+    client
+        .write_all(request.as_bytes())
+        .expect("write the ingress request");
+    let mut response = String::new();
+    client
+        .read_to_string(&mut response)
+        .expect("read the ingress response");
+    response
+}
+
+/// A world whose checkout moves to a second path with the same directory name is adopted exactly
+/// once: `ps` never claims `stopped` while the daemon serves it, `status` has one entry, the URL
+/// answers, `shell` names its missing target, and the one `checkout missing` remedy clears the row.
+#[test]
+fn live_moved_checkout_is_adopted_once_and_ps_never_lies() {
+    let root = test_root();
+    let store_root = mount_store_for(&root);
+    let env = LabEnv::isolated(&root);
+    let suffix = unique_suffix();
+    let world = format!("mv-{suffix}");
+    let old_project = root.join(format!("mv-a-{suffix}")).join(&world);
+    let new_project = root.join(format!("mv-b-{suffix}")).join(&world);
+    prepare(&old_project, &store_root, &world, MOVED_FORKFILE);
+    let mut guard = WorldGuard {
+        project: old_project.clone(),
+        env: env.clone(),
+        store_root,
+        world: world.clone(),
+        keep: false,
+    };
+
+    let boot = run(&old_project, &env, &["up", "--json"]);
+    assert!(
+        boot.status.success(),
+        "up at the original checkout failed: {}",
+        failure_detail(&env, &boot)
+    );
+
+    // Move the checkout: a different parent, the same directory name, the old path gone.
+    fs::create_dir_all(new_project.parent().expect("new parent")).expect("create the new parent");
+    fs::rename(&old_project, &new_project).expect("move the checkout");
+    fs::remove_dir_all(old_project.parent().expect("old parent")).expect("remove the old parent");
+    guard.project = new_project.clone();
+
+    let moved = run(&new_project, &env, &["up", "--json"]);
+    assert!(
+        moved.status.success(),
+        "up at the moved checkout failed: {}",
+        failure_detail(&env, &moved)
+    );
+    let frames: Vec<serde_json::Value> = String::from_utf8_lossy(&moved.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let adoption = frames
+        .iter()
+        .find(|frame| frame["kind"] == "adoption")
+        .unwrap_or_else(|| panic!("the move must report one adoption line: {frames:?}"));
+    let text = adoption["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains(&format!("adopted world `{world}`"))
+            && text.contains(&new_project.display().to_string()),
+        "the adoption line names the world and its new path: {text}"
+    );
+
+    // `ps` derives liveness from the daemon: the serving world is live, once, at its new path.
+    let ps = run(&new_project, &env, &["ps", "--json"]);
+    assert!(ps.status.success(), "{ps:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&ps.stdout).expect("ps --json");
+    let rows: Vec<&serde_json::Value> = reply["worlds"]
+        .as_array()
+        .expect("worlds array")
+        .iter()
+        .filter(|row| row["world"] == world.as_str())
+        .collect();
+    assert_eq!(rows.len(), 1, "one world must render once: {reply}");
+    assert_eq!(rows[0]["state"], "live", "{reply}");
+    assert_eq!(rows[0]["alive"], true, "the daemon proves it: {reply}");
+    assert_eq!(
+        rows[0]["path"],
+        new_project.display().to_string(),
+        "the live row reports the adopted path: {reply}"
+    );
+    let human = run(&new_project, &env, &["ps"]);
+    let human = String::from_utf8(human.stdout).expect("ps is UTF-8");
+    assert_eq!(
+        human.matches(&format!("● {world}")).count(),
+        1,
+        "a serving world renders one `●` header: {human}"
+    );
+    assert!(
+        !human.contains(&format!("○ {world}")) && !human.contains("checkout missing"),
+        "a serving world can never render stopped or missing: {human}"
+    );
+    let status = run(&new_project, &env, &["status", "--json"]);
+    let status_json: serde_json::Value =
+        serde_json::from_slice(&status.stdout).expect("status --json");
+    assert_eq!(
+        status_json["worlds"]
+            .as_array()
+            .expect("worlds")
+            .iter()
+            .filter(|row| row["world"] == world.as_str() || row["fork"] == world.as_str())
+            .count(),
+        1,
+        "status has exactly one entry for the moved world: {status_json}"
+    );
+
+    // The adopted world still serves its URL through the real ingress.
+    let response = moved_ingress(
+        &env.runtime,
+        &format!("GET / HTTP/1.1\r\nHost: {world}.localhost\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "the moved world's URL must answer: {response}"
+    );
+
+    // `shell` without a target names it instead of printing an empty required-arguments list.
+    let shell = run(&new_project, &env, &["shell"]);
+    assert_eq!(shell.status.code(), Some(2), "{shell:?}");
+    let stderr = String::from_utf8_lossy(&shell.stderr);
+    assert!(
+        stderr.contains("`<target>`"),
+        "the refusal names the missing argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("run `slipfork shell <service|resource>`"),
+        "the refusal carries one shell remedy: {stderr}"
+    );
+    assert_eq!(
+        stderr.matches("next:").count(),
+        1,
+        "one line, one remedy: {stderr}"
+    );
+
+    // Remove the checkout while it serves: exactly one broken row with one working remedy.
+    fs::remove_dir_all(&new_project).expect("remove the moved checkout");
+    let broken = run(&root, &env, &["status", "--json"]);
+    let broken_json: serde_json::Value =
+        serde_json::from_slice(&broken.stdout).expect("status --json");
+    let rows: Vec<&serde_json::Value> = broken_json["worlds"]
+        .as_array()
+        .expect("worlds")
+        .iter()
+        .filter(|row| row["world"] == world.as_str())
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "one broken row, never a duplicate: {broken_json}"
+    );
+    assert_eq!(rows[0]["state"], "broken", "{broken_json}");
+    let problem = rows[0]["problem"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a broken row names its problem: {broken_json}"));
+    assert!(
+        problem.contains("checkout") && problem.matches("`slipfork ").count() == 1,
+        "the broken row carries exactly one remedy: {problem}"
+    );
+
+    // The named remedy actually clears the row: one dim `stopped` entry, no `!` line left.
+    let down = run(&root, &env, &["down", &world]);
+    assert!(
+        down.status.success(),
+        "the checkout-missing remedy must clear the row: {}",
+        failure_detail(&env, &down)
+    );
+    let cleared = run(&root, &env, &["status", "--json"]);
+    let cleared_json: serde_json::Value =
+        serde_json::from_slice(&cleared.stdout).expect("status --json");
+    let rows: Vec<&serde_json::Value> = cleared_json["worlds"]
+        .as_array()
+        .expect("worlds")
+        .iter()
+        .filter(|row| row["world"] == world.as_str())
+        .collect();
+    assert_eq!(rows.len(), 1, "one entry after `down`: {cleared_json}");
+    assert_eq!(rows[0]["state"], "stopped", "{cleared_json}");
+    assert!(
+        rows[0].get("problem").is_none(),
+        "`down` clears the convergence problem: {cleared_json}"
+    );
+    let cleared_human = run(&root, &env, &["status"]);
+    let cleared_human = String::from_utf8(cleared_human.stdout).expect("status is UTF-8");
+    assert!(
+        !cleared_human.contains(&format!("✗ {world}"))
+            && !cleared_human
+                .lines()
+                .any(|line| line.trim_start().starts_with("! ")),
+        "the settled row leaves no `✗` or `!` behind: {cleared_human}"
+    );
 }
 
 #[test]

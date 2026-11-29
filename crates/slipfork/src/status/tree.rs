@@ -321,7 +321,11 @@ fn render_world(
     }
     lines.push(line);
 
-    if let Some(problem) = &world.problem {
+    // A stopped row is already the honest verdict; a leftover problem text would resurrect a
+    // divergence the user settled with `slipfork down`.
+    if world.state != PsWorldState::Stopped
+        && let Some(problem) = &world.problem
+    {
         lines.push(palette.error(&format!("! {problem}")));
     }
 

@@ -94,6 +94,7 @@ pub fn host(_args: &[OsString], _cwd: &Path, terminal: Terminal) -> Result<HostE
         env: std::env::vars().collect(),
         config_dir,
         registry_credentials,
+        store_override: None,
     })
 }
 

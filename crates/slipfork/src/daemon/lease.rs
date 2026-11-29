@@ -235,9 +235,12 @@ pub(crate) fn collect_garbage(
 /// `<fork>--<world>` leases its parent world as `origin`; every other world is its own origin.
 impl crate::daemon::lifecycle::core::Core {
     /// Deletes a lease whose world failed to boot, was detached, or was dropped.
+    ///
+    /// The store is the world's recorded one, never a fresh mount-derived store: an adopted
+    /// checkout keeps its lease (and the world data it pins) in the original store.
     pub(crate) fn remove_lease(&self, project: &Path, world: &str) {
         if let Ok(world) = WorldName::parse(world) {
-            remove(&self.host().store_root_for(project), &world);
+            remove(&self.store_root(project), &world);
         }
     }
 }

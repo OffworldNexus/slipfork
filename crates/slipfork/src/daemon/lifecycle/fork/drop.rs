@@ -50,7 +50,7 @@ impl Core {
         let forked = StoreLayout::fork_world_name(&prepared.root_world, &prepared.fork_name);
         Self::report_retain(self.retain_runs(&prepared.parent, forked.as_str()));
         let _ = RuntimePods::purge(&self.host.runtime_dir, &forked);
-        let engine = BtrfsEngine::new(StoreLayout::at(self.host.store_root_for(&prepared.parent)));
+        let engine = BtrfsEngine::new(StoreLayout::at(self.store_root(&prepared.parent)));
         let _ = engine.drop_fork(
             &prepared.parent,
             &prepared.root_world,
@@ -145,7 +145,7 @@ impl Core {
                 )
             }
         };
-        let layout = StoreLayout::at(self.host.store_root_for(&root_checkout));
+        let layout = StoreLayout::at(self.store_root(&root_checkout));
         let fork_world = layout.fork_world(&root_world, &fork);
         let has_checkout = checkout.is_dir();
         let has_world = is_subvolume_path(&fork_world).unwrap_or(false);

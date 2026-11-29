@@ -2,7 +2,7 @@
 id: M3.212
 title: "Moved checkout: ps lies (stopped while running), duplicate world rows, bare clap error for shell"
 kind: task
-status: active
+status: done
 owner: implementer
 priority: 3
 depends_on: []
@@ -21,7 +21,7 @@ attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-11-29T18:20"
-updated: "2026-11-29T18:39"
+updated: "2026-11-29T18:51"
 ---
 
 # Owner repro (branch `release/0.2.0`, 0.2.0 binary)

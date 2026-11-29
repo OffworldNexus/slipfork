@@ -739,8 +739,12 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     assert_eq!(missing.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&missing.stderr);
     assert!(
-        stderr.contains("required arguments"),
-        "a missing target must be a clap usage error: {stderr}"
+        stderr.contains("required argument") && stderr.contains("<target>"),
+        "a missing target names the argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("run `slipfork shell <service|resource>`"),
+        "a missing target carries the shell remedy: {stderr}"
     );
     assert_eq!(
         stderr.matches("next:").count(),

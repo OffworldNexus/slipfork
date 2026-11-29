@@ -223,7 +223,12 @@ fn plan_world(world: &WorldRow, is_fork: bool, facts: &WorldFacts, out: &mut Vec
         }
         WorldState::Stopped => {
             if !facts.checkout_exists {
-                missing_checkout(world, is_fork, facts, out);
+                // A stopped root keeps its name and world data until it is booted again: a
+                // vanished checkout is only a divergence for a live/interrupted world or a
+                // fork (`specs/03` §7.4), so `down` settles a missing root for good.
+                if is_fork {
+                    missing_checkout(world, is_fork, facts, out);
+                }
             } else {
                 if world.supervisor_pid.is_some() || facts.supervisor_alive {
                     reap(world, out);

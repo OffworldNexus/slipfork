@@ -55,6 +55,17 @@ impl World {
             .and_then(|pid| u32::try_from(pid).ok())
     }
 
+    /// Re-points an owned world at the ledger row that just adopted its moved checkout.
+    ///
+    /// Only the path moves; the boot/live state, child, and every other row field stay exactly
+    /// as this daemon proved them, so a running supervisor is reconciled instead of double-booted.
+    pub(crate) fn rebind(&mut self, checkout_path: &Path) {
+        let row = match self {
+            Self::Booting { row, .. } | Self::Live { row, .. } => row,
+        };
+        row.checkout_path = checkout_path.to_path_buf();
+    }
+
     /// Reaps an exited supervisor without blocking on a live one.
     pub(crate) fn reap_if_exited(self) {
         let child = match self {
@@ -83,6 +94,8 @@ pub(crate) struct Core {
     pub(crate) ledger: ForkLedger,
     pub(crate) worlds: BTreeMap<String, World>,
     pub(super) ingress: Option<(IngressRegistry, BTreeMap<String, PathBuf>)>,
+    /// One informational line about a checkout this daemon adopted during the current request.
+    adoption_note: Option<String>,
 }
 
 impl Core {
@@ -93,7 +106,35 @@ impl Core {
             ledger,
             worlds: BTreeMap::new(),
             ingress: None,
+            adoption_note: None,
         }
+    }
+
+    /// The store one world's data lives in: its ledger row's recorded store (a moved checkout
+    /// keeps its original store), else the project's mount-derived store.
+    pub(crate) fn store_root(&self, project: &Path) -> PathBuf {
+        self.row_for_project(project)
+            .map_or_else(|| self.host.store_root_for(project), |row| row.store_root)
+    }
+
+    /// The injected host as one world sees it, with its recorded store for every derived path.
+    pub(crate) fn host_for(&self, project: &Path) -> HostEnv {
+        self.host.with_store_root(self.store_root(project))
+    }
+
+    /// Records the one informational line the current request should stream after adoption.
+    pub(crate) fn note_adoption(&mut self, note: String) {
+        self.adoption_note = Some(note);
+    }
+
+    /// Takes the adoption line, so a request emits it exactly once.
+    pub(crate) fn take_adoption_note(&mut self) -> Option<String> {
+        self.adoption_note.take()
+    }
+
+    /// Discards any adoption line a previous request left undrained (`restart`, `fork`).
+    pub(crate) fn drop_adoption_note(&mut self) {
+        self.adoption_note = None;
     }
 
     pub(crate) fn world_count(&self) -> usize {
@@ -224,7 +265,7 @@ impl Core {
             }
         };
         Some(LogStore::at(
-            self.host.store_root_for(project),
+            self.store_root(project),
             WorldName::parse(&world).ok()?,
         ))
     }
@@ -236,7 +277,7 @@ impl Core {
     /// after a failed boot or a `down` must outlive every teardown.
     pub(crate) fn retain_runs(&self, project: &Path, world: &str) -> Result<usize, Failure> {
         let store = LogStore::at(
-            self.host.store_root_for(project),
+            self.store_root(project),
             WorldName::parse(world).map_err(|error| Failure::new("no-world", error.to_string()))?,
         );
         store.retain(slipfork_world::RETAIN_RUNS).map_err(|error| {

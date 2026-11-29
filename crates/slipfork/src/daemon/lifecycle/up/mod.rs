@@ -3,6 +3,7 @@
 //! The head walks the build context, so it is computed before the daemon lock is taken; the pod
 //! list that distinguishes Idle from heal is read only after the lock is released.
 
+mod adopt;
 mod append;
 mod heal;
 mod plan;
@@ -135,7 +136,7 @@ impl Core {
         let Ok(world) = WorldName::parse(world) else {
             return false;
         };
-        lease::read(&self.host.store_root_for(project), &world)
+        lease::read(&self.store_root(project), &world)
             .is_some_and(|lease| lease.head == desired.head)
     }
 
@@ -212,20 +213,25 @@ impl Core {
     ///
     /// This is the one registration owner: every `up` (including Idle), `restart`, and `fork`
     /// runs it, so a fork checkout booted without its ancestors repairs the chain from disk
-    /// instead of demanding a row nobody wrote.
+    /// instead of demanding a row nobody wrote. A moved root is adopted first, and every row it
+    /// registers stays in the root's recorded store, not the leaf checkout's mount.
     pub(crate) fn ensure_chain(
-        &self,
+        &mut self,
         project: &Path,
         requested: Option<&str>,
     ) -> Result<WorldRow, Failure> {
         let chain = self.chain_entries(project, requested)?;
+        let root_checkout = chain[0].checkout_path.clone();
+        let root_world = chain[0].world_name.clone();
+        let adopted = self.adopt_moved(&root_checkout, &root_world)?;
+        let store = adopted.map_or_else(|| self.store_root(&root_checkout), |row| row.store_root);
         self.ledger
-            .ensure_chain(self.host.store_root_for(project), chain, now_ms())
+            .ensure_chain(store, chain, now_ms())
             .map_err(|error| match error {
                 LedgerError::NameTaken { world_name } => Failure::new(
                     "world-name-taken",
                     format!(
-                        "world `{world_name}` is already registered in this store\nnext: run `slipfork up --world <other-name>`"
+                        "world `{world_name}` is already registered in this store\nnext: rename this checkout (its world name derives from the directory name) and retry"
                     ),
                 ),
                 other => ledger_failure(other),
@@ -355,7 +361,10 @@ impl Core {
             .arg(crate::world::WorldHeads::path(
                 &self.host.runtime_dir,
                 &world,
-            ));
+            ))
+            // An adopted checkout keeps the store recorded on its row (its original mount).
+            .arg("--store")
+            .arg(&row.store_root);
         if params.get("no_cache").and_then(Value::as_bool) == Some(true) {
             command.arg("--no-cache");
         }

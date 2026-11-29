@@ -311,6 +311,9 @@ pub enum Command {
         world: String,
         #[arg(long, value_name = "PATH")]
         heads: PathBuf,
+        /// The world's recorded store; omit for the project's mount-derived store.
+        #[arg(long, value_name = "PATH")]
+        store: Option<PathBuf>,
         #[arg(long)]
         no_cache: bool,
     },

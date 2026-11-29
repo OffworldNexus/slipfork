@@ -270,11 +270,18 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
         shell_help.contains("<TARGET>"),
         "`shell` must document its required target: {shell_help}"
     );
-    // A missing target is a clap usage error: exit 2 with exactly one remedy.
+    // A missing target is a usage error that names the argument: exit 2, exactly one remedy.
     let missing = run(&["shell"]);
     assert_eq!(missing.status.code(), Some(2), "{missing:?}");
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("required arguments"), "{stderr}");
+    assert!(
+        stderr.contains("required argument") && stderr.contains("<target>"),
+        "the refusal names the missing argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("run `slipfork shell <service|resource>`"),
+        "the refusal carries one shell remedy: {stderr}"
+    );
     assert_eq!(stderr.matches("next:").count(), 1, "{stderr}");
 
     // `db` and `redis` are gone for good: no aliases, no hidden shims.

@@ -16,7 +16,7 @@ use crate::boot::BootTui;
 use crate::commands::Session;
 use crate::ui::report::Failure;
 use crate::world::features::WorldFeatures;
-use crate::world::runtime::frames::ROTATION_NOTE;
+use crate::world::runtime::frames::{ADOPTION_NOTE, ROTATION_NOTE};
 
 use self::reply::{boot_node, ps_reply};
 
@@ -149,6 +149,17 @@ impl Session {
                 // and never forwarded to the pane (no double row under `-v`, dropped under `--json`).
                 if event["kind"].as_str() == Some(ROTATION_NOTE) {
                     if !args.json {
+                        tui.line(event["text"].as_str().unwrap_or_default());
+                    }
+                    return;
+                }
+                // The daemon adopted a moved checkout: one plain line, then the boot narrative.
+                // Unlike plumbing notes this is never verbose-gated: it explains why the world
+                // moved, in both the pane and the `--json` stream.
+                if event["kind"].as_str() == Some(ADOPTION_NOTE) {
+                    if args.json {
+                        let _ = emit_json(event);
+                    } else {
                         tui.line(event["text"].as_str().unwrap_or_default());
                     }
                     return;

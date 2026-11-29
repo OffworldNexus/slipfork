@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
-use slipfork_world::{LedgerError, PodStatus, RuntimePods, WorldName};
+use slipfork_world::{LedgerError, PodStatus, RuntimePods, WorldName, WorldRow, WorldState};
 
 use super::core::{Core, World, ledger_failure};
 use super::plan;
@@ -29,6 +29,36 @@ impl Core {
                 .ok_or_else(|| Failure::new("bad-params", "`project` is required"))?,
         );
         let key = key_of(&project);
+        if !self.worlds.contains_key(&key) {
+            // A row this daemon does not own is either a survivor (prove it, then stop it) or a
+            // settled/broken row the user explicitly asked `down` to clear.
+            let Some(row) = self.row_for_project(&project) else {
+                return Err(Failure::new(
+                    "no-world",
+                    "no world is running in this directory",
+                ));
+            };
+            match row.state {
+                // A survivor (or a row whose supervisor died) is stopped through the one
+                // teardown path, which proves the pid and reaps the group before settling.
+                WorldState::Live | WorldState::Booting | WorldState::Stopping => {
+                    self.worlds
+                        .insert(key.clone(), World::Live { row, child: None });
+                }
+                // The `checkout missing` remedy: settle the row the ledger gave up on.
+                WorldState::Broken => return self.settle_detached(row, emit),
+                WorldState::Stopped if !row.checkout_path.is_dir() => {
+                    return self.settle_detached(row, emit);
+                }
+                // A stopped world whose checkout is still there has nothing to stop.
+                WorldState::Stopped | WorldState::Creating | WorldState::Deleting => {
+                    return Err(Failure::new(
+                        "no-world",
+                        "no world is running in this directory",
+                    ));
+                }
+            }
+        }
         let Some(world) = self.worlds.get(&key) else {
             return Err(Failure::new(
                 "no-world",
@@ -184,6 +214,43 @@ impl Core {
             "world": name,
             "sweep_ms": sweep_ms,
             "swept": swept,
+        }))
+    }
+
+    /// Settles a row nothing owns: a broken/stopped root clears its lease and stays stopped
+    /// (keeping its name and world data), while a fork row is deleted outright.
+    ///
+    /// This is the remedy the `checkout missing` line names, so it must actually converge.
+    fn settle_detached(
+        &mut self,
+        row: WorldRow,
+        emit: &mut dyn FnMut(Value),
+    ) -> Result<Value, Failure> {
+        let started = Instant::now();
+        emit(json!({
+            "event": "started", "kind": "stopping", "name": row.world_name,
+            "step": 1, "total": 1,
+        }));
+        self.remove_lease(&row.checkout_path, &row.world_name);
+        if self.is_fork_row(row.id) {
+            self.ledger
+                .delete_world_row(row.id)
+                .map_err(ledger_failure)?;
+        } else {
+            self.ledger
+                .mark_stopped(row.id, now_ms())
+                .map_err(ledger_failure)?;
+        }
+        self.ingress = None;
+        emit(json!({
+            "event": "stopped", "world": row.world_name,
+            "elapsed_ms": millis(started),
+        }));
+        Ok(json!({
+            "stopped": true,
+            "world": row.world_name,
+            "sweep_ms": 0,
+            "swept": false,
         }))
     }
 

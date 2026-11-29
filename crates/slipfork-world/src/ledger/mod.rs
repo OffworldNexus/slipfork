@@ -133,6 +133,24 @@ impl ForkLedger {
             .map(world_row)
     }
 
+    /// Adopts a moved checkout: rewrites the row's path (and its `.forks/*` descendants) while
+    /// keeping its id, `store_root`, lease, world data, and fork edges.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::UnknownRow`] when `id` is gone, or a uniqueness refusal when the target
+    /// path is already registered.
+    pub fn adopt_checkout(
+        &self,
+        id: i64,
+        new_checkout: &Path,
+        now_ms: i64,
+    ) -> LedgerResult<WorldRow> {
+        self.db
+            .adopt_checkout(id, new_checkout, now_ms)
+            .map(world_row)
+    }
+
     /// Opens the single writer on the daemon's already-open lock descriptor and migrates once.
     ///
     /// # Errors

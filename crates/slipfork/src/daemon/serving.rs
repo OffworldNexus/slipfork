@@ -322,8 +322,15 @@ impl Daemon {
         // that must never block `ps`/`ping`, exactly like the `logs` stream path.
         // The head walks the build context, so it is computed before taking the lock.
         let (project, world, _) = self.up_target(params)?;
+        if let Some(note) = self.core()?.take_adoption_note() {
+            emit(json!({
+                "event": "note",
+                "kind": crate::world::ADOPTION_NOTE,
+                "text": note,
+            }));
+        }
         let origin = self.core()?.origin_world(&project);
-        let host = { self.core()?.host().clone() };
+        let host = { self.core()?.host_for(&project) };
         let desired = crate::daemon::lease::prepare(&host, &project, &world, origin.as_ref())
             .ok()
             .map(|(head, _)| head);

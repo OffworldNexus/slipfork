@@ -539,6 +539,63 @@ fn ensure_chain_registers_root_and_fork_then_stays_a_pure_read() {
     );
 }
 
+/// A moved checkout keeps its id, store, world data, lineage, and name; only the path (and its
+/// `.forks/*` descendants) changes, so a database world survives the move.
+#[test]
+fn adopt_checkout_moves_the_path_and_children_but_keeps_the_store() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let old_root = dir.path().join("a/test1");
+    let new_root = dir.path().join("b/test1");
+    let root = ledger
+        .register_root(RootRequest {
+            name: world("test1"),
+            checkout_path: old_root.clone(),
+            store_root: PathBuf::from(STORE),
+            now_ms: NOW,
+        })
+        .expect("root");
+    let fork = begin(&ledger, root.id, "bonjour", root.id);
+    ledger
+        .mark_broken(root.id, "checkout missing", NOW)
+        .expect("the vanished checkout breaks the row");
+
+    let adopted = ledger
+        .adopt_checkout(root.id, &new_root, NOW + 1)
+        .expect("adopt the moved checkout");
+    assert_eq!(adopted.id, root.id, "the row id never changes");
+    assert_eq!(adopted.world_name, "test1");
+    assert_eq!(adopted.checkout_path, new_root, "the path moves");
+    assert_eq!(
+        adopted.store_root,
+        PathBuf::from(STORE),
+        "the world data store is preserved"
+    );
+    assert_eq!(adopted.state, WorldState::Stopped, "broken is repaired");
+    assert_eq!(adopted.problem, None, "the problem clears with the path");
+    assert_eq!(
+        adopted.updated_at_ms,
+        NOW + 1,
+        "the adoption is the row's last mutation"
+    );
+
+    let rows = ledger.list().expect("rows");
+    let moved_fork = rows
+        .worlds
+        .iter()
+        .find(|row| row.id == fork.world_id)
+        .expect("the fork row follows its root");
+    assert_eq!(
+        moved_fork.checkout_path,
+        new_root.join(".forks/bonjour"),
+        "descendant checkouts move with the root"
+    );
+    assert_eq!(moved_fork.store_root, PathBuf::from(STORE));
+    assert_eq!(rows.forks.len(), 1, "the lineage edge is untouched");
+    assert_eq!(rows.forks[0].parent_id, root.id);
+}
+
 #[test]
 fn ensure_chain_repairs_a_root_ish_fork_row_from_disk() {
     let dir = lab();

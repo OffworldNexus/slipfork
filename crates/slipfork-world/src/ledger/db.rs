@@ -36,6 +36,7 @@ pub const LEGACY_WORLDS_JSON: &str = "worlds.json";
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+mod adopt;
 mod support;
 
 pub use support::StatePaths;

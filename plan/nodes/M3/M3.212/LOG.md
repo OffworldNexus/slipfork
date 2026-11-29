@@ -31,3 +31,15 @@ edited fields
 ## 2026-11-29T18:39 [lead]
 
 edited fields
+
+## 2026-11-29T18:50 [lead]
+
+live droplet proof (two private Btrfs loop mounts): boot at /mnt/m3212-a/slipfork -> move to /mnt/m3212-b/slipfork (old path gone) -> up emits one adoption line and keeps store A -> ps/status one live entry at B, ingress HTTP 200; shell no args names <target> with one next; rm checkout -> one broken row with the one down remedy -> down clears to one stopped row with no !; make check exit 0; Triad review-tests pass
+
+## 2026-11-29T18:50 [lead]
+
+status active -> review
+
+## 2026-11-29T18:51 [lead]
+
+status review -> done

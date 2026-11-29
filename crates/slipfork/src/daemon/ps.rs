@@ -3,8 +3,13 @@
 //! Nothing downstream inspects `serde_json::Value` keys or sniffs authority strings: every field is
 //! typed here, including the `Forkfile` domain filter mirror.
 
+#[path = "ps/collapse.rs"]
+mod collapse;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+pub use collapse::collapse_duplicate_worlds;
 
 use serde::{Deserialize, Serialize};
 use slipfork_forkfile::BucketPolicy;
@@ -332,11 +337,12 @@ impl From<BucketPolicy> for PsBucketPolicy {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
 
     use slipfork_world::{ForkRow, LedgerRows, WorldRow, WorldState};
 
-    use super::{ancestry, lineage};
+    use super::{PsWorld, PsWorldState, ancestry, lineage};
 
     fn row(id: i64, world: &str, checkout: &str) -> WorldRow {
         WorldRow {
@@ -384,6 +390,44 @@ mod tests {
         assert_eq!(ancestry(&rows, 3), vec![2, 1]);
         assert_eq!(ancestry(&rows, 2), vec![1]);
         assert!(ancestry(&rows, 1).is_empty());
+    }
+
+    /// Two rows under one world name collapse to the daemon-proven live row; the stale row's
+    /// whole subtree is dropped with it, so one world can never render twice.
+    #[test]
+    fn duplicate_world_rows_collapse_to_the_live_row() {
+        let mut rows = LedgerRows {
+            worlds: vec![
+                row(1, "slipfork", "/old/slipfork"),
+                row(2, "slipfork", "/new/slipfork"),
+                row(3, "feat--slipfork", "/old/slipfork/.forks/feat"),
+            ],
+            forks: vec![edge(3, 1, 1, "feat")],
+        };
+        rows.worlds[1].state = WorldState::Broken;
+        let mut built = BTreeMap::new();
+        for (id, project, state) in [
+            (1, "/old/slipfork", PsWorldState::Stopped),
+            (2, "/new/slipfork", PsWorldState::Live),
+            (3, "/old/slipfork/.forks/feat", PsWorldState::Broken),
+        ] {
+            built.insert(
+                id,
+                PsWorld {
+                    project: PathBuf::from(project),
+                    world: "slipfork".to_owned(),
+                    state,
+                    alive: state == PsWorldState::Live,
+                    ..PsWorld::default()
+                },
+            );
+        }
+        super::collapse_duplicate_worlds(&rows, &mut built);
+        assert_eq!(
+            built.keys().copied().collect::<Vec<_>>(),
+            vec![2],
+            "only the live row survives, and its old-path fork is dropped"
+        );
     }
 
     /// A corrupt edge that loops back on itself must terminate instead of hanging `ps`.

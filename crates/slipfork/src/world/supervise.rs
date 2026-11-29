@@ -37,11 +37,17 @@ impl Session {
         unsafe {
             libc::setsid();
         }
+        // An adopted checkout keeps the store recorded on its row; every image, lease, log, and
+        // world path below derives from this one injected store.
+        let host = match &args.store {
+            Some(store) => self.host().with_store_root(store.clone()),
+            None => self.host().clone(),
+        };
         match supervisor_main(
             &args.project,
             &args.world,
             &args.heads,
-            self.host(),
+            &host,
             args.no_cache,
         ) {
             Ok(()) => ExitCode::SUCCESS,

@@ -314,6 +314,44 @@ fn plan_covers_every_divergence_in_order() {
     assert!(destroy < delete, "destroy before delete");
 }
 
+/// A stopped root whose checkout vanished stays stopped: its name and world data are only
+/// divergences once it is booted again, so the user's own `down` clears it for good.
+#[test]
+fn a_stopped_root_survives_a_missing_checkout() {
+    let detached = ConvergeInput {
+        worlds: vec![wrow(20, "root-detached", WorldState::Stopped)],
+        facts: BTreeMap::from([(
+            20,
+            facts(false, true, false, LeaseState::Absent, Vec::new()),
+        )]),
+        ..ConvergeInput::default()
+    };
+    assert!(
+        plan_converge(&detached).is_empty(),
+        "{:?}",
+        plan_converge(&detached)
+    );
+
+    // A stopped fork is still a divergence: its checkout is the only thing that makes it real.
+    let fork = ConvergeInput {
+        worlds: vec![wrow(21, "fork--root", WorldState::Stopped)],
+        forks: vec![frow(21, 1, 1, "fork")],
+        facts: BTreeMap::from([(
+            21,
+            facts(false, true, false, LeaseState::Absent, Vec::new()),
+        )]),
+        ..ConvergeInput::default()
+    };
+    assert!(
+        has!(
+            plan_converge(&fork),
+            ConvergeAction::MarkBroken { world_id: 21, .. }
+        ),
+        "{:?}",
+        plan_converge(&fork)
+    );
+}
+
 #[test]
 fn settled_plan_is_empty() {
     let settled = settle(input());

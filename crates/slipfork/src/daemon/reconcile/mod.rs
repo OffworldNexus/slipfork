@@ -350,12 +350,15 @@ impl super::Daemon {
         let project = super::lifecycle::up::project_path(params)?;
         let requested = params.get("world").and_then(Value::as_str);
         let world = {
-            let core = self.core()?;
-            // Registration precedes naming so the Idle head and `origin_world` see repaired ancestry.
-            core.ensure_chain(&project, requested)?;
-            crate::world::WorldIdentities::new(Some(&core.ledger)).name(&project, requested)
-        }
-        .map_err(|message| Failure::new("world", message))?;
+            let mut core = self.core()?;
+            // A note a `restart`/`fork` left undrained must never leak onto this request.
+            core.drop_adoption_note();
+            // Registration precedes naming so the Idle head and `origin_world` see repaired
+            // ancestry; the registered row owns the world id, including an adopted one.
+            let row = core.ensure_chain(&project, requested)?;
+            WorldName::parse(&row.world_name)
+                .map_err(|error| Failure::new("world", error.to_string()))
+        }?;
         let no_cache = params
             .get("no_cache")
             .and_then(Value::as_bool)
@@ -373,7 +376,7 @@ impl super::Daemon {
         // `match` scrutinee lives for the whole arm and would deadlock on the second `core()`.
         let (project, world, _) = self.up_target(params)?;
         let origin = self.core()?.origin_world(&project);
-        let host = { self.core()?.host().clone() };
+        let host = { self.core()?.host_for(&project) };
         let desired = crate::daemon::lease::prepare(&host, &project, &world, origin.as_ref())
             .ok()
             .map(|(head, _)| head);
@@ -413,7 +416,8 @@ impl super::Daemon {
     ) -> Result<crate::daemon::lease::Planned, Failure> {
         let rows = super::lifecycle::plan::world_rows(project);
         super::lifecycle::plan::emit(&rows, rows.len(), emit);
-        let host = self.core()?.host().clone();
+        // An adopted checkout seals, pins, and leases its images in the store recorded on its row.
+        let host = self.core()?.host_for(project);
         WorldBuild {
             host: &host,
             project,

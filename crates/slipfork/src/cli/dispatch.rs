@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ColorChoice, CommandFactory, FromArgMatches};
 
 use crate::commands::{
@@ -235,11 +235,13 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             project,
             world,
             heads,
+            store,
             no_cache,
         } => session.supervise(&SuperviseArgs {
             project,
             world,
             heads,
+            store,
             no_cache,
         }),
     }
@@ -269,6 +271,52 @@ fn usage_error(message: &str, next: &str, renderer: &ReportRenderer) -> ExitCode
     ExitCode::from(2)
 }
 
+/// Names the argument clap found missing, with the one remedy for the invoked verb.
+///
+/// The placeholders come from clap's structured [`ContextKind::InvalidArg`] context; the generic
+/// renderer path prints only clap's first `error:` line, which is the empty list this fixes.
+fn missing_argument(error: &clap::Error, argv: &[OsString], renderer: &ReportRenderer) -> ExitCode {
+    let argument = missing_arguments(error);
+    let verb = invoked_verb(argv);
+    let message = match (verb.as_deref(), argument.as_deref()) {
+        (Some(verb), Some(argument)) => {
+            format!("`{verb}` is missing a required argument: `{argument}`")
+        }
+        (_, Some(argument)) => format!("the `{argument}` argument is required"),
+        _ => "a required argument was not provided".to_owned(),
+    };
+    let next = match verb.as_deref() {
+        Some("shell") => "run `slipfork shell <service|resource>`".to_owned(),
+        Some(verb) => format!("run `slipfork {verb} --help` to see the required arguments"),
+        None => USAGE_NEXT.to_owned(),
+    };
+    usage_error(&message, &next, renderer)
+}
+
+/// Every placeholder clap marked missing, lowercased for the one-line message.
+fn missing_arguments(error: &clap::Error) -> Option<String> {
+    let names: Vec<String> = error
+        .context()
+        .filter(|(kind, _)| *kind == ContextKind::InvalidArg)
+        .flat_map(|(_, value)| match value {
+            ContextValue::String(name) => vec![name.to_lowercase()],
+            ContextValue::Strings(names) => names.iter().map(|name| name.to_lowercase()).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// The subcommand the raw argv invokes, for a usage error clap could not parse.
+fn invoked_verb(argv: &[OsString]) -> Option<String> {
+    let command = Cli::command();
+    argv.iter()
+        .skip(1)
+        .filter_map(|argument| argument.to_str())
+        .find(|argument| command.find_subcommand(argument).is_some())
+        .map(str::to_owned)
+}
+
 /// Renders clap's help/version output as-is, and every rejection as one line plus one remedy.
 fn usage_failure(error: clap::Error, argv: &[OsString], renderer: &ReportRenderer) -> ExitCode {
     match error.kind() {
@@ -285,11 +333,31 @@ fn usage_failure(error: clap::Error, argv: &[OsString], renderer: &ReportRendere
                 );
             }
             let rendered = error.to_string();
+            if error.kind() == ErrorKind::MissingRequiredArgument {
+                return missing_argument(&error, argv, renderer);
+            }
             let first = rendered
                 .lines()
                 .find(|line| line.starts_with("error:"))
                 .unwrap_or("error: invalid command line");
             usage_error(first, USAGE_NEXT, renderer)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::{CommandFactory, error::ErrorKind};
+
+    use super::{Cli, missing_arguments};
+
+    /// The missing placeholder comes from clap's typed context, never re-parsed render text.
+    #[test]
+    fn a_missing_target_is_named_from_the_typed_context() {
+        let error = Cli::command()
+            .try_get_matches_from(["slipfork", "shell"])
+            .expect_err("`shell` requires a target");
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+        assert_eq!(missing_arguments(&error).as_deref(), Some("<target>"));
     }
 }

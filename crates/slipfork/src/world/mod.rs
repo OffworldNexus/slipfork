@@ -9,6 +9,7 @@ mod emit;
 pub(crate) mod features;
 mod fork;
 mod heads;
+mod host;
 mod init;
 mod inputs;
 mod runtime;
@@ -17,126 +18,19 @@ mod target;
 mod up;
 
 pub(crate) use heads::{HEADS_VERSION, ImageHead, WorldHeads};
+pub(crate) use host::HostEnv;
 pub(crate) use inputs::{INGRESS_SCHEME, build_args, image_inputs};
 pub(crate) use runtime::capture::RunTarget;
-pub(crate) use runtime::frames::{StepPin, log_frame, note_frame, step_frame};
+pub(crate) use runtime::frames::{ADOPTION_NOTE, StepPin, log_frame, note_frame, step_frame};
 pub(crate) use runtime::notes::RunNotes;
 pub(crate) use target::{TargetError, Targets};
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use slipfork_forkfile::FeatureEdit;
-use slipfork_image::RegistryCredentials;
 use slipfork_world::{ForkLedger, WorldName};
-
-/// Ambient host state, resolved exactly once in `main.rs` and injected everywhere below.
-///
-/// Library crates never see this type: it exists so the composition root names `PATH`, the
-/// running executable, the Btrfs mount store, the tmpfs runtime directory, and the invoking
-/// credentials exactly once.
-#[derive(Debug, Clone)]
-pub struct HostEnv {
-    /// The running `slipfork` binary, used to re-exec `__supervise`.
-    pub exe: PathBuf,
-    /// `PATH` entries, in order.
-    pub path: Vec<PathBuf>,
-    /// `$XDG_RUNTIME_DIR` (a tmpfs mount), or `/run/user/<uid>`.
-    pub runtime_dir: PathBuf,
-    /// `$XDG_STATE_HOME/slipfork`, or `~/.local/state/slipfork`.
-    pub state_dir: PathBuf,
-    /// Host mount points read once by `main.rs` from `/proc/self/mountinfo`.
-    pub mounts: Vec<PathBuf>,
-    /// Host architecture name (`std::env::consts::ARCH`).
-    pub arch: &'static str,
-    /// Invoking uid.
-    pub uid: u32,
-    /// Invoking gid.
-    pub gid: u32,
-    /// Resolver file bound read-only as `/etc/resolv.conf` in every pod and image step.
-    ///
-    /// Selected once by [`crate::compose::pod_resolv_conf`]: a pod lives in its own network
-    /// namespace, where the systemd-resolved stub (`nameserver 127.0.0.53`) listens on a
-    /// loopback socket that only exists in the host namespace, so it must never reach a pod.
-    pub resolv_conf: PathBuf,
-    /// `$HOME`, used to shorten paths in the status tree.
-    pub home: Option<PathBuf>,
-    /// Prefix for system paths (`SLIPFORK_INSTALL_ROOT`, `/` by default).
-    pub install_root: PathBuf,
-    /// `$DISPLAY` or `$WAYLAND_DISPLAY` is set, so a browser can be launched.
-    pub display: bool,
-    /// `$SSH_CONNECTION` or `$SSH_TTY` is set, so the session is remote.
-    pub ssh: bool,
-    /// ANSI styling is allowed for this invocation (`UiMode::color`).
-    pub color: bool,
-    /// The first `xdg-open`/`open` on the injected `PATH`, if any.
-    pub opener: Option<PathBuf>,
-    /// The process environment snapshot, read once by the composition root.
-    pub env: BTreeMap<String, String>,
-    /// `$XDG_CONFIG_HOME`, else `~/.config`: the root of `slipfork/registries.json`.
-    pub config_dir: PathBuf,
-    /// Per-host registry credentials, loaded once by the composition root.
-    pub registry_credentials: RegistryCredentials,
-}
-
-impl HostEnv {
-    /// `<mount>/.slipfork-store` (or `<data_home>/slipfork/store`) for `project`.
-    ///
-    /// The mount table, the data home, and the selected mount's writability are all injected by
-    /// this composition root; [`slipfork_world::LogStore::root_for`] owns the rule.
-    #[must_use]
-    pub(crate) fn store_root_for(&self, project: &Path) -> PathBuf {
-        let mount = crate::mounts::mount_for(&self.mounts, project);
-        slipfork_world::LogStore::root_for(
-            &self.mounts,
-            project,
-            &self.data_home(),
-            can_write(mount),
-        )
-    }
-
-    /// `$XDG_DATA_HOME`, else `$HOME/.local/share`, read from the once-snapshotted environment.
-    fn data_home(&self) -> PathBuf {
-        self.env
-            .get("XDG_DATA_HOME")
-            .filter(|value| !value.trim().is_empty())
-            .map(PathBuf::from)
-            .or_else(|| self.home.as_ref().map(|home| home.join(".local/share")))
-            .unwrap_or_else(|| PathBuf::from(format!("/var/tmp/slipfork-data-{}", self.uid)))
-    }
-
-    pub(crate) fn tool(&self, name: &str) -> Result<PathBuf, String> {
-        for directory in &self.path {
-            let candidate = directory.join(name);
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-        Err(format!(
-            "`{name}` is not on PATH\nnext: install {name} (crun, util-linux) and retry"
-        ))
-    }
-
-    pub(super) fn init_binary(&self) -> Result<PathBuf, String> {
-        init::resolve(
-            &self.exe,
-            &self.path,
-            self.env.get("SLIPFORK_WORLD_INIT").map(String::as_str),
-        )
-    }
-}
-
-/// Whether this user can write `path`; probed by the composition root, never by a library crate.
-fn can_write(path: &Path) -> bool {
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `access(2)` only reads this process's effective credentials and `path`'s mode.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
-}
 
 /// Step wall time in whole milliseconds, clamped for a pathological clock jump.
 pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
@@ -217,6 +111,8 @@ pub struct SuperviseArgs {
     pub world: String,
     /// The daemon-sealed `WorldHeads` file this boot reads.
     pub heads: PathBuf,
+    /// The world's recorded store; absent means the project's mount-derived store.
+    pub store: Option<PathBuf>,
     /// Ignore the trusted world stamp for this boot.
     pub no_cache: bool,
 }
