@@ -373,43 +373,44 @@ image frontend ./front {
 - `COPY . .` puts the code in the image and `CMD` serves it on uvicorn's default
   8000; `--no-sync` because prod installed at build time and must not sync or
   install dev deps at boot.
-- `on dev: stage dev` picks the dev stage only while `dev` is on, so no rebuild
-  is needed to choose.
-- `on dev { … }` applies its lines only when the `dev` feature is on — here
-  the `dev` stage, `--reload`, and the front.
-- `@uv` / `@pnpm` are the boot prequels from steps 1 and 3; they belong inside
-  `on dev` because they install dev dependencies, while `prod` installs from
-  the lockfile at build time and its `CMD` passes `--no-sync`.
-- `--reload` is uvicorn's own watcher over the mounted checkout: that is the dev
-  loop (edit → reload), and prod's `CMD` has no watcher.
-- `on dev { service front { … } }` declares the front only while `dev` is on,
-  because a built front is a static artifact, not a dev server.
 
-In `dev` the checkout is bind-mounted, so an edit reaches hot reload with no
-rebuild; in `prod` the code was copied in, so an edit needs a rebuild.
+The `on dev` lines in the Forkfile pick between those stages. Before unpacking
+them, flip the switch yourself.
 
 ### Features are named switches
 
-1. A feature is a named on/off switch; `dev` is built in and on for local
-   commands, and `on <expr>` gates Forkfile lines — stages, `arg`s, `run:`
-   commands, dev-only services — so one file serves every shape.
-2. `on <expr>` accepts `dev`, `!dev`, `dev & mail`, and `staging | preview`, so
-   one source of truth expresses several configurations without copying files;
-   `on dev { … } else { … }` covers the negative case in one block.
-3. Groups imply members: `features { dev = [mail] mail }` turns `mail` on with
-   `dev`, so you toggle one switch instead of five.
-4. Declare your own with `features { seed }`, then gate lines with
-   `on seed { … }`, so project-specific behaviour stays opt-in without
-   touching the shared path.
-5. `-F <feature>` edits the set for one command (`-F seed`, `-F +seed`,
-   `-F -dev`, `-F dev,mail`) and `--no-default-features` starts empty, so you
-   reproduce the prod shape or toggle one behaviour without editing files.
-6. `slipfork features` prints the resolved set with what implies what, and
-   `slipfork features +seed` / `-dev` / `reset` persist the edits in
-   `.slipfork/features.json`, so the choice survives the next command instead of
-   being retyped.
+`dev` is built in and on, so list what this world boots with:
 
-Build the production shape by turning the built-in `dev` feature off:
+```console
+$ slipfork features
+   FEATURE  STATE   IMPLIES
+●  dev      active
+```
+
+That is the resolved set for this world; `IMPLIES` names what a switch drags in,
+and nothing implies `dev` here.
+
+Turn it off — the edit is saved for the next command:
+
+```console
+$ slipfork features -dev
+   FEATURE  STATE     IMPLIES
+○  dev      inactive
+edits: -dev
+next: run `slipfork up` to apply these features
+```
+
+The edit persists in `.slipfork/features.json`, and `slipfork features reset`
+is the way back:
+
+```console
+$ slipfork features reset
+   FEATURE  STATE   IMPLIES
+●  dev      active
+next: run `slipfork up` to apply these features
+```
+
+`-F` is the same switch for one command, leaving that file untouched:
 
 ```console
 $ slipfork up -F -dev
@@ -419,14 +420,31 @@ $ curl -s http://hello.localhost/api/db
 {"version":"PostgreSQL 18…"}
 ```
 
-`-F -dev` turns the built-in `dev` feature off, so `hello` uses its final
-`prod` stage, with no bind mount and its own `CMD`. The front and every
-other dev-only service disappear from the boot. Turn `dev` back on for HMR:
+The next plain `slipfork up` boots the dev shape again.
 
-```console
-$ slipfork up -F dev
-✓ Ready -> http://hello.localhost
-```
+Now the payoff: with a switch, dev-only configuration stays in the same files.
+`base` holds the shared image, `dev` adds `WORKDIR /project` for the mount, and
+`prod` copies the code in and installs locked runtime deps.
+`on dev: stage dev` uses `dev` while the switch is on, with no rebuild to
+choose; `on dev { … }` adds the rest of the dev shape — `--reload`, the front
+service, and the `@uv` / `@pnpm` prequels that install dev dependencies (prod
+installs from the lockfile at build time and its `CMD` passes `--no-sync`).
+`-F -dev` runs that one file as production: the `prod` stage, no bind mount,
+the image's own `CMD`, and no front. In `dev` the checkout is bind-mounted, so
+an edit reaches hot reload with no rebuild; in `prod` the code was copied in,
+so an edit needs a rebuild.
+
+The rest of the vocabulary:
+
+- `on <expr>` also takes `!dev`, `dev & mail`, and `staging | preview`, and
+  `on dev { … } else { … }` covers both branches in one block.
+- Groups imply members: `features { dev = [mail] mail }` turns `mail` on
+  whenever `dev` is on, so one switch moves five; `IMPLIES` shows it.
+- Declare your own with `features { seed }`, then gate lines with
+  `on seed { … }`, so project-specific behaviour stays opt-in without touching
+  the shared path.
+- `-F` takes comma lists and `+` / `-` edits (`-F dev,mail`, `-F +seed`), and
+  `slipfork up --no-default-features` starts from an empty set.
 
 !!! warning "`arg` is for build-time values only"
 
