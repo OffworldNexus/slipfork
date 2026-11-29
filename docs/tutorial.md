@@ -8,6 +8,18 @@ aspects can be worked on in parallel.
 You need Linux with Btrfs and `crun`; on ext4 or XFS, [mount a workspace
 image](install.md) first.
 
+## The image is the OS, the Forkfile is the project
+
+An image is the operating system and runtime your code needs: Slipfork pulls it
+over OCI or builds it from a `Dockerfile`, and caches the layers natively on
+Btrfs. That gives the world its root filesystem; your project code is not part
+of it yet.
+
+The `Forkfile` does the project work: it installs dependencies, builds the code
+and starts the server. For development, the image should do no more than provide
+that base environment, so the first four steps keep the `Dockerfile` to the OS
+and runtime.
+
 ## 1. The Python API
 
 Start with the code, the way you would without Slipfork. These commands create
@@ -32,19 +44,17 @@ def index():
     return {"hello": "world"}
 ```
 
-`uv run uvicorn app:api` serves it on `127.0.0.1:8000`; stop it once `/` answers.
+`uv run uvicorn app:api` serves it on `127.0.0.1:8000`; stop it once `/`
+answers.
 
-Now describe how to run those files. Save the image recipe as
+Now name the runtime those files need. Save the image recipe as
 `hello/Dockerfile`:
 
 ```dockerfile
 # hello/Dockerfile
-FROM python:3.13-slim AS dev
+FROM python:3.13-slim
 
-# the build-time port, supplied by the Forkfile
-ARG port
-
-# uv runs the app from the mounted checkout
+# uv is the dependency manager and runner inside the world
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # `dev` mounts your live checkout here
@@ -57,9 +67,6 @@ Save the world as `hello/Forkfile`:
 # forkfile: 0.1
 
 image hello . {
-  on dev: stage dev
-  arg port = web.port
-
   service web {
     port 8000
     route /
@@ -73,22 +80,22 @@ image hello . {
 
 **What this says**
 
-- `image hello .` names an image and builds the `Dockerfile` in this directory.
-- `FROM … AS dev` names the stage; `stage dev` picks it for `dev` boots.
-- `COPY --from=…uv…` puts `uv` in the image, so the `@uv` run line finds it.
-- `ARG port` receives the value passed by `arg` at build time.
+- `image hello .` names an image and builds the `Dockerfile` here.
+- `FROM python:3.13-slim` is the OS and runtime; no project code is baked in.
+- `COPY --from=…uv…` puts `uv` in the image, so the `@uv` line finds it.
 - `WORKDIR /project` is where your live checkout is mounted.
-- `arg port = web.port` passes the service port into the build as `port`.
 - `service web` declares the pod that runs your app; `web` is its id.
 - `port 8000` is the public port, injected as `PORT` and read as `$port`.
 - `route /` gives every path on the world domain to this service.
-- `on dev { … }` holds lines that only apply while `dev` is active.
+- `on dev { … }` gates lines on the built-in `dev` feature; here it
+  changes what runs, not how the image is built.
 - `run:` is the boot command for this service, replacing its own `CMD`.
+- `@uv` installs the locked dependencies at boot, before the command runs.
 - `$port` becomes the declared port inside that command.
 
-The stage's `WORKDIR` is where your checkout appears live, so edits reach the
-pod without a rebuild; a stage without one refuses a `dev` boot. `arg` fills
-`ARG port` before the image is sealed, and `$port` fills the boot command.
+`WORKDIR` is where your checkout appears live, so edits reach the pod without a
+rebuild. `@uv` reads `pyproject.toml` and `uv.lock` at boot, so a new dependency
+needs no image rebuild either, only a restart.
 
 ```console
 $ slipfork up
@@ -108,8 +115,6 @@ env common {
 
 image hello . {
   use env common
-  on dev: stage dev
-  arg port = web.port
 
   service web {
     port 8000
@@ -171,7 +176,7 @@ That creates `hello/front`; save its Dockerfile as `hello/front/Dockerfile`:
 
 ```dockerfile
 # hello/front/Dockerfile
-FROM node:22-slim AS dev
+FROM node:22-slim
 
 RUN corepack enable
 
@@ -183,8 +188,6 @@ Add the front's image to `hello/Forkfile`:
 
 ```forkfile
 image frontend ./front {
-  on dev: stage dev
-
   service front {
     port 5173
     route /
@@ -254,6 +257,117 @@ $ slipfork drop try-it
 ```
 
 This deletes the fork and its snapshots; the parent's data stays.
+
+## 5. One base, a dev and a prod stage
+
+Rewriting `hello/Dockerfile` splits the shared runtime from two ways to run the
+code:
+
+```dockerfile
+# hello/Dockerfile
+FROM python:3.13-slim AS base
+
+# uv is the dependency manager and runner inside the world
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+# `dev` bind-mounts your live checkout here
+FROM base AS dev
+WORKDIR /project
+
+# `prod` bakes the checkout in and installs locked runtime deps
+FROM base AS prod
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --no-dev --frozen
+COPY . .
+CMD ["uv", "run", "--no-dev", "uvicorn", "app:api", "--host", "0.0.0.0"]
+```
+
+Keep the virtualenv and forks out of that copy. Save `hello/.dockerignore`:
+
+```text
+# hello/.dockerignore
+.venv
+.forks
+```
+
+Save `hello/Forkfile` so `dev` boots pick the `dev` stage, and the front exists
+only in `dev`:
+
+```forkfile
+# forkfile: 0.1
+
+postgres pg { database app_db }
+
+env common {
+  DATABASE_URL = app_db.url
+}
+
+image hello . {
+  use env common
+  on dev: stage dev
+
+  service web {
+    port 8000
+    route /api
+
+    on dev {
+      run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
+    }
+  }
+}
+
+image frontend ./front {
+  on dev {
+    service front {
+      port 5173
+      route /
+
+      run: @pnpm exec vite dev --host 0.0.0.0 --port $port
+    }
+  }
+}
+```
+
+**What this says**
+
+- `AS base` holds what both stages share: the OS, `uv`, and no project code.
+- `FROM base AS dev` keeps `WORKDIR /project`, the mount point for `dev`.
+- `FROM base AS prod` is the final stage, so a boot without a pick uses it.
+- `RUN uv sync --no-dev --frozen` installs exactly the locked runtime deps.
+- `COPY . .` puts the code in the image; `CMD` serves it on uvicorn's default
+  8000.
+- `on dev: stage dev` sends `dev` boots of `hello` to the `dev` stage.
+- `on dev { service front { … } }` declares the front only while `dev` is on.
+
+In `prod` nothing is mounted: the code was copied in and the image's `CMD`
+runs, so an edit needs a rebuild. In `dev` the `WORKDIR /project` bind wins and
+both dev servers hot-reload every change.
+
+Build the production shape by turning the built-in `dev` feature off:
+
+```console
+$ slipfork up -F -dev
+✓ Ready -> http://hello.localhost
+
+$ curl -s http://hello.localhost/api/db
+{"version":"PostgreSQL 18…"}
+```
+
+`-F -dev` turns the built-in `dev` feature off, so `hello` uses its final
+`prod` stage, with no bind mount and its own `CMD`. The front and every
+other dev-only service disappear from the boot. Turn `dev` back on for HMR:
+
+```console
+$ slipfork up -F dev
+✓ Ready -> http://hello.localhost
+```
+
+!!! warning "`arg` is for build-time values only"
+
+    Put `arg KEY = <expr>` under an `image` only when the build must embed a
+    value, such as a front-end API URL read via `ARG` inside the `Dockerfile`.
+    Runtime configuration belongs in `env`, which never reaches a build.
 
 ## Where next
 
