@@ -30,9 +30,9 @@ in the `Forkfile`: services, ports, routes, PostgreSQL, Redis, S3, environment
 variables and hooks. Slipfork's job is to build that environment and create that
 infrastructure for you.
 
-During development, keep the `Dockerfile` to that base environment: the
-`Forkfile` installs dependencies, builds the code and starts the server, so the
-first four steps stay free of project detail.
+Over the next steps we build the `Dockerfile`/`Forkfile` duo gradually: first it
+only handles a local development environment, and in the last step it handles
+both local development and a deployed (production) build.
 
 ## 1. The Python API
 
