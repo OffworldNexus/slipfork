@@ -27,3 +27,7 @@ status active -> review
 ## 2026-11-29T15:22 [lead]
 
 status review -> done
+
+## 2026-11-29T15:22 [conductor]
+
+status done -> done

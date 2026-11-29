@@ -4657,3 +4657,37 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T14:58 [M3.205] (conductor) created (task) run: does not expand .KEY despite specs/01:179 (DOCS_ORIGIN produced .DOCS_ORIGIN)
 - 2026-11-29T14:59 HUMAN H-030 [release-gate] opened by conductor (node M3)
 - 2026-11-29T14:59 HUMAN H-029 closed by conductor
+- 2026-11-29T15:05 [M3] (conductor) status active -> active
+- 2026-11-29T15:05 [M3.206] (conductor) created (task) Dockerfile.docs: install zensical with uv, not pip
+- 2026-11-29T15:05 [M3.206] (conductor) status ready -> active
+- 2026-11-29T15:05 [M3.206] (lead) status active -> active
+- 2026-11-29T15:05 [M3.206] (lead) attempt 1/3 started
+- 2026-11-29T15:05 [M3.206] (lead) base 9653bf3fd2ff502715143af5cdd874a09a9c5897
+- 2026-11-29T15:14 [M3.207] (conductor) created (task) Tutorial: project first, then Dockerfile/Forkfile; owner intro; explicit file paths; uv not pip
+- 2026-11-29T15:14 [M3.208] (conductor) created (task) Docs: highlight forkfile fences on the built site
+- 2026-11-29T15:14 [M3.209] (conductor) created (task) Docs: remove the Support section (wrong-conversation paste)
+- 2026-11-29T15:14 [M3.207] (conductor) status ready -> active
+- 2026-11-29T15:14 [M3.208] (conductor) status ready -> active
+- 2026-11-29T15:14 [M3.209] (conductor) status ready -> active
+- 2026-11-29T15:15 [M3.207] (lead) attempt 1/3 started
+- 2026-11-29T15:15 [M3.207] (lead) base 9653bf3fd2ff502715143af5cdd874a09a9c5897
+- 2026-11-29T15:15 [M3.209] (lead) attempt 1/3 started
+- 2026-11-29T15:15 [M3.209] (lead) base 9653bf3fd2ff502715143af5cdd874a09a9c5897
+- 2026-11-29T15:15 [M3.208] (lead) attempt 1/3 started
+- 2026-11-29T15:15 [M3.209] (lead) status active -> done
+- 2026-11-29T15:15 [M3.208] (lead) base 9653bf3fd2ff502715143af5cdd874a09a9c5897; lead evidence: build emits <pre class="forkfile"><code>, selector+classifier OK, CSS .highlight scope is the bug
+- 2026-11-29T15:16 [M3.207] (lead) status active -> done
+- 2026-11-29T15:17 [M3.208] (lead) attempt 2/3 started
+- 2026-11-29T15:17 [M3.208] (lead) review: BLOCKER classify rejects top-level 'on' fence (docs/forkfile.md:229); check misses JS selector/CSS link; 1 consolidated fix pass
+- 2026-11-29T15:19 [M3.208] (lead) status active -> review
+- 2026-11-29T15:19 [M3.208] (lead) review passed: build 0, node check ok, docs-check 0, guard OK; all 25 built forkfile fences classify (incl. top-level on mail)
+- 2026-11-29T15:19 [M3.208] (lead) status review -> done
+- 2026-11-29T15:19 [M3.210] (conductor) created (task) Wire the forkfile highlight check into make docs-check (script lives outside docs_dir)
+- 2026-11-29T15:19 [M3.210] (conductor) status ready -> active
+- 2026-11-29T15:19 [M3.210] (lead) attempt 1/3 started
+- 2026-11-29T15:19 [M3.210] (lead) base 798331a6e43b241bc42f372d4472a88718cf559d
+- 2026-11-29T15:21 [M3.210] (lead) status active -> review
+- 2026-11-29T15:21 [M3.210] (lead) status review -> done
+- 2026-11-29T15:22 [M3.206] (lead) status active -> review
+- 2026-11-29T15:22 [M3.206] (lead) status review -> done
+- 2026-11-29T15:22 [M3.206] (conductor) status done -> done
