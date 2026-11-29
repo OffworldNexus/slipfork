@@ -21,12 +21,13 @@ use crate::snapshot::{LEASE_FILE, Lease};
 
 impl super::BtrfsEngine {
     /// Observed facts for `ledger::plan_converge`; `alive` holds supervisor pids the composition
-    /// root proved live, and `runtime_dir` is the tmpfs root holding `<runtime_dir>/slipfork/pods`.
+    /// root proved live, `serving` the world names whose control socket answered, and `runtime_dir`
+    /// is the tmpfs root holding `<runtime_dir>/slipfork/pods`.
     ///
     /// Only rows whose `store_root` is this engine's store are considered, so isolated daemons
     /// sharing a mount never settle each other's worlds. The per-user runtime pod root is shared
     /// by every store one daemon owns, so pod orphaning is family-scoped to this store's roots and
-    /// never reports a world any row knows.
+    /// never reports a world any row knows or a world that is serving.
     ///
     /// # Errors
     ///
@@ -36,6 +37,7 @@ impl super::BtrfsEngine {
         &self,
         rows: &LedgerRows,
         alive: &BTreeSet<i64>,
+        serving: &BTreeSet<String>,
         runtime_dir: &Path,
     ) -> Result<ConvergeInput> {
         let store_root = self.layout.store_root();
@@ -48,11 +50,11 @@ impl super::BtrfsEngine {
         let forks = rows.forks.clone();
         let mut facts = BTreeMap::new();
         for row in &worlds {
-            facts.insert(row.id, self.world_facts(row, alive, runtime_dir)?);
+            facts.insert(row.id, self.world_facts(row, alive, serving, runtime_dir)?);
         }
         let untracked = self.untracked_forks(&worlds, &forks)?;
-        let orphan_worlds = self.orphan_worlds(&worlds, &forks)?;
-        let orphan_pods = self.orphan_pods(rows, &worlds, runtime_dir)?;
+        let orphan_worlds = self.orphan_worlds(&worlds, &forks, serving)?;
+        let orphan_pods = self.orphan_pods(rows, &worlds, serving, runtime_dir)?;
         Ok(ConvergeInput {
             worlds,
             forks,
@@ -68,6 +70,7 @@ impl super::BtrfsEngine {
         &self,
         row: &WorldRow,
         alive: &BTreeSet<i64>,
+        serving: &BTreeSet<String>,
         runtime_dir: &Path,
     ) -> Result<WorldFacts> {
         let world = WorldName::parse(&row.world_name)?;
@@ -99,6 +102,7 @@ impl super::BtrfsEngine {
             world_data_exists,
             supervisor_alive: row.supervisor_pid.is_some_and(|pid| alive.contains(&pid)),
             lease,
+            serving: serving.contains(&row.world_name),
             pod_dirs,
         })
     }
@@ -192,7 +196,12 @@ impl super::BtrfsEngine {
 
     /// Every `worlds/<fork>--<root>*` entry whose root row exists while its checkout and row
     /// both vanish. Root subvolumes are never reported.
-    fn orphan_worlds(&self, worlds: &[WorldRow], forks: &[ForkRow]) -> Result<Vec<OrphanWorld>> {
+    fn orphan_worlds(
+        &self,
+        worlds: &[WorldRow],
+        forks: &[ForkRow],
+        serving: &BTreeSet<String>,
+    ) -> Result<Vec<OrphanWorld>> {
         let tracked: BTreeSet<i64> = forks.iter().map(|fork| fork.world_id).collect();
         let mut roots: BTreeMap<&str, &Path> = BTreeMap::new();
         for row in worlds.iter().filter(|row| !tracked.contains(&row.id)) {
@@ -224,6 +233,10 @@ impl super::BtrfsEngine {
             if worlds.iter().any(|row| row.world_name == id.as_str()) {
                 continue;
             }
+            // A world whose control socket answers is live even when no row records it.
+            if serving.contains(id.as_str()) {
+                continue;
+            }
             if layout::project_fork_path(checkout, &fork).exists() {
                 continue;
             }
@@ -246,6 +259,7 @@ impl super::BtrfsEngine {
         &self,
         rows: &LedgerRows,
         worlds: &[WorldRow],
+        serving: &BTreeSet<String>,
         runtime_dir: &Path,
     ) -> Result<Vec<OrphanPods>> {
         let known: BTreeSet<&str> = rows
@@ -270,7 +284,13 @@ impl super::BtrfsEngine {
         let entries = match fs::read_dir(&runtime_root) {
             Ok(entries) => entries,
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                return self.store_orphan_pods(&mut found, &known, &store_root, &runtime_root);
+                return self.store_orphan_pods(
+                    &mut found,
+                    &known,
+                    serving,
+                    &store_root,
+                    &runtime_root,
+                );
             }
             Err(source) => return Err(Error::io("read", &runtime_root, source)),
         };
@@ -279,7 +299,10 @@ impl super::BtrfsEngine {
             let Some(world) = parsed_world(&entry) else {
                 continue;
             };
-            if known.contains(world.as_str()) || !in_family(world.as_str()) {
+            if known.contains(world.as_str())
+                || serving.contains(world.as_str())
+                || !in_family(world.as_str())
+            {
                 continue;
             }
             let mut pod_dirs = vec![entry.path()];
@@ -296,7 +319,7 @@ impl super::BtrfsEngine {
                 },
             );
         }
-        self.store_orphan_pods(&mut found, &known, &store_root, &runtime_root)
+        self.store_orphan_pods(&mut found, &known, serving, &store_root, &runtime_root)
     }
 
     /// Adds `<store>/pods/<world>` leftovers absent from `found`, pairing the runtime dir when it
@@ -305,6 +328,7 @@ impl super::BtrfsEngine {
         &self,
         found: &mut BTreeMap<String, OrphanPods>,
         known: &BTreeSet<&str>,
+        serving: &BTreeSet<String>,
         store_root: &Path,
         runtime_root: &Path,
     ) -> Result<Vec<OrphanPods>> {
@@ -321,7 +345,10 @@ impl super::BtrfsEngine {
             let Some(world) = parsed_world(&entry) else {
                 continue;
             };
-            if known.contains(world.as_str()) || found.contains_key(world.as_str()) {
+            if known.contains(world.as_str())
+                || found.contains_key(world.as_str())
+                || serving.contains(world.as_str())
+            {
                 continue;
             }
             let mut pod_dirs = vec![entry.path()];

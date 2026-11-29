@@ -196,6 +196,11 @@ pub fn plan_converge(input: &ConvergeInput) -> Vec<ConvergeAction> {
 }
 
 fn plan_world(world: &WorldRow, is_fork: bool, facts: &WorldFacts, out: &mut Vec<ConvergeAction>) {
+    // Liveness is authoritative: a world whose control socket answers is live, so no stale row
+    // state may reap, sweep, mark stopped, destroy, or delete it. Only `down`/`drop` stop a world.
+    if facts.serving {
+        return;
+    }
     match world.state {
         WorldState::Creating | WorldState::Deleting => rollback(world, is_fork, facts, out),
         WorldState::Booting | WorldState::Stopping => {

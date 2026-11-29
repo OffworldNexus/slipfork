@@ -8,6 +8,7 @@ mod append;
 mod heal;
 mod plan;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -185,11 +186,7 @@ impl Core {
                     format!("world `{}` is still starting", row.world_name),
                 ));
             }
-            Some(World::Live { row, .. })
-                if pid_of(row) != 0
-                    && pid_alive(pid_of(row))
-                    && row.pods_dir.as_deref().is_some_and(world_answers) =>
-            {
+            Some(World::Live { row, .. }) if self.serving(row, &BTreeMap::new()).is_some() => {
                 return Err(Failure::new(
                     "world-running",
                     format!("world `{}` is already running", row.world_name),

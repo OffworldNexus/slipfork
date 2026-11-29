@@ -14,7 +14,7 @@ use super::core::{Core, World, ledger_failure};
 use super::plan;
 use crate::daemon::Failure;
 use crate::daemon::now_ms;
-use crate::daemon::rpc::{key_of, pid_alive, world_answers, world_call};
+use crate::daemon::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
 
 impl Core {
     pub(crate) fn down(
@@ -22,6 +22,10 @@ impl Core {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Value, Failure> {
+        // A survivor's stale `stopped`/`broken` row must never make `down` "settle" it while its
+        // supervisor and pods keep running: adopt every answering world before resolving a target.
+        let supervisors = scan_supervisors(&self.host.runtime_dir);
+        self.adopt_survivors(&supervisors)?;
         let project = std::path::PathBuf::from(
             params
                 .get("project")

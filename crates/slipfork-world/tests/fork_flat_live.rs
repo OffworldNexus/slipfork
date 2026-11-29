@@ -326,7 +326,7 @@ fn ledger_lineage_chain_splices_and_plans_clean() {
         .expect("stop salut");
     let rows = ledger.list().expect("list the settled family");
     let observed = engine
-        .observe(&rows, &BTreeSet::new(), &runtime)
+        .observe(&rows, &BTreeSet::new(), &BTreeSet::new(), &runtime)
         .expect("observe");
     assert!(
         plan_converge(&observed).is_empty(),
@@ -353,7 +353,7 @@ fn ledger_lineage_chain_splices_and_plans_clean() {
 
     let planted = plan_converge(
         &engine
-            .observe(&rows, &BTreeSet::new(), &runtime)
+            .observe(&rows, &BTreeSet::new(), &BTreeSet::new(), &runtime)
             .expect("observe the planted store"),
     );
     let deletes: Vec<&ConvergeAction> = planted
@@ -433,7 +433,7 @@ fn ledger_lineage_chain_splices_and_plans_clean() {
         "delete_world_row splices the child onto the root"
     );
     let observed = engine
-        .observe(&rows, &BTreeSet::new(), &runtime)
+        .observe(&rows, &BTreeSet::new(), &BTreeSet::new(), &runtime)
         .expect("observe after the drop");
     assert!(
         plan_converge(&observed).is_empty(),

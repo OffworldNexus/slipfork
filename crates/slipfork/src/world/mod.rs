@@ -117,6 +117,42 @@ pub struct SuperviseArgs {
     pub no_cache: bool,
 }
 
+impl SuperviseArgs {
+    /// Parses the hidden `__supervise` argv contract from `/proc/<pid>/cmdline`.
+    ///
+    /// `argv[0]` is the binary and `argv[1]` must be `__supervise`; `--project`, `--name`, and
+    /// `--heads` are required, `--store` and `--no-cache` optional. An unknown flag, a missing
+    /// value, or an invalid world name proves this is not a Slipfork supervisor.
+    pub(crate) fn from_cmdline(argv: &[std::ffi::OsString]) -> Option<Self> {
+        let mut argv = argv.iter();
+        argv.next()?;
+        if argv.next()?.to_str()? != "__supervise" {
+            return None;
+        }
+        let (mut project, mut world, mut heads, mut store) = (None, None, None, None);
+        let mut no_cache = false;
+        while let Some(arg) = argv.next() {
+            match arg.to_str()? {
+                "--project" => project = Some(PathBuf::from(argv.next()?)),
+                "--name" => world = Some(argv.next()?.to_str()?.to_owned()),
+                "--heads" => heads = Some(PathBuf::from(argv.next()?)),
+                "--store" => store = Some(PathBuf::from(argv.next()?)),
+                "--no-cache" => no_cache = true,
+                _ => return None,
+            }
+        }
+        let world = world?;
+        slipfork_world::WorldName::parse(&world).ok()?;
+        Some(Self {
+            project: project?,
+            world,
+            heads: heads?,
+            store,
+            no_cache,
+        })
+    }
+}
+
 /// The one owner of "what world is this checkout": the `ForkLedger` row keyed by its path.
 ///
 /// Identity resolution order is a requested name, then the ledger row whose `checkout_path` is

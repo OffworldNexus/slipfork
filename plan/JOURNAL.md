@@ -4773,3 +4773,15 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:50 [M3.212] (lead) status active -> review
 - 2026-11-29T18:51 [M3.212] (lead) status review -> done
 - 2026-11-29T18:52 [M3.212] (conductor) status done -> done
+- 2026-11-29T20:54 [M3] (conductor) status active -> active
+- 2026-11-29T20:54 [M3.223] (conductor) created (task) ps kills the running world (converge runs on inspection and reaps a live supervisor)
+- 2026-11-29T20:54 [M3.223] (conductor) status ready -> active
+- 2026-11-29T20:55 [M3.223] (lead) status active -> active
+- 2026-11-29T20:55 [M3.223] (lead) attempt 1/3 started
+- 2026-11-29T20:55 [M3.223] (lead) base 48862f04248bf00263681e7efe6a7ad5f5efe319
+- 2026-11-29T21:04 [M3.223] (lead) edited fields
+- 2026-11-29T21:04 [M3.223] (lead) reproduced on droplet: ps -> converge -> SweepPods/ReapWorld on a stale stopped row kills the live world (502/dead); widened paths to the world planner + observ
+- 2026-11-29T21:12 [M3.223] (lead) edited fields
+- 2026-11-29T21:19 [M3.223] (lead) edited fields
+- 2026-11-29T21:31 [M3.223] (lead) status active -> review
+- 2026-11-29T21:31 [M3.223] (lead) status review -> done

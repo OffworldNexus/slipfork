@@ -23,8 +23,10 @@ use std::time::{Duration, Instant};
 #[path = "support/pty.rs"]
 mod pty;
 
+use slipfork_world::control::{self, InitFrame, PROTOCOL_VERSION, Request};
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, STORE_DIR, StoreLayout, WorldEngine, WorldName, is_btrfs_path,
+    BtrfsEngine, Dirtiness, ForkLedger, STORE_DIR, StoreLayout, WorldEngine, WorldName,
+    is_btrfs_path,
 };
 
 const SUITE_FORKFILE: &str = "# forkfile: 0.1\n\
@@ -2263,6 +2265,22 @@ fn moved_ingress(runtime: &Path, request: &str) -> String {
     response
 }
 
+/// The daemon's unscoped `ps` reply: the exact RPC the CLI forwards before it applies cwd scope.
+fn daemon_ps(env: &LabEnv) -> serde_json::Value {
+    let socket = env.runtime.join("daemon.sock");
+    let mut stream = UnixStream::connect(&socket).expect("connect the daemon socket");
+    stream
+        .write_all(b"{\"v\":1,\"id\":\"observe-ps\",\"method\":\"ps\",\"params\":{}}\n")
+        .expect("write the ps request");
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .expect("read the ps reply");
+    let reply: serde_json::Value = serde_json::from_str(line.trim()).expect("ps reply is JSON");
+    assert_eq!(reply["v"], 1, "{reply}");
+    reply["ok"].clone()
+}
+
 /// A world whose checkout moves to a second path with the same directory name is adopted exactly
 /// once: `ps` never claims `stopped` while the daemon serves it, `status` has one entry, the URL
 /// answers, `shell` names its missing target, and the one `checkout missing` remedy clears the row.
@@ -2291,6 +2309,29 @@ fn live_moved_checkout_is_adopted_once_and_ps_never_lies() {
         failure_detail(&env, &boot)
     );
 
+    // Anchor the regression: before the move the world serves with this pid and pod root.
+    let row = || {
+        ForkLedger::open_reader(env.state.join("slipfork"))
+            .expect("open the ledger read-only")
+            .list()
+            .expect("list the ledger rows")
+            .worlds
+            .into_iter()
+            .find(|row| row.world_name == world)
+            .expect("the booted world must have a row")
+    };
+    let before_move = row();
+    let pid = u32::try_from(
+        before_move
+            .supervisor_pid
+            .expect("the live row records its pid"),
+    )
+    .expect("the supervisor pid fits");
+    let pods_dir = before_move
+        .pods_dir
+        .clone()
+        .expect("the live row records its pod root");
+
     // Move the checkout: a different parent, the same directory name, the old path gone.
     fs::create_dir_all(new_project.parent().expect("new parent")).expect("create the new parent");
     fs::rename(&old_project, &new_project).expect("move the checkout");
@@ -2316,6 +2357,119 @@ fn live_moved_checkout_is_adopted_once_and_ps_never_lies() {
         text.contains(&format!("adopted world `{world}`"))
             && text.contains(&new_project.display().to_string()),
         "the adoption line names the world and its new path: {text}"
+    );
+
+    // The M3.223 regression: `up`'s converge must adopt, not reap-and-reboot, the serving world.
+    let moved_row = row();
+    assert_eq!(
+        moved_row.supervisor_pid,
+        Some(i64::from(pid)),
+        "the move must not reboot the world"
+    );
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "the supervisor must survive the move"
+    );
+    let socket = control::control_socket_path(&pods_dir).expect("control.sock path");
+    assert!(
+        UnixStream::connect(&socket).is_ok(),
+        "the moved world's control socket at `{}` must still answer",
+        socket.display()
+    );
+
+    // Zero-write observation: `ps`/`status` never converge, reap, or rewrite the row.
+    let list = Request::List {
+        v: PROTOCOL_VERSION,
+        id: "moved-observe-list".to_owned(),
+    };
+    let ask = |label: &str| -> serde_json::Value {
+        let socket = control::control_socket_path(&pods_dir)
+            .unwrap_or_else(|error| panic!("{label}: control.sock path: {error}"));
+        let mut stream = UnixStream::connect(&socket)
+            .unwrap_or_else(|error| panic!("{label}: connect `{}`: {error}", socket.display()));
+        stream
+            .write_all(&control::encode(&list).expect("encode List"))
+            .expect("send List");
+        let mut line = String::new();
+        BufReader::new(stream)
+            .read_line(&mut line)
+            .expect("read the List reply");
+        match control::decode_init_frame(line.trim()).expect("decode the List reply") {
+            InitFrame::Reply { ok, .. } => ok.expect("List answers with a payload"),
+            other => panic!("{label}: unexpected frame: {other:?}"),
+        }
+    };
+    assert!(
+        ask("before")
+            .get("pods")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|pods| !pods.is_empty()),
+        "the moved world must report running pods before inspection"
+    );
+    for args in [
+        &["ps"][..],
+        &["ps", "--json"][..],
+        &["status"][..],
+        &["status", "--json"][..],
+    ] {
+        let out = run(&new_project, &env, args);
+        assert!(
+            out.status.success(),
+            "`slipfork {args:?}` failed:\n{}",
+            failure_detail(&env, &out)
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !text.contains('\u{1b}'),
+            "`{args:?}` emitted ANSI under NO_COLOR: {text}"
+        );
+        if args.contains(&"--json") {
+            let reply: serde_json::Value = serde_json::from_str(&text).expect("a JSON reply");
+            let world_row = find_row(reply["worlds"].as_array().expect("worlds"), &world)
+                .unwrap_or_else(|| panic!("`{args:?}` lost the world: {reply}"));
+            assert_eq!(world_row["state"], "live", "`{args:?}`: {reply}");
+            assert_eq!(world_row["alive"], true, "`{args:?}`: {reply}");
+            assert_eq!(world_row["supervisor_pid"], pid, "`{args:?}`: {reply}");
+        } else {
+            assert!(
+                text.contains(&format!("● {world}")) && text.contains("running"),
+                "`{args:?}` must render the world live and running: {text}"
+            );
+            assert!(
+                !text.contains(&format!("○ {world}")),
+                "`{args:?}` must not render the world stopped: {text}"
+            );
+        }
+    }
+    let after = row();
+    assert_eq!(
+        after.updated_at_ms, moved_row.updated_at_ms,
+        "inspection must write zero rows"
+    );
+    assert_eq!(after.supervisor_pid, moved_row.supervisor_pid);
+    assert_eq!(after.pods_dir, moved_row.pods_dir);
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "the supervisor survives `ps`/`status`"
+    );
+    assert!(
+        ask("after")
+            .get("pods")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|pods| !pods.is_empty()),
+        "the control socket still answers after inspection"
+    );
+    let response = moved_ingress(
+        &env.runtime,
+        &format!("GET / HTTP/1.1\r\nHost: {world}.localhost\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "the moved world must keep serving after `ps`/`status`: {response}"
     );
 
     // `ps` derives liveness from the daemon: the serving world is live, once, at its new path.
@@ -2391,6 +2545,50 @@ fn live_moved_checkout_is_adopted_once_and_ps_never_lies() {
 
     // Remove the checkout while it serves: exactly one broken row with one working remedy.
     fs::remove_dir_all(&new_project).expect("remove the moved checkout");
+
+    // The M3.223 killer: a scoped CLI `ps` cannot resolve a deleted checkout, so the regression
+    // drives the daemon's own unscoped `ps` RPC (the exact handler that used to converge) plus
+    // `status`. The world must still serve after both.
+    let broken_reply = daemon_ps(&env);
+    let alive_row = find_row(broken_reply["worlds"].as_array().expect("worlds"), &world)
+        .unwrap_or_else(|| panic!("inspection lost the broken world: {broken_reply}"));
+    assert_eq!(alive_row["state"], "broken", "{broken_reply}");
+    let problem = alive_row["problem"].as_str().unwrap_or_default();
+    assert!(
+        problem.contains("checkout") && problem.matches("`slipfork ").count() == 1,
+        "the broken row carries exactly one remedy: {problem}"
+    );
+    let broken_human = run(&root, &env, &["status"]);
+    let broken_human = String::from_utf8(broken_human.stdout).expect("status is UTF-8");
+    assert!(
+        broken_human.contains(&format!("✗ {world}")),
+        "the missing checkout must render a broken row: {broken_human}"
+    );
+    assert_eq!(
+        broken_human
+            .lines()
+            .filter(|line| line.trim_start().starts_with("! "))
+            .count(),
+        1,
+        "exactly one `!` remedy: {broken_human}"
+    );
+    assert!(
+        Path::new(&format!("/proc/{pid}")).exists(),
+        "inspection must not reap the supervisor"
+    );
+    assert!(
+        UnixStream::connect(&socket).is_ok(),
+        "inspection must not sweep the control socket"
+    );
+    let response = moved_ingress(
+        &env.runtime,
+        &format!("GET / HTTP/1.1\r\nHost: {world}.localhost\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(
+        response.starts_with("HTTP/1.1 200"),
+        "the world must keep serving with its checkout missing: {response}"
+    );
+
     let broken = run(&root, &env, &["status", "--json"]);
     let broken_json: serde_json::Value =
         serde_json::from_slice(&broken.stdout).expect("status --json");

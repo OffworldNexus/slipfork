@@ -2,9 +2,9 @@
 //!
 //! The daemon feeds the pure `plan_converge` planner with the engine's on-disk facts, applies
 //! every returned action here, and re-lists rows until the plan is empty (three rounds per store).
-//! No frame is emitted: convergence runs before `up`/`ps` answers, never inside a streamed plan.
+//! No frame is emitted: convergence runs before `up`/`fork`/`drop` answers, never on `ps`/`status`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,14 +13,14 @@ use std::time::Duration;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
 use slipfork_world::{
     BtrfsEngine, ConvergeAction, Dirtiness, Error as WorldError, ForkName, ForkRequest,
-    LedgerError, RuntimePods, StoreLayout, WorldEngine, WorldName, WorldState, is_subvolume_path,
-    kill_group, plan_converge, reap_world_tree,
+    LedgerError, LedgerRows, LiveFork, RuntimePods, StoreLayout, WorldEngine, WorldName,
+    WorldState, is_subvolume_path, kill_group, plan_converge, reap_world_tree,
 };
 
 use super::Failure;
-use super::lifecycle::core::{Core, World, ledger_failure};
+use super::lifecycle::core::{Core, Serving, World, ledger_failure};
 use super::now_ms;
-use super::rpc::{key_of, pid_alive, world_answers, world_call_within};
+use super::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call_within};
 
 /// Longest one converge control call or process reap may block.
 const CONVERGE_BUDGET: Duration = Duration::from_secs(5);
@@ -28,12 +28,15 @@ const CONVERGE_BUDGET: Duration = Duration::from_secs(5);
 const CONVERGE_ROUNDS: usize = 3;
 
 impl Core {
-    /// Settles every ledger row against the store and disk before a boot, `ps`, or startup.
+    /// Settles every ledger row against the store and disk before a boot, `fork`, `drop`, or
+    /// startup.
     ///
     /// A world this daemon is still booting is never touched: its `Booting` row is filtered out of
     /// every round, so a boot in flight can never be reaped by its own convergence pass.
     pub(crate) fn converge(&mut self) -> Result<(), Failure> {
         let mut rows = self.ledger.list().map_err(ledger_failure)?;
+        // One `/proc` walk per convergence pass proves every surviving supervisor.
+        let supervisors = scan_supervisors(&self.host.runtime_dir);
         // A supervisor survives a daemon restart: every live ledger pid `/proc` still proves is
         // part of the alive set, unioned with the pids this daemon spawned itself.
         let mut alive: BTreeSet<i64> = rows
@@ -49,6 +52,12 @@ impl Core {
             .filter(|world| matches!(world, World::Booting { .. }))
             .map(|world| world.row().id)
             .collect();
+        // A world whose control socket answers is live: its name is passed to the store observer so
+        // no stale row state or orphan sweep can tear a serving world down.
+        let serving: BTreeSet<String> = self
+            .serving_worlds(&rows, &supervisors)
+            .into_keys()
+            .collect();
         let stores: BTreeSet<PathBuf> = rows
             .worlds
             .iter()
@@ -58,7 +67,7 @@ impl Core {
             let engine = BtrfsEngine::new(StoreLayout::at(store_root));
             for _ in 0..CONVERGE_ROUNDS {
                 let input = engine
-                    .observe(&rows, &alive, &self.host.runtime_dir)
+                    .observe(&rows, &alive, &serving, &self.host.runtime_dir)
                     .map_err(|error| {
                         Failure::new(
                             "converge-observe",
@@ -78,34 +87,130 @@ impl Core {
                 rows = self.ledger.list().map_err(ledger_failure)?;
             }
         }
-        self.adopt_survivors()
+        self.adopt_survivors(&supervisors)
     }
 
-    /// Re-adopts a live world whose supervisor and control socket survived a daemon restart.
+    /// Re-adopts every serving world, repairing a stale row or keeping a pid-less one in memory.
     ///
-    /// `self.worlds` is empty at startup, so without this every live row would be invisible to
-    /// `down`/`ps`/`up` until it was reaped. Only a `live` row with an alive supervisor and an
-    /// answering pod control socket is adopted; a row this daemon already owns is left untouched.
-    fn adopt_survivors(&mut self) -> Result<(), Failure> {
+    /// Liveness is the control socket answering. When a serving row's state, pid, or pod root
+    /// differs from the proven values and a pid is known, the row is published `live`; otherwise
+    /// the proven pod root is kept on an in-memory `World::Live` (never lose the socket) so
+    /// `begin_up` cannot double-boot and `stop_world` never waits on a stale pod root. Idempotent,
+    /// so `converge`, `down`, and `restart` may all call it.
+    pub(crate) fn adopt_survivors(
+        &mut self,
+        supervisors: &BTreeMap<String, u32>,
+    ) -> Result<(), Failure> {
         let rows = self.ledger.list().map_err(ledger_failure)?;
-        for row in rows.worlds {
-            if row.state != WorldState::Live {
+        let serving = self.serving_worlds(&rows, supervisors);
+        for row in &rows.worlds {
+            let Some(live) = serving.get(&row.world_name) else {
                 continue;
-            }
-            let alive = row
-                .supervisor_pid
-                .and_then(|pid| u32::try_from(pid).ok())
-                .is_some_and(pid_alive);
-            let answers = row.pods_dir.as_deref().is_some_and(world_answers);
-            if !alive || !answers {
-                continue;
-            }
+            };
             let key = key_of(&row.checkout_path);
-            self.worlds
-                .entry(key)
-                .or_insert(World::Live { row, child: None });
+            let owned = self.worlds.get(&key);
+            if matches!(owned, Some(World::Booting { .. })) {
+                continue;
+            }
+            let proven = live.pid.map(i64::from);
+            let settled = match owned {
+                Some(World::Live { .. }) => {
+                    row.state == WorldState::Live
+                        && row.supervisor_pid == proven
+                        && row.pods_dir.as_deref() == Some(live.pods_dir.as_path())
+                }
+                Some(World::Booting { .. }) => true,
+                None => false,
+            };
+            if settled {
+                continue;
+            }
+            if owned.is_none()
+                && row.state == WorldState::Live
+                && row.supervisor_pid == proven
+                && row.pods_dir.as_deref() == Some(live.pods_dir.as_path())
+            {
+                self.worlds.insert(
+                    key,
+                    World::Live {
+                        row: row.clone(),
+                        child: None,
+                    },
+                );
+                continue;
+            }
+            match live.pid {
+                Some(pid) => {
+                    // Always repair: a stale state, pid, or pod root must never survive a pass.
+                    self.publish_live(
+                        &key,
+                        row.id,
+                        LiveFork {
+                            supervisor_pid: i64::from(pid),
+                            pods_dir: live.pods_dir.clone(),
+                            started_at_ms: row.started_at_ms.unwrap_or_else(now_ms),
+                        },
+                    )?;
+                }
+                None => {
+                    // No pid is discoverable, so only memory may repair: keep the proven pod root
+                    // so `begin_up` sees this world running and `stop_world` targets the real one.
+                    let mut found = row.clone();
+                    // A pid `/proc` did not prove may be dead and recycled; never keep it.
+                    found.supervisor_pid = None;
+                    found.pods_dir = Some(live.pods_dir.clone());
+                    self.worlds.insert(
+                        key,
+                        World::Live {
+                            row: found,
+                            child: None,
+                        },
+                    );
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The world names whose control socket answers, with the pid and pod root that prove them.
+    ///
+    /// Every ledger row is proven by [`Core::serving`], then the shared runtime pod root is scanned
+    /// by name so an answering world the ledger has no row for is never mistaken for an orphan.
+    fn serving_worlds(
+        &self,
+        rows: &LedgerRows,
+        supervisors: &BTreeMap<String, u32>,
+    ) -> BTreeMap<String, Serving> {
+        let mut serving: BTreeMap<String, Serving> = BTreeMap::new();
+        for row in &rows.worlds {
+            if let Some(found) = self.serving(row, supervisors) {
+                serving.insert(row.world_name.clone(), found);
+            }
+        }
+        let runtime_root = RuntimePods::worlds_root(&self.host.runtime_dir);
+        let Ok(entries) = fs::read_dir(&runtime_root) else {
+            return serving;
+        };
+        for entry in entries.flatten() {
+            let Some(world) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if serving.contains_key(&world) || WorldName::parse(&world).is_err() {
+                continue;
+            }
+            let pods_dir = entry.path();
+            if !pods_dir.is_dir() || !world_answers(&pods_dir) {
+                continue;
+            }
+            serving.insert(
+                world.clone(),
+                Serving {
+                    pid: supervisors.get(&world).copied(),
+                    pods_dir,
+                },
+            );
+        }
+        serving
     }
 
     /// Applies one planned action; a best-effort teardown never fails the whole convergence pass.

@@ -276,9 +276,9 @@ impl Daemon {
                 Ok(Some(reply))
             }
             "ps" => {
-                let mut core = self.core()?;
-                core.converge()?;
-                let reply = core.ps()?;
+                // Inspection is read-only: `ps` observes liveness and never converges, sweeps,
+                // destroys, or writes. Divergence is reported with `next: slipfork up`.
+                let reply = self.core()?.ps()?;
                 let value = serde_json::to_value(reply)
                     .map_err(|error| Failure::new("ps-encode", error.to_string()))?;
                 Ok(Some(value))

@@ -85,6 +85,8 @@ pub struct WorldFacts {
     pub supervisor_alive: bool,
     /// Lease file state.
     pub lease: LeaseState,
+    /// The world's control socket answered: the composition root proved it is serving.
+    pub serving: bool,
     /// Existing pod directories for this world.
     pub pod_dirs: Vec<PathBuf>,
 }

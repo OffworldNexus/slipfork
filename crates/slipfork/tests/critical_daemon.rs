@@ -63,6 +63,27 @@ fn write_lease(store: &Path, world: &str, origin: &str) {
     .expect("write the world lease");
 }
 
+/// Records a pod root on a `stopped`, pid-less row: the crash state convergence must never sweep.
+fn record_stale_pods(db_path: &Path, pods_dir: &Path) {
+    use sea_orm::{ConnectionTrait, Database};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build the seed runtime");
+    runtime.block_on(async {
+        let db = Database::connect(format!("sqlite://{}?mode=rw", db_path.display()))
+            .await
+            .expect("open state.db read-write");
+        let pods = pods_dir.display().to_string().replace('\'', "''");
+        db.execute_unprepared(&format!(
+            "UPDATE worlds SET pods_dir = '{pods}' WHERE world_name = 'stale'"
+        ))
+        .await
+        .expect("record the stale pod root");
+    });
+}
+
 fn daemon_command(runtime: &Path, state: &Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("__daemon")
@@ -293,6 +314,31 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         )
         .expect("publish the retained world live");
 
+    // A stale `stopped` row (no pid) whose recorded pod root still answers: pre-fix convergence
+    // swept this directory and killed the world it served.
+    let stale_pods = state_root.join("pods/stale");
+    let _stale_control = ReferenceWorldControl::bind(
+        &stale_pods,
+        vec![PodStatus {
+            id: "api".to_owned(),
+            pid: 4201,
+            running: true,
+            exit_code: None,
+        }],
+    );
+    let stale_project = state_root.join("stale-project");
+    fs::create_dir_all(&stale_project).expect("create the stale checkout");
+    fs::copy(project.join("Forkfile"), stale_project.join("Forkfile"))
+        .expect("copy the Forkfile into the stale checkout");
+    ledger
+        .register_root(RootRequest {
+            name: WorldName::parse("stale").expect("valid world name"),
+            checkout_path: stale_project,
+            store_root: store.clone(),
+            now_ms: 1_700_000_000_000,
+        })
+        .expect("register the stale root");
+
     // Two real untracked forks: their lease `origin` names the parent convergence adopts under.
     for (name, origin) in [("bonjour", "kept"), ("salut", "bonjour--kept")] {
         let checkout = project.join(".forks").join(name);
@@ -337,6 +383,8 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     fs::create_dir_all(store.join("pods/gone--kept")).expect("create the orphan store pod");
 
     drop(ledger);
+    // The stale row must stay `stopped` with no pid while keeping the pod root that answers.
+    record_stale_pods(&state_root.join("state.db"), &stale_pods);
     // The pre-`1.0` registry: the daemon's writer must unlink it on open.
     fs::write(state_root.join("worlds.json"), "[]").expect("seed the legacy registry");
 
@@ -365,6 +413,27 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     let worlds = ps["ok"]["worlds"].as_array().expect("worlds array");
     let mut all = Vec::new();
     flattened(worlds, &mut all);
+    // A serving row with a stale `stopped` record renders live and its pod root survives.
+    let stale = all
+        .iter()
+        .find(|world| world["world"] == "stale")
+        .unwrap_or_else(|| panic!("missing `stale`: {all:?}"));
+    assert_eq!(
+        stale["state"], "live",
+        "a serving stale row must render live: {stale}"
+    );
+    assert_eq!(stale["alive"], true, "{stale}");
+    assert!(
+        stale_pods.exists(),
+        "convergence must never sweep a serving pod root"
+    );
+    assert!(
+        UnixStream::connect(
+            slipfork_world::control::control_socket_path(&stale_pods).expect("control.sock")
+        )
+        .is_ok(),
+        "the stale world's control socket must still answer"
+    );
     assert!(
         all.iter()
             .all(|world| !world.to_string().contains("checkout missing")),
@@ -431,8 +500,18 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     );
     assert_eq!(
         rows.worlds.len(),
-        3,
-        "kept plus the two adopted forks: {rows:?}"
+        4,
+        "kept, stale, and the two adopted forks: {rows:?}"
+    );
+    let stale_row = rows
+        .worlds
+        .iter()
+        .find(|row| row.world_name == "stale")
+        .expect("the stale row survives convergence");
+    assert_eq!(
+        stale_row.pods_dir.as_deref(),
+        Some(stale_pods.as_path()),
+        "the recorded pod root is never swept"
     );
     assert!(
         rows.worlds

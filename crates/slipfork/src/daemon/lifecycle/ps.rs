@@ -2,8 +2,9 @@
 //!
 //! The ledger is authoritative for what exists — roots, live forks, stopped forks, and broken
 //! rows all come from `worlds`/`forks`. The daemon only adds the live facts it can prove: an
-//! owned supervisor, an answering control socket, and the pods behind it. Untracked checkouts are
-//! converged into the ledger before `ps`, so this module never rescans `.forks`.
+//! owned supervisor, an answering control socket, and the pods behind it. `ps` is strictly
+//! read-only: it never converges or writes, and untracked checkouts stay invisible until `up`
+//! converges them, so this module never rescans `.forks`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,7 +16,7 @@ use slipfork_world::{PodStatus, WorldRow, WorldState};
 
 use super::core::{Core, World, ledger_failure};
 use crate::daemon::Failure;
-use crate::daemon::rpc::{pid_alive, world_answers, world_call};
+use crate::daemon::rpc::{pid_alive, scan_supervisors, world_answers, world_call};
 use crate::daemon::view;
 use crate::ps::{
     PsKind, PsReply, PsService, PsWorld, PsWorldState, assemble_reply, collapse_duplicate_worlds,
@@ -35,6 +36,14 @@ struct Owned {
     pods_dir: Option<PathBuf>,
 }
 
+/// What this daemon can prove about one ledger row right now, without writing anything.
+struct Liveness {
+    live: bool,
+    booting: bool,
+    pid: u32,
+    pods_dir: Option<PathBuf>,
+}
+
 impl Core {
     pub(crate) fn ps(&mut self) -> Result<PsReply, Failure> {
         let rows = self.ledger.list().map_err(ledger_failure)?;
@@ -44,6 +53,8 @@ impl Core {
             .map(|fork| (fork.world_id, fork.name.clone()))
             .collect();
         let owned = self.owned();
+        // One `/proc` walk per `ps` proves every supervisor whose ledger pid is unknown.
+        let supervisors = scan_supervisors(&self.host.runtime_dir);
         let mut built: BTreeMap<i64, PsWorld> = BTreeMap::new();
         for row in &rows.worlds {
             // The daemon owns liveness; the ledger only supplies identity and the rows it alone
@@ -52,11 +63,16 @@ impl Core {
                 .iter()
                 .find(|fact| fact.checkout == row.checkout_path)
                 .or_else(|| owned.iter().find(|fact| fact.world == row.world_name));
-            let live = fact.is_some_and(|fact| fact.live);
-            let booting = fact.is_some_and(|fact| fact.booting);
-            let state = if live || booting {
+            let probes = self.liveness(row, fact, &supervisors);
+            let checkout_missing = !row.checkout_path.is_dir();
+            let ledger_live = row.state == WorldState::Live;
+            let state = if (probes.live || ledger_live) && checkout_missing {
+                // Serving (or ledger-live) without a checkout is broken, never reaped: `ps` only
+                // reports the divergence and its one remedy.
+                PsWorldState::Broken
+            } else if probes.live || probes.booting {
                 PsWorldState::Live
-            } else if row.state == WorldState::Broken {
+            } else if ledger_live || row.state == WorldState::Broken {
                 PsWorldState::Broken
             } else {
                 PsWorldState::Stopped
@@ -65,12 +81,9 @@ impl Core {
                 .and_then(|fact| fact.started_at_ms)
                 .or_else(|| row.started_at_ms.and_then(|ms| u64::try_from(ms).ok()))
                 .unwrap_or(0);
-            let pid = fact
-                .and_then(|fact| fact.pid)
-                .or_else(|| row.supervisor_pid.and_then(|pid| u32::try_from(pid).ok()))
-                .unwrap_or(0);
+            let live = state == PsWorldState::Live;
             let pods = if live {
-                live_pods(fact.and_then(|fact| fact.pods_dir.as_deref()))
+                live_pods(probes.pods_dir.as_deref())
             } else {
                 Vec::new()
             };
@@ -80,26 +93,18 @@ impl Core {
                 &row.world_name,
                 fork_names.get(&row.id).map(String::as_str),
                 started_at_ms,
-                pid,
+                probes.pid,
                 live,
-                booting,
+                probes.booting,
                 &pods,
             );
             let mut world = view.ps_json(state);
             world.problem = match state {
-                // The ledger's one-line divergence is the only problem a broken row renders, and
-                // it always carries exactly one remedy.
                 PsWorldState::Broken => {
                     let fork = fork_names.get(&row.id).map(String::as_str);
-                    let problem = row
-                        .problem
-                        .clone()
-                        .unwrap_or_else(|| crate::ps::checkout_problem(fork, &row.world_name));
-                    Some(crate::ps::with_remedy(&problem, fork, &row.world_name))
+                    Some(broken_problem(row, fork, probes.live, checkout_missing))
                 }
                 PsWorldState::Live => world.problem.take(),
-                // A stopped row is honest by itself: a vanished checkout is only a problem for a
-                // world that is serving or was interrupted mid-boot.
                 PsWorldState::Stopped => None,
             };
             if state == PsWorldState::Broken {
@@ -110,6 +115,38 @@ impl Core {
         }
         collapse_duplicate_worlds(&rows, &mut built);
         Ok(assemble_reply(&rows, built))
+    }
+
+    /// Proves one row's liveness from what the daemon owns and the one canonical [`Core::serving`]
+    /// rule; the ledger state is never trusted to decide whether a world runs.
+    fn liveness(
+        &self,
+        row: &WorldRow,
+        fact: Option<&Owned>,
+        supervisors: &BTreeMap<String, u32>,
+    ) -> Liveness {
+        let booting = fact.is_some_and(|fact| fact.booting);
+        let serving = self.serving(row, supervisors);
+        let live = !booting && (serving.is_some() || fact.is_some_and(|fact| fact.live));
+        let pid = fact
+            .and_then(|fact| fact.pid)
+            .or_else(|| serving.as_ref().and_then(|serving| serving.pid))
+            .or_else(|| {
+                row.supervisor_pid
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .filter(|pid| pid_alive(*pid))
+            })
+            .unwrap_or(0);
+        let pods_dir = serving
+            .map(|serving| serving.pods_dir)
+            .or_else(|| row.pods_dir.clone())
+            .or_else(|| fact.and_then(|fact| fact.pods_dir.clone()));
+        Liveness {
+            live,
+            booting,
+            pid,
+            pods_dir,
+        }
     }
 
     /// Every world this daemon owns, proving liveness through pid + control socket.
@@ -130,6 +167,28 @@ impl Core {
             })
             .collect()
     }
+}
+
+/// The one-line problem a broken `ps` row renders, with exactly one remedy.
+fn broken_problem(
+    row: &WorldRow,
+    fork: Option<&str>,
+    serving: bool,
+    checkout_missing: bool,
+) -> String {
+    if checkout_missing && (serving || row.state == WorldState::Live) {
+        let problem = crate::ps::checkout_problem(fork, &row.world_name);
+        return crate::ps::with_remedy(&problem, fork, &row.world_name);
+    }
+    if row.state == WorldState::Live {
+        // The ledger published `live` but nothing answers: the fix is a fresh boot, never a reap.
+        return "not answering — run `slipfork up`".to_owned();
+    }
+    let problem = row
+        .problem
+        .clone()
+        .unwrap_or_else(|| crate::ps::checkout_problem(fork, &row.world_name));
+    crate::ps::with_remedy(&problem, fork, &row.world_name)
 }
 
 /// Whether a supervisor pid and its control socket both prove the world is serving.

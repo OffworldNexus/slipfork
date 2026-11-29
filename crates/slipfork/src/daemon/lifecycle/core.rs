@@ -11,11 +11,13 @@ use serde_json::{Value, json};
 use slipfork_ingress::{IngressRegistry, IngressTable};
 use slipfork_vcs::VcsWorkspace;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
-use slipfork_world::{ForkLedger, LedgerError, LiveFork, LogStore, WorldName, WorldRow};
+use slipfork_world::{
+    ForkLedger, LedgerError, LiveFork, LogStore, RuntimePods, WorldName, WorldRow,
+};
 
 use super::super::Failure;
 use super::super::now_ms;
-use super::super::rpc::{key_of, world_call};
+use super::super::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
 use super::plan;
 use crate::daemon::lease::Head;
 use crate::world::HostEnv;
@@ -86,6 +88,14 @@ pub(crate) enum RestartAction {
     Reconcile,
 }
 
+/// One world the runtime proves live: the pod root whose control socket answered, plus its pid.
+pub(crate) struct Serving {
+    /// Supervisor pid: `/proc` proves the recorded one, else this verb's single `/proc` scan found it.
+    pub(crate) pid: Option<u32>,
+    /// The pod root that answered (`control.sock` under it connected).
+    pub(crate) pods_dir: PathBuf,
+}
+
 /// The daemon's mutable world state.
 pub(crate) struct Core {
     pub(crate) host: HostEnv,
@@ -123,6 +133,32 @@ impl Core {
     }
 
     /// Records the one informational line the current request should stream after adoption.
+    /// Proves one row is serving: its recorded pod root, then its canonical one, whichever answers.
+    ///
+    /// The pid is the recorded supervisor when `/proc` still proves it, else the one this verb's
+    /// single `/proc` scan found. The returned pod root is the one that actually answered.
+    pub(crate) fn serving(
+        &self,
+        row: &WorldRow,
+        supervisors: &BTreeMap<String, u32>,
+    ) -> Option<Serving> {
+        let canonical = WorldName::parse(&row.world_name)
+            .ok()
+            .map(|world| RuntimePods::world_root(&self.host.runtime_dir, &world));
+        let pods_dir = row
+            .pods_dir
+            .iter()
+            .chain(canonical.iter())
+            .find(|dir| world_answers(dir.as_path()))
+            .cloned()?;
+        let pid = row
+            .supervisor_pid
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| pid_alive(*pid))
+            .or_else(|| supervisors.get(&row.world_name).copied());
+        Some(Serving { pid, pods_dir })
+    }
+
     pub(crate) fn note_adoption(&mut self, note: String) {
         self.adoption_note = Some(note);
     }
@@ -307,6 +343,10 @@ impl Core {
         current: Option<&Head>,
         emit: &mut dyn FnMut(Value),
     ) -> Result<RestartAction, Failure> {
+        // A serving world whose row is stale is adopted before the decision, so `restart` restarts
+        // it instead of refusing with `no-world` (or double-booting it).
+        let supervisors = scan_supervisors(&self.host.runtime_dir);
+        self.adopt_survivors(&supervisors)?;
         let project = super::up::project_path(params)?;
         let key = key_of(&project);
         let Some(entity) = self.worlds.get(&key) else {

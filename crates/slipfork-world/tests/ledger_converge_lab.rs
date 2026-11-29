@@ -59,6 +59,7 @@ fn facts(
         world_data_exists: data,
         supervisor_alive: alive,
         lease,
+        serving: false,
         pod_dirs: pods,
     }
 }
@@ -485,7 +486,7 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
     let alive = BTreeSet::from([4242_i64]);
 
     let observed = engine
-        .observe(&rows, &alive, &runtime)
+        .observe(&rows, &alive, &BTreeSet::new(), &runtime)
         .expect("observe the store");
     assert!(
         observed.facts[&2].pod_dirs.contains(&live_runtime),
@@ -544,7 +545,7 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
     }
     let second = plan_converge(
         &engine
-            .observe(&rows, &alive, &runtime)
+            .observe(&rows, &alive, &BTreeSet::new(), &runtime)
             .expect("re-observe the store"),
     );
     assert!(
@@ -596,7 +597,7 @@ fn missing_checkout_with_a_clone_keeps_the_row_broken() {
     };
     let rows = ledger_rows(vec![root_row, gone_row]);
     let observed = engine
-        .observe(&rows, &BTreeSet::new(), &runtime)
+        .observe(&rows, &BTreeSet::new(), &BTreeSet::new(), &runtime)
         .expect("observe the store");
     assert!(
         observed.facts[&2].world_data_exists,
@@ -624,6 +625,126 @@ fn missing_checkout_with_a_clone_keeps_the_row_broken() {
             .iter()
             .any(|action| matches!(action, ConvergeAction::DestroyWorldData { world_id: 2, .. })),
         "the clone sibling forbids destroying the data: {plan:?}"
+    );
+}
+
+/// Liveness is authoritative: a world whose control socket answers plans no action in ANY state,
+/// so a stale `stopped`/`broken` row can never reap, sweep, mark stopped, destroy, or delete it.
+#[test]
+fn a_serving_world_plans_no_actions_in_any_state() {
+    for state in [
+        WorldState::Stopped,
+        WorldState::Live,
+        WorldState::Broken,
+        WorldState::Creating,
+        WorldState::Booting,
+        WorldState::Stopping,
+        WorldState::Deleting,
+    ] {
+        let label = format!("{state:?}");
+        let input = ConvergeInput {
+            worlds: vec![WorldRow {
+                supervisor_pid: Some(4242),
+                pods_dir: Some(pod("serving")),
+                ..wrow(30, "serving", state)
+            }],
+            forks: vec![frow(30, 1, 1, "serving")],
+            facts: BTreeMap::from([(
+                30,
+                WorldFacts {
+                    serving: true,
+                    ..facts(true, true, true, LeaseState::Present, vec![pod("serving")])
+                },
+            )]),
+            ..ConvergeInput::default()
+        };
+        assert!(
+            plan_converge(&input).is_empty(),
+            "a serving {label} row plans nothing: {:?}",
+            plan_converge(&input)
+        );
+    }
+
+    // The same stopped row without the serving proof is still reaped, swept, and settled.
+    let stale = ConvergeInput {
+        worlds: vec![WorldRow {
+            supervisor_pid: Some(4242),
+            pods_dir: Some(pod("stale")),
+            ..wrow(31, "stale", WorldState::Stopped)
+        }],
+        facts: BTreeMap::from([(
+            31,
+            facts(true, true, true, LeaseState::Present, vec![pod("stale")]),
+        )]),
+        ..ConvergeInput::default()
+    };
+    let plan = plan_converge(&stale);
+    assert!(
+        has!(plan, ConvergeAction::ReapWorld { world_id: 31, .. }),
+        "{plan:?}"
+    );
+    assert!(
+        has!(plan, ConvergeAction::SweepPods { world_id: 31, .. }),
+        "{plan:?}"
+    );
+    assert!(
+        has!(plan, ConvergeAction::MarkStopped { world_id: 31, .. }),
+        "{plan:?}"
+    );
+}
+
+/// `observe` never reports a serving world's pods as an orphan even when the ledger has no row
+/// for it: the answering control socket is the identity proof.
+#[test]
+fn observe_spares_a_serving_orphan_named_by_its_socket() {
+    let tmp = tempfile::Builder::new()
+        .prefix("slipfork-ledger-serving-orphan")
+        .tempdir_in("/var/tmp")
+        .expect("create a disk temp directory");
+    let store = tmp.path().join(".slipfork-store");
+    let runtime = tmp.path().join("runtime");
+    let engine = BtrfsEngine::new(StoreLayout::at(store.clone()));
+    let checkout = tmp.path().join("root");
+    fs::create_dir_all(&checkout).expect("create the root checkout");
+
+    let rows = slipfork_world::ledger::LedgerRows {
+        worlds: vec![WorldRow {
+            id: 1,
+            checkout_path: checkout,
+            world_name: "root".to_owned(),
+            store_root: store.clone(),
+            state: WorldState::Stopped,
+            supervisor_pid: None,
+            pods_dir: None,
+            started_at_ms: None,
+            problem: None,
+            updated_at_ms: 0,
+        }],
+        forks: Vec::new(),
+    };
+    // Plant both pod roots an orphan-named world would leave behind.
+    fs::create_dir_all(runtime.join("slipfork/pods/ghost/web"))
+        .expect("plant the runtime ghost pods");
+    fs::create_dir_all(store.join("pods/ghost/web")).expect("plant the store ghost pods");
+
+    let ghost_sweeps = |serving: &BTreeSet<String>| {
+        engine
+            .observe(&rows, &BTreeSet::new(), serving, &runtime)
+            .expect("observe the store")
+            .orphan_pods
+            .iter()
+            .filter(|pods| pods.world_name == "ghost")
+            .count()
+    };
+    assert_eq!(
+        ghost_sweeps(&BTreeSet::from(["ghost".to_owned()])),
+        0,
+        "a serving ghost is never swept"
+    );
+    assert_eq!(
+        ghost_sweeps(&BTreeSet::new()),
+        1,
+        "without the serving proof it is a real orphan"
     );
 }
 
