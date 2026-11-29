@@ -50,6 +50,7 @@ exclude_docs = """
 /brand/mascot-compare.png
 /brand/mascot-reference.png
 /brand/mascot-side-by-side.png
+/javascripts/forkfile-highlight.check.mjs
 """
 
 [project.theme]
