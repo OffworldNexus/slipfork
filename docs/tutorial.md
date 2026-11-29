@@ -106,10 +106,17 @@ image hello . {
   as its own cached step, then starts the installed binary — dependencies
   install once, not inside every start.
 
-`WORKDIR` is where your checkout appears live, so edits reach the pod without a
-rebuild. `uv run` on its own would sync implicitly at each start; the `@uv`
-prequel makes that install an explicit, stamp-gated step, so a new dependency
-needs only a restart, no image rebuild.
+Your checkout is bind-mounted at that `WORKDIR`, transparently: host inotify
+events cross it, so a dev server, HMR or auto-reload sees your edits without a
+rebuild. A stage with no `WORKDIR` has nowhere to mount and refuses a `dev` boot.
+
+The pod's identity maps back to your host user, so everything it writes —
+`uv sync`'s `.venv`, codegen, formatters, test snapshots — lands owned by you,
+never root: no root-owned files, no `sudo chown`.
+
+`uv run` on its own would sync implicitly at each start; the `@uv` prequel makes
+that install an explicit, stamp-gated step, so a new dependency needs only a
+restart, no image rebuild.
 
 ```console
 $ slipfork up
