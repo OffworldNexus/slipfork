@@ -126,4 +126,7 @@ exactly those things and prints one `next:` remedy per failing row — zero Dock
 * [The Forkfile](docs/forkfile.md) — the complete `# forkfile: 0.1` language.
 * [CLI](docs/cli.md) — daily verbs, domain trees, progress and `NO_COLOR`.
 
+The docs are served by a Slipfork world: run `make docs-serve` and open
+`http://<repo-dir>.localhost`, then `make docs-stop` to tear it down.
+
 Release history lives in [CHANGELOG.md](CHANGELOG.md).

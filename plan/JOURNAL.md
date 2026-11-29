@@ -4642,3 +4642,14 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-27T14:19 [M3.203] (lead) status active -> done
 - 2026-11-27T14:19 [M3.203] (conductor) status done -> done
 - 2026-11-27T14:19 [M3] (conductor) status active -> done
+- 2026-11-29T14:35 [M3] (conductor) status done -> active
+- 2026-11-29T14:35 [M3.204] (conductor) created (task) Release prep 0.2.0: version bump everywhere, CHANGELOG, docs-serve offline fix, roadmap mapping
+- 2026-11-29T14:35 [M3.204] (conductor) status ready -> active
+- 2026-11-29T14:36 [M3.204] (lead) attempt 1/3 started
+- 2026-11-29T14:36 [M3.204] (lead) base e40aea387d2739e4f2f4c646aac2c2cd92b66c52
+- 2026-11-29T14:41 [M3.204] (lead) edited fields
+- 2026-11-29T14:41 [M3.204] (lead) edited fields
+- 2026-11-29T14:46 [M3.204] (lead) edited fields
+- 2026-11-29T14:46 [M3.204] (lead) edited fields
+- 2026-11-29T14:57 [M3.204] (lead) status active -> review
+- 2026-11-29T14:57 [M3.204] (lead) status review -> done

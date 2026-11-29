@@ -39,7 +39,7 @@ LIVE_SUITES := \
 LIVE_COLD_SUITES := slipfork/critical_status_live
 LIVE_RESET ?=
 
-.PHONY: fmt clippy test check coverage guard test-tools live-test lsp-assets js-test typecheck packages-check docs-check docs-serve install uninstall
+.PHONY: fmt clippy test check coverage guard test-tools live-test lsp-assets js-test typecheck packages-check docs-check docs-serve docs-stop install uninstall
 
 fmt:
 	$(CARGO) fmt --all
@@ -89,11 +89,17 @@ test-tools:
 # A strict build treats any warning as a failure; the honesty gate then proves
 # every published `slipfork <verb>` exists in `slipfork --help`.
 docs-check:
-	$(UVX) --offline zensical build --strict
+	$(UVX) zensical build --strict
 	$(UV) run --no-project tools/check_docs_honesty.py
 
-docs-serve:
-	$(UVX) --offline zensical serve
+$(SLIPFORK_BIN):
+	$(CARGO) build -p slipfork -p slipfork-world --bins
+
+docs-serve: $(SLIPFORK_BIN)
+	$(SLIPFORK_BIN) up
+
+docs-stop: $(SLIPFORK_BIN)
+	$(SLIPFORK_BIN) down
 
 # Builds the Zed extension's release asset for one target. The name (and the
 # archive's top-level directory) must match `asset_for` in editors/zed/src/lib.rs.
@@ -300,7 +306,7 @@ uninstall:
 # ---------------------------------------------------------------------------
 # Distribution artifacts (specs/06-distribution-and-docs.md §1-§8).
 # ---------------------------------------------------------------------------
-VERSION ?= 0.1.1
+VERSION ?= 0.2.0
 # `CHANNEL=nightly` needs the run, UTC date and commit that produced the build;
 # `scripts/release_stamp.py` turns them into the per-ecosystem stamps below.
 CHANNEL ?= stable

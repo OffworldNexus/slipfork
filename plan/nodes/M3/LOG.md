@@ -323,3 +323,7 @@ status done -> active
 ## 2026-11-27T14:19 [conductor]
 
 status active -> done
+
+## 2026-11-29T14:35 [conductor]
+
+status done -> active

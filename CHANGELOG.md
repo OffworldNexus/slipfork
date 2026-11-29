@@ -3,6 +3,30 @@
 All notable, user-visible changes to Slipfork. The format follows Keep a Changelog, and versions
 follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- Image-identity `crun` pods: the image's `USER` is mapped 1:1 onto the host uid, the Docker
+  capability set is applied, `from`-only builds default to container root, and every step and pod
+  runs under `0022`.
+- `ForkLedger` convergence (`ConvergeExecutor`) rebuilds a drifted fork towards its parent in
+  place, and `ps` reconstructs lineage from the ledger offline.
+
+### Changed
+
+- One snapshot graph (`SnapshotStore` + `WorldHeads`) with `Lease` idling, daemon-owned image
+  build/pull, and `up --no-cache` to rebuild every step from `FROM`.
+- Typed `Report` layer (`Report`/`Row`/`Outcome`/`Failure`): append-only boot output, one failure
+  surface with real diagnoses, and `logs --last N` / `-f`.
+- Children emit colour hints that the viewer strips before rendering; progress lines use local
+  clocks; `fmt` normalises blank lines.
+
+### Fixed
+
+- Build-input digests, `.git` excluded from the build context, unpack mtimes, `arg` symbol
+  resolution, daemon build-stamp skew, and store-fallback `ENOENT` handling.
+
 ## [0.1.1] - 2026-11-24
 
 ### Added

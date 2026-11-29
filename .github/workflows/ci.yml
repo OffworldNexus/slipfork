@@ -207,8 +207,8 @@ jobs:
         with:
           key: docs
       - uses: astral-sh/setup-uv@v5
-      # `make docs-check` builds with `uvx --offline`; warm the tool cache once
-      # so the offline build is a real offline gate rather than a fetch.
+      # `make docs-check` resolves Zensical online through `uvx`; warm the tool cache once
+      # so the build is not paying a first-run fetch.
       - name: Warm the Zensical tool cache
         run: uvx zensical --version
       - name: make docs-check

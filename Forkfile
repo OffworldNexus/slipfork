@@ -1,0 +1,19 @@
+# forkfile: 0.1
+
+image docs . {
+    dockerfile Dockerfile.docs
+    on dev: stage dev
+
+    env {
+        DOCS_ORIGIN = "${self.scheme}://${self.domain}"
+    }
+
+    service docs {
+        port 8000
+        route /
+
+        on dev {
+            run: zensical serve --dev-addr 0.0.0.0:$port --external-origin $DOCS_ORIGIN
+        }
+    }
+}

@@ -1,0 +1,4 @@
+FROM python:3-slim AS dev
+RUN pip install --no-cache-dir zensical
+WORKDIR /docs
+CMD ["zensical", "serve", "--dev-addr", "0.0.0.0:8000"]

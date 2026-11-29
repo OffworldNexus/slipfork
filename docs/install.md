@@ -76,7 +76,7 @@ Run it as your normal user — the script asks for `sudo` itself. Packages ship 
 $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh -s -- --user
 ```
 
-This unpacks the same three binaries under `~/.local/bin` and, on systemd, starts your user daemon; the `:80` ingress still needs root, so use a VM you control when you cannot get it. Pin a release with `--version 0.1.1`, or pick another directory with `--prefix "$HOME/.local"`.
+This unpacks the same three binaries under `~/.local/bin` and, on systemd, starts your user daemon; the `:80` ingress still needs root, so use a VM you control when you cannot get it. Pin a release with `--version 0.2.0`, or pick another directory with `--prefix "$HOME/.local"`.
 
 ## Editors and LSP
 
