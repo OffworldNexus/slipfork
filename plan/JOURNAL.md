@@ -4772,3 +4772,4 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:50 [M3.212] (lead) live droplet proof (two private Btrfs loop mounts): boot at /mnt/m3212-a/slipfork -> move to /mnt/m3212-b/slipfork (old path gone) -> up emits one adoption line
 - 2026-11-29T18:50 [M3.212] (lead) status active -> review
 - 2026-11-29T18:51 [M3.212] (lead) status review -> done
+- 2026-11-29T18:52 [M3.212] (conductor) status done -> done

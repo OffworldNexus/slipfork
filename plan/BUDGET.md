@@ -2,6 +2,6 @@
 
 - status: WARNING
 - expensive spent: $662.16 of $750.00 cap (88%)
-- updated: 2026-11-29T17:50:10.186Z
+- updated: 2026-11-29T17:51:45.347Z
 
 Over warning threshold: escalate only when indispensable.
