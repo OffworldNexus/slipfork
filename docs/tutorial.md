@@ -199,7 +199,7 @@ That creates `hello/front`. Install once so it writes `pnpm-lock.yaml`, which
 later boots install from:
 
 ```console
-$ cd front && pnpm install && cd ..
+$ pnpm --dir front install
 ```
 
 Save its Dockerfile as `hello/front/Dockerfile`:
