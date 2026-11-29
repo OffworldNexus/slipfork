@@ -12,11 +12,10 @@ aspects can be worked on in parallel.
     btrfs
     ```
 
-    Anything other than `btrfs` means your checkout is not on Btrfs: boot through a
-    [workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder)
-    instead — a sparse file mounted by a systemd `.mount`, with the mount point picked by
-    `SLIPFORK_WORKSPACE` (recipe on the install page). For real use, install Linux on a
-    Btrfs disk; the workspace image is a development convenience, not the recommended setup.
+    Anything other than `btrfs` means your checkout is not on Btrfs: for real use install
+    Linux on a Btrfs disk, or — on ext4 or XFS — [mount a workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image)
+    as a development convenience (a sparse file mounted by a systemd `.mount`, mount point
+    picked by `SLIPFORK_WORKSPACE`; recipe on the install page).
 
 ## Why a Dockerfile, and what the Forkfile adds
 

@@ -8,11 +8,16 @@ $ slipfork doctor
 ✓ Ready
 ```
 
-## You need Btrfs {#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder}
+## Only on ext4 or XFS: mount a Btrfs workspace image {#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image}
 
-Worlds are Btrfs subvolumes, so the checkout you boot must sit on a Btrfs mount; on ext4 or XFS you mount a sparse image there instead. Slipfork finds its store from the checkout's mount, with no CLI setting.
+<a id="on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder"></a>
 
-Check with `findmnt -no FSTYPE -T .` — anything other than `btrfs` means you want the workspace image below.
+!!! info "Skip this section if your disk is already Btrfs"
+
+    Check with `findmnt -no FSTYPE -T .`. If it prints `btrfs`, do nothing here — your
+    checkout already sits on Btrfs, so continue with [Packages](#packages).
+
+Slipfork needs a Btrfs filesystem; this recipe only gives one to machines that boot on ext4 or XFS, so treat it as a development convenience, not a required install step.
 
 The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet below reads `SLIPFORK_WORKSPACE`, not the `slipfork` binary, so export it in your profile to choose another directory.
 

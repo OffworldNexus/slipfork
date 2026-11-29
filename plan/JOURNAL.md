@@ -4729,3 +4729,11 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:31 [M3.216] (lead) status active -> review
 - 2026-11-29T18:31 [M3.216] (lead) status review -> done
 - 2026-11-29T18:31 [M3.216] (conductor) status done -> done
+- 2026-11-29T18:34 [M3] (conductor) status active -> active
+- 2026-11-29T18:34 [M3.217] (conductor) created (task) Install: make the Btrfs workspace section explicitly optional (skip if already Btrfs)
+- 2026-11-29T18:34 [M3.217] (conductor) status ready -> active
+- 2026-11-29T18:34 [M3.217] (lead) status active -> active
+- 2026-11-29T18:34 [M3.217] (lead) attempt 1/3 started
+- 2026-11-29T18:34 [M3.217] (lead) base b2f37029
+- 2026-11-29T18:35 [M3.217] (lead) status active -> review
+- 2026-11-29T18:35 [M3.217] (lead) status review -> done
