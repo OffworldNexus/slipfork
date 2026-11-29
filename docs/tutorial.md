@@ -8,17 +8,22 @@ aspects can be worked on in parallel.
 You need Linux with Btrfs and `crun`; on ext4 or XFS, [mount a workspace
 image](install.md) first.
 
-## The image is the OS, the Forkfile is the project
+## Why a Dockerfile, and what the Forkfile adds
 
-An image is the operating system and runtime your code needs: Slipfork pulls it
-over OCI or builds it from a `Dockerfile`, and caches the layers natively on
-Btrfs. That gives the world its root filesystem; your project code is not part
-of it yet.
+Dockerfiles are familiar and have a large ecosystem of useful base images, so
+Slipfork builds your environment from one. Slipfork never uses Docker: no daemon
+and no containers — the image layers are unpacked and the processes run natively
+under `crun` on Btrfs.
 
-The `Forkfile` does the project work: it installs dependencies, builds the code
-and starts the server. For development, the image should do no more than provide
-that base environment, so the first four steps keep the `Dockerfile` to the OS
-and runtime.
+You create an environment for the project in the `Dockerfile`: base image,
+system packages and runtime. You describe the infrastructure the project needs
+in the `Forkfile`: services, ports, routes, PostgreSQL, Redis, S3, environment
+variables and hooks. Slipfork's job is to build that environment and create that
+infrastructure for you.
+
+During development, keep the `Dockerfile` to that base environment: the
+`Forkfile` installs dependencies, builds the code and starts the server, so the
+first four steps stay free of project detail.
 
 ## 1. The Python API
 
@@ -81,7 +86,7 @@ image hello . {
 **What this says**
 
 - `image hello .` names an image and builds the `Dockerfile` here.
-- `FROM python:3.13-slim` is the OS and runtime; no project code is baked in.
+- `FROM python:3.13-slim` is the base image and runtime; no project code is baked in.
 - `COPY --from=…uv…` puts `uv` in the image, so the `@uv` line finds it.
 - `WORKDIR /project` is where your live checkout is mounted.
 - `service web` declares the pod that runs your app; `web` is its id.
@@ -331,7 +336,7 @@ image frontend ./front {
 
 **What this says**
 
-- `AS base` holds what both stages share: the OS, `uv`, and no project code.
+- `AS base` holds what both stages share: the base image, `uv`, and no project code.
 - `FROM base AS dev` keeps `WORKDIR /project`, the mount point for `dev`.
 - `FROM base AS prod` is the final stage, so a boot without a pick uses it.
 - `RUN uv sync --no-dev --frozen` installs exactly the locked runtime deps.
