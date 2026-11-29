@@ -12,6 +12,8 @@ $ slipfork doctor
 
 Worlds are Btrfs subvolumes, so the checkout you boot must sit on a Btrfs mount; on ext4 or XFS you mount a sparse image there instead. Slipfork finds its store from the checkout's mount, with no CLI setting.
 
+Check with `findmnt -no FSTYPE -T .` — anything other than `btrfs` means you want the workspace image below.
+
 The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet below reads `SLIPFORK_WORKSPACE`, not the `slipfork` binary, so export it in your profile to choose another directory.
 
 ```bash

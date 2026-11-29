@@ -5,8 +5,18 @@ API which itself relies on a PostgreSQL database. The tutorial shows how to set
 up a development environment with Slipfork, then how to fork it so different
 aspects can be worked on in parallel.
 
-You need Linux with Btrfs and `crun`; on ext4 or XFS, [mount a workspace
-image](install.md) first.
+!!! warning "You need Btrfs"
+
+    ```console
+    $ findmnt -no FSTYPE -T .
+    btrfs
+    ```
+
+    Anything other than `btrfs` means your checkout is not on Btrfs: boot through a
+    [workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder)
+    instead — a sparse file mounted by a systemd `.mount`, with the mount point picked by
+    `SLIPFORK_WORKSPACE` (recipe on the install page). For real use, install Linux on a
+    Btrfs disk; the workspace image is a development convenience, not the recommended setup.
 
 ## Why a Dockerfile, and what the Forkfile adds
 
