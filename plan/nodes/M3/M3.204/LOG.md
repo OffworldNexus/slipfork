@@ -39,3 +39,7 @@ status active -> review
 ## 2026-11-29T14:57 [lead]
 
 status review -> done
+
+## 2026-11-29T14:58 [conductor]
+
+Published on release/0.2.0: version bump (31 files), grouped 0.2.0 CHANGELOG, roadmap mapping (M4 auth/OSSpp + test protocol = 0.3.0), docs now served by a slipfork world (root Forkfile + Dockerfile.docs, make docs-serve/stop), live proof on a private droplet Btrfs loop (302->200 29,329 bytes, title Home - slipfork), ~/demo fingerprint unchanged.

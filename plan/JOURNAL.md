@@ -4653,3 +4653,7 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T14:46 [M3.204] (lead) edited fields
 - 2026-11-29T14:57 [M3.204] (lead) status active -> review
 - 2026-11-29T14:57 [M3.204] (lead) status review -> done
+- 2026-11-29T14:58 [M3.204] (conductor) Published on release/0.2.0: version bump (31 files), grouped 0.2.0 CHANGELOG, roadmap mapping (M4 auth/OSSpp + test protocol = 0.3.0), docs now served by a slip
+- 2026-11-29T14:58 [M3.205] (conductor) created (task) run: does not expand .KEY despite specs/01:179 (DOCS_ORIGIN produced .DOCS_ORIGIN)
+- 2026-11-29T14:59 HUMAN H-030 [release-gate] opened by conductor (node M3)
+- 2026-11-29T14:59 HUMAN H-029 closed by conductor
