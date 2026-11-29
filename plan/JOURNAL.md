@@ -4738,3 +4738,10 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:35 [M3.217] (lead) status active -> review
 - 2026-11-29T18:35 [M3.217] (lead) status review -> done
 - 2026-11-29T18:35 [M3.217] (conductor) status done -> done
+- 2026-11-29T18:39 [M3.212] (lead) edited fields
+- 2026-11-29T18:39 [M3] (conductor) status active -> active
+- 2026-11-29T18:39 [M3.218] (conductor) created (task) Tutorial: replace the confusing 'first four steps' rule with a simple roadmap sentence
+- 2026-11-29T18:39 [M3.218] (conductor) status ready -> active
+- 2026-11-29T18:39 [M3.212] (lead) edited fields
+- 2026-11-29T18:39 [M3.218] (lead) status active -> done
+- 2026-11-29T18:40 [M3.218] (conductor) status done -> done

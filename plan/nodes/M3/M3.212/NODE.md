@@ -15,11 +15,13 @@ paths:
   - "crates/slipfork-world/src/ledger/**"
   - crates/slipfork/tests/critical_status_live.rs
   - crates/slipfork/tests/critical_fork_live.rs
+  - crates/slipfork/tests/critical_cli_surface.rs
+  - crates/slipfork/tests/critical_daemon.rs
 attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-11-29T18:20"
-updated: "2026-11-29T18:26"
+updated: "2026-11-29T18:39"
 ---
 
 # Owner repro (branch `release/0.2.0`, 0.2.0 binary)
