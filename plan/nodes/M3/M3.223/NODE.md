@@ -29,7 +29,7 @@ attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-11-29T20:54"
-updated: "2026-11-29T21:31"
+updated: "2026-11-29T21:32"
 ---
 
 # Bug (critical): a read-only `ps` kills the running world

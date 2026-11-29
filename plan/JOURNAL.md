@@ -4785,3 +4785,4 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T21:19 [M3.223] (lead) edited fields
 - 2026-11-29T21:31 [M3.223] (lead) status active -> review
 - 2026-11-29T21:31 [M3.223] (lead) status review -> done
+- 2026-11-29T21:32 [M3.223] (conductor) status done -> done
