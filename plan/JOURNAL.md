@@ -4700,3 +4700,24 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T18:19 [M3.211] (lead) status active -> review
 - 2026-11-29T18:19 [M3.211] (lead) status review -> done
 - 2026-11-29T18:19 [M3.211] (conductor) status done -> done
+- 2026-11-29T18:20 [M3] (conductor) status active -> active
+- 2026-11-29T18:20 [M3.212] (conductor) created (task) Moved checkout: ps lies (stopped while running), duplicate world rows, bare clap error for shell
+- 2026-11-29T18:20 [M3.212] (conductor) status ready -> active
+- 2026-11-29T18:20 [M3.212] (lead) status active -> active
+- 2026-11-29T18:20 [M3.212] (lead) attempt 1/3 started
+- 2026-11-29T18:20 [M3.212] (lead) base bea2fb176fd92809776990562bd6d0aaa4aba3fa
+- 2026-11-29T18:23 [M3.213] (conductor) created (task) Tutorial: Dockerfile rationale (no Docker at runtime) + the developer/Slipfork responsibility split
+- 2026-11-29T18:23 [M3.213] (conductor) status ready -> active
+- 2026-11-29T18:23 [M3.213] (lead) base bea2fb176fd92809776990562bd6d0aaa4aba3fa
+- 2026-11-29T18:23 [M3.213] (lead) status active -> done
+- 2026-11-29T18:23 [M3.214] (conductor) created (task) Tutorial: no dev feature before step 5 (plain run:, no on dev/@uv/--reload in steps 1-4)
+- 2026-11-29T18:23 [M3.214] (conductor) status ready -> active
+- 2026-11-29T18:24 [M3.214] (lead) attempt 1/3 started
+- 2026-11-29T18:24 [M3.214] (lead) base 50d410a2bcf15a94e885fb827e6c63f0470cb63d
+- 2026-11-29T18:26 [M3.212] (lead) edited fields
+- 2026-11-29T18:27 [M3.215] (conductor) created (task) Tutorial step 5: title/intro state the dev-vs-prod reconciliation goal (multi-stage + feature switches)
+- 2026-11-29T18:27 [M3.214] (conductor) Owner addendum folded here (M3.215 superseded): step 5's title/intro must state the goal — one Dockerfile that works for development (dev server, HMR, auto-relo
+- 2026-11-29T18:27 [M3.215] (conductor) status ready -> superseded
+- 2026-11-29T18:29 [M3.214] (lead) status active -> review
+- 2026-11-29T18:29 [M3.214] (lead) status review -> done
+- 2026-11-29T18:29 [M3.214] (conductor) status done -> done
