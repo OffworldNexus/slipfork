@@ -47,3 +47,23 @@ attempt 2 (recovered): finished compile, hardened sealed-identity lookup to fail
 ## 2026-11-25T11:14 [lead]
 
 status active -> done
+
+## 2026-12-01T14:41 [lead]
+
+attempt 3/3 started
+
+## 2026-12-01T14:41 [lead]
+
+attempt 3: sealed_identity record read is wrong — built.key is the last materialized node (planner.rs:323), so facts.user is absent for USER-after-RUN; live VM showed the USER 1000:1000 service as uid=0. Replace with the Dockerfile compiler's final-stage USER (DockerfileParser::final_user over the same stage_walk + Forkfile args the builder used).
+
+## 2026-12-01T14:42 [conductor]
+
+status done -> active
+
+## 2026-12-01T15:31 [lead]
+
+attempt 3: runtime resolves each Dockerfile image's final-stage USER via DockerfileParser::final_user (runtime/identities.rs), replacing the sealed-record read. Unit: slipfork bins 173 + slipfork-image 68 green; fmt + clippy --workspace --all-targets -D warnings green. VM (Btrfs /mnt/sf-m3153, slipfork user, ad-hoc lab not committed): plain root CapEff=a80425fb; USER 1000:1000 (after RUN) uid=1000 gid=1000 CapEff=0; USER ghost (adduser in RUN) uid=1234 gid=1234 CapEff=0; exec -- id matches each.
+
+## 2026-12-01T15:31 [lead]
+
+status active -> done

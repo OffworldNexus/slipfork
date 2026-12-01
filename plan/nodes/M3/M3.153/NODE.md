@@ -20,11 +20,11 @@ paths:
   - "crates/slipfork/src/world/runtime/**"
   - "crates/slipfork-world/tests/pod_run_live.rs"
   - "crates/slipfork-world/tests/**"
-attempts: 2
+attempts: 3
 max_attempts: 3
 escalation: none
 created: "2026-11-25T10:10"
-updated: "2026-11-25T11:14"
+updated: "2026-12-01T15:31"
 ---
 
 # Owner report (dev feature removed, so the image's CMD runs)

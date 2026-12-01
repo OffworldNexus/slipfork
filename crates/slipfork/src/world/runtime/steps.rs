@@ -7,9 +7,7 @@ use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream};
 
 use super::WorldRuntime;
 use super::exit_line;
-use super::helpers::{
-    ServiceLaunch, dev_binds, merge_path, sealed_identity, shell_command, upsert_env,
-};
+use super::helpers::{ServiceLaunch, dev_binds, merge_path, shell_command, upsert_env};
 use super::ready::{Ready, Staged};
 use crate::world::supervise::BootSink;
 
@@ -27,11 +25,14 @@ impl WorldRuntime {
         let built = self
             .built_for(step.image.as_ref(), log)
             .map_err(BootFailure::new)?;
-        let identity = sealed_identity(&self.layout, &self.engine, &built).map_err(|error| {
-            log.append_stream(Stream::Stderr, error.cause());
-            log.append_stream(Stream::Stderr, error.remedy());
-            BootFailure::with_remedy(error.cause(), error.remedy())
-        })?;
+        let identity = self
+            .identities
+            .identity(step.image.as_deref(), &built.rootfs)
+            .map_err(|error| {
+                log.append_stream(Stream::Stderr, error.cause());
+                log.append_stream(Stream::Stderr, error.remedy());
+                BootFailure::with_remedy(error.cause(), error.remedy())
+            })?;
         let dev = match step.image.as_deref() {
             Some(image) => self
                 .dev_mounts
@@ -105,13 +106,16 @@ impl WorldRuntime {
         let built = self
             .built_for(step.image.as_ref(), log)
             .map_err(BootFailure::new)?;
-        let identity = sealed_identity(&self.layout, &self.engine, &built).map_err(|error| {
-            // An unresolvable `USER` must be visible before the pane closes: stream its cause and
-            // concrete fix through the step's own gutter, and keep the fix as the envelope remedy.
-            log.append_stream(Stream::Stderr, error.cause());
-            log.append_stream(Stream::Stderr, error.remedy());
-            BootFailure::with_remedy(error.cause(), error.remedy())
-        })?;
+        // An unresolvable `USER` must be visible before the pane closes: stream its cause and
+        // concrete fix through the step's own gutter, and keep the fix as the envelope remedy.
+        let identity = self
+            .identities
+            .identity(Some(image), &built.rootfs)
+            .map_err(|error| {
+                log.append_stream(Stream::Stderr, error.cause());
+                log.append_stream(Stream::Stderr, error.remedy());
+                BootFailure::with_remedy(error.cause(), error.remedy())
+            })?;
         // Defense in depth: the same derivation that passed preflight refuses the bind here too.
         let dev = self
             .dev_mounts

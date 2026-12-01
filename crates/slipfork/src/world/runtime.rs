@@ -24,6 +24,7 @@ mod dev;
 mod execute;
 pub(crate) mod frames;
 mod helpers;
+mod identities;
 mod lifecycle;
 pub(crate) mod notes;
 mod pods;
@@ -32,6 +33,7 @@ mod resources;
 mod rootfs;
 mod steps;
 use dev::DevMounts;
+use identities::ImageIdentities;
 
 /// The one line a non-zero pod exit writes into both the capture and the failure message.
 pub(crate) fn exit_line(command: &str, code: i32) -> String {
@@ -53,6 +55,7 @@ pub(super) struct WorldRuntime {
     boot_timeout: Duration,
     heads: BTreeMap<String, ImageHead>,
     dev_mounts: DevMounts,
+    identities: ImageIdentities,
     services: Vec<ServiceNode>,
     resources: Vec<ResourceNode>,
     clones: Mutex<Vec<PathBuf>>,
@@ -100,6 +103,16 @@ impl WorldRuntime {
             &features,
         );
         dev_mounts.preflight()?;
+        // The Dockerfile owner answers each image's final-stage `USER`: the same answer the build's
+        // `RUN` identity resolves. An unresolvable one fails its own step and never boots as root.
+        let identities = ImageIdentities::load(
+            project,
+            world.as_str(),
+            scheme,
+            &plan.images,
+            doc,
+            &features,
+        );
         let is_fork = StoreLayout::parse_fork_world(std::ffi::OsStr::new(world.as_str())).is_some();
         let engine = BtrfsEngine::new(StoreLayout::at(env.store_root_for(project)));
         let layout = engine.layout().clone();
@@ -229,6 +242,7 @@ impl WorldRuntime {
             boot_timeout,
             heads: heads.images.clone(),
             dev_mounts,
+            identities,
             services: plan.services.clone(),
             resources: plan.resources.clone(),
             clones: Mutex::new(initial_clones),

@@ -1,5 +1,5 @@
-//! `dev` live-mount derivation: the target stage's effective `WORKDIR` and where its whole build
-//! context landed.
+//! The target stage's effective config: `WORKDIR` and whole-context `COPY` destination for `dev`
+//! live mounts, and the `USER` a sealed image boots as.
 //!
 //! This mirrors the builder's own `ARG`/`ENV` expansion instead of reading raw instruction text,
 //! so `ARG APP=/app` + `WORKDIR $APP` resolves to `/app` exactly as the image runs it. Callers
@@ -14,22 +14,21 @@ use super::instruction::{Instruction, Stage, StageBase};
 use super::variables::{BuildArgs, Variables};
 
 impl super::DockerfileParser {
-    /// The live stage a `dev` pod runs: the target stage's effective `WORKDIR` plus the destination
-    /// of its last whole-context `COPY`/`ADD`.
+    /// The target stage's final [`ImageConfig`] and the destination of its last whole-context
+    /// `COPY`/`ADD`.
     ///
     /// Stages are evaluated up to `stage_walk`'s target exactly like the builder: a `FROM <image>`
     /// base starts from a default [`ImageConfig`], a `FROM <stage>` base clones that stage's final
     /// config, `ARG` declares the request value or its default, and `ENV`/`WORKDIR`/`COPY` values
-    /// are expanded with [`Variables`] before they are applied.
+    /// are expanded with [`Variables`] before they are applied. `USER`, `EXPOSE`, `CMD`, and
+    /// `ENTRYPOINT` are applied raw, as the builder applies them.
     ///
     /// * `Err` — the `stage <name>` target names no stage; the builder reports it itself.
-    /// * `Ok(None)` — the effective `WORKDIR` is still `/`, which can never be overlaid.
-    /// * `Ok(Some((workdir, context_dest)))` — the live mount to derive.
-    pub fn dev_stage(
+    pub fn stage_config(
         stages: &[Stage],
         target: Option<&str>,
         args: &BuildArgs,
-    ) -> Result<Option<(String, Option<String>)>> {
+    ) -> Result<(ImageConfig, Option<String>)> {
         let walk = stage_walk(stages, target)?;
         let mut built: Vec<(Option<String>, ImageConfig, Option<String>)> = Vec::new();
         let mut local_args = args.clone();
@@ -76,13 +75,49 @@ impl super::DockerfileParser {
                                 Some(resolve_dest(&config.workdir, &variables.expand(&spec.dest)));
                         }
                     }
+                    Instruction::User(_)
+                    | Instruction::Expose(_)
+                    | Instruction::Cmd(_)
+                    | Instruction::Entrypoint(_) => {
+                        config.apply(&parsed.instruction);
+                    }
                     _ => {}
                 }
             }
             built.push((stage.alias.clone(), config, context_dest));
         }
         // `stage_walk` proved `walk.end` is in range, so the target stage always exists.
-        let (_, config, context_dest) = built.last().expect("stage_walk bounds the walk");
+        let (_, config, context_dest) = built.pop().expect("stage_walk bounds the walk");
+        Ok((config, context_dest))
+    }
+
+    /// The `USER` the target stage boots as, as the Dockerfile wrote it (`1000:1000`, `app`).
+    ///
+    /// `None` means no `USER` was ever set, which is Docker's `root` default. The text is kept raw
+    /// because the builder never expands `USER`; `slipfork_world::Identity::resolve` owns what it
+    /// means.
+    ///
+    /// * `Err` — the `stage <name>` target names no stage; the builder reports it itself.
+    pub fn final_user(
+        stages: &[Stage],
+        target: Option<&str>,
+        args: &BuildArgs,
+    ) -> Result<Option<String>> {
+        Ok(Self::stage_config(stages, target, args)?.0.user)
+    }
+
+    /// The live stage a `dev` pod runs: the target stage's effective `WORKDIR` plus the destination
+    /// of its last whole-context `COPY`/`ADD`.
+    ///
+    /// * `Err` — the `stage <name>` target names no stage; the builder reports it itself.
+    /// * `Ok(None)` — the effective `WORKDIR` is still `/`, which can never be overlaid.
+    /// * `Ok(Some((workdir, context_dest)))` — the live mount to derive.
+    pub fn dev_stage(
+        stages: &[Stage],
+        target: Option<&str>,
+        args: &BuildArgs,
+    ) -> Result<Option<(String, Option<String>)>> {
+        let (config, context_dest) = Self::stage_config(stages, target, args)?;
         let workdir = normalize(&config.workdir);
         if !workdir.starts_with('/') || workdir == "/" {
             return Ok(None);
@@ -140,6 +175,14 @@ mod tests {
         DockerfileParser::dev_stage(stages, target, args)
             .expect("resolve the dev stage")
             .expect("the stage has a live workdir")
+    }
+
+    fn user(
+        stages: &[super::super::Stage],
+        target: Option<&str>,
+        args: &BuildArgs,
+    ) -> Option<String> {
+        DockerfileParser::final_user(stages, target, args).expect("resolve the final user")
     }
 
     #[test]
@@ -203,5 +246,72 @@ mod tests {
         let (workdir, dest) = resolved(&stages, Some("dev"), &BuildArgs::new());
         assert_eq!(workdir, "/app/src");
         assert_eq!(dest.as_deref(), Some("/app"));
+    }
+
+    #[test]
+    fn a_user_written_after_run_is_the_final_user_even_though_run_materializes() {
+        let stages = parse("FROM python:3.13-slim\nRUN useradd app\nUSER 1000:1000\n");
+        assert_eq!(
+            user(&stages, None, &BuildArgs::new()),
+            Some("1000:1000".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_user_persists_across_later_run_steps_and_no_user_is_none() {
+        let stages = parse("FROM python:3.13-slim\nUSER app\nRUN true\n");
+        assert_eq!(
+            user(&stages, None, &BuildArgs::new()),
+            Some("app".to_owned())
+        );
+
+        let stages = parse("FROM python:3.13-slim\nRUN true\n");
+        assert_eq!(user(&stages, None, &BuildArgs::new()), None);
+    }
+
+    #[test]
+    fn a_selected_stage_inherits_the_earlier_stage_user_and_may_override_it() {
+        let stages = parse(
+            "FROM python:3.13-slim AS build\nUSER 1000:1000\n\
+             FROM build AS dev\nWORKDIR /app\n\
+             FROM build AS shipped\nUSER app\n",
+        );
+        assert_eq!(
+            user(&stages, Some("dev"), &BuildArgs::new()),
+            Some("1000:1000".to_owned())
+        );
+        assert_eq!(
+            user(&stages, Some("shipped"), &BuildArgs::new()),
+            Some("app".to_owned())
+        );
+    }
+
+    #[test]
+    fn user_stays_raw_text_because_the_builder_never_expands_it() {
+        let stages = parse("FROM python:3.13-slim\nARG UID=1000\nUSER $UID\n");
+        assert_eq!(
+            user(&stages, None, &BuildArgs::new()),
+            Some("$UID".to_owned())
+        );
+        let mut args = BuildArgs::new();
+        args.declare("UID", "1000");
+        assert_eq!(
+            user(&stages, None, &args),
+            Some("$UID".to_owned()),
+            "a declared ARG never rewrites USER"
+        );
+    }
+
+    #[test]
+    fn an_unknown_stage_errors_and_an_unparseable_source_never_reaches_the_fold() {
+        let stages = parse("FROM python:3.13-slim\nUSER 1000:1000\n");
+        assert!(
+            DockerfileParser::final_user(&stages, Some("missing"), &BuildArgs::new()).is_err(),
+            "an unknown target belongs to the builder's error path"
+        );
+        assert!(
+            DockerfileParser::parse("USER 1000:1000\n").is_err(),
+            "an instruction before any FROM never parses"
+        );
     }
 }

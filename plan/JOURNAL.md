@@ -4786,3 +4786,17 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-11-29T21:31 [M3.223] (lead) status active -> review
 - 2026-11-29T21:31 [M3.223] (lead) status review -> done
 - 2026-11-29T21:32 [M3.223] (conductor) status done -> done
+- 2026-12-01T14:36 [M3.224] (conductor) created (task) Drop expensive-tier budget tracking (plugin, plan/BUDGET.*, status line)
+- 2026-12-01T14:36 [M3.225] (conductor) created (task) Documentation review: manual test every page, make it sharp and consistent
+- 2026-12-01T14:36 [M3.225] (conductor) edited fields
+- 2026-12-01T14:36 [M3.205] (conductor) status ready -> active
+- 2026-12-01T14:36 [M3.224] (conductor) status ready -> active
+- 2026-12-01T14:37 [M3.224] (lead) status active -> done
+- 2026-12-01T14:39 [M3.205] (implementer) edited fields
+- 2026-12-01T14:41 [M3.153] (lead) attempt 3/3 started
+- 2026-12-01T14:41 [M3.153] (lead) attempt 3: sealed_identity record read is wrong — built.key is the last materialized node (planner.rs:323), so facts.user is absent for USER-after-RUN; live VM 
+- 2026-12-01T14:41 [M3.205] (conductor) status active -> ready
+- 2026-12-01T14:42 [M3.153] (conductor) status done -> active
+- 2026-12-01T14:46 [M3.205] (implementer) status ready -> done
+- 2026-12-01T15:31 [M3.153] (lead) attempt 3: runtime resolves each Dockerfile image's final-stage USER via DockerfileParser::final_user (runtime/identities.rs), replacing the sealed-record read.
+- 2026-12-01T15:31 [M3.153] (lead) status active -> done
