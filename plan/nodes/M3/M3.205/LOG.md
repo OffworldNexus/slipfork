@@ -19,3 +19,11 @@ status active -> ready
 ## 2026-12-01T14:46 [implementer]
 
 status ready -> done
+
+## 2026-12-01T15:31 [lead]
+
+status done -> active
+
+## 2026-12-01T15:34 [lead]
+
+status active -> done: code already in 44ab671; fmt+clippy -D warnings+forkfile/world/slipfork lib tests green; live critical_world_journey::env_refs_expand_in_hooks_and_run_and_fail_closed_when_unset NOT run (no Btrfs mount, no loop device on host)

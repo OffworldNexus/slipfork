@@ -4800,3 +4800,5 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-01T14:46 [M3.205] (implementer) status ready -> done
 - 2026-12-01T15:31 [M3.153] (lead) attempt 3: runtime resolves each Dockerfile image's final-stage USER via DockerfileParser::final_user (runtime/identities.rs), replacing the sealed-record read.
 - 2026-12-01T15:31 [M3.153] (lead) status active -> done
+- 2026-12-01T15:31 [M3.205] (lead) status done -> active
+- 2026-12-01T15:34 [M3.205] (lead) status active -> done: code already in 44ab671; fmt+clippy -D warnings+forkfile/world/slipfork lib tests green; live critical_world_journey::env_refs_expand_in_
