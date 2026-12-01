@@ -1178,9 +1178,9 @@ class HarnessTests(unittest.TestCase):
             "btrfs" in line and "|| true" in line for line in reset.splitlines()
         )
         assert 'btrfs subvolume delete "$_target"' in reset
-        assert (
-            "|| true" in reset
-            and "btrfs subvolume delete" not in reset.split("|| true")[-1]
+        assert not any(
+            "btrfs subvolume delete" in line and "|| true" in line
+            for line in reset.splitlines()
         )
         suites = _lines(harness.state / "suites.log")
         assert len(suites) == len(do_vm_mod.SUITES) > 0
@@ -2126,6 +2126,62 @@ class StoreResetScopeTests(unittest.TestCase):
             check=True,
         ).stdout.splitlines()
         assert out == [".slipfork-store/img/a", ".slipfork-store/img/a/step 1"]
+
+    FIND_PREDICATE_ALLOWLIST = frozenset(
+        {"-print", "-quit", "-inum", "-type", "-maxdepth"}
+    )
+
+    def setUp(self) -> None:
+        # Disk-backed, not the RAM-backed default /tmp.
+        self._tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
+        self.tmp_path = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _rendered_store_finds(self) -> list[str]:
+        """Return each `find "$store" ...` statement from the rendered reset, verbatim."""
+        return [
+            line.strip()
+            for line in do_vm_mod.render_store_reset().splitlines()
+            if 'find "$store"' in line
+        ]
+
+    def test_store_reset_find_uses_only_allowlisted_predicates(self):
+        finds = self._rendered_store_finds()
+        assert finds, "store reset must check for surviving subvolumes with find"
+        for line in finds:
+            args = shlex.split(line.split('find "$store"', 1)[1].rstrip(")"))
+            predicates = [arg for arg in args if arg.startswith("-")]
+            unknown = set(predicates) - self.FIND_PREDICATE_ALLOWLIST
+            assert not unknown, (
+                f"non-GNU/unlisted find predicate(s) {unknown} in: {line}"
+            )
+
+    def test_store_reset_find_runs_under_gnu_find_on_a_real_directory(self):
+        # Run the exact rendered statement against a disk directory: an invalid predicate
+        # (such as `-inode`) makes `find` exit non-zero, and `set -e` turns that into a failure.
+        with tempfile.TemporaryDirectory(dir=self.tmp_path) as tmp:
+            store = Path(tmp) / "store"
+            (store / "img").mkdir(parents=True)
+            (store / "img" / "layer.tar").write_text("x", encoding="utf-8")
+            for line in self._rendered_store_finds():
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        'set -eu\nstore="$1"\n' + line + '\nprintf "%s" "$_nested"',
+                        "bash",
+                        str(store),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert result.returncode == 0, result.stderr
+                assert result.stdout == "", (
+                    "plain files must not look like subvolume roots"
+                )
 
     def test_scope_ignores_empty_listing(self):
         prog = do_vm_mod.store_subvolume_scope_awk()

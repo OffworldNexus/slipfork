@@ -654,7 +654,7 @@ def render_store_reset(config: ProvisionConfig = PROVISION) -> str:
     filtered by `store_subvolume_scope_awk`, and deleted deepest-first, each one made writable
     with `btrfs property set -ts <path> ro false` before `btrfs subvolume delete <path>`. Any
     failure exits loudly with the path. Plain files are removed with `rm -rf` only after a
-    `find -inode 256` check (btrfs subvolume roots) proves no subvolume remains in the store.
+    `find -inum 256` check (btrfs subvolume roots) proves no subvolume remains in the store.
     """
     store_rel = STORE_DIRNAME
     root = _q(config.test_root)
@@ -686,7 +686,7 @@ if [ -e "$store" ]; then
 $_paths
 _SLIPFORK_SUBVOLS
   fi
-  _nested=$(find "$store" -inode 256 -print -quit)
+  _nested=$(find "$store" -inum 256 -print -quit)
   if [ -n "$_nested" ]; then
     echo "slipfork: subvolume $_nested survived the store reset; next: sudo btrfs subvolume delete $_nested" >&2
     exit 1
@@ -694,7 +694,7 @@ _SLIPFORK_SUBVOLS
   rm -rf "$store"
 fi
 if [ -e "$store" ]; then
-  echo "slipfork: could not delete the warm store $store; next: sudo find $store -inode 256 -print" >&2
+  echo "slipfork: could not delete the warm store $store; next: sudo find $store -inum 256 -print" >&2
   exit 1
 fi
 echo "cold store $store"
