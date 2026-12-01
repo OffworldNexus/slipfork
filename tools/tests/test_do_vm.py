@@ -1172,8 +1172,16 @@ class HarnessTests(unittest.TestCase):
         assert ok.code == 0, ok.stderr
         reset = (harness.state / "store-reset.sh").read_text(encoding="utf-8")
         assert "/var/lib/slipfork/.slipfork-store" in reset
-        assert "/var/lib/slipfork/t" in reset
-        assert "btrfs subvolume delete -R" in reset
+        assert "/var/lib/slipfork/t" not in reset
+        assert "subvolume delete -R" not in reset
+        assert not any(
+            "btrfs" in line and "|| true" in line for line in reset.splitlines()
+        )
+        assert 'btrfs subvolume delete "$_target"' in reset
+        assert (
+            "|| true" in reset
+            and "btrfs subvolume delete" not in reset.split("|| true")[-1]
+        )
         suites = _lines(harness.state / "suites.log")
         assert len(suites) == len(do_vm_mod.SUITES) > 0
         expected = [
@@ -2092,6 +2100,43 @@ class HarnessTests(unittest.TestCase):
         assert "runuser -u slipfork" in calls[build]
         assert "HOME=/var/lib/slipfork/home" in calls[build]
         assert len(_lines(harness.state / "suites.log")) == len(do_vm_mod.SUITES)
+
+
+class StoreResetScopeTests(unittest.TestCase):
+    """The store reset deletes only subvolumes strictly inside the store (pure, no disk)."""
+
+    LISTING = (
+        "ID 256 gen 9 top level 5 path .slipfork-store\n"
+        "ID 257 gen 9 top level 5 path .slipfork-store/img/a\n"
+        "ID 258 gen 9 top level 5 path .slipfork-store/img/a/step 1\n"
+        "ID 259 gen 9 top level 5 path .slipfork-store-old/x\n"
+        "ID 260 gen 9 top level 5 path home/snap path .slipfork-store/b\n"
+        "ID 261 gen 9 top level 5 path .slipfork-store/../escape\n"
+        "ID 262 gen 9 top level 5 path .slipfork-store/a/../../victim\n"
+        "ID 263 gen 9 top level 5 path other/vol\n"
+    )
+
+    def test_scope_keeps_only_strict_store_children(self):
+        prog = do_vm_mod.store_subvolume_scope_awk()
+        out = subprocess.run(
+            ["awk", "-v", "rel=.slipfork-store", prog],
+            input=self.LISTING,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+        assert out == [".slipfork-store/img/a", ".slipfork-store/img/a/step 1"]
+
+    def test_scope_ignores_empty_listing(self):
+        prog = do_vm_mod.store_subvolume_scope_awk()
+        out = subprocess.run(
+            ["awk", "-v", "rel=.slipfork-store", prog],
+            input="\n",
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert out == ""
 
 
 if __name__ == "__main__":

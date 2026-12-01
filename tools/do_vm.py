@@ -624,6 +624,23 @@ fi
 """
 
 
+STORE_DIRNAME = ".slipfork-store"
+
+
+def store_subvolume_scope_awk() -> str:
+    """Return the awk program that keeps only the subvolumes strictly inside the store.
+
+    Run as `awk -v rel=<store path relative to the Btrfs top level>`. Input is
+    `btrfs subvolume list -o .` output (`ID n gen n top level n path <p>`). Only `<p>` values under
+    `<rel>/` are printed; the store itself and any `..` component are rejected, so a delete target
+    can never leave the store.
+    """
+    return r"""{ p = $0
+  if (sub(/^ID [0-9]+ gen [0-9]+ top level [0-9]+ path /, "", p) == 0) next
+  if (index(p, rel "/") == 1 && p !~ /(^|\/)\.\.(\/|$)/) print p
+}"""
+
+
 def render_store_reset(config: ProvisionConfig = PROVISION) -> str:
     """Delete the suite store so every run starts from a cold image cache.
 
@@ -631,18 +648,25 @@ def render_store_reset(config: ProvisionConfig = PROVISION) -> str:
     `<mount>/.slipfork-store`; a warm one turns an expected `from:` pull into `cached` and
     silently changes what `critical_status_live` asserts. `product install` leaves a per-user
     `slipfork` unit running that shares the store, so that unit is stopped first; suites boot
-    their own isolated daemons. Deletion always finishes with `rm -rf` because `btrfs
-    subvolume delete -R` leaves the parent directory shell behind. The legacy `<mount>/t` run
-    dir goes too, and the path failing to disappear fails closed.
+    their own isolated daemons.
+
+    Only subvolumes strictly inside the store are deleted: they are listed from the store root,
+    filtered by `store_subvolume_scope_awk`, and deleted deepest-first, each one made writable
+    with `btrfs property set -ts <path> ro false` before `btrfs subvolume delete <path>`. Any
+    failure exits loudly with the path. Plain files are removed with `rm -rf` only after a
+    `find -inode 256` check (btrfs subvolume roots) proves no subvolume remains in the store.
     """
-    store = _q(f"{config.test_root}/.slipfork-store")
-    legacy = _q(f"{config.test_root}/t")
+    store_rel = STORE_DIRNAME
+    root = _q(config.test_root)
+    store = _q(f"{config.test_root}/{store_rel}")
     user = _q(config.remote_user)
     home = _q(config.remote_home)
+    rel = _q(store_rel)
+    scope = _q(store_subvolume_scope_awk())
     return f"""\
 set -eu
+root={root}
 store={store}
-legacy={legacy}
 user={user}
 home={home}
 if [ -e "$store" ]; then
@@ -650,17 +674,29 @@ if [ -e "$store" ]; then
   runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$_uid" \\
     DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$_uid/bus" \\
     systemctl --user stop slipfork >/dev/null 2>&1 || true
-  rm -rf "$store"
-  if [ -e "$store" ]; then
-    btrfs subvolume delete -R "$store" >/dev/null 2>&1 || true
-    rm -rf "$store"
+  if [ -d "$store" ]; then
+    _subvols=$(cd "$store" && btrfs subvolume list -o .) || {{ echo "slipfork: could not list the subvolumes under $store; next: sudo btrfs subvolume list -o $store" >&2; exit 1; }}
+    _paths=$(printf '%s\\n' "$_subvols" | awk -v rel={rel} {scope} | sort -r)
+    while IFS= read -r _p; do
+      [ -n "$_p" ] || continue
+      _target="$root/$_p"
+      btrfs property set -ts "$_target" ro false || {{ echo "slipfork: could not clear read-only on subvolume $_target; next: sudo btrfs property set -ts $_target ro false" >&2; exit 1; }}
+      btrfs subvolume delete "$_target" || {{ echo "slipfork: could not delete subvolume $_target; next: sudo btrfs subvolume delete $_target" >&2; exit 1; }}
+    done <<_SLIPFORK_SUBVOLS
+$_paths
+_SLIPFORK_SUBVOLS
   fi
+  _nested=$(find "$store" -inode 256 -print -quit)
+  if [ -n "$_nested" ]; then
+    echo "slipfork: subvolume $_nested survived the store reset; next: sudo btrfs subvolume delete $_nested" >&2
+    exit 1
+  fi
+  rm -rf "$store"
 fi
 if [ -e "$store" ]; then
-  echo "slipfork: could not delete the warm store $store; next: sudo btrfs subvolume delete -R $store" >&2
+  echo "slipfork: could not delete the warm store $store; next: sudo find $store -inode 256 -print" >&2
   exit 1
 fi
-rm -rf "$legacy"
 echo "cold store $store"
 """
 
