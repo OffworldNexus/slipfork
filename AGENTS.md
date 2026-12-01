@@ -127,7 +127,7 @@ When `plan/AUTOPILOT` is `on`, `claude-agent/haiku` executes coarse vertical sli
 | `specs/` | Clean-sheet specification suite: `01-forkfile.md`, `02-cli-ux.md`, `03-under-the-hood.md`, and the testing/packaging specs. |
 | `TESTING_PLAN.md` | Root user-story E2E testing contract (fail-closed boundaries, lab journeys, coverage economy). |
 | `.opencode/LESSONS.md` | Concise host, Rust, Linux namespace/process-group, Btrfs subvolume, AppArmor, and OpenCode facts. |
-| `plan/` | Autonomous plan tree: `ROADMAP.md`, `STATE.md`, `HUMAN.md`, `ESCALATIONS.md`, `JOURNAL.md`, `BUDGET.json`, `AUTOPILOT`, `nodes/`. |
+| `plan/` | Autonomous plan tree: `ROADMAP.md`, `STATE.md`, `HUMAN.md`, `ESCALATIONS.md`, `JOURNAL.md`, `AUTOPILOT`, `nodes/`. |
 | `crates/` | Rust workspace: `slipfork` CLI/daemon, `Forkfile` compiler, world/Btrfs engine, native image engine, ingress, OSPP, and VCS crates. |
 | `@slipfork/opencode` | OpenCode V2 plugin (`ctx.worktree.transform` + `ctx.shell.hook` + `ctx.session.hook`). |
 | `scripts/` | Release scripts: `build-bundle`, `build-deb`, `build-rpm`, `build-arch`, `build-apk`, `build-lsp`, `build-standalone`, `check-bundle-layout.sh`, `check-install.sh`, `check-portable-elf.sh`, `release_stamp.py`. |

@@ -739,19 +739,6 @@ class PlanTree:
             (self.root / "JOURNAL.md").read_text(encoding="utf-8").strip().splitlines()
         )
         tail = [line for line in journal if line.startswith("- ")][-15:]
-        budget_md = self.root / "BUDGET.md"
-        budget = (
-            next(
-                (
-                    ln[2:]
-                    for ln in budget_md.read_text(encoding="utf-8").splitlines()
-                    if ln.startswith("- expensive spent")
-                ),
-                "expensive-tier spend unknown (plugin has not written plan/BUDGET.md yet)",
-            )
-            if budget_md.exists()
-            else "expensive-tier spend unknown (plugin has not written plan/BUDGET.md yet)"
-        )
         autopilot = (
             (self.root / "AUTOPILOT").read_text(encoding="utf-8").strip()
             if (self.root / "AUTOPILOT").exists()
@@ -768,7 +755,7 @@ class PlanTree:
             "- tasks: "
             + (", ".join(f"{k}={v}" for k, v in counts.items() if v) or "none yet"),
             f"- open human requests: {len(open_items)} (answered, awaiting pickup: {n_answered})",
-            f"- escalations to expensive model so far: {n_esc}; {budget}",
+            f"- escalations to expensive model so far: {n_esc}",
             "",
             "## Milestones",
             "",

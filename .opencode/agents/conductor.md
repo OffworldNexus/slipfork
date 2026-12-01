@@ -85,7 +85,7 @@ Load skills `dx-first`, `engineering-laws`, `plan-system`, `dispatch`, and `git-
 2. Run `uv run --no-project tools/plan.py validate`. If invalid, dispatch `planner` to repair plan consistency first.
 3. Run `uv run --no-project tools/plan.py state` and `uv run --no-project tools/plan.py human answered`.
    - For each answered `H-NNN` in `plan/HUMAN.md`: apply the decision (unblock the node or dispatch `strategist`/`architect`/`planner` to update the architecture/plan and scorched-earth delete superseded pre-`1.0` artifacts cleanly), then `human close H-NNN`.
-4. Read `specs/README.md`, the active milestone in `plan/ROADMAP.md`, and `plan/BUDGET.md`.
+4. Read `specs/README.md` and the active milestone in `plan/ROADMAP.md`.
 
 ## Main Loop
 
