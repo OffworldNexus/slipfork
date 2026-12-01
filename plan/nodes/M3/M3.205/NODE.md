@@ -2,13 +2,18 @@
 id: M3.205
 title: "run: does not expand .KEY despite specs/01:179 (DOCS_ORIGIN produced .DOCS_ORIGIN)"
 kind: task
-status: ready
+status: done
 owner: implementer
 priority: 3
 depends_on: []
 paths:
   - "crates/slipfork-forkfile/src/**"
   - "crates/slipfork-world/src/boot/**"
+  - "crates/slipfork-world/tests/boot_dag.rs"
+  - "crates/slipfork-world/tests/pod_control_lab.rs"
+  - crates/slipfork/src/world/runtime.rs
+  - "crates/slipfork/src/world/runtime/**"
+  - crates/slipfork/src/world/supervise/tests.rs
   - docs/forkfile.md
   - "specs/01-forkfile.md"
   - "crates/slipfork/tests/**"
@@ -16,7 +21,7 @@ attempts: 0
 max_attempts: 3
 escalation: none
 created: "2026-11-29T14:58"
-updated: "2026-11-29T14:58"
+updated: "2026-12-01T14:46"
 ---
 
 # Problem

@@ -23,7 +23,6 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Image {}", image.id),
             command: None,
             stamp: None,
-            uses_env: false,
             line: image.line,
             deps: Vec::new(),
         });
@@ -50,7 +49,6 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Resource {}", resource.id),
             command: None,
             stamp: None,
-            uses_env: false,
             line: resource.line,
             deps,
         });
@@ -93,7 +91,6 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
                 key: stamp_key(&node),
                 digest: node.stamp.clone(),
             }),
-            uses_env: node.uses_env,
             line,
             deps: image_idx.into_iter().collect(),
         });
@@ -133,7 +130,6 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Service {}", service.id),
             command: service.command.clone(),
             stamp: None,
-            uses_env: false,
             line: service.line,
             deps,
         });

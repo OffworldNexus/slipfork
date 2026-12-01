@@ -215,8 +215,6 @@ pub struct SetupNode {
     pub patterns: Vec<PathBuf>,
     /// Content hash of `patterns` when the plan was built.
     pub stamp: String,
-    /// Whether the command interpolates `$env.<key>` at runtime.
-    pub uses_env: bool,
 }
 
 impl SetupNode {
@@ -393,7 +391,6 @@ impl Planner<'_> {
                 patterns.push(clean(&image_dir.join(pattern)));
             }
             patterns.dedup();
-            let uses_env = tool.is_none() && command.uses_env();
             let command = tool.map_or_else(|| command.text(), |tool| tool.install.to_string());
             let stamp = stamp_of(&read_inputs(self.root, &patterns));
             let key = (
@@ -412,7 +409,6 @@ impl Planner<'_> {
                 tool: tool.map(|tool| tool.name.to_string()),
                 patterns,
                 stamp,
-                uses_env,
             });
         }
     }

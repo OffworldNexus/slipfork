@@ -12,7 +12,6 @@ fn service_step(id: &str) -> BootStep {
         label: format!("service {id}"),
         command: Some("true".to_owned()),
         stamp: None,
-        uses_env: false,
         line: 1,
         deps: Vec::new(),
     }

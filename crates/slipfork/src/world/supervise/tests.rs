@@ -35,7 +35,6 @@ fn hook_plan(command: &str, lock: Option<&str>) -> WorldPlan {
                 key: LOCK_STAMP.to_owned(),
                 digest: digest.to_owned(),
             }),
-            uses_env: false,
             line: 7,
             deps: Vec::new(),
         }],

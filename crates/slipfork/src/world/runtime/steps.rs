@@ -19,16 +19,11 @@ impl WorldRuntime {
         step: &BootStep,
         log: &mut BootSink,
     ) -> Result<String, BootFailure> {
-        if step.uses_env {
-            return Err(BootFailure::with_remedy(
-                "this step reads `$env.`, which this build cannot resolve",
-                "replace `$env.<KEY>` with a literal value, or export the variable inside the step's own `run:` shell",
-            ));
-        }
         let command = step
             .command
             .clone()
             .ok_or_else(|| BootFailure::new(format!("`{}` has no command", step.label)))?;
+        let (command, env_refs) = self.bind_env_refs(&command)?;
         let built = self
             .built_for(step.image.as_ref(), log)
             .map_err(BootFailure::new)?;
@@ -48,6 +43,8 @@ impl WorldRuntime {
             .clone_rootfs(&built.rootfs, &format!("boot{}", step.line), false)
             .map_err(BootFailure::new)?;
         let seq = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut env = self.pod_env_for(&step.subject, step.image.as_deref(), None);
+        upsert_env(&mut env, env_refs);
         let spec = PodSpec {
             id: format!("boot-{seq}"),
             rootfs,
@@ -60,7 +57,7 @@ impl WorldRuntime {
                 shell_command(&command),
             ],
             inherited_env: built.inherited_env,
-            env: self.pod_env_for(&step.subject, step.image.as_deref(), None),
+            env,
             binds: dev_binds(&self.features, &self.project, dev.as_ref()),
             files: Vec::new(),
             identity: Some(identity),
@@ -130,10 +127,18 @@ impl WorldRuntime {
             .and_then(|service| service.port);
         // Build the merged pod env before resolving the launch so a `Forkfile`/image `PATH` is
         // the base the shim directory is prepended to — never something we overwrite.
-        let env = self.pod_env_for(&step.subject, step.image.as_deref(), port);
+        let bound = step
+            .command
+            .as_deref()
+            .map(|command| self.bind_env_refs(command))
+            .transpose()?;
+        let mut env = self.pod_env_for(&step.subject, step.image.as_deref(), port);
+        if let Some((_, entries)) = &bound {
+            upsert_env(&mut env, entries.clone());
+        }
         let path = merge_path(&env, &built.inherited_env);
         let mut launch_env = Vec::new();
-        let (argv, display) = if let Some(command) = &step.command {
+        let (argv, display) = if let (Some(label), Some((command, _))) = (&step.command, &bound) {
             let launch = ServiceLaunch::resolve(
                 &self.project,
                 dev.as_ref()
@@ -143,7 +148,7 @@ impl WorldRuntime {
                 command,
             );
             launch_env = launch.env;
-            (launch.argv, command.clone())
+            (launch.argv, label.clone())
         } else if built.argv.is_empty() {
             return Err(BootFailure::new(format!(
                 "service `{sigma}` declares no `run:` and its image has no `ENTRYPOINT`/`CMD`"

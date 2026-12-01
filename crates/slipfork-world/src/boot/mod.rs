@@ -184,8 +184,6 @@ pub struct BootStep {
     pub command: Option<String>,
     /// Conditional stamp for `@<tool>` / `when changed(...)` steps.
     pub stamp: Option<StepStamp>,
-    /// The command references `$env.KEY`, which needs the daemon's env resolver.
-    pub uses_env: bool,
     /// `Forkfile` line used by the `error:`/`next:` output.
     pub line: u32,
     /// Indexes of nodes that must finish first.

@@ -39,7 +39,6 @@ fn step(label: &str, deps: Vec<usize>) -> BootStep {
         label: label.to_owned(),
         command: Some("true".to_owned()),
         stamp: None,
-        uses_env: false,
         line: 1,
         deps,
     }

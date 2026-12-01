@@ -45,6 +45,8 @@ pub(super) struct WorldRuntime {
     project: PathBuf,
     features: FeatureSet,
     resolved_env: BTreeMap<String, BTreeMap<String, (String, bool)>>,
+    /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
+    host_env: BTreeMap<String, String>,
     supervisor: Mutex<WorldSupervisor>,
     pods_dir: PathBuf,
     pod_host: PodHost,
@@ -214,6 +216,7 @@ impl WorldRuntime {
             resolved
         };
         Ok(Self {
+            host_env: env.env.clone(),
             engine,
             layout,
             world,

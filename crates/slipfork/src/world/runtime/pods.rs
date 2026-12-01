@@ -4,7 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use slipfork_world::{Dirtiness, PodEnv, PodSpec, Stream, WorldEngine, control, write_bundle};
+use slipfork_forkfile::EnvRefs;
+use slipfork_world::{
+    BootFailure, Dirtiness, PodEnv, PodSpec, Stream, WorldEngine, control, write_bundle,
+};
 
 use super::WorldRuntime;
 use super::helpers::merge_env;
@@ -96,5 +99,29 @@ impl WorldRuntime {
         port: Option<u16>,
     ) -> Vec<PodEnv> {
         merge_env(&self.resolved_env, subject, image, port)
+    }
+
+    /// Lowers a command's `$env.KEY` sites onto pod env entries read from the host environment.
+    ///
+    /// Returns the rewritten command plus the entries to bind; a key that is not set refuses the
+    /// step before any pod or rootfs is built.
+    pub(super) fn bind_env_refs(
+        &self,
+        command: &str,
+    ) -> Result<(String, Vec<PodEnv>), BootFailure> {
+        let refs = EnvRefs::lower(command);
+        let mut entries = Vec::with_capacity(refs.keys.len());
+        for key in &refs.keys {
+            let Some(value) = self.host_env.get(key) else {
+                return Err(BootFailure::with_remedy(
+                    format!("`$env.{key}` is not set in the host environment"),
+                    format!(
+                        "export {key} in the shell that runs `slipfork up`, or remove `$env.{key}`"
+                    ),
+                ));
+            };
+            entries.push(PodEnv::new(&EnvRefs::pod_name(key), value));
+        }
+        Ok((refs.text, entries))
     }
 }

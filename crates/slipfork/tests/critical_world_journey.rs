@@ -486,6 +486,31 @@ impl Journey {
             .expect("the slipfork binary must be runnable")
     }
 
+    /// Runs one verb with `key` set (or removed) in the host environment, as the operator's shell.
+    fn slipfork_host_env(
+        &self,
+        project: &Path,
+        args: &[&str],
+        key: &str,
+        value: Option<&str>,
+    ) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_slipfork"));
+        command
+            .args(args)
+            .current_dir(project)
+            .env("NO_COLOR", "1")
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("XDG_STATE_HOME", self.run.join("state"))
+            .env("XDG_DATA_HOME", &self.data_home);
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+        command
+            .output()
+            .expect("the slipfork binary must be runnable")
+    }
+
     /// Runs one verb with a piped stdin, as a script would.
     fn slipfork_input(&self, project: &Path, args: &[&str], input: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
@@ -3835,6 +3860,79 @@ fn stale_world_record_loses_to_the_ledger_identity() {
 
     let down = journey.slipfork(&legacy, &["down"]);
     assert!(down.status.success(), "down: {}", stderr(&down));
+}
+
+// `$env.DOCS_ORIGIN` reaches a setup hook and a service `run:` as one shell word each; the hook
+// and the service each write the value they received so the journey reads it back from disk.
+const ENV_REF_FORKFILE: &str = r#"# forkfile: 0.1
+image app . {
+  dockerfile Dockerfile
+  before-start: sh -c "printf %s $env.DOCS_ORIGIN > hook.txt"
+  service api {
+    port 8000
+    route /
+    run: sh -c "printf %s $env.DOCS_ORIGIN > svc.txt; exec python3 -m http.server 8000"
+  }
+}
+"#;
+
+/// `$env.KEY` expands in a real boot: a `before-start` hook and a service `run:` both read the
+/// host value. An unset key refuses the boot with one `next:` remedy and no half-started world.
+#[test]
+fn env_refs_expand_in_hooks_and_run_and_fail_closed_when_unset() {
+    let journey = Journey::new();
+    require_tool("crun");
+    let unshare = require_tool("unshare");
+    require_userns(&unshare);
+    require_registry_egress();
+
+    let origin = "http://docs.localhost:8123";
+    let good = journey.project("envref", ENV_REF_FORKFILE);
+    let up = journey.slipfork_host_env(&good, &["up"], "DOCS_ORIGIN", Some(origin));
+    assert!(
+        up.status.success(),
+        "{}",
+        up_failure("`up` with DOCS_ORIGIN set failed", &good, &up)
+    );
+    assert_eq!(
+        fs::read_to_string(good.join("hook.txt")).expect("the before-start hook wrote hook.txt"),
+        origin,
+        "the hook must see the host value of $env.DOCS_ORIGIN"
+    );
+    assert_eq!(
+        fs::read_to_string(good.join("svc.txt")).expect("the service wrote svc.txt"),
+        origin,
+        "the service run must see the host value of $env.DOCS_ORIGIN"
+    );
+    let down = journey.slipfork(&good, &["down"]);
+    assert!(down.status.success(), "{}", stderr(&down));
+
+    let unset = journey.project("envref-unset", ENV_REF_FORKFILE);
+    let refused = journey.slipfork_host_env(&unset, &["up"], "DOCS_ORIGIN", None);
+    let text = format!("{}{}", stdout(&refused), stderr(&refused));
+    assert!(
+        !refused.status.success(),
+        "`up` must refuse an unset `$env.DOCS_ORIGIN`:\n{text}"
+    );
+    assert!(
+        text.contains("`$env.DOCS_ORIGIN` is not set in the host environment"),
+        "the refusal must name the key:\n{text}"
+    );
+    let remedies = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("next:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        remedies,
+        [
+            "next: export DOCS_ORIGIN in the shell that runs `slipfork up`, or remove `$env.DOCS_ORIGIN`"
+        ],
+        "exactly one `next:` remedy:\n{text}"
+    );
+    assert!(
+        !unset.join("svc.txt").exists(),
+        "the refused service must never have started"
+    );
 }
 
 #[test]

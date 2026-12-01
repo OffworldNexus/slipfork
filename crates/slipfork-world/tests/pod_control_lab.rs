@@ -679,7 +679,6 @@ fn boot_graph_refuses_a_dependency_cycle() {
         label: label.to_owned(),
         command: Some("true".to_owned()),
         stamp: None,
-        uses_env: false,
         line: 1,
         deps,
     };

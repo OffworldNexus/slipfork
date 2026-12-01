@@ -3,6 +3,7 @@ use super::*;
 mod args;
 mod check;
 mod commands;
+mod env_refs;
 mod format;
 mod parser;
 
