@@ -1,15 +1,15 @@
 # Troubleshooting
 
-Every Slipfork failure is one line plus a `next:` command; start with the host verdict and read the
+Most failures print one line plus a `next:` command. Start with the host verdict, then read the
 remedy that matches the failing row.
 
 ```console
 $ slipfork doctor
 ✓ Ready
-  ✓ Storage     ~/projects/acme-shop · on · Btrfs · instant copy-on-write forks ready
-  ✓ Containers  crun 1.20 · rootless container sandboxing enabled
-  ✓ Daemon      running · background user service active
-  ✓ Domains     http://*.localhost · local domain routing active
+  ✓  Storage     ~ · on Btrfs · instant copy-on-write forks ready
+  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon      running · background user service active
+  ✓  Domains     http://*.localhost · local domain routing active
 ```
 
 ```mermaid
@@ -26,7 +26,7 @@ flowchart TD
 
 | Row | Passing detail | Failing detail | Remedy |
 | :--- | :--- | :--- | :--- |
-| `Storage` | `<path> · on · Btrfs · instant copy-on-write forks ready` | `<path> · not on · Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
+| `Storage` | `<path> · on Btrfs · instant copy-on-write forks ready` | `<path> · not on Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
 | `Containers` | `crun <ver> · rootless container sandboxing enabled` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry |
 | `Containers` | same | `crun <ver> · rootless container sandboxing blocked by AppArmor` | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
 | `Containers` | same | `crun <ver> · rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
@@ -39,14 +39,14 @@ emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
 !!! info "Not on Btrfs yet?"
 
     You do not need to repartition. Follow
-    [Mount a Btrfs workspace image in your home folder](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder),
+    [Mount a Btrfs workspace image in your home folder](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image),
     then rerun `slipfork doctor` from inside that mount.
 
 ## Storage and container failures
 
 | Symptom | Command |
 | :--- | :--- |
-| `` `/path` is not on Btrfs `` from `slipfork up` | [Mount a Btrfs workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder) and move the checkout there |
+| `` `/path` is not on Btrfs `` from `slipfork up` | [Mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) and move the checkout there |
 | `crun not installed` | `sudo apt-get install crun` · `sudo dnf install crun` · `sudo pacman -S crun` · `sudo apk add crun` |
 | Rootless containers blocked by AppArmor | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
 | `rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
@@ -68,9 +68,9 @@ emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
 | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
 | Doctor is green but the URL does not answer | `sudo systemctl enable --now slipfork-ingress.socket`, then `systemctl is-active slipfork-ingress.socket` |
 | `local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
-| `Address already in use` on port 80 | `sudo ss -ltnp 'sport = :80'` and stop the other server |
-| `Permission denied` binding port 80 | `sudo systemctl enable --now slipfork-ingress.socket` |
-| `400` for a non-`.localhost` host | Use `<world>.localhost` or a declared `domain` |
+| `Address already in use` on port 80 (OS error) | `sudo ss -ltnp 'sport = :80'` and stop the other server |
+| `Permission denied` binding port 80 (OS error) | `sudo systemctl enable --now slipfork-ingress.socket` |
+| `400` for a host outside `.localhost` | Use `<world>.localhost` or a declared `domain` |
 | `421` for an unknown `.localhost` world | `slipfork status`, then `slipfork up` in that project |
 | `404` inside a known world | Check the `route` prefix and `port` in the `Forkfile` |
 
@@ -80,13 +80,14 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 
 | Symptom | Command |
 | :--- | :--- |
-| `the slipfork daemon did not answer` | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
+| `the slipfork daemon did not answer at …` (then `see daemon.log`) | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
+| `` error: `shell` is missing a required argument: `<target>` `` | `slipfork shell <service\|resource>`; `shell` never runs without a target |
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then `slipfork doctor` |
 | `several routes match` | `slipfork open <service>` names the one route you want |
-| `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` discards the checkout |
+| `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` (same as `--force`) discards the checkout |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
-| `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339; the command exits `2` with one `next:` line |
+| `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339. The command exits `2` with an `error:` line and a `next:` line |
 | Logs seem to jump or miss lines | Add `-t` to see each line's timestamp, then narrow with `--since` / `--until` |
 
 `slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as

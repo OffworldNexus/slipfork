@@ -1,9 +1,19 @@
 # Tutorial: from a Python API to a forked world
 
-We want to create a realistic project: a SvelteKit front-end, backed by a Python
-API which itself relies on a PostgreSQL database. The tutorial shows how to set
-up a development environment with Slipfork, then how to fork it so different
-aspects can be worked on in parallel.
+Slipfork runs a Python API, a SvelteKit front end and PostgreSQL as one local world, then forks that world so two changes run side by side. You build it from one `Forkfile` in five steps.
+
+```console
+$ slipfork up        # boots the world described by ./Forkfile
+✓ Ready -> http://hello.localhost
+
+$ slipfork fork try-it
+✓ try-it (5.2s) -> http://try-it--hello.localhost
+```
+
+We want a realistic project: a SvelteKit front-end, backed by a Python API which
+itself relies on a PostgreSQL database. The tutorial shows how to set up a
+development environment with Slipfork, then how to fork it so different aspects
+can be worked on in parallel.
 
 !!! warning "You need Btrfs"
 
@@ -24,11 +34,8 @@ Slipfork builds your environment from one. Slipfork never uses Docker: no daemon
 and no containers — the image layers are unpacked and the processes run
 natively under `crun` on Btrfs.
 
-You create an environment for the project in the `Dockerfile`: base image,
-system packages and runtime. You describe the infrastructure the project needs
-in the `Forkfile`: services, ports, routes, PostgreSQL, Redis, S3, environment
-variables and hooks. Slipfork's job is to build that environment and create that
-infrastructure for you.
+You create the environment in the `Dockerfile`: base image, system packages and runtime.
+You describe the infrastructure in the `Forkfile`: services, ports, routes, PostgreSQL, Redis, S3, environment variables and hooks, and Slipfork builds both for you.
 
 Over the next steps we build the `Dockerfile`/`Forkfile` duo gradually: first it
 only handles a local development environment, and in the last step it handles
@@ -40,10 +47,16 @@ Start with the code, the way you would without Slipfork. These commands create
 `hello/` and write its `pyproject.toml` and `uv.lock`:
 
 ```console
-$ uv init hello
+$ uv init --python 3.13 hello
 $ cd hello
 $ uv add fastapi uvicorn
 ```
+
+!!! warning "Pin Python 3.13"
+
+    `uv init` defaults to Python 3.12, but the image runs 3.13. Without the pin, the venv
+    points at an interpreter the image lacks, and `slipfork up` fails with
+    `exec …/.venv/bin/uvicorn: No such file or directory`. For an existing project, run `uv python pin 3.13`.
 
 Write the API in `hello/app.py`:
 
@@ -81,12 +94,12 @@ Save the world as `hello/Forkfile`:
 # forkfile: 0.1
 
 image hello . {
-  service web {
-    port 8000
-    route /
+    service web {
+        port 8000
+        route /
 
-    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
-  }
+        run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
+    }
 }
 ```
 
@@ -125,24 +138,28 @@ $ slipfork up
 
 ## 2. Add PostgreSQL
 
-Add the database and the shared variable to `hello/Forkfile`:
+Replace `hello/Forkfile` with this file. It adds the database and the shared variable:
 
 ```forkfile
-postgres pg { database app_db }
+# forkfile: 0.1
+
+postgres pg {
+    database app_db
+}
 
 env common {
-  DATABASE_URL = app_db.url
+    DATABASE_URL = app_db.url
 }
 
 image hello . {
-  use env common
+    use env common
 
-  service web {
-    port 8000
-    route /
+    service web {
+        port 8000
+        route /
 
-    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
-  }
+        run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
+    }
 }
 ```
 
@@ -153,7 +170,7 @@ connect by hand.
 **What this says**
 
 - `postgres pg` creates a PostgreSQL 18 pod named `pg`.
-- `{ database app_db }` creates a database called `app_db` inside that pod.
+- `database app_db` creates a database called `app_db` inside that pod.
 - `app_db.url` is the connection URL, known only once the pod is ready.
 - `env common` groups runtime variables under one reusable name.
 - `DATABASE_URL` is the variable your app will read.
@@ -214,34 +231,44 @@ RUN corepack enable
 WORKDIR /project/front
 ```
 
-Add the front's image to `hello/Forkfile`:
+Replace `hello/Forkfile` with the full file. The API moves under `/api`, and the
+front takes the rest of the domain:
 
 ```forkfile
-image frontend ./front {
-  service front {
-    port 5173
-    route /
+# forkfile: 0.1
 
-    run: @pnpm exec vite dev --host 0.0.0.0 --port $port
-  }
+postgres pg {
+    database app_db
 }
-```
 
-Also change the `service web` block of `hello/Forkfile` so the API owns only
-the `/api` prefix:
+env common {
+    DATABASE_URL = app_db.url
+}
 
-```forkfile
-  service web {
-    port 8000
-    route /api
+image hello . {
+    use env common
 
-    run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
-  }
+    service web {
+        port 8000
+        route /api
+
+        run: @uv run uvicorn app:api --host 0.0.0.0 --port $port
+    }
+}
+
+image frontend ./front {
+    service front {
+        port 5173
+        route /
+
+        run: @pnpm exec vite dev --host 0.0.0.0 --port $port
+    }
+}
 ```
 
 **What this says**
 
-- `image frontend ./front` builds and works from `./front`, next to the API.
+- `image frontend ./front` builds from `./front`, next to the API.
 - `service front` is a second id, and service ids are unique across the file.
 - `port 5173` is Vite's port, declared on the service.
 - `route /` is the catch-all route for the domain.
@@ -273,6 +300,8 @@ of the other.
 $ slipfork status
 ```
 
+`status` lists every running world; `ps` shows only the world rooted in this directory.
+
 ```console
 $ slipfork down
 ```
@@ -283,7 +312,8 @@ This stops the parent world and keeps its data for the next boot.
 $ slipfork drop try-it
 ```
 
-This deletes the fork and its snapshots; the parent's data stays.
+This deletes the fork and its snapshots; the parent's data stays. Add `-f` to
+discard uncommitted changes in the fork's checkout too.
 
 ## 5. One Dockerfile for development and production
 
@@ -328,35 +358,37 @@ only while `dev` is on:
 ```forkfile
 # forkfile: 0.1
 
-postgres pg { database app_db }
+postgres pg {
+    database app_db
+}
 
 env common {
-  DATABASE_URL = app_db.url
+    DATABASE_URL = app_db.url
 }
 
 image hello . {
-  use env common
-  on dev: stage dev
+    use env common
+    on dev: stage dev
 
-  service web {
-    port 8000
-    route /api
+    service web {
+        port 8000
+        route /api
 
-    on dev {
-      run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
+        on dev {
+            run: @uv run uvicorn app:api --reload --host 0.0.0.0 --port $port
+        }
     }
-  }
 }
 
 image frontend ./front {
-  on dev {
-    service front {
-      port 5173
-      route /
+    on dev {
+        service front {
+            port 5173
+            route /
 
-      run: @pnpm exec vite dev --host 0.0.0.0 --port $port
+            run: @pnpm exec vite dev --host 0.0.0.0 --port $port
+        }
     }
-  }
 }
 ```
 
@@ -374,8 +406,7 @@ image frontend ./front {
   8000; `--no-sync` because prod installed at build time and must not sync or
   install dev deps at boot.
 
-The `on dev` lines in the Forkfile pick between those stages. Before unpacking
-them, flip the switch yourself.
+The `on dev` lines choose between those stages, and `dev` is a feature switch you can flip from the CLI.
 
 ### Features are named switches
 
@@ -422,17 +453,19 @@ $ curl -s http://hello.localhost/api/db
 
 The next plain `slipfork up` boots the dev shape again.
 
-Now the payoff: with a switch, dev-only configuration stays in the same files.
-`base` holds the shared image, `dev` adds `WORKDIR /project` for the mount, and
-`prod` copies the code in and installs locked runtime deps.
-`on dev: stage dev` uses `dev` while the switch is on, with no rebuild to
-choose; `on dev { … }` adds the rest of the dev shape — `--reload`, the front
-service, and the `@uv` / `@pnpm` prequels that install dev dependencies (prod
-installs from the lockfile at build time and its `CMD` passes `--no-sync`).
-`-F -dev` runs that one file as production: the `prod` stage, no bind mount,
-the image's own `CMD`, and no front. In `dev` the checkout is bind-mounted, so
-an edit reaches hot reload with no rebuild; in `prod` the code was copied in,
-so an edit needs a rebuild.
+With a switch, dev-only configuration stays in the same files:
+
+- `base` holds the shared image; `dev` adds `WORKDIR /project` for the mount;
+  `prod` copies the code in and installs locked runtime deps.
+- `on dev: stage dev` picks the `dev` stage while the switch is on, with no
+  rebuild to choose.
+- `on dev { … }` adds the rest of the dev shape: `--reload`, the front service,
+  and the `@uv` / `@pnpm` prequels that install dev dependencies.
+- `-F -dev` runs the file as production: the `prod` stage, no bind mount, the
+  image's own `CMD`, and no front.
+
+In `dev` the checkout is bind-mounted, so an edit reaches hot reload with no
+rebuild. In `prod` the code was copied in, so an edit needs a rebuild.
 
 The rest of the vocabulary:
 

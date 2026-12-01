@@ -10,11 +10,41 @@
 
 **Your cloud environment locally in a box; CI is the clutch.**
 
-> **Pre-1.0.** The Forkfile and CLI can change between releases; report what breaks in the [issue tracker](https://github.com/OffworldNexus/slipfork/issues).
+Slipfork turns one `Forkfile` into your whole stack behind one `.localhost` URL: container images, PostgreSQL, Redis, S3 buckets and background workers. It runs natively on Btrfs with `crun`, so there is no Docker daemon and no shared staging box.
 
-Slipfork turns one `Forkfile` into your whole stack — container images, PostgreSQL, Redis, S3
-buckets and background workers — behind one `.localhost` URL. It runs natively on Btrfs with
-`crun`, so there is no Docker daemon and no shared staging box.
+## One file declares the topology
+
+```forkfile
+# forkfile: 0.1
+
+domain main
+postgres pg {
+    database app_db
+}
+redis cache
+s3 uploads
+
+env common {
+    DATABASE_URL = app_db.url
+    REDIS_URL = cache.url
+    PUBLIC_URL = self.url
+    SECRET_KEY = secret(SECRET_KEY, random_string(50))
+}
+
+image api . {
+    use env common
+    service web {
+        port 8000
+        route /api
+        run: @uv run uvicorn app.main:app --host 0.0.0.0 --port $port
+    }
+}
+```
+
+Services live inside the image that runs them, runtime `env` stays separate from build-time `arg`s,
+and `@uv` / `@pnpm` wire lockfile-watched installs automatically.
+
+## Boot it, then fork it
 
 ```console
 $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
@@ -25,39 +55,7 @@ $ slipfork fork billing-api
 ✓ billing-api (4.9s) -> http://billing-api--acme-shop.localhost
 ```
 
-## One file declares the topology
-
-```forkfile
-# forkfile: 0.1
-
-domain main
-postgres pg { database app_db }
-redis cache
-s3 uploads
-
-env common {
-  DATABASE_URL = app_db.url
-  REDIS_URL    = cache.url
-  PUBLIC_URL   = self.url
-  SECRET_KEY   = secret(SECRET_KEY, random_string(50))
-}
-
-image api . {
-  use env common
-  service web {
-    port 8000
-    route /api
-    run: @uv run uvicorn app.main:app --host 0.0.0.0 --port $port
-  }
-}
-```
-
-Services live inside the image that runs them, runtime `env` stays separate from build-time `arg`s,
-and `@uv` / `@pnpm` wire lockfile-watched installs automatically.
-
-The `fork` is the whole operation: a `~150–365ms` CoW snapshot (asserted `< 500ms`), then booting the
-cloned 8-component stack — `~5.5s` cold on 4 vCPU, asserted `< 8.0s` on 2-vCPU CI. Branch off, test a
-risky migration, and the parent world keeps serving.
+`slipfork fork` snapshots your checkout and world data, then boots the copy on its own URL. The snapshot takes a fraction of a second, and the parent world keeps serving while you test a risky migration.
 
 [Tutorial](docs/tutorial.md) · [The Forkfile](docs/forkfile.md)
 
@@ -79,18 +77,18 @@ Because `.venv`, `node_modules`, database pages and bucket objects already exist
 costs a snapshot rather than a rebuild.
 
 `dev` is built in: `slipfork up` bind-mounts your checkout at `/project` for live reload. Drop it for
-the production shape with `-F -dev`, which starts each image's own `CMD` instead. The shipped
-`support/demo` keeps its code in `./api` and `./front`, so `slipfork fork prod-check -F -dev` serves
-the built FastAPI and SvelteKit images with no `/project` bind and no `mailpit`.
+the production shape with `-F -dev`, which starts each image's own `CMD` instead. The `support/demo`
+project in this repository keeps its code in `./api` and `./front`, so `slipfork fork prod-check -F -dev`
+serves the built images with no `/project` bind.
 
 | Verb | What it does |
 | :--- | :--- |
 | `slipfork up` | Boot the world and print `✓ Ready -> <url>` |
 | `slipfork fork feat-auth` | Snapshot code and data, boot a fork on its own URL |
 | `slipfork drop feat-auth` | Stop the fork and delete its snapshots |
-| `slipfork status` | One tree of every world and domain, forks included |
+| `slipfork status` | One tree of every running world and its forks |
 | `slipfork logs -f api` | Stream merged logs with per-service gutters |
-| `slipfork shell pg` | Real PTY `psql`; `shell api` for bash, `shell cache` for redis-cli |
+| `slipfork shell pg` | Real PTY `psql`; `slipfork shell api` for bash, `slipfork shell cache` for redis-cli |
 | `slipfork features +mail` | Show features, or persist `+mail`/`-dev`/`reset` for the next boot |
 | `slipfork down` | Stop the world, keep the data subvolumes |
 
@@ -111,8 +109,7 @@ One command adds the signed repository for your distro, or unpacks the verified 
 ## Requirements
 
 `slipfork` needs a Linux host with a Btrfs filesystem, `crun`, and `slirp4netns` on `PATH`.
-`slipfork doctor` checks
-exactly those things and prints one `next:` remedy per failing row — zero Docker required anywhere.
+`slipfork doctor` checks exactly those things and prints one `next:` remedy per failing row. No Docker is required.
 
 !!! warning "Editors on macOS and Windows"
 
@@ -125,6 +122,11 @@ exactly those things and prints one `next:` remedy per failing row — zero Dock
 * [Install](docs/install.md) — `.deb`, `.rpm`, pacman, APK, the daemon and the `:80` ingress.
 * [The Forkfile](docs/forkfile.md) — the complete `# forkfile: 0.1` language.
 * [CLI](docs/cli.md) — daily verbs, domain trees, progress and `NO_COLOR`.
+
+!!! warning "Pre-1.0"
+
+    The Forkfile and CLI can change between releases; report what breaks in the
+    [issue tracker](https://github.com/OffworldNexus/slipfork/issues).
 
 The docs are served by a Slipfork world: run `make docs-serve` and open
 `http://<repo-dir>.localhost`, then `make docs-stop` to tear it down.

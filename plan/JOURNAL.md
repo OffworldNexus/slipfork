@@ -4802,3 +4802,11 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-01T15:31 [M3.153] (lead) status active -> done
 - 2026-12-01T15:31 [M3.205] (lead) status done -> active
 - 2026-12-01T15:34 [M3.205] (lead) status active -> done: code already in 44ab671; fmt+clippy -D warnings+forkfile/world/slipfork lib tests green; live critical_world_journey::env_refs_expand_in_
+- 2026-12-01T15:35 [M3.205] (lead) status done -> active
+- 2026-12-01T16:04 [M3.205] (conductor) status active -> active
+- 2026-12-01T16:22 [M3.205] (conductor) edited fields
+- 2026-12-01T16:34 [M3.205] (implementer) attempt 1/3 started
+- 2026-12-01T16:34 [M3.205] (implementer) Live proof, fix 21ed901 (synced to the VM as sync 21ed901): uv run --no-project tools/do_vm.py test exit 0, full log /var/tmp/m3205/do_vm_test5.log. critical_wo
+- 2026-12-01T16:34 [M3.205] (implementer) status active -> done
+- 2026-12-01T16:34 [M3.225] (lead) status ready -> active
+- 2026-12-01T16:59 [M3.225] (lead) status active -> done

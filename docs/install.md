@@ -17,9 +17,9 @@ $ slipfork doctor
     Check with `findmnt -no FSTYPE -T .`. If it prints `btrfs`, do nothing here — your
     checkout already sits on Btrfs, so continue with [Packages](#packages).
 
-Slipfork needs a Btrfs filesystem; this recipe only gives one to machines that boot on ext4 or XFS, so treat it as a development convenience, not a required install step.
+Slipfork needs Btrfs. This recipe creates a Btrfs workspace image for machines whose disk is ext4 or XFS.
 
-The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet below reads `SLIPFORK_WORKSPACE`, not the `slipfork` binary, so export it in your profile to choose another directory.
+The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet reads `SLIPFORK_WORKSPACE` from your environment, so export it in your profile to pick another directory.
 
 ```bash
 WS="${SLIPFORK_WORKSPACE:-$HOME/slipfork}"   # ← your mount point
@@ -51,11 +51,13 @@ Grow it later: `truncate -s +64G "$IMG"; sudo losetup -c "$(losetup -j "$IMG" | 
 
 Images are sparse and `discard=async` returns freed blocks, so dropping a fork gives the space back.
 
-A fresh Btrfs top level is root-owned, so the final `chown` makes `$WS` writable for `slipfork up` and `doctor`. Run `doctor` inside the checkout you will boot; its Storage row probes that path, and [Troubleshooting](troubleshooting.md) maps failures.
+A fresh Btrfs top level is root-owned, so the final `chown` makes `$WS` writable for `slipfork up` and `doctor`.
+
+Run `slipfork doctor` inside the checkout you will boot. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
 
 ## Packages
 
-The installer adds the signed repository and installs the package; these are the equivalent commands once it is configured:
+The installer adds the signed repository and installs the package. Once the repository is configured, these are the equivalent commands:
 
 | Distro | Command |
 | :--- | :--- |
@@ -65,11 +67,22 @@ The installer adds the signed repository and installs the package; these are the
 | Alpine | `sudo apk add slipfork` |
 | Arch Linux | `sudo pacman -S --needed slipfork` |
 
-Run it as your normal user — the script asks for `sudo` itself. Packages ship `slipfork`, `slipfork-lsp`, `slipfork-world-init` and their man pages, and depend on `crun`, `slirp4netns` and `btrfs-progs`.
+Verify with the same two commands on every distro:
+
+```console
+$ slipfork --version
+$ slipfork doctor
+✓ Ready
+```
+
+On Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, openSUSE and Arch, the package enables your user daemon (`slipfork.service`) and the `:80` socket (`slipfork-ingress.socket`) for the user who ran `sudo`. It also enables linger, so the daemon keeps running after you log out.
+
+Packages ship `slipfork`, `slipfork-lsp` and `slipfork-world-init`, with man pages for `slipfork` and `slipfork-lsp`. They depend on `crun`, `slirp4netns` and `btrfs-progs`.
 
 !!! note "Alpine: set the ingress user yourself"
 
-    `apk` runs install hooks without `SUDO_USER`, so the hook cannot name you. The ingress fails closed until you set it:
+    Alpine uses OpenRC, and `apk` runs install hooks without `SUDO_USER`, so the hook cannot name you.
+    The ingress fails closed until you set it:
 
     ```console
     $ printf 'SLIPFORK_INGRESS_USER=%s\n' "$(id -un)" | sudo tee /etc/conf.d/slipfork-ingress
@@ -83,7 +96,15 @@ Run it as your normal user — the script asks for `sudo` itself. Packages ship 
 $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh -s -- --user
 ```
 
-This unpacks the same three binaries under `~/.local/bin` and, on systemd, starts your user daemon; the `:80` ingress still needs root, so use a VM you control when you cannot get it. Pin a release with `--version 0.2.0`, or pick another directory with `--prefix "$HOME/.local"`.
+This unpacks `slipfork`, `slipfork-lsp` and `slipfork-world-init` under `~/.local/bin` and, on systemd, enables and starts your user daemon. The `:80` ingress needs root, so a `--user` install has no `.localhost` URL on port 80; use a VM you control when you cannot get root.
+
+`--prefix <dir>` unpacks under another absolute directory you own instead of `~/.local`.
+
+`--version 0.2.0` pins the package manager when you omit `--user` and `--prefix`. With either flag, the installer unpacks an archive, and it refuses an overridden archive without its digest. Pin that archive with both `SLIPFORK_ARCHIVE_URL` and `SLIPFORK_SHA256`:
+
+```console
+$ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | SLIPFORK_ARCHIVE_URL=<versioned tarball> SLIPFORK_SHA256=<sha256> sh -s -- --user --version 0.2.0
+```
 
 ## Editors and LSP
 
@@ -101,7 +122,9 @@ $ sudo apk del slipfork              # Alpine
 $ sudo pacman -Rns slipfork          # Arch
 ```
 
-The package removes the binaries and stops the units. Worlds stay in `<btrfs_mount>/.slipfork-store` (with this recipe, `~/slipfork/.slipfork-store`), local secrets under `$XDG_STATE_HOME/slipfork`; run `scripts/purge-store.sh <store>` from the repository to reclaim the space.
+The package removes the binaries and stops the units. Worlds stay in `<btrfs_mount>/.slipfork-store` (with this recipe, `~/slipfork/.slipfork-store`), and local secrets stay under `$XDG_STATE_HOME/slipfork`.
+
+To reclaim the space, run `scripts/purge-store.sh <store>` from a repository checkout.
 
 ## Where next
 

@@ -20,10 +20,8 @@ $ slipfork status
     /api  -> web      service              running
   http://uploads.acme-shop.localhost
     /     -> uploads  s3 (private)         running
-  support
-    worker  service       running
-    pg      postgres 18   running
-    cache   redis 7       running
+  └─ support
+     └─ service  worker  running
 ```
 
 ```mermaid
@@ -38,28 +36,33 @@ flowchart LR
 
 ## Daily verbs
 
+Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. Run
+`slipfork <verb> --help` for the full flag list on your installed binary.
+
 | Command | Behaviour |
 | :--- | :--- |
-| `slipfork status` | Every world and domain as one tree; bare `slipfork` is the same verb |
+| `slipfork status` | Every world as one tree, running or stopped; bare `slipfork` is the same verb |
 | `slipfork ps` | The same tree scoped to this directory's world or fork |
-| `slipfork up [TARGET] [--no-cache]` | Boot this directory's `Forkfile`, a `.forks/<name>` checkout, or a registered world/fork; `--no-cache` rebuilds every image instead of reusing sealed stamps |
-| `slipfork down [TARGET]` | Stop this directory's world, or the named world/fork, keeping data and logs |
+| `slipfork up [TARGET] [-F FEATURES] [--no-default-features] [--no-cache]` | Boot this directory's `Forkfile`, a `.forks/<name>` checkout, or a registered world/fork; `--no-cache` rebuilds every image instead of reusing sealed stamps |
+| `slipfork down [TARGET]` | Stop this directory's world, or the named world/fork, and every pod in it; data and logs are kept |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart a service, a world/fork, or every service here |
-| `slipfork fork [name]` | Snapshot code and world data, boot the fork on its own URL |
-| `slipfork drop <name>` | Stop a fork and delete its snapshots; `-f` discards a dirty checkout |
-| `slipfork logs [-f] [-a] [-t] [--since <time>] [--until <time>] [targets]...` | Merged service logs; `-a` adds images and resources; several targets merge in time order |
+| `slipfork fork [NAME] [-F FEATURES] [--no-default-features]` | Snapshot code and world data, boot the fork on its own URL; `NAME` defaults to the checkout's git branch |
+| `slipfork drop <NAME> [-f]` | Stop a fork and delete its snapshots; `-f` (`--force`) discards uncommitted changes in the fork checkout |
+| `slipfork logs [-f] [-a] [-t] [--since <TIME>] [--until <TIME>] [--last <N>] [TARGETS]...` | Merged service logs; `-a` adds postgres, redis, and s3 resource pods; several targets merge in time order |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one recorded step run; bare `-r` replays the latest failed run, and `--runs` lists the whole catalog |
-| `slipfork shell <target>` | Real PTY: `bash`/`sh`, `psql`, or `redis-cli` for one declared target |
-| `slipfork exec [-i\|--no-interactive] [service\|image] -- <cmd>` | Run any command in a pod with a real PTY on a terminal; exit code forwarded |
-| `slipfork env [component]` | Resolved runtime variables, secrets redacted |
-| `slipfork features [+mail\|-dev\|reset]` | Resolved features and persisted edits for the next boot |
-| `slipfork secret list\|set\|unset` | Manage local offline secrets; `set` reads stdin |
-| `slipfork docker login\|logout\|list\|images\|pull\|build [--no-cache]` | Registry credentials, cached OCI refs, native pulls and builds; never a Docker daemon |
-| `slipfork open [service]` | Open the world or route URL in a browser |
+| `slipfork shell <TARGET>` | Real PTY: `bash`/`sh`, `psql`, or `redis-cli` for one declared target |
+| `slipfork exec [-i\|--no-interactive] [TARGET] -- <CMD>...` | Run a command inside a pod; exit code forwarded, real PTY on a terminal |
+| `slipfork env [COMPONENT] [--reveal] [-F FEATURES]` | Resolved runtime variables, secrets redacted; `--reveal` needs an interactive terminal |
+| `slipfork features [CHANGES]... [-F FEATURES]` | This world's features, or persisted edits: `+mail`, `-dev`, `enable <f>`, `disable <f>`, `reset` |
+| `slipfork secret list\|set\|unset` | Manage local offline secrets as `COMPONENT.KEY`; `set` reads one value from stdin |
+| `slipfork docker login\|logout\|list\|images\|pull\|build` | Registry credentials, cached OCI refs, native pulls and builds; never a Docker daemon |
+| `slipfork open [SERVICE]` | Open the world or service URL in a browser; prints it when headless |
 | `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains |
-| `slipfork fmt` | Format a Forkfile; `--check` reports only |
-| `slipfork migrate` | Convert a legacy `snow.yml` into a `Forkfile` |
-| `slipfork completions <shell>` | Print bash, zsh or fish completions |
+| `slipfork fmt [PATH] [--check]` | Format a Forkfile in place; `--check` reports only and exits `1` when it is not formatted |
+| `slipfork migrate [PATH] [--write] [--force]` | Convert a legacy `snow.yml` into a Forkfile; prints it unless `--write` saves it next to `PATH` |
+| `slipfork completions <SHELL>` | Print bash, zsh or fish completions |
+| `slipfork help [COMMAND]` | Print the overview, or one verb's help |
+| `slipfork version` | Print the version |
 
 `slipfork up --no-cache` skips every sealed image and step lookup for one run, re-executes every
 `Dockerfile` instruction and replaces the same-key subvolume before booting; the next plain
@@ -173,7 +176,7 @@ $ slipfork ps
     /api  -> web      service              running
   support
     pg      postgres 18   running
-  ○ feat-auth  ~/demo/.forks/feat-auth  stopped
+  ○ feat-auth  ~/projects/acme-shop/.forks/feat-auth  stopped
 ```
 
 A registered world whose checkout vanished names the one real problem instead of showing fake
@@ -181,7 +184,6 @@ orphans. An uncompilable or missing `Forkfile` does the same while live pods sta
 
 ```console
 ! checkout missing — run `slipfork drop feat-auth`
-! checkout missing — restore it or run `slipfork down acme-shop`
 ! Forkfile invalid: 3:1: unknown resource
 ```
 
@@ -190,10 +192,10 @@ and the next `up` clears it. A stopped fork row works with `slipfork up feat-aut
 `slipfork drop feat-auth`.
 
 Stopping the root world never hides its forks: the root row turns dim
-(`○ demo  ~/demo  stopped`), every stopped `.forks/*` sibling prints the same dim row, and every
-running fork keeps its `●` header.
+(`○ acme-shop  ~/projects/acme-shop  stopped`), every stopped `.forks/*` sibling prints the same dim
+row, and every running fork keeps its `●` header.
 
-Inside `~/demo/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
+Inside `~/projects/acme-shop/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
 
 ## Visual hierarchy
 
@@ -237,10 +239,17 @@ instead of a log command that resolves nowhere.
 
 ## Shells and logs
 
-`slipfork shell <target>` is the only interactive entry point. The target is required, and Slipfork
-picks the program from the declared kind. Pods run as your own uid/gid with a writable
-`HOME=/home/slipfork` (a declared non-`/root` `HOME` wins), so `uv`, `pnpm`, `git`, and shell
-history work without an image `ENV HOME`:
+`slipfork shell <target>` opens an interactive program on one declared target, and Slipfork picks the
+program from the declared kind. The target is required:
+
+```console
+$ slipfork shell
+error: `shell` is missing a required argument: `<target>`
+next: run `slipfork shell <service|resource>`
+```
+
+Pods run as your own uid/gid with a writable `HOME=/home/slipfork` (a declared non-`/root` `HOME`
+wins), so `uv`, `pnpm`, `git`, and shell history work without an image `ENV HOME`:
 
 | Target | Opens |
 | :--- | :--- |
@@ -250,8 +259,7 @@ history work without an image `ENV HOME`:
 | `s3` bucket (`uploads`) | Refused: a bucket is not a shell |
 
 ```console
-$ slipfork shell pg
-(acme-shop:pg) / #
+$ slipfork shell pg        # opens psql inside the pg pod
 ```
 
 Refusals are one line plus one remedy on stderr:
@@ -270,7 +278,7 @@ one run catalog, so a lost id is never lost output:
 $ slipfork logs app              # replays the failed image build
 $ slipfork logs -r                # bare: the newest failed step run
 $ slipfork logs -r last           # the newest recorded step run
-$ slipfork logs --runs           # #run_id kind step status duration recorded
+$ slipfork logs --runs           # lists every recorded step run with its id
 ```
 
 `logs <target>` resolves a live pod first, then the newest catalog record whose target is that id
@@ -281,7 +289,7 @@ per world and never prunes a `failed` or crashed one.
 
 The store lives at `<btrfs_mount>/.slipfork-store` on a writable non-`/` mount and
 `$XDG_DATA_HOME/slipfork/store` otherwise, so a Btrfs-root host never writes `/.slipfork-store`.
-`--since 30m` / `--until 2h` accept `30s`, `5m`, `2h`, `1d` or RFC 3339, and `-t` adds a timestamp
+`--since 5m` / `--until 2h` accept `30s`, `5m`, `2h`, `1d` or RFC 3339, and `-t` adds a timestamp
 gutter; `--json` lines carry `ts_ms`, while `--runs --json` mirrors
 `run_id, kind, target, command, state, started_ms, finished_ms, duration_ms, project, world`.
 
@@ -291,8 +299,7 @@ Completions are generated at runtime by `clap_complete` from the same verb tree 
 is no checked-in completion file. Adding a positional target changes the script automatically:
 
 ```console
-$ slipfork completions zsh | grep -- '--service'
-'-s+[Service id to restart; always a service, never a world]:SERVICE:_default' \
+$ slipfork completions zsh | grep -- --service
 '--service=[Service id to restart; always a service, never a world]:SERVICE:_default' \
 ```
 
@@ -308,7 +315,7 @@ Install the script the way your shell expects, for example
 | Clean scrollback | No spinner residue, sha256 lines, Dockerfile dumps or hook noise |
 | `--json` parity | The same fields with zero escapes; failures emit `{"error":{code,message,next}}` |
 | Actionable errors | `error: <one sentence>` plus exactly one `next: <command>` |
-| Auto-selection | `shell`, `exec` and `logs` pick the only candidate, else name the ids |
+| Auto-selection | `exec` and `logs` pick the only candidate, else name the ids; `shell` always needs a `<TARGET>` |
 
 ```console
 $ NO_COLOR=1 slipfork status

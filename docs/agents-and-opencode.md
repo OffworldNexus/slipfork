@@ -30,8 +30,8 @@ sequenceDiagram
   D-->>C: fork, world, project, url
   C-->>P: JSON document
   P-->>O: .forks/billing-api and its URL
-  O->>C: shell command
-  Note over P: SLIPFORK_WORLD and SLIPFORK_URL in env
+  O->>P: shell hook create.before
+  Note over P: adds SLIPFORK_WORLD and SLIPFORK_URL to the command env
   O->>P: experimental.idle with no background work
   P->>C: slipfork drop billing-api
 ```
@@ -74,10 +74,9 @@ $ slipfork status
 $ slipfork drop billing-api
 ```
 
-The two numbers are the two tiers: `snapshot_ms` is the CoW clone (`~250ms` here; `~150–365ms` on
-the 4-vCPU droplet, asserted `< 500ms`) and the elapsed covers the boot. A real 8-component
-`uvicorn --reload` + `vite dev` stack medians `~5.5s` end-to-end (asserted `< 8.0s`) because the
-app's first requests warm up, not because anything is copied.
+`slipfork fork --json` reports `snapshot_ms` (the CoW clone) and `elapsed_ms` (the whole boot), so you can see the snapshot separately from the boot.
+
+On the 4-vCPU reference VM, the snapshot targets `~150–365ms` with a `< 500ms` ceiling. A real 8-component `uvicorn --reload` + `vite dev` stack takes a `~5.5s` median end to end (ceiling `< 8.0s`), and the app's own first requests dominate that time.
 
 A fork inherits `.venv`, `node_modules`, input stamps and the live database snapshot, so the first
 command in the new checkout does not install anything. `slipfork drop` stops the fork world before it
@@ -86,18 +85,18 @@ deletes the snapshots.
 !!! warning "Forks are ephemeral"
 
     A fork is a snapshot taken at create time, and the plugin reaps the ones it created when the
-    session goes idle. Commit work you need to keep before ending the session, or pass `-f` to
+    session goes idle. Commit work you need to keep before ending the session, and pass `-f` to
     `slipfork drop` only when you mean to discard a dirty checkout.
 
 ## When the plugin refuses
 
 The plugin surfaces the CLI's own `message` and `next:` line verbatim. A non-Btrfs project points at
-the mount fix; a dirty checkout points at `slipfork drop --force`.
+the mount fix, and a dirty checkout is refused until you add `-f` to `slipfork drop`.
 
 | Symptom | Next |
 | :--- | :--- |
 | Plugin warns it found no `slipfork` binary | Install Slipfork, or set the `binary` option |
-| A fork checkout has no running world | Run `slipfork up` in the project, or `slipfork fork <name>` again |
+| A fork checkout has no running world | Run `slipfork up <name>` to boot it |
 | CLI failure with no decoded remedy | Run `slipfork doctor` |
 
 !!! info "One plugin, many sessions"

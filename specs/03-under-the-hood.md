@@ -172,7 +172,7 @@ Root steps get Docker's default capability sets inside the user namespace, non-r
 
 `COPY`/`ADD --chown` accepts names or numbers resolved against the destination image (fail closed on unknown users), but every copied entry is written owned by the invoking uid; `--chmod` sets the mode. The build context is never mounted, so `RUN` writes only to the rootfs and explicit cache mounts.
 
-Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell` read host edits through the live mounts; a `WORKDIR` already under `/project` keeps that bind. A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid; `-F -dev` keeps the image copy and its `WORKDIR`.
+Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` read host edits through the live mounts; a `WORKDIR` already under `/project` keeps that bind. A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid; `-F -dev` keeps the image copy and its `WORKDIR`.
 
 Runtime pods resolve the image's `USER` exactly as a build step does: `0:0` by default, mapped 1:1 onto the invoking host uid/gid, with Docker's `14`-capability set for root and an empty set for any non-root uid.
 
@@ -459,7 +459,7 @@ Entities live in `ledger/entity/{mod,worlds,forks}.rs` (`WorldState` as `DeriveA
 | `worlds::Model` (`table_name = "worlds"`) | `id: i64` PK, `checkout_path: String` `UNIQUE`, `world_name: String`, `store_root: String`, `state: WorldState` (`Creating \| Booting \| Live \| Stopping \| Stopped \| Deleting \| Broken`, guarded by `Table::check(is_in)`), `supervisor_pid: Option<i64>`, `pods_dir: Option<String>`, `started_at_ms: Option<i64>`, `problem: Option<String>`, `updated_at_ms: i64`; `UNIQUE(store_root, world_name)` + partial unique `idx_worlds_active_name` (`Index::and_where` on `Creating..=Deleting`). |
 | `forks::Model` (`table_name = "forks"`) | `world_id: i64` PK (`FK worlds.id ON DELETE CASCADE`), `root_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_root`), `parent_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_parent`), `name: String`, `branch: String` (default `""`), `created_at_ms: i64`; `UNIQUE(root_id, name)`. |
 
-A root takes `<basename>` when free on `store_root`, else `<basename[..58]>-<4hex(sha256(checkout_path))>` (`world_name <= 63` bytes and `control.sock < 108` bytes enforced upfront); a duplicate active name fails closed with `next: slipfork down <world_name>`.
+A root takes `<basename>` when free on `store_root`, else `<basename[..58]>-<4hex(sha256(checkout_path))>` (`world_name <= 63` bytes and `control.sock < 108` bytes enforced upfront); a duplicate active name fails closed with `next: slipfork down <world_name>`. When a row's `checkout_path` is gone and the same world name appears under a new path, `up` adopts the row by rewriting `checkout_path` (keeping its lease and world data) and logs that once; if the old path still exists, `up` refuses with the same `next:`.
 
 Every deletion runs through `delete_world_row` (the **single** delete path): inside one transaction it enforces `forks::Entity::find_by_id(id).is_some()` (refusing root rows closed), splices child `forks.parent_id` rows to the deleted fork's parent, then deletes `worlds`.
 
@@ -539,7 +539,7 @@ On a `broken` root, `slipfork down <root>` unlinks `worlds/<root>/.slipfork-leas
 
 ### 7.5 Ownership boundary with Snapshot Graph (§6) & refactor slices
 
-Every runtime question has **one** canonical owner after §6 slice 4 and §7 land:
+Every runtime question has **one** canonical owner:
 
 | Question | Sole Owner | Backing Store | Deleted Legacy Files / Types |
 | :--- | :--- | :--- | :--- |
@@ -547,7 +547,7 @@ Every runtime question has **one** canonical owner after §6 slice 4 and §7 lan
 | Which sealed image/seed nodes exist and what are their parent edges & OCI facts? | `SnapshotStore` (§6.2) | `<store>/snapshots/<key>/` + `<key>.json`, `images/refs` | `StepCache`, `ImageCache`, `StepRecord`, digest-named sealed rootfs directories (§6.6) |
 | What `head`, images, and hook effects did a world commit, and is `PGDATA` paired? | `Lease` (`__daemon`) + `WorldStampStore` & `StampStore` (`__supervise`) (§6.3) | `worlds/<world>/.slipfork-{lease,world-stamp}.json`, `.slipfork-pg-stamp.json`, `<project>/.slipfork/setup-*.stamp` | `.slipfork/worlds-fingerprints.json`, `Fingerprint` |
 | Is snapshot `<key>` alive or eligible for GC? | `SnapshotStore::gc` (§6.3) | `worlds/*/.slipfork-lease.json` + in-memory `Pin` closure | — |
-| Is world `<world>` healthy right now? | `Daemon` live probe (`ConvergeExecutor`) | `ForkLedger` `live` row + `/proc/<supervisor_pid>` + `control.sock` `List` | Stale `worlds.json` entries posing as live |
+| Is world `<world>` healthy right now? | `Daemon` liveness probe (read-only for `ps`/`status`) | `ForkLedger` `live` row + `/proc/<supervisor_pid>` + `control.sock` `List` | Stale `worlds.json` entries posing as live |
 | Which step runs executed and where is their output? | `LogStore` + `RunCapture` (§1) | `<store>/logs/<world>/runs/index.jsonl` + `<run_id>.{log,idx}` | — |
 
 | # | Crate · files (`<= 500` LOC each) | Depends | Proof |

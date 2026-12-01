@@ -1,5 +1,5 @@
 ---
-description: "Slipfork is a cloud in a box: setup any project and its infrastructure in 5s on your laptop and get your coding agent fork it at will in milliseconds."
+description: "Slipfork is a cloud in a box: run any project and its infrastructure on your laptop, and let your coding agent fork the whole world with one command."
 hide:
   - toc
 ---
@@ -8,17 +8,27 @@ hide:
 
 # Your cloud environment, locally in a box
 
-Slipfork is like Docker Compose with opinions, without Docker and on crack. It understands the application's managed dependencies (database, storage, etc) through an environment-agnostic `Forkfile`, and is able to create a *cloud in box* completely automatically. You go from **git checkout** to a **running development environment** in seconds.
+Slipfork is Docker Compose with opinions and no Docker. It reads one `Forkfile` and boots your app, databases, caches and buckets behind one `.localhost` domain.
 
-It's not based on Docker because it tries to circumvent the typical hurdles that you meet when doing development:
+Install once, then boot any project that has a `Forkfile`:
 
-- Automatic UID mapping, so that if you execute something inside the container it won't create files as root in your home folder
-- Every project gets their own `.localhost` domain name, you never need to worry about port collision again
-- Supporting infrastructure such as PostgreSQL, Redis or S3 are bootstrapped as needed: all you need is ask
+```console
+$ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
+$ cd get-started && slipfork up
+✓ Ready -> http://get-started.localhost
+```
+
+Slipfork skips Docker's usual development hurdles:
+
+- Files written by a container belong to you, not root, because the container maps your user id.
+- Every project gets its own `.localhost` domain, so port collisions stop.
+- Declare PostgreSQL, Redis or S3 in the `Forkfile` and they boot with the world.
 
 !!! warning "Targeted platform support"
 
-    The project is leveraging advanced features of the Linux kernel and the Btrfs file system. If you're on Linux but don't have Btrfs, [mount a Btrfs workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder). If not, you will need to run it from a VM. The target user runs this on a cloud machine, alongside a coding agent.
+    The project leans on Linux kernel features and the Btrfs file system. On ext4 or XFS,
+    [mount a Btrfs workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder)
+    first; on other systems, run it in a VM. The target user runs this on a cloud machine, alongside a coding agent.
 
 !!! warning "Pre-1.0"
 
@@ -27,18 +37,14 @@ It's not based on Docker because it tries to circumvent the typical hurdles that
 
 ## Getting started
 
-First, let's install slipfork on your local machine:
-
-```console
-$ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
-```
-
-Next, you need a project (with Btrfs — [mount a workspace image](install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder) on ext4 or XFS). We're going to host a simple Python/WSGI application. The Forkfile looks like this:
+We're going to host a simple Python/WSGI application. Its `Forkfile` looks like this:
 
 ```forkfile
 # forkfile: 0.1
 
-postgres pg { database app_db }
+postgres pg {
+    database app_db
+}
 
 env common {
     DATABASE_URL = app_db.url
@@ -63,7 +69,7 @@ image api . {
 }
 ```
 
-Now create the project and its files:
+Now create the project:
 
 ```console
 $ uv init get-started
