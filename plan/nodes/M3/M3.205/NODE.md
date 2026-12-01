@@ -9,19 +9,19 @@ depends_on: []
 paths:
   - "crates/slipfork-forkfile/src/**"
   - "crates/slipfork-world/src/boot/**"
-  - "crates/slipfork-world/tests/boot_dag.rs"
-  - "crates/slipfork-world/tests/pod_control_lab.rs"
-  - crates/slipfork/src/world/runtime.rs
-  - "crates/slipfork/src/world/runtime/**"
-  - crates/slipfork/src/world/supervise/tests.rs
+  - "crates/slipfork/src/daemon/**"
+  - crates/slipfork/src/compose.rs
+  - "crates/slipfork/src/cli/**"
+  - "crates/slipfork/tests/**"
   - docs/forkfile.md
   - "specs/01-forkfile.md"
-  - "crates/slipfork/tests/**"
-attempts: 0
+  - tools/do_vm.py
+  - tools/tests/test_do_vm.py
+attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-11-29T14:58"
-updated: "2026-12-01T15:34"
+updated: "2026-12-01T16:34"
 ---
 
 # Problem
