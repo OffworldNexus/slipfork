@@ -73,6 +73,8 @@ impl Core {
         let rows = Self::planned_fork_rows(&target.project, raw_name, target.features.as_ref());
         plan::emit(&rows, rows.len(), emit);
         let request = target.features.clone();
+        // The fork boots under the invoking environment its own request carried, never the daemon's.
+        let env = target.env.clone();
         let prepared = self.snapshot(target, raw_name, fork, preflight_ms, &rows, emit)?;
         if let Some(request) = request {
             if let Err(failure) = Self::apply_features(&prepared.project, request) {
@@ -124,6 +126,7 @@ impl Core {
         let boot = json!({
             "project": prepared.project.clone(),
             "world": prepared.world.clone(),
+            "env": env,
         });
         // Resolve, never demand: a missing ancestor checkout or row is registered from disk here;
         // a genuinely absent checkout fails closed with the world and path named.

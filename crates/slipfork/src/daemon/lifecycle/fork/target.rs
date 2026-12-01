@@ -1,5 +1,6 @@
 //! The validated fork target, resolved under a brief `Core` lock before `CHECKPOINT` runs.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -9,6 +10,7 @@ use slipfork_vcs::VcsWorkspace;
 use slipfork_world::{ForkName, StoreLayout, WorldName};
 
 use super::super::core::{Core, World};
+use super::super::up::{invoking_env, require_env_refs};
 use super::failure::{first_line, vcs_failure};
 use super::{param_name, project_param};
 use crate::daemon::Failure;
@@ -28,9 +30,16 @@ pub(in crate::daemon) struct ForkTarget {
     pub(super) started: Instant,
     /// Feature override typed on the `fork` request; `None` inherits the snapshot's file.
     pub(super) features: Option<WorldFeatures>,
+    /// The invoking shell's environment the fork's `__supervise` boots with.
+    pub(super) env: BTreeMap<String, String>,
 }
 
 impl ForkTarget {
+    /// Refuses the fork before its `CHECKPOINT` when a `$env.KEY` its world reads is unset.
+    pub(in crate::daemon) fn require_env(&self) -> Result<(), Failure> {
+        require_env_refs(&self.project, &self.env, self.features.as_ref())
+    }
+
     /// Resolves the fork slug outside all locks, returning `(branch_name, fork, preflight_ms)`.
     pub(in crate::daemon) fn prepare_outside_locks(
         &self,
@@ -85,6 +94,7 @@ impl Core {
             .map_err(|error| Failure::new("invalid-world", first_line(&error.to_string())))?;
         let features =
             WorldFeatures::from_params(params).map_err(|error| Failure::new("feature", error))?;
+        let env = invoking_env(params)?;
         Ok(ForkTarget {
             store_root: self.store_root(&project),
             project,
@@ -94,6 +104,7 @@ impl Core {
             vcs: Arc::clone(&self.vcs),
             started,
             features,
+            env,
         })
     }
 

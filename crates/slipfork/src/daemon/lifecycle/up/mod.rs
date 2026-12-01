@@ -25,6 +25,7 @@ use crate::daemon::boot::BootSession;
 use crate::daemon::lease::{self, Head};
 use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, pid_alive, world_answers};
+use crate::world::features::WorldFeatures;
 
 pub(crate) use heal::settle;
 pub(crate) use plan::{Reconcile, reconcile};
@@ -57,6 +58,54 @@ pub(crate) fn project_path(params: &Value) -> Result<PathBuf, Failure> {
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .ok_or_else(|| Failure::new("bad-params", "`project` is required"))
+}
+
+/// The invoking shell's environment a lifecycle request carries in its `env` field.
+///
+/// The client sends its own snapshot on every `up`, `restart`, and `fork`; the daemon never reads
+/// the environment it was started with, so `$env.KEY` and `__supervise` see the caller's values.
+pub(crate) fn invoking_env(params: &Value) -> Result<BTreeMap<String, String>, Failure> {
+    let object = params
+        .get("env")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Failure::new("bad-params", "`env` is required"))?;
+    object
+        .iter()
+        .map(|(key, value)| {
+            value
+                .as_str()
+                .map(|text| (key.clone(), text.to_owned()))
+                .ok_or_else(|| Failure::new("bad-params", format!("`env.{key}` must be a string")))
+        })
+        .collect()
+}
+
+/// The first `$env.KEY` in `keys` that `env` does not set, if any.
+pub(crate) fn unset_env_ref<'a>(
+    keys: &'a [String],
+    env: &BTreeMap<String, String>,
+) -> Option<&'a str> {
+    keys.iter()
+        .map(String::as_str)
+        .find(|key| !env.contains_key(*key))
+}
+
+/// Refuses one boot before anything starts when a `$env.KEY` its `Forkfile` reads is unset.
+pub(crate) fn require_env_refs(
+    project: &Path,
+    env: &BTreeMap<String, String>,
+    features: Option<&WorldFeatures>,
+) -> Result<(), Failure> {
+    let keys = crate::daemon::lifecycle::plan::env_refs_with(project, features);
+    match unset_env_ref(&keys, env) {
+        None => Ok(()),
+        Some(key) => Err(Failure::new(
+            "env-unset",
+            format!(
+                "`$env.{key}` is not set in the host environment\nnext: export {key} in the shell that runs `slipfork up`, or remove `$env.{key}`"
+            ),
+        )),
+    }
 }
 
 /// Whether an `up` may stay Idle: never with `--no-cache`, and only on a matching head whose
@@ -175,6 +224,7 @@ impl Core {
         world_id: Option<i64>,
     ) -> Result<BootSession, Failure> {
         let project = project_path(params)?;
+        let env = invoking_env(params)?;
         let requested = params.get("world").and_then(Value::as_str);
         let key = key_of(&project);
         // Registration is not work: the Idle path repairs the ancestry before any decision.
@@ -203,7 +253,7 @@ impl Core {
             })?,
             None => chain_row,
         };
-        self.spawn(project, key, params, planned, row)
+        self.spawn(project, key, &env, params, planned, row)
     }
 
     /// Registers this checkout's world and every ancestor implied by its `.forks` path hops.
@@ -318,10 +368,12 @@ impl Core {
             .collect())
     }
 
+    /// `env` is the invoking environment `__supervise` is spawned with, never the daemon's own.
     fn spawn(
         &mut self,
         project: PathBuf,
         key: String,
+        env: &BTreeMap<String, String>,
         params: &Value,
         planned: lease::Planned,
         row: WorldRow,
@@ -340,6 +392,7 @@ impl Core {
         let log = append::AppendLog::open_or_rotate(&log_dir, "supervisor")?;
         let (log_file, log_path, note) = log.into_parts();
         let mut command = Command::new(&self.host.exe);
+        command.env_clear().envs(env);
         match &note {
             Some(note) => {
                 command.env(append::UP_NOTE_ENV, note);
@@ -401,11 +454,47 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::Path;
 
+    use serde_json::json;
     use slipfork_world::WorldName;
 
-    use super::{is_idle, missing_checkout};
+    use super::{invoking_env, is_idle, missing_checkout, unset_env_ref};
+
+    /// `$env.KEY` resolves only from the request's own `env`: a key absent there is unset even
+    /// when the daemon process happens to carry it, because the daemon never looks.
+    #[test]
+    fn env_refs_resolve_from_the_request_env_alone() {
+        let keys = vec!["DOCS_ORIGIN".to_owned(), "API_TOKEN".to_owned()];
+        let request = invoking_env(&json!({
+            "project": "/abs/app",
+            "env": { "DOCS_ORIGIN": "http://docs.localhost:8123", "PATH": "/usr/bin" },
+        }))
+        .expect("a string-valued env parses");
+        assert_eq!(
+            unset_env_ref(&keys, &request),
+            Some("API_TOKEN"),
+            "the first key the request does not carry is the refusal"
+        );
+        let complete: BTreeMap<String, String> = request
+            .into_iter()
+            .chain([("API_TOKEN".to_owned(), "t".to_owned())])
+            .collect();
+        assert_eq!(unset_env_ref(&keys, &complete), None);
+    }
+
+    /// The request must carry an `env` object of strings; a missing or typed-wrong field is
+    /// refused rather than silently spawning `__supervise` with an empty environment.
+    #[test]
+    fn invoking_env_refuses_a_request_without_a_string_env() {
+        let missing = invoking_env(&json!({ "project": "/abs/app" }))
+            .expect_err("a request without `env` is malformed");
+        assert_eq!(missing.code, "bad-params");
+        let numeric = invoking_env(&json!({ "env": { "PORT": 8000 } }))
+            .expect_err("a non-string value is malformed");
+        assert!(numeric.message.contains("`env.PORT` must be a string"));
+    }
 
     /// A matching head is Idle only with a warm cache and every declared service bundled.
     #[test]

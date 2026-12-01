@@ -140,6 +140,7 @@ impl Session {
                 "project": project,
                 "world": resolved.world.as_str(),
                 "no_cache": args.no_cache,
+                "env": self.host().env,
             }),
             &mut |event| {
                 if event["event"].as_str() == Some("failed") && tui.failed() {
@@ -369,7 +370,11 @@ impl Session {
         );
         let outcome = client.call_streaming(
             "restart",
-            json!({ "project": resolved.project, "service": resolved.service }),
+            json!({
+                "project": resolved.project,
+                "service": resolved.service,
+                "env": self.host().env,
+            }),
             &mut |event| {
                 if let Some(node) = boot_node(event) {
                     nodes.push(node);

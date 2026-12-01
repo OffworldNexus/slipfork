@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use slipfork_world::world_plan_with;
+use slipfork_world::{WorldPlan, world_plan_with};
 
 use crate::world::features::WorldFeatures;
 
@@ -30,29 +30,46 @@ pub(crate) fn world_rows(project: &Path) -> Vec<PlannedRow> {
 /// Every step of `project`'s world plan with an optional `fork` feature override evaluated in
 /// memory over `<project>/.slipfork/features.json` without mutating the parent checkout.
 pub(crate) fn world_rows_with(project: &Path, request: Option<&WorldFeatures>) -> Vec<PlannedRow> {
-    let Ok(source) = fs::read_to_string(project.join("Forkfile")) else {
-        return Vec::new();
-    };
-    let Ok(checked) = slipfork_forkfile::compile(&source) else {
-        return Vec::new();
-    };
-    let config = match request {
-        Some(override_request) => WorldFeatures::merged(project, override_request),
-        None => WorldFeatures::load(project),
-    };
-    let Ok(config) = config else {
-        return Vec::new();
-    };
-    let Ok(features) = config.resolve(&checked.document) else {
-        return Vec::new();
-    };
-    let Ok(plan) = world_plan_with(&checked.document, project, &features) else {
+    let Some(plan) = world_plan_for(project, request) else {
         return Vec::new();
     };
     plan.steps
         .iter()
         .map(|step| (step.kind.as_str().to_owned(), step.node_name()))
         .collect()
+}
+
+/// The `$env.KEY` keys any step of `project`'s world plan reads, unique, in first-use order.
+///
+/// Hooks and service `run:` commands keep their `$env.KEY` sites verbatim until `__supervise`
+/// lowers them, so this is the set a request's environment must cover before anything starts.
+pub(crate) fn env_refs_with(project: &Path, request: Option<&WorldFeatures>) -> Vec<String> {
+    let Some(plan) = world_plan_for(project, request) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = Vec::new();
+    for command in plan.steps.iter().filter_map(|step| step.command.as_deref()) {
+        for key in slipfork_forkfile::EnvRefs::lower(command).keys {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+/// The world plan `project`'s `Forkfile` declares under its features, or `None` when any input
+/// fails to load (the caller then plans nothing, exactly as before).
+fn world_plan_for(project: &Path, request: Option<&WorldFeatures>) -> Option<WorldPlan> {
+    let source = fs::read_to_string(project.join("Forkfile")).ok()?;
+    let checked = slipfork_forkfile::compile(&source).ok()?;
+    let config = match request {
+        Some(override_request) => WorldFeatures::merged(project, override_request),
+        None => WorldFeatures::load(project),
+    }
+    .ok()?;
+    let features = config.resolve(&checked.document).ok()?;
+    world_plan_with(&checked.document, project, &features).ok()
 }
 
 /// The fork's own prep rows, ahead of the world steps it boots.

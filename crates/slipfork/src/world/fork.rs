@@ -31,9 +31,10 @@ impl Session {
                 "name": args.name,
                 "features": args.features,
                 "no_default_features": args.no_default_features,
+                "env": self.host().env,
             })
         } else {
-            json!({ "project": self.cwd(), "name": args.name })
+            json!({ "project": self.cwd(), "name": args.name, "env": self.host().env })
         };
         let mut client = match self.connect() {
             Ok(client) => client,

@@ -372,6 +372,12 @@ impl super::Daemon {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
+        let project_for_env = super::lifecycle::up::project_path(params)?;
+        super::lifecycle::up::require_env_refs(
+            &project_for_env,
+            &super::lifecycle::up::invoking_env(params)?,
+            None,
+        )?;
         // Drop the core guard before the reconcile arm re-locks it: a temporary `MutexGuard` in a
         // `match` scrutinee lives for the whole arm and would deadlock on the second `core()`.
         let (project, world, _) = self.up_target(params)?;

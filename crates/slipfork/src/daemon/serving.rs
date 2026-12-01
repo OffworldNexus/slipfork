@@ -316,6 +316,9 @@ impl Daemon {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
+        // Refuse an unset `$env.KEY` against the request's own environment before anything starts.
+        let project = lifecycle::up::project_path(params)?;
+        lifecycle::up::require_env_refs(&project, &lifecycle::up::invoking_env(params)?, None)?;
         // Settle any divergence from a previous daemon before deciding this boot.
         self.core()?.converge()?;
         // Decide under the daemon lock, then release it: heal/reconcile run typed world calls
@@ -377,6 +380,7 @@ impl Daemon {
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
         let target = self.core()?.inspect_fork(params)?;
+        target.require_env()?;
         let (raw_name, fork, preflight_ms) = target.prepare_outside_locks()?;
         let (mut session, prepared) =
             self.core()?
