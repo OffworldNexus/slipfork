@@ -1,7 +1,7 @@
 ---
 description: Repo-aware CLI UX, live progress/ANSI craft, visual Zensical documentation, and anti-vaporware reviewer. Read-only.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#0284c7"
 steps: 25
 permissions:

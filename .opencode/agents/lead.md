@@ -1,7 +1,7 @@
 ---
 description: Orchestrates one Slipfork plan subtree (ROOT=<id>). Dispatches implementer/writer, runs the parallel Triad Review Gate (review-arch + review-tests + review-ux), filters cosmetic nits into at most 1 consolidated fix pass, runs targeted crate tests per slice and the full workspace check at the epic gate, and commits explicit paths.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#2563eb"
 permissions:
   - action: question

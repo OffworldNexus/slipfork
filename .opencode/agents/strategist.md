@@ -1,7 +1,7 @@
 ---
 description: EXPENSIVE TIER (Gemini 4 Carbon). Owns plan/ROADMAP.md and specs/, runs milestone gates, accepts core DX/DI architectures, and replans subtrees cleanly with scorched-earth deletion of superseded pre-1.0 cruft.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#medium
+model: claude-agent/opus#medium
 color: "#9333ea"
 steps: 80
 permissions:

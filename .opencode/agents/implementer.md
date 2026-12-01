@@ -1,7 +1,7 @@
 ---
 description: Fast, high-craft Rust & systems implementer enforcing Constructor IoC/DI, canonical module extension, real lab E2E tests, rich CLI UX, and batched execution.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#16a34a"
 steps: 45
 permissions:

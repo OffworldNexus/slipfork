@@ -1,7 +1,7 @@
 ---
 description: Full-repo + coverage test-reality reviewer rejecting mocks (except OSPP loopback ref server), consolidating slow world/daemon boots into rich lab E2E journeys, and pruning 0%-covered fallback noise. Read-only.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#059669"
 steps: 25
 permissions:

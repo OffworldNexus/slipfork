@@ -1,7 +1,7 @@
 ---
 description: Authors upstream-grounded specs/ protocol and UX specifications plus problem-first README/packaging docs in <=5 tool calls without lawyer monologue, vaporware, or RESULT.md essays.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#0ea5e9"
 steps: 25
 permissions:

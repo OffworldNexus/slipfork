@@ -1,7 +1,7 @@
 ---
 description: EXPENSIVE TIER (Gemini 4 Carbon). Last-resort solver for hard Linux namespaces, process-group reaping, Btrfs CoW ioctls, OSPP crypto/wire quirks, or async Rust concurrency bugs when cheap attempts fail.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#high
+model: claude-agent/opus#high
 color: "#be123c"
 steps: 90
 permissions:

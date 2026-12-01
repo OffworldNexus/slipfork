@@ -1,7 +1,7 @@
 ---
 description: EXPENSIVE TIER (Gemini 4 Carbon). Designs Slipfork's core DX surfaces and True Constructor IoC/DI architecture across specs/ (01–06), actively challenging incomplete directions via HUMAN.md before code is written.
 mode: subagent
-model: openrouter/google/gemini-4-carbon#medium
+model: claude-agent/opus#medium
 color: "#b45309"
 steps: 80
 permissions:

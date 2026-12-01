@@ -1,7 +1,7 @@
 ---
 description: Top-level Slipfork orchestrator. Drives plan/ROADMAP.md autonomously on release/<version> branches via coarse vertical planning, writer/implementer slices, and the Triad Review Gate, halting immediately on missing-input or direction-challenge blockers and opening Release PRs into develop.
 mode: primary
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#0d9488"
 permissions:
   - action: question

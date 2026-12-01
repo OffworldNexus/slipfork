@@ -14,9 +14,9 @@ plugin). Root `TESTING_PLAN.md` is the only testing contract, and `.opencode/LES
 hard-won host/kernel facts. Multi-distro Linux packaging (`.deb`, `.rpm`, pacman, APK + systemd)
 is part of release scope, at parity with the sibling `tpmd` packaging.
 
-When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical slices
+When `plan/AUTOPILOT` is `on`, `claude-agent/haiku` executes coarse vertical slices
 (`implementer`, `writer`, `planner`, `lead`) and runs the parallel **Triad Review Gate**
-(`review-arch` + `review-tests` + `review-ux`); `gemini-4-carbon` (`architect`, `strategist`,
+(`review-arch` + `review-tests` + `review-ux`); `claude-agent/opus` (`architect`, `strategist`,
 `expert`) handles upward architecture crossroads, milestone gates, and hard kernel rescues.
 
 ---

@@ -1,7 +1,7 @@
 ---
 description: Decomposes epics into 2-6 coarse, cohesive vertical slices with pre-baked file:line findings, single-writer path locks, and zero RESULT.md overhead in <=4 tool calls.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017#high
+model: claude-agent/haiku#high
 color: "#0284c7"
 steps: 25
 permissions:

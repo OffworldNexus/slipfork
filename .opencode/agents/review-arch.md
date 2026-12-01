@@ -1,7 +1,7 @@
 ---
 description: Full-repo architecture reviewer enforcing Constructor IoC/DI, single Composition Root, cohesive structs <=500 LOC, canonical module ownership, and zero single-impl mock traits. Read-only.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#ea580c"
 steps: 25
 permissions:

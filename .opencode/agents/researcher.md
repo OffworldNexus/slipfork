@@ -1,7 +1,7 @@
 ---
 description: Investigates Linux CoW filesystems (Btrfs subvolumes/ioctls), namespaces, process groups, OSPP/tunnel wire protocols, and polyglot test runners with primary-source citations and live probes.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#8b5cf6"
 steps: 50
 permissions:
