@@ -282,7 +282,17 @@ jobs:
                 /usr/bin/slipfork --help | grep -q "^  up "'
               ;;
             opensuse/*)
+              # download.opensuse.org's redirect can land on a stale regional mirror, so retry refresh until zypper gets a good one.
               docker run --rm -v "$PWD/dist/packages:/pkg:ro" "${{ matrix.image }}" sh -eu -c '
+                for attempt in 1 2 3 4 5; do
+                  if zypper --non-interactive --gpg-auto-import-keys refresh >/tmp/refresh.log 2>&1; then break; fi
+                  if [ "$attempt" = 5 ]; then
+                    cat /tmp/refresh.log >&2
+                    echo "::error::zypper refresh failed 5 times (openSUSE mirror)" >&2
+                    exit 1
+                  fi
+                  sleep $((attempt * 20))
+                done
                 zypper --non-interactive --gpg-auto-import-keys install --allow-unsigned-rpm /pkg/*.rpm
                 /usr/bin/slipfork --version
                 slipfork-lsp --version
