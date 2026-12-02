@@ -309,11 +309,12 @@ $ slipfork down
 This stops the parent world and keeps its data for the next boot.
 
 ```console
-$ slipfork drop try-it
+$ slipfork drop try-it -f
 ```
 
-This deletes the fork and its snapshots; the parent's data stays. Add `-f` to
-discard uncommitted changes in the fork's checkout too.
+This deletes the fork and its snapshots; the parent's data stays. Without `-f`,
+`drop` refuses while the fork's checkout has uncommitted files. This tutorial never
+commits, so every file is uncommitted: `-f` discards them in the fork's checkout too.
 
 ## 5. One Dockerfile for development and production
 
@@ -339,7 +340,7 @@ WORKDIR /project
 FROM base AS prod
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --no-dev --frozen
+RUN uv sync --no-dev --frozen --no-install-project
 COPY . .
 CMD ["uv", "run", "--no-sync", "uvicorn", "app:api", "--host", "0.0.0.0"]
 ```
@@ -400,8 +401,9 @@ image frontend ./front {
   source it can mount.
 - `FROM base AS prod` is final, so a boot without a pick uses it; prod is what
   ships.
-- `RUN uv sync --no-dev --frozen` installs only locked runtime deps: smaller
-  image, faster start, no dev-only code.
+- `RUN uv sync --no-dev --frozen --no-install-project` installs only locked runtime
+  deps: smaller image, faster start, no dev-only code. `--no-install-project` skips
+  the project itself, whose `src/` layout is not copied yet at that point.
 - `COPY . .` puts the code in the image and `CMD` serves it on uvicorn's default
   8000; `--no-sync` because prod installed at build time and must not sync or
   install dev deps at boot.
