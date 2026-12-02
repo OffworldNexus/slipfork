@@ -2612,36 +2612,76 @@ fn live_moved_checkout_is_adopted_once_and_ps_never_lies() {
         "the broken row carries exactly one remedy: {problem}"
     );
 
-    // The named remedy actually clears the row: one dim `stopped` entry, no `!` line left.
+    // M3.227: `down` never destroys data. It stops the root, keeps its row as one dim `stopped`
+    // entry with no convergence problem, and names `slipfork drop <world>` as the only remedy.
     let down = run(&root, &env, &["down", &world]);
     assert!(
         down.status.success(),
-        "the checkout-missing remedy must clear the row: {}",
+        "`down` on a checkout-missing root stops it: {}",
         failure_detail(&env, &down)
     );
-    let cleared = run(&root, &env, &["status", "--json"]);
-    let cleared_json: serde_json::Value =
-        serde_json::from_slice(&cleared.stdout).expect("status --json");
-    let rows: Vec<&serde_json::Value> = cleared_json["worlds"]
+    let down_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&down.stdout),
+        String::from_utf8_lossy(&down.stderr)
+    );
+    assert!(
+        down_text.contains(&format!("slipfork drop {world}")),
+        "`down` names the `drop` remedy that deletes the kept data: {down_text}"
+    );
+    let stopped = run(&root, &env, &["status", "--json"]);
+    let stopped_json: serde_json::Value =
+        serde_json::from_slice(&stopped.stdout).expect("status --json");
+    let rows: Vec<&serde_json::Value> = stopped_json["worlds"]
         .as_array()
         .expect("worlds")
         .iter()
         .filter(|row| row["world"] == world.as_str())
         .collect();
-    assert_eq!(rows.len(), 1, "one entry after `down`: {cleared_json}");
-    assert_eq!(rows[0]["state"], "stopped", "{cleared_json}");
+    assert_eq!(rows.len(), 1, "one entry after `down`: {stopped_json}");
+    assert_eq!(rows[0]["state"], "stopped", "{stopped_json}");
     assert!(
         rows[0].get("problem").is_none(),
-        "`down` clears the convergence problem: {cleared_json}"
+        "a stopped row carries no convergence problem: {stopped_json}"
     );
-    let cleared_human = run(&root, &env, &["status"]);
-    let cleared_human = String::from_utf8(cleared_human.stdout).expect("status is UTF-8");
+    let stopped_human = run(&root, &env, &["status"]);
+    let stopped_human = String::from_utf8(stopped_human.stdout).expect("status is UTF-8");
     assert!(
-        !cleared_human.contains(&format!("✗ {world}"))
-            && !cleared_human
+        !stopped_human.contains(&format!("✗ {world}"))
+            && !stopped_human
                 .lines()
                 .any(|line| line.trim_start().starts_with("! ")),
-        "the settled row leaves no `✗` or `!` behind: {cleared_human}"
+        "the stopped root leaves no `✗` or `!` behind: {stopped_human}"
+    );
+
+    // `drop` is the one remedy that deletes the kept data: the row and `worlds/<world>` go.
+    let dropped = run(&root, &env, &["drop", &world]);
+    assert!(
+        dropped.status.success(),
+        "`drop <world>` deletes the stopped root: {}",
+        failure_detail(&env, &dropped)
+    );
+    let gone = run(&root, &env, &["status", "--json"]);
+    let gone_json: serde_json::Value = serde_json::from_slice(&gone.stdout).expect("status --json");
+    assert!(
+        gone_json["worlds"]
+            .as_array()
+            .expect("worlds")
+            .iter()
+            .all(|row| row["world"] != world.as_str()),
+        "the dropped root leaves no row behind: {gone_json}"
+    );
+    let data = StoreLayout::at(mount_store_for(&root))
+        .world(&WorldName::parse(&world).expect("the world name is valid"));
+    assert!(
+        !data.exists(),
+        "`drop` deletes the world's data: {}",
+        data.display()
+    );
+    let gone_human = String::from_utf8(run(&root, &env, &["status"]).stdout).expect("UTF-8");
+    assert!(
+        !gone_human.contains(&world),
+        "the dropped root leaves no status line: {gone_human}"
     );
 }
 
