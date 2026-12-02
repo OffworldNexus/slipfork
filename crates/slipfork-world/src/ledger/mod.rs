@@ -390,6 +390,16 @@ impl ForkLedger {
     pub fn delete_world_row(&self, id: i64) -> LedgerResult<()> {
         self.db.delete_fork_row(id)
     }
+
+    /// Retires a root row whose checkout and store are gone: the root and every fork beneath it
+    /// leave the ledger in one transaction. The caller owns the store and pod cleanup.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::ReadOnly`] on a reader, or a database error.
+    pub fn retire_family(&self, root_id: i64) -> LedgerResult<()> {
+        self.db.retire_family(root_id)
+    }
 }
 
 fn path(path: &Path) -> String {

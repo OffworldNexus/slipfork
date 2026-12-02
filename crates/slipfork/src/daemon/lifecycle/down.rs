@@ -75,6 +75,13 @@ impl Core {
                 format!("world `{}` is still starting", row.world_name),
             ));
         }
+        // A root whose checkout vanished while it served is retired once it has stopped.
+        let owned = world.row().clone();
+        let retire =
+            (!owned.checkout_path.is_dir() && !self.is_fork_row(owned.id)).then_some(owned);
+        if let Some(root) = &retire {
+            self.retire_blocker(root)?;
+        }
         let started = Instant::now();
         // The plan frame is announced before the first row: every pod the world reports, plus the
         // final run-subvolume sweep row this verb always prints.
@@ -98,6 +105,9 @@ impl Core {
                 "state": "stopped", "duration_ms": millis, "elapsed_ms": millis,
             }));
         })?;
+        if let Some(root) = &retire {
+            self.retire_root(root)?;
+        }
         // `sweep_ms` is the control plane's own teardown time, measured from the shutdown request
         // until the supervisor sweeps ephemeral pod rootfs clones and exits.
         let sweep_ms = stopped["sweep_ms"].as_u64().unwrap_or(0);
@@ -221,8 +231,9 @@ impl Core {
         }))
     }
 
-    /// Settles a row nothing owns: a broken/stopped root clears its lease and stays stopped
-    /// (keeping its name and world data), while a fork row is deleted outright.
+    /// Settles a row nothing owns: a root whose checkout still exists stays stopped (keeping its
+    /// name and world data), a fork row is deleted outright, and a root whose checkout is gone is
+    /// retired with its family.
     ///
     /// This is the remedy the `checkout missing` line names, so it must actually converge.
     fn settle_detached(
@@ -231,15 +242,22 @@ impl Core {
         emit: &mut dyn FnMut(Value),
     ) -> Result<Value, Failure> {
         let started = Instant::now();
+        let fork = self.is_fork_row(row.id);
+        let retire = !fork && !row.checkout_path.is_dir();
+        if retire {
+            self.retire_blocker(&row)?;
+        }
         emit(json!({
             "event": "started", "kind": "stopping", "name": row.world_name,
             "step": 1, "total": 1,
         }));
         self.remove_lease(&row.checkout_path, &row.world_name);
-        if self.is_fork_row(row.id) {
+        if fork {
             self.ledger
                 .delete_world_row(row.id)
                 .map_err(ledger_failure)?;
+        } else if retire {
+            self.retire_root(&row)?;
         } else {
             self.ledger
                 .mark_stopped(row.id, now_ms())

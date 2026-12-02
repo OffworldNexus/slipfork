@@ -398,7 +398,7 @@ impl Core {
     }
 
     /// The one store sweep: `drop_world` owns the layout, so no caller re-walks `worlds/`.
-    fn drop_world_store(&self, world: &WorldName, store_root: PathBuf) {
+    pub(crate) fn drop_world_store(&self, world: &WorldName, store_root: PathBuf) {
         let engine = BtrfsEngine::new(StoreLayout::at(store_root));
         match engine.drop_world(world) {
             Ok(()) => {}
@@ -458,7 +458,7 @@ impl Core {
     }
 
     /// One stderr line naming the convergence step that could not finish.
-    fn note(message: &str) {
+    pub(crate) fn note(message: &str) {
         eprintln!("slipfork daemon: converge: {message}");
     }
 }

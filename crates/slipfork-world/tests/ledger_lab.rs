@@ -596,6 +596,34 @@ fn adopt_checkout_moves_the_path_and_children_but_keeps_the_store() {
     assert_eq!(rows.forks[0].parent_id, root.id);
 }
 
+/// Retiring a dead root removes the root and every fork beneath it, leaf-or-not, and no other row.
+#[test]
+fn retire_family_removes_the_root_and_its_forks_but_no_other_row() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let root = ledger
+        .register_root(root_request("test1", dir.path()))
+        .expect("root");
+    let fork = begin(&ledger, root.id, "bonjour", root.id);
+    begin(&ledger, root.id, "merci", fork.world_id);
+    ledger
+        .register_root(root_request("test2", dir.path()))
+        .expect("an unrelated root");
+
+    ledger
+        .retire_family(root.id)
+        .expect("retire the dead family");
+    let rows = ledger.list().expect("rows");
+    let names: Vec<&str> = rows
+        .worlds
+        .iter()
+        .map(|row| row.world_name.as_str())
+        .collect();
+    assert_eq!(names, ["test2"], "the root and its forks leave the ledger");
+    assert!(rows.forks.is_empty(), "no lineage edge survives its family");
+}
+
 #[test]
 fn ensure_chain_repairs_a_root_ish_fork_row_from_disk() {
     let dir = lab();
