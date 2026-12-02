@@ -87,6 +87,8 @@
     { "action": "shell", "resource": "rm -rf /*", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf ~*", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf /tmp/opencode/*", "effect": "allow" },
+    // Scratch build targets, logs and loop images live on disk under /var/tmp (AGENTS.md); agents must clean them.
+    { "action": "shell", "resource": "rm -rf /var/tmp/*", "effect": "allow" },
     { "action": "shell", "resource": "sudo *", "effect": "ask" },
     { "action": "shell", "resource": "pip *", "effect": "deny" },
     { "action": "shell", "resource": "pip3 *", "effect": "deny" },
