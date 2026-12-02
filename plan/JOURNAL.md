@@ -4810,3 +4810,13 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-01T16:34 [M3.205] (implementer) status active -> done
 - 2026-12-01T16:34 [M3.225] (lead) status ready -> active
 - 2026-12-01T16:59 [M3.225] (lead) status active -> done
+- 2026-12-02T20:27 [M3.226] (conductor) created (task) Tutorial steps 2-5 live run from a clean directory
+- 2026-12-02T20:27 [M3.226] (conductor) status ready -> active
+- 2026-12-02T20:58 [M3.226] (doc-writer) status active -> done
+- 2026-12-02T20:59 [M3.227] (conductor) created (task) Stale root world row: up adopts it into a dead store and no verb removes it
+- 2026-12-02T20:59 [M3.228] (conductor) created (task) Tutorial: up -F persists to features.json (spec 02:251), fix the claim
+- 2026-12-02T20:59 [M3.227] (conductor) status ready -> active
+- 2026-12-02T20:59 [M3.228] (conductor) status ready -> active
+- 2026-12-02T21:00 [M3.228] (lead) status active -> done
+- 2026-12-02T21:15 [M3.227] (lead) lab: crates/slipfork/tests/dead_root_retire.rs + ledger_lab retire_family pass; make check 725 passed; make docs-check ok; droplet: shared daemon now /usr/local
+- 2026-12-02T21:15 [M3.227] (lead) status active -> done
