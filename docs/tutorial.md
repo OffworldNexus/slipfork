@@ -443,7 +443,8 @@ $ slipfork features reset
 next: run `slipfork up` to apply these features
 ```
 
-`-F` is the same switch for one command, leaving that file untouched:
+`-F` on `up` is the same switch, and it persists like `features` does: `up -F -dev`
+boots the production shape and writes `-dev` to the file:
 
 ```console
 $ slipfork up -F -dev
@@ -453,7 +454,9 @@ $ curl -s http://hello.localhost/api/db
 {"version":"PostgreSQL 18…"}
 ```
 
-The next plain `slipfork up` boots the dev shape again.
+The file now holds `-dev`, so the next plain `slipfork up` boots production too.
+`slipfork features reset` brings dev back. To check the resolution without writing,
+`slipfork env -F -dev` evaluates the same flags and leaves the file alone.
 
 With a switch, dev-only configuration stays in the same files:
 
