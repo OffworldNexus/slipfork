@@ -4820,3 +4820,7 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-02T21:00 [M3.228] (lead) status active -> done
 - 2026-12-02T21:15 [M3.227] (lead) lab: crates/slipfork/tests/dead_root_retire.rs + ledger_lab retire_family pass; make check 725 passed; make docs-check ok; droplet: shared daemon now /usr/local
 - 2026-12-02T21:15 [M3.227] (lead) status active -> done
+- 2026-12-02T21:18 [M3.227] (lead) status done -> active
+- 2026-12-02T21:55 [M3.229] (lead) created (task) M3.227 follow-ups
+- 2026-12-02T21:56 [M3.227] (lead) final Triad: arch PASS, tests PASS, UX FAIL on one invalid-world double next: wording (deferred to M3.229 with the other non-data findings); make check 731 pass
+- 2026-12-02T21:56 [M3.227] (lead) status active -> done
