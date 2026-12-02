@@ -10,7 +10,7 @@ use std::path::Path;
 use slipfork_world::{WorldName, WorldRow, WorldState};
 
 use super::super::core::{Core, ledger_failure};
-use super::super::retire::{StoreState, store_state};
+use super::super::retire::{StoreKind, probe_store};
 use crate::daemon::Failure;
 use crate::daemon::now_ms;
 use crate::daemon::rpc::key_of;
@@ -55,27 +55,36 @@ impl Core {
                 ),
             ));
         }
-        if store_state(&old.store_root)? == StoreState::Gone {
-            // Adopting would bind this checkout to a store that cannot hold the world's data, so
-            // the dead row is retired and the new checkout registers its own fresh world. A row
-            // still serving (its store unplugged under it) is never retired.
+        // The store is probed before anything moves: Btrfs adopts, a wholly absent store retires the
+        // dead row, and anything else (not Btrfs, unreadable, unmounted) refuses.
+        if probe_store(&old.store_root, &old.world_name)? == StoreKind::Absent {
+            // Adopting would bind this checkout to a store that is gone, so the dead row is retired
+            // and the new checkout registers its own fresh world. A row still serving is never retired.
             if !matches!(old.state, WorldState::Stopped | WorldState::Broken) {
                 return Err(Failure::new(
                     "world-running",
                     format!(
-                        "world `{}` is still active at `{}`, and its store `{}` is not on Btrfs\nnext: remount `{}`, or run `slipfork down {}` first",
+                        "world `{}` is still active at `{}`\nnext: run `slipfork down {}` first",
                         old.world_name,
                         old.checkout_path.display(),
-                        old.store_root.display(),
-                        old.store_root.display(),
                         old.world_name
                     ),
                 ));
             }
-            self.retire_blocker(&old)?;
-            self.retire_root(&old)?;
+            // `up` never destroys data: a family with data anywhere (a fork on another store) refuses.
+            let family = self.probe_family(old.clone())?;
+            if !family.holds_no_data() {
+                return Err(Failure::new(
+                    "world-has-data",
+                    format!(
+                        "world `{}` has data on a store that still exists\nnext: run `slipfork drop {}` to delete it, or restore its checkout",
+                        old.world_name, old.world_name
+                    ),
+                ));
+            }
+            self.destroy_family(&family)?;
             self.note_adoption(format!(
-                "retired `{}`: its checkout `{}` is gone and its store `{}` is not a usable Btrfs store, so `{}` starts fresh",
+                "retired `{}`: its checkout `{}` and store `{}` are gone, so `{}` starts fresh",
                 old.world_name,
                 old.checkout_path.display(),
                 old.store_root.display(),

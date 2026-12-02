@@ -19,6 +19,11 @@ path = "tests/critical_world_journey.rs"
 required-features = ["live"]
 
 [[test]]
+name = "dead_root_btrfs"
+path = "tests/dead_root_btrfs.rs"
+required-features = ["live"]
+
+[[test]]
 name = "critical_status_live"
 path = "tests/critical_status_live.rs"
 required-features = ["live"]

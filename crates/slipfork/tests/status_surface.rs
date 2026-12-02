@@ -1325,7 +1325,7 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
     );
     assert_eq!(
         slipfork::ps::with_remedy("ledger and disk disagree", None, "demo"),
-        "ledger and disk disagree — restore it or run `slipfork down demo`"
+        "ledger and disk disagree — restore it or run `slipfork drop demo`"
     );
     let bare = reply(json!({
         "worlds": [{

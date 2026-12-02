@@ -34,8 +34,8 @@ use self::status::{Append, StatusLine, Ticker};
 // target compiles the same module tree but imports none of them, hence the scoped allowance.
 #[allow(unused_imports)]
 pub use self::render::{
-    BarProgress, OuterWidths, completed_row, dropped_row, outer_verb, outer_widths, pane_geometry,
-    panel_line,
+    BarProgress, OuterWidths, completed_row, dropped_root_row, dropped_row, outer_verb,
+    outer_widths, pane_geometry, panel_line,
 };
 
 /// One live boot pane; drop it (via [`BootTui::finish`]) before printing the final result.
@@ -357,12 +357,16 @@ impl BootTui {
 
     fn stopped_event(&mut self, event: &Value) {
         let world = event["world"].as_str().unwrap_or("world");
-        let row = text::stopped_row(
-            world,
-            event["elapsed_ms"].as_u64().unwrap_or(0),
-            self.mode.color(),
-        );
+        let color = self.mode.color();
+        if event["removed"].as_bool() == Some(true) {
+            self.line(&text::removed_row(world, color));
+            return;
+        }
+        let row = text::stopped_row(world, event["elapsed_ms"].as_u64().unwrap_or(0), color);
         self.line(&row);
+        if let Some(next) = event["next"].as_str() {
+            self.line(&text::next_line(next, color));
+        }
     }
 }
 

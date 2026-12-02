@@ -335,6 +335,39 @@ pub fn stopped_row(world: &str, millis: u64, styled: bool) -> String {
     )
 }
 
+/// A root `down` removed because nothing was left on disk: `✓ Removed hello (checkout and store gone)`.
+#[must_use]
+pub fn removed_row(world: &str, styled: bool) -> String {
+    let palette = Palette::new(styled);
+    format!(
+        "{} {} {} {}",
+        palette.icon_ok(),
+        palette.ok("Removed"),
+        palette.value(world),
+        palette.meta("(checkout and store gone)"),
+    )
+}
+
+/// A root `drop` deleted with its checkout missing: `✓ Dropped hello (checkout missing; forks and data deleted)`.
+#[must_use]
+pub fn dropped_root_row(world: &str, styled: bool) -> String {
+    let palette = Palette::new(styled);
+    format!(
+        "{} {} {} {}",
+        palette.icon_ok(),
+        palette.ok("Dropped"),
+        palette.value(world),
+        palette.meta("(checkout missing; forks and data deleted)"),
+    )
+}
+
+/// The one `next:` remedy a successful verb leaves behind, such as a kept root after `down`.
+#[must_use]
+pub fn next_line(next: &str, styled: bool) -> String {
+    let palette = Palette::new(styled);
+    format!("{} {next}", palette.meta("next:"))
+}
+
 /// The `drop` verdict: `✓ Dropped jello (101ms)`, the fork name bold and the timing dim.
 #[must_use]
 pub fn dropped_row(fork: &str, millis: u64, styled: bool) -> String {

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 
-use crate::boot::{BootTui, dropped_row};
+use crate::boot::{BootTui, dropped_root_row, dropped_row};
 use crate::commands::Session;
 use crate::ui::report::Failure;
 
@@ -158,7 +158,12 @@ impl Session {
                         &json!({ "dropped": reply["dropped"], "elapsed_ms": elapsed }),
                     );
                 }
-                tui.line(&dropped_row(&args.name, elapsed, self.color()));
+                let verdict = if reply["root"].as_bool() == Some(true) {
+                    dropped_root_row(&args.name, self.color())
+                } else {
+                    dropped_row(&args.name, elapsed, self.color())
+                };
+                tui.line(&verdict);
                 tui.finish();
                 ExitCode::SUCCESS
             }

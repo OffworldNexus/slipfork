@@ -131,12 +131,19 @@ When state cannot be honest, `ps` names the one real problem instead of inventin
 | Stopped fork still on disk | neutral `○ <fork>  ~/demo/.forks/<fork>  stopped` |
 | Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped` (its `.forks` family stays visible) |
 | Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`` |
-| World checkout vanished | `! checkout missing — restore it or run \`slipfork down <world>\`` |
+| World checkout vanished | `! checkout missing — restore it or run \`slipfork drop <world>\`` |
 | Uncompilable or missing `Forkfile` | `! Forkfile invalid: <line>:<col>: <message>` |
 
 A `!` row sits directly under its world header, live pods keep their `running` rows, and no `orphaned` row is fabricated. A stopped fork row is directly usable with `slipfork up <fork>` or `slipfork drop <fork>`.
 
-A root whose checkout and store are both gone is a dead row: a same-name checkout retires that row and boots fresh instead of adopting it, and `slipfork down <world>` removes it from `ps` and `status`. `ps` and `status` stay read-only.
+A root whose checkout is gone is settled by its store, and only `drop` deletes data:
+
+- **Store absent:** `slipfork down <world>` removes the row and prints `✓ Removed <world> (checkout and store gone)`.
+- **Store still on Btrfs:** `slipfork down <world>` stops it, keeps the row and its data, and prints `next: restore the checkout, or run \`slipfork drop <world>\` to delete it and its data`.
+- **Drop:** `slipfork drop <world>` is accepted only for a root whose checkout is gone. It refuses while the root runs or a fork is active, then deletes the family's Btrfs data and rows and prints `✓ Dropped <world> (checkout missing; forks and data deleted)`. A root with a checkout keeps its `drop only removes forks` refusal.
+- **Unusable store:** a store that is not Btrfs, is unreadable, or sits under a folder whose disk is unmounted refuses `down` and `drop` with one `next:` line and changes nothing.
+
+A same-name checkout's `up` retires a dead row whose store is absent and boots fresh instead of adopting it. `ps` and `status` stay read-only.
 
 A project root keeps its whole family visible after `slipfork down`: the root row becomes `○ demo  ~/demo  stopped`, every stopped `.forks/*` sibling prints the same row, and every running fork keeps its `●` header. Inside `~/demo/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
 
@@ -230,7 +237,8 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | Command | Behaviour |
 | :--- | :--- |
 | `slipfork up [TARGET] [--no-cache]` | Boot this directory, `.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
-| `slipfork down [TARGET]` | Stop this directory's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout is gone is removed with its forks (and its data, while its store is still Btrfs) |
+| `slipfork down [TARGET]` | Stop this directory's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` deletes it) |
+| `slipfork drop <root>` | Delete a root whose checkout is gone, with its forks, Btrfs data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service here through the append-only status line |
 | `slipfork logs [-f] [-a] [-t] [--since <ms>] [--until <ms>] [--last <N>] [targets]...` | Services by default; `-a` adds images and resources; several targets merge in timestamp order; `--last N` tails rendered lines and `-f` implies 20 unless explicit |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one catalog run (`#<id>` accepted) with local wall-clock rows, `│`/`┃` gutters, and one verdict; bare `-r` means `failed` |
@@ -256,7 +264,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, and `drop` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms}`; `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `doctor` → `{ready, checks:[{name,ok,detail,next?}]}`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `doctor` → `{ready, checks:[{name,ok,detail,next?}]}`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs

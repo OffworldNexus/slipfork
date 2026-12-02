@@ -1,41 +1,114 @@
-//! Retiring a root world whose checkout is gone: its family rows, its data, and its pods.
+//! Root-family removal: the one owner of a missing root's probes, data destruction, and rows.
 //!
-//! A root with no checkout can never boot again. `down` removes it, and a same-name checkout
-//! retires it instead of adopting it when its store is gone too. A Btrfs store still holds the
-//! family's subvolumes, so those are destroyed with the rows; an absent or foreign store holds
-//! nothing reachable, so only its pod roots go. A store that cannot be read at all refuses.
+//! Every store and fork probe runs before any data is destroyed or any row leaves; the daemon's
+//! survivor adoption (which only repairs rows a live supervisor proves) runs first, as in `down`.
+//! `down` removes a root only when its family holds no data at all; `drop` destroys the family's
+//! Btrfs subvolumes first. Each destroy is fallible and runs before any ledger row leaves, so a
+//! failure keeps every row for a retry.
 
+use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
+use serde_json::{Value, json};
 use slipfork_world::{
-    Error as WorldError, RuntimePods, WorldName, WorldRow, WorldState, is_btrfs_path,
+    BtrfsEngine, Error as WorldError, RuntimePods, StoreLayout, WorldEngine, WorldName, WorldRow,
+    WorldState, is_btrfs_path,
 };
 
 use super::core::{Core, ledger_failure};
+use super::plan;
 use crate::daemon::Failure;
+use crate::daemon::now_ms;
+use crate::daemon::rpc::{key_of, scan_supervisors};
+use crate::world::elapsed_ms;
 
-/// What a store root is right now, as far as retiring a row needs to know.
+/// What a root's store is, as far as removing its family needs to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StoreState {
-    /// A Btrfs store: its subvolumes can be destroyed, and its rows are safe to adopt.
+pub(crate) enum StoreKind {
+    /// A Btrfs store: the family's subvolumes live here and only `drop` may destroy them.
     Btrfs,
-    /// Absent, or a directory that is not Btrfs: no world data can be reached through it.
-    Gone,
+    /// The whole store path is gone, so no world data can exist behind it.
+    Absent,
 }
 
-/// Probes `store`; an I/O failure other than "absent" refuses rather than retiring anything.
-pub(crate) fn store_state(store: &Path) -> Result<StoreState, Failure> {
+/// One row of a family with its store probed.
+pub(crate) struct Member {
+    row: WorldRow,
+    store: StoreKind,
+}
+
+/// A root row and every fork beneath it, every store probed before any side effect.
+pub(crate) struct Family {
+    pub(crate) root: WorldRow,
+    members: Vec<Member>,
+}
+
+impl Family {
+    /// True when no member has data on a store, so removing the rows destroys nothing.
+    pub(crate) fn holds_no_data(&self) -> bool {
+        self.members
+            .iter()
+            .all(|member| member.store == StoreKind::Absent)
+    }
+}
+
+/// Probes `store` for `world`: a Btrfs store, or a store path that is wholly absent.
+///
+/// A store that is not Btrfs, cannot be read, or is missing while its folder still exists (an
+/// unmounted disk) refuses with one `next:` line, so no row is ever retired over a live disk.
+pub(crate) fn probe_store(store: &Path, world: &str) -> Result<StoreKind, Failure> {
+    let shown = store.display();
     match is_btrfs_path(store) {
-        Ok(true) => Ok(StoreState::Btrfs),
-        Ok(false) => Ok(StoreState::Gone),
-        Err(WorldError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-            Ok(StoreState::Gone)
-        }
-        Err(error) => Err(Failure::new(
-            "store-unreadable",
+        Ok(true) => Ok(StoreKind::Btrfs),
+        Ok(false) => Err(Failure::new(
+            "store-not-btrfs",
             format!(
-                "cannot read the store `{}`: {}\nnext: make `{}` readable, then retry",
+                "the store `{shown}` of `{world}` is not on Btrfs\nnext: mount the Btrfs store at `{shown}`, then retry"
+            ),
+        )),
+        Err(WorldError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+            let folder = store.parent().unwrap_or(store);
+            match fs::symlink_metadata(folder) {
+                Ok(_) => Err(Failure::new(
+                    "store-unmounted",
+                    format!(
+                        "the store `{shown}` of `{world}` is missing but its folder `{}` exists\nnext: mount the filesystem that holds `{shown}`, then retry",
+                        folder.display()
+                    ),
+                )),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(StoreKind::Absent),
+                Err(error) => Err(unreadable(store, world, &error.to_string())),
+            }
+        }
+        Err(error) => Err(unreadable(
+            store,
+            world,
+            error.to_string().lines().next().unwrap_or_default(),
+        )),
+    }
+}
+
+fn unreadable(store: &Path, world: &str, cause: &str) -> Failure {
+    let shown = store.display();
+    Failure::new(
+        "store-unreadable",
+        format!(
+            "cannot read the store `{shown}` of `{world}`: {cause}\nnext: make `{shown}` readable, then retry"
+        ),
+    )
+}
+
+/// Destroys one world's data subvolume; a world that is already gone is not an error.
+fn destroy_data(world: &WorldName, store: &Path, root: &str) -> Result<(), Failure> {
+    match BtrfsEngine::new(StoreLayout::at(store)).drop_world(world) {
+        Ok(()) => Ok(()),
+        Err(WorldError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Failure::new(
+            "destroy-failed",
+            format!(
+                "cannot delete the data of `{world}` in `{}`: {}\nnext: make `{}` writable, then retry `slipfork drop {root}`",
                 store.display(),
                 error.to_string().lines().next().unwrap_or_default(),
                 store.display()
@@ -44,67 +117,159 @@ pub(crate) fn store_state(store: &Path) -> Result<StoreState, Failure> {
     }
 }
 
-impl Core {
-    /// Refuses to retire a root while one of its forks is still active, naming the fork to stop.
-    pub(crate) fn retire_blocker(&self, root: &WorldRow) -> Result<(), Failure> {
-        let rows = self.ledger.list().map_err(ledger_failure)?;
-        let active = rows.worlds.iter().find(|row| {
-            !matches!(row.state, WorldState::Stopped | WorldState::Broken)
-                && rows
-                    .forks
-                    .iter()
-                    .any(|fork| fork.root_id == root.id && fork.world_id == row.id)
-        });
-        match active {
-            None => Ok(()),
-            Some(fork) => Err(Failure::new(
-                "world-running",
+fn world_of(row: &WorldRow) -> Result<WorldName, Failure> {
+    WorldName::parse(&row.world_name)
+        .map_err(|error| {
+            Failure::new(
+                "invalid-world",
                 format!(
-                    "fork `{}` of `{}` is still active\nnext: run `slipfork down {}` first",
-                    fork.world_name, root.world_name, fork.world_name
+                    "{error}\nnext: rename the checkout, or run `slipfork drop {}` to delete its ledger row",
+                    row.world_name
                 ),
-            )),
+            )
+        })
+}
+
+impl Core {
+    /// The family of `project` when it is a root whose checkout is gone; `None` for anything else.
+    pub(crate) fn gone_root(&self, project: &Path) -> Result<Option<Family>, Failure> {
+        let Some(root) = self.row_for_project(project) else {
+            return Ok(None);
+        };
+        if self.is_fork_row(root.id) || root.checkout_path.is_dir() {
+            return Ok(None);
         }
+        self.probe_family(root).map(Some)
     }
 
-    /// Removes a root whose checkout is gone, with every fork beneath it.
-    ///
-    /// Every member's store is probed before anything changes: a Btrfs member loses its
-    /// subvolumes, a gone member only its pod root, and an unreadable store refuses the whole
-    /// retire. The ledger rows leave in one transaction last.
-    pub(crate) fn retire_root(&mut self, root: &WorldRow) -> Result<(), Failure> {
+    /// Probes a root and its forks: refuses an active fork, then every store, before anything moves.
+    pub(crate) fn probe_family(&self, root: WorldRow) -> Result<Family, Failure> {
         let rows = self.ledger.list().map_err(ledger_failure)?;
-        let family: Vec<WorldRow> = rows
+        let forks: Vec<i64> = rows
+            .forks
+            .iter()
+            .filter(|fork| fork.root_id == root.id)
+            .map(|fork| fork.world_id)
+            .collect();
+        let active = rows.worlds.iter().find(|row| {
+            forks.contains(&row.id)
+                && !matches!(row.state, WorldState::Stopped | WorldState::Broken)
+        });
+        if let Some(fork) = active {
+            // The user types the fork's own name, not its `<fork>--<root>` world name.
+            let name = rows
+                .forks
+                .iter()
+                .find(|edge| edge.world_id == fork.id)
+                .map_or(fork.world_name.as_str(), |edge| edge.name.as_str());
+            return Err(Failure::new(
+                "world-running",
+                format!(
+                    "fork `{name}` of `{}` is still active\nnext: run `slipfork down {name}` first",
+                    root.world_name
+                ),
+            ));
+        }
+        let mut members = Vec::new();
+        for row in rows
             .worlds
             .iter()
-            .filter(|row| {
-                row.id == root.id
-                    || rows
-                        .forks
-                        .iter()
-                        .any(|fork| fork.root_id == root.id && fork.world_id == row.id)
-            })
-            .cloned()
-            .collect();
-        let states = family
-            .iter()
-            .map(|row| store_state(&row.store_root))
-            .collect::<Result<Vec<StoreState>, Failure>>()?;
-        for (row, state) in family.into_iter().zip(states) {
-            let Ok(world) = WorldName::parse(&row.world_name) else {
-                continue;
-            };
-            match state {
-                StoreState::Btrfs => self.drop_world_store(&world, row.store_root),
-                StoreState::Gone => {
-                    if let Err(error) = RuntimePods::purge(&self.host.runtime_dir, &world) {
-                        Self::note(&format!("purge the pods of `{world}`: {error}"));
-                    }
-                }
+            .filter(|row| row.id == root.id || forks.contains(&row.id))
+        {
+            let store = probe_store(&row.store_root, &row.world_name)?;
+            members.push(Member {
+                row: row.clone(),
+                store,
+            });
+        }
+        Ok(Family { root, members })
+    }
+
+    /// Settles a probed root whose checkout is gone without stopping anything: a family with no
+    /// data is removed outright, otherwise the root stays stopped with its data. `true` = removed.
+    pub(crate) fn settle_gone_root(&mut self, family: &Family) -> Result<bool, Failure> {
+        if family.holds_no_data() {
+            self.destroy_family(family)?;
+            return Ok(true);
+        }
+        self.ledger
+            .mark_stopped(family.root.id, now_ms())
+            .map_err(ledger_failure)?;
+        Ok(false)
+    }
+
+    /// Destroys the family's Btrfs data and pod roots, then deletes its rows in one transaction.
+    ///
+    /// Children are destroyed before their parents (a parent refuses while forks exist). Every
+    /// fallible step runs before the first row leaves, so a failure keeps the family for a retry.
+    pub(crate) fn destroy_family(&mut self, family: &Family) -> Result<(), Failure> {
+        let root = family.root.world_name.as_str();
+        let mut by_newest: Vec<&Member> = family.members.iter().collect();
+        by_newest.sort_by_key(|member| std::cmp::Reverse(member.row.id));
+        for member in &by_newest {
+            if member.store == StoreKind::Btrfs {
+                destroy_data(&world_of(&member.row)?, &member.row.store_root, root)?;
             }
         }
-        self.ledger.retire_family(root.id).map_err(ledger_failure)?;
+        for member in &by_newest {
+            let world = world_of(&member.row)?;
+            RuntimePods::purge(&self.host.runtime_dir, &world).map_err(|error| {
+                Failure::new(
+                    "pods-busy",
+                    format!(
+                        "cannot remove the pods of `{world}`: {error}\nnext: stop anything using them, then retry `slipfork drop {root}`"
+                    ),
+                )
+            })?;
+        }
+        self.ledger
+            .retire_family(family.root.id)
+            .map_err(ledger_failure)?;
         self.ingress = None;
         Ok(())
+    }
+
+    /// `drop` for a root whose checkout is gone: refuses a live world, then destroys the family.
+    pub(crate) fn drop_root(
+        &mut self,
+        root: WorldRow,
+        emit: &mut dyn FnMut(Value),
+    ) -> Result<Value, Failure> {
+        let started = Instant::now();
+        let name = root.world_name.clone();
+        // A survivor is adopted first, so a serving root can never be mistaken for a stale row.
+        self.adopt_survivors(&scan_supervisors(&self.host.runtime_dir))?;
+        let owned = self.worlds.contains_key(&key_of(&root.checkout_path));
+        if owned
+            || matches!(
+                root.state,
+                WorldState::Live | WorldState::Booting | WorldState::Stopping
+            )
+        {
+            return Err(Failure::new(
+                "world-running",
+                format!(
+                    "world `{name}` is still running\nnext: run `slipfork down {name}`, then retry `slipfork drop {name}`"
+                ),
+            ));
+        }
+        let family = self.probe_family(root)?;
+        let plan = plan::drop_plan(&name);
+        plan::emit(&plan.rows, plan.rows.len(), emit);
+        emit(plan.stop.started(format!("stopping {name}")));
+        emit(plan.stop.finished("stopped".to_owned(), "no live pods", 0));
+        emit(plan.delete.started(format!("deleting {name}")));
+        let delete_started = Instant::now();
+        self.destroy_family(&family)?;
+        emit(plan.delete.finished(
+            "deleted".to_owned(),
+            "forks + data",
+            elapsed_ms(delete_started),
+        ));
+        Ok(json!({
+            "dropped": name,
+            "root": true,
+            "elapsed_ms": elapsed_ms(started),
+        }))
     }
 }

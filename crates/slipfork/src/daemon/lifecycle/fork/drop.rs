@@ -93,13 +93,18 @@ impl Core {
         };
         let (checkout, fork_row, root_checkout, root_world) = match resolved {
             // A row without a `forks` edge is a root: `drop` never deletes a root world.
-            Some(Resolved { fork: None, .. }) => {
-                return Err(Failure::new(
-                    "root-world",
-                    format!(
-                        "{name} is a root world; drop only removes forks\nnext: slipfork down {name}"
-                    ),
-                ));
+            // A root is dropped only once its checkout is gone: then `drop` is the one verb that
+            // deletes its data. A root with a checkout keeps the refusal.
+            Some(Resolved { world, fork: None }) => {
+                if world.checkout_path.is_dir() {
+                    return Err(Failure::new(
+                        "root-world",
+                        format!(
+                            "{name} is a root world; drop only removes forks\nnext: slipfork down {name}"
+                        ),
+                    ));
+                }
+                return self.drop_root(world, emit);
             }
             Some(Resolved {
                 world,

@@ -37,6 +37,7 @@ pub const LEGACY_WORLDS_JSON: &str = "worlds.json";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod adopt;
+mod family;
 mod support;
 
 pub use support::StatePaths;
@@ -362,40 +363,6 @@ impl StateDb {
                 .await
                 .map_err(LedgerError::db)?;
             worlds::Entity::delete_by_id(id)
-                .exec(&tx)
-                .await
-                .map_err(LedgerError::db)?;
-            tx.commit().await.map_err(LedgerError::db)?;
-            Ok(())
-        })
-    }
-
-    /// Deletes the root row `root_id` and every fork beneath it in one transaction.
-    ///
-    /// Each fork is re-parented onto the root first, so no `parent_id` edge can block a delete
-    /// and the fork rows go in any order; a fork's `worlds` row cascades its own edge.
-    pub(crate) fn retire_family(&self, root_id: i64) -> LedgerResult<()> {
-        let conn = self.writer_conn()?;
-        self.run(async {
-            let tx = conn.begin().await.map_err(LedgerError::db)?;
-            let family = forks::Entity::find()
-                .filter(forks::Column::RootId.eq(root_id))
-                .all(&tx)
-                .await
-                .map_err(LedgerError::db)?;
-            forks::Entity::update_many()
-                .col_expr(forks::Column::ParentId, Expr::value(root_id))
-                .filter(forks::Column::RootId.eq(root_id))
-                .exec(&tx)
-                .await
-                .map_err(LedgerError::db)?;
-            for fork in family {
-                worlds::Entity::delete_by_id(fork.world_id)
-                    .exec(&tx)
-                    .await
-                    .map_err(LedgerError::db)?;
-            }
-            worlds::Entity::delete_by_id(root_id)
                 .exec(&tx)
                 .await
                 .map_err(LedgerError::db)?;

@@ -265,6 +265,7 @@ impl Session {
             Err(error) => return self.target_failure(&error, json_mode),
         };
         let mut elapsed_ms = 0_u64;
+        let mut removed = false;
         let mut world = resolved.world.as_str().to_owned();
         let mut tui = BootTui::rows(
             self.ui(),
@@ -276,6 +277,7 @@ impl Session {
             json!({ "project": resolved.project }),
             &mut |event| {
                 if event["event"].as_str() == Some("stopped") {
+                    removed = event["removed"].as_bool().unwrap_or(false);
                     elapsed_ms = event["elapsed_ms"].as_u64().unwrap_or(elapsed_ms);
                     if let Some(name) = event["world"].as_str() {
                         world = name.to_owned();
@@ -291,7 +293,9 @@ impl Session {
                     if world.is_empty() {
                         world = reply["world"].as_str().unwrap_or_default().to_owned();
                     }
-                    return emit_json(&json!({ "world": world, "elapsed_ms": elapsed_ms }));
+                    return emit_json(&json!({
+                        "world": world, "elapsed_ms": elapsed_ms, "removed": removed,
+                    }));
                 }
                 ExitCode::SUCCESS
             }

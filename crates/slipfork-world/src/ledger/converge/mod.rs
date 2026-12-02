@@ -298,7 +298,7 @@ fn missing_checkout(
         format!("slipfork drop {}", world.world_name)
     } else {
         format!(
-            "restore {} or run `slipfork down {}`",
+            "restore {} or run `slipfork drop {}`",
             world.checkout_path.display(),
             world.world_name
         )

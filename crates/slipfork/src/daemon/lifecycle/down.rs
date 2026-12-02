@@ -12,6 +12,7 @@ use slipfork_world::{LedgerError, PodStatus, RuntimePods, WorldName, WorldRow, W
 
 use super::core::{Core, World, ledger_failure};
 use super::plan;
+use super::retire::Family;
 use crate::daemon::Failure;
 use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
@@ -33,6 +34,9 @@ impl Core {
                 .ok_or_else(|| Failure::new("bad-params", "`project` is required"))?,
         );
         let key = key_of(&project);
+        // A root whose checkout is gone is probed before anything moves: a refusal (an active fork,
+        // an unreadable or unmounted store) leaves every row and every process untouched.
+        let gone = self.gone_root(&project)?;
         if !self.worlds.contains_key(&key) {
             // A row this daemon does not own is either a survivor (prove it, then stop it) or a
             // settled/broken row the user explicitly asked `down` to clear.
@@ -42,6 +46,13 @@ impl Core {
                     "no world is running in this directory",
                 ));
             };
+            // Only a settled row settles without a stop: a `live`/`booting` row keeps its teardown
+            // (supervisor and pods reaped) and is settled after the stop below.
+            if matches!(row.state, WorldState::Stopped | WorldState::Broken) {
+                if let Some(family) = gone {
+                    return self.settle_gone(family, emit);
+                }
+            }
             match row.state {
                 // A survivor (or a row whose supervisor died) is stopped through the one
                 // teardown path, which proves the pid and reaps the group before settling.
@@ -75,13 +86,6 @@ impl Core {
                 format!("world `{}` is still starting", row.world_name),
             ));
         }
-        // A root whose checkout vanished while it served is retired once it has stopped.
-        let owned = world.row().clone();
-        let retire =
-            (!owned.checkout_path.is_dir() && !self.is_fork_row(owned.id)).then_some(owned);
-        if let Some(root) = &retire {
-            self.retire_blocker(root)?;
-        }
         let started = Instant::now();
         // The plan frame is announced before the first row: every pod the world reports, plus the
         // final run-subvolume sweep row this verb always prints.
@@ -105,9 +109,6 @@ impl Core {
                 "state": "stopped", "duration_ms": millis, "elapsed_ms": millis,
             }));
         })?;
-        if let Some(root) = &retire {
-            self.retire_root(root)?;
-        }
         // `sweep_ms` is the control plane's own teardown time, measured from the shutdown request
         // until the supervisor sweeps ephemeral pod rootfs clones and exits.
         let sweep_ms = stopped["sweep_ms"].as_u64().unwrap_or(0);
@@ -115,11 +116,48 @@ impl Core {
             "event": "finished", "kind": "removed", "name": "run subvolumes",
             "state": "", "duration_ms": sweep_ms, "elapsed_ms": sweep_ms,
         }));
+        let name = stopped["world"].as_str().unwrap_or_default().to_owned();
+        // A root whose checkout is gone is settled now that its teardown has finished.
+        let verdict = match gone {
+            Some(family) => Some(self.settle_gone_root(&family)?),
+            None => None,
+        };
+        let removed = verdict == Some(true);
+        emit(stopped_frame(
+            &name,
+            millis(started),
+            removed,
+            verdict.is_some(),
+        ));
+        let mut reply = stopped;
+        reply["removed"] = json!(removed);
+        Ok(reply)
+    }
+
+    /// Settles a root whose checkout is gone and nothing serves it: a family with no data is
+    /// removed, otherwise the root stays stopped with its data and the `drop` remedy.
+    fn settle_gone(
+        &mut self,
+        family: Family,
+        emit: &mut dyn FnMut(Value),
+    ) -> Result<Value, Failure> {
+        let started = Instant::now();
+        let name = family.root.world_name.clone();
         emit(json!({
-            "event": "stopped", "world": stopped["world"],
-            "elapsed_ms": millis(started),
+            "event": "started", "kind": "stopping", "name": name,
+            "step": 1, "total": 1,
         }));
-        Ok(stopped)
+        self.remove_lease(&family.root.checkout_path, &name);
+        let removed = self.settle_gone_root(&family)?;
+        self.ingress = None;
+        emit(stopped_frame(&name, millis(started), removed, true));
+        Ok(json!({
+            "stopped": true,
+            "world": name,
+            "sweep_ms": 0,
+            "swept": false,
+            "removed": removed,
+        }))
     }
 
     /// The pods the live world reports, read before its control plane is shut down.
@@ -232,8 +270,8 @@ impl Core {
     }
 
     /// Settles a row nothing owns: a root whose checkout still exists stays stopped (keeping its
-    /// name and world data), a fork row is deleted outright, and a root whose checkout is gone is
-    /// retired with its family.
+    /// name and world data), and a fork row is deleted outright. A root whose checkout is gone
+    /// goes through [`Self::settle_gone`] instead, after its store is probed.
     ///
     /// This is the remedy the `checkout missing` line names, so it must actually converge.
     fn settle_detached(
@@ -242,37 +280,33 @@ impl Core {
         emit: &mut dyn FnMut(Value),
     ) -> Result<Value, Failure> {
         let started = Instant::now();
-        let fork = self.is_fork_row(row.id);
-        let retire = !fork && !row.checkout_path.is_dir();
-        if retire {
-            self.retire_blocker(&row)?;
-        }
         emit(json!({
             "event": "started", "kind": "stopping", "name": row.world_name,
             "step": 1, "total": 1,
         }));
         self.remove_lease(&row.checkout_path, &row.world_name);
-        if fork {
+        if self.is_fork_row(row.id) {
             self.ledger
                 .delete_world_row(row.id)
                 .map_err(ledger_failure)?;
-        } else if retire {
-            self.retire_root(&row)?;
         } else {
             self.ledger
                 .mark_stopped(row.id, now_ms())
                 .map_err(ledger_failure)?;
         }
         self.ingress = None;
-        emit(json!({
-            "event": "stopped", "world": row.world_name,
-            "elapsed_ms": millis(started),
-        }));
+        emit(stopped_frame(
+            &row.world_name,
+            millis(started),
+            false,
+            false,
+        ));
         Ok(json!({
             "stopped": true,
             "world": row.world_name,
             "sweep_ms": 0,
             "swept": false,
+            "removed": false,
         }))
     }
 
@@ -286,6 +320,18 @@ impl Core {
 
 fn millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The final `stopped` frame. A removed root names its removal; a kept gone root names its one
+/// remedy, which is the only way to delete its data (`down` never destroys data).
+fn stopped_frame(world: &str, elapsed_ms: u64, removed: bool, gone: bool) -> Value {
+    let next = (gone && !removed).then(|| {
+        format!("restore the checkout, or run `slipfork drop {world}` to delete it and its data")
+    });
+    json!({
+        "event": "stopped", "world": world, "elapsed_ms": elapsed_ms,
+        "removed": removed, "next": next,
+    })
 }
 
 fn wait_exit(pid: u32, mut child: Option<&mut Child>, timeout: Duration) {

@@ -20,7 +20,7 @@ attempts: 0
 max_attempts: 3
 escalation: none
 created: "2026-12-02T20:59"
-updated: "2026-12-02T21:15"
+updated: "2026-12-02T21:56"
 ---
 
 # Defects (found by M3.226 live tutorial run)

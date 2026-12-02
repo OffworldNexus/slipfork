@@ -1,157 +1,216 @@
-//! A root whose checkout and store are both gone: a same-name checkout never adopts the dead row,
-//! and `down` removes that row.
+//! A root whose checkout is gone: dead rows are retired, never adopted into; `down` never destroys
+//! data; `drop` destroys a missing root's family.
 //!
-//! Real `/var/tmp` disk and the real `slipfork` binary; no Btrfs is needed. The dead store is a
-//! path that never existed, so it is not a usable Btrfs store, and the fresh world boots in its
-//! own store instead of the dead one.
+//! Real disk and the real `slipfork` binary, no mocks. Every test owns one scratch root with its
+//! own store, state, and runtime folder, and tears it all down even when an assertion fails. The
+//! scratch root lives on `/var/tmp` (or `/dev/shm` when `/var/tmp` is Btrfs), so every refusal here
+//! runs on every host. The Btrfs journey is in `dead_root_btrfs.rs` (feature `live`).
+//! Run as a non-root user: the unreadable-store test relies on a 0o000 folder binding this user.
 
-use std::fs;
-use std::fs::OpenOptions;
-use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+#[path = "support/dead_root.rs"]
+mod dead_root;
 
-use slipfork_world::WorldName;
-use slipfork_world::ledger::{ForkLedger, RootRequest, StatePaths};
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 
-const NOW: i64 = 1_700_000_000_000;
+use dead_root::{Scratch, checkout, dead_hello, named_rows, plain_base, register, run, text};
 
-fn scratch() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp")
-        .join(format!("slipfork-dead-root-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&root).expect("create the scratch root");
-    root
-}
-
-fn run(root: &Path, cwd: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_slipfork"))
-        .args(args)
-        .current_dir(cwd)
-        .env("NO_COLOR", "1")
-        .env("TERM", "dumb")
-        .env("XDG_RUNTIME_DIR", root.join("run"))
-        .env("XDG_STATE_HOME", root.join("state"))
-        .env("XDG_DATA_HOME", root.join("data"))
-        .output()
-        .expect("the slipfork binary must be runnable")
-}
-
-fn shutdown(root: &Path) {
-    let socket = root.join("run/daemon.sock");
-    if let Ok(mut stream) = UnixStream::connect(socket) {
-        let _ = stream.write_all(b"{\"v\":1,\"id\":\"bye\",\"method\":\"shutdown\"}\n");
-        let mut reply = [0_u8; 256];
-        let _ = stream.read(&mut reply);
-    }
-}
-
-fn checkout(path: &Path) {
-    fs::create_dir_all(path).expect("create the checkout");
-    fs::write(path.join("Forkfile"), "# forkfile: 0.1\n").expect("write the Forkfile");
-}
-
-fn ledger(state: &StatePaths, writer: bool) -> ForkLedger {
-    fs::create_dir_all(&state.state_dir).expect("state dir");
-    if writer {
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(state.state_dir.join("daemon.lock"))
-            .expect("daemon lock");
-        ForkLedger::open_writer(state.clone(), lock).expect("writer")
-    } else {
-        ForkLedger::open_reader(state.state_dir.clone()).expect("reader")
-    }
-}
-
-fn hello_rows(state: &StatePaths) -> Vec<String> {
-    ledger(state, false)
-        .list()
-        .expect("rows")
-        .worlds
-        .into_iter()
-        .filter(|row| row.world_name == "hello")
-        .map(|row| row.checkout_path.display().to_string())
-        .collect()
-}
-
-/// The dead row is registered under a checkout that vanishes, with a store that never existed.
+/// A same-name checkout's `up` retires the dead row instead of adopting it.
 #[test]
-fn a_dead_root_is_retired_not_adopted_and_down_removes_it() {
-    let guard = Scratch(scratch());
-    let root = guard.0.clone();
-    let state = StatePaths::new(root.join("state/slipfork"));
-    let dead_store = root.join("gone/.slipfork-store");
-    let old = root.join("a/hello");
-    checkout(&old);
-    let writer = ledger(&state, true);
-    writer
-        .register_root(RootRequest {
-            name: WorldName::parse("hello").expect("valid name"),
-            checkout_path: old.clone(),
-            store_root: dead_store.clone(),
-            now_ms: NOW,
-        })
-        .expect("register the dead row");
-    drop(writer);
-    fs::remove_dir_all(&old).expect("the old checkout vanishes");
+fn adopting_a_dead_root_retires_it_before_the_fresh_boot() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    let dead_store = dead_hello(&scratch);
 
-    // A same-name checkout runs `up`: the dead row is retired, never adopted into its store.
     let new = root.join("b/hello");
     checkout(&new);
     let up = run(&root, &new, &["up"]);
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&up.stdout),
-        String::from_utf8_lossy(&up.stderr)
-    );
-    assert!(!text.contains("adopted world"), "no adoption: {text}");
+    let out = text(&up);
+    assert!(!out.contains("adopted world"), "no adoption: {out}");
     assert!(
-        text.contains("retired `hello`: its checkout"),
-        "one informational retire line: {text}"
+        out.contains("retired `hello`: its checkout"),
+        "one informational retire line: {out}"
     );
     assert!(
-        !text.contains(&format!("store: `{}`", dead_store.display())),
-        "the fresh boot never fails against the dead store: {text}"
+        !out.contains(&format!("store: `{}`", dead_store.display())),
+        "the fresh boot never fails against the dead store: {out}"
     );
+    let owned = named_rows(&scratch.state(), "hello");
+    assert_eq!(owned.len(), 1, "exactly one `hello` row: {owned:?}");
     assert_eq!(
-        hello_rows(&state),
-        vec![new.display().to_string()],
-        "exactly the new checkout owns `hello`"
+        owned[0].0,
+        new.display().to_string(),
+        "the new checkout owns it"
     );
-
-    // The vanished checkout is removed by `down`, and no read-only verb still lists it.
-    fs::remove_dir_all(&new).expect("the new checkout vanishes");
-    let down = run(&root, &root, &["down", "hello"]);
-    assert_eq!(down.status.code(), Some(0), "{down:?}");
-    assert!(
-        hello_rows(&state).is_empty(),
-        "`down` removes the broken root row"
-    );
-    let status = run(&root, &root, &["status", "--json"]);
-    let stdout = String::from_utf8_lossy(&status.stdout);
-    assert!(
-        !stdout.contains("\"world\":\"hello\""),
-        "status no longer lists the removed world: {stdout}"
+    assert_ne!(
+        owned[0].1, dead_store,
+        "the new row never binds the dead store"
     );
 }
 
-/// Stops the scratch daemon and removes the scratch root, even when an assertion fails first.
-struct Scratch(PathBuf);
+/// A root whose store sits behind an unreadable folder refuses `up` and `down`, keeping its row.
+#[test]
+fn an_unreadable_store_refuses_up_and_down_and_keeps_the_row() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    let locked = root.join("locked");
+    let store = locked.join(".slipfork-store");
+    fs::create_dir_all(&store).expect("create the store folder");
+    scratch.lock(&locked);
+    assert!(
+        fs::metadata(&store).is_err(),
+        "the lock must bind: run this test as a non-root user (root reads 0o000 folders)"
+    );
+    let old = root.join("a/hello");
+    checkout(&old);
+    register(&scratch.state(), "hello", &old, &store);
+    fs::remove_dir_all(&old).expect("the old checkout vanishes");
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        shutdown(&self.0);
-        let _ = fs::remove_dir_all(&self.0);
-    }
+    let new = root.join("b/hello");
+    checkout(&new);
+    let up = run(&root, &new, &["up"]);
+    let out = text(&up);
+    // `up` observes every row's store before it boots, so the unreadable folder refuses there.
+    assert_eq!(up.status.code(), Some(1), "{out}");
+    assert!(out.contains("Permission denied"), "{out}");
+    assert_eq!(
+        named_rows(&scratch.state(), "hello").len(),
+        1,
+        "the row survives: {out}"
+    );
+
+    let down = run(&root, &root, &["down", "hello"]);
+    let out = text(&down);
+    assert_eq!(down.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("Permission denied") || out.contains("cannot read the store"),
+        "{out}"
+    );
+    assert_eq!(
+        named_rows(&scratch.state(), "hello").len(),
+        1,
+        "`down` keeps the row: {out}"
+    );
+    assert!(
+        fs::metadata(&store).is_err(),
+        "nothing was changed under the lock"
+    );
+    let _ = fs::set_permissions(&locked, Permissions::from_mode(0o755));
+}
+
+/// `down` on a root whose checkout and store are both gone removes its row.
+#[test]
+fn down_removes_a_root_whose_checkout_and_store_are_gone() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    dead_hello(&scratch);
+
+    let down = run(&root, &root, &["down", "hello"]);
+    let out = text(&down);
+    assert_eq!(down.status.code(), Some(0), "{out}");
+    assert!(
+        out.contains("✓ Removed hello (checkout and store gone)"),
+        "{out}"
+    );
+    assert!(
+        named_rows(&scratch.state(), "hello").is_empty(),
+        "the row is gone"
+    );
+}
+
+/// `down` refuses while the root's store folder exists but its disk is not mounted.
+#[test]
+fn down_refuses_a_store_whose_disk_is_unmounted() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    let mount = root.join("mnt");
+    fs::create_dir_all(&mount).expect("the mount point exists, the disk is not mounted");
+    let old = root.join("a/hello");
+    checkout(&old);
+    register(
+        &scratch.state(),
+        "hello",
+        &old,
+        &mount.join(".slipfork-store"),
+    );
+    fs::remove_dir_all(&old).expect("the old checkout vanishes");
+
+    let down = run(&root, &root, &["down", "hello"]);
+    let out = text(&down);
+    assert_eq!(down.status.code(), Some(1), "{out}");
+    assert!(out.contains("is missing but its folder"), "{out}");
+    assert!(out.contains("next: mount the filesystem"), "{out}");
+    assert_eq!(
+        named_rows(&scratch.state(), "hello").len(),
+        1,
+        "the row survives: {out}"
+    );
+}
+
+/// A store that is a plain folder, not Btrfs, refuses `down` and keeps the row.
+#[test]
+fn down_refuses_a_store_that_is_not_btrfs() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    let store = root.join("plain/.slipfork-store");
+    fs::create_dir_all(&store).expect("a plain store folder");
+    let old = root.join("a/hello");
+    checkout(&old);
+    register(&scratch.state(), "hello", &old, &store);
+    fs::remove_dir_all(&old).expect("the old checkout vanishes");
+
+    let down = run(&root, &root, &["down", "hello"]);
+    let out = text(&down);
+    assert_eq!(down.status.code(), Some(1), "{out}");
+    assert!(out.contains("is not on Btrfs"), "{out}");
+    assert_eq!(
+        named_rows(&scratch.state(), "hello").len(),
+        1,
+        "the row survives: {out}"
+    );
+}
+
+/// `drop` of a root whose checkout is present keeps the existing refusal.
+#[test]
+fn drop_keeps_refusing_a_root_with_a_checkout() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    let present = root.join("a/hello");
+    checkout(&present);
+    register(
+        &scratch.state(),
+        "hello",
+        &present,
+        &root.join("gone/.slipfork-store"),
+    );
+
+    let drop = run(&root, &root, &["drop", "hello"]);
+    let out = text(&drop);
+    assert_eq!(drop.status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("is a root world; drop only removes forks"),
+        "{out}"
+    );
+    assert!(present.is_dir(), "the checkout is never touched");
+    assert_eq!(named_rows(&scratch.state(), "hello").len(), 1);
+}
+
+/// `drop` of a root whose checkout is gone deletes its row and reports the family it removed.
+#[test]
+fn drop_removes_a_root_whose_checkout_is_gone() {
+    let scratch = Scratch::new(&plain_base());
+    let root = scratch.root().to_path_buf();
+    dead_hello(&scratch);
+
+    let drop = run(&root, &root, &["drop", "hello"]);
+    let out = text(&drop);
+    assert_eq!(drop.status.code(), Some(0), "{out}");
+    assert!(
+        out.contains("✓ Dropped hello (checkout missing; forks and data deleted)"),
+        "{out}"
+    );
+    assert!(
+        named_rows(&scratch.state(), "hello").is_empty(),
+        "the row is gone"
+    );
 }

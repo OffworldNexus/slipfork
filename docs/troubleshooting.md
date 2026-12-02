@@ -85,7 +85,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then `slipfork doctor` |
 | `several routes match` | `slipfork open <service>` names the one route you want |
 | `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` (same as `--force`) discards the checkout |
-| `checkout missing` on a root world | `slipfork down <world>` removes it (and its data while its store is still Btrfs); restore the checkout first if you want to keep that data |
+| `checkout missing` on a root world | Restore the checkout to keep its data. Otherwise `slipfork drop <world>` deletes its data and rows (refused while it runs; `slipfork down <world>` stops it first) |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
 | `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339. The command exits `2` with an `error:` line and a `next:` line |

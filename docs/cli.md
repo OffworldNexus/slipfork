@@ -44,7 +44,8 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 | `slipfork status` | Every world as one tree, running or stopped; bare `slipfork` is the same verb |
 | `slipfork ps` | The same tree scoped to this directory's world or fork |
 | `slipfork up [TARGET] [-F FEATURES] [--no-default-features] [--no-cache]` | Boot this directory's `Forkfile`, a `.forks/<name>` checkout, or a registered world/fork; `--no-cache` rebuilds every image instead of reusing sealed stamps |
-| `slipfork down [TARGET]` | Stop this directory's world, or the named world/fork, and every pod in it; data and logs are kept. A root whose checkout is gone is removed with its forks (and its data, while its store is still Btrfs) |
+| `slipfork down [TARGET]` | Stop this directory's world, or the named world/fork, and every pod in it; data and logs are kept. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept, and `drop` deletes it |
+| `slipfork drop <ROOT>` | Delete a root whose checkout is gone, with its forks, data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart a service, a world/fork, or every service here |
 | `slipfork fork [NAME] [-F FEATURES] [--no-default-features]` | Snapshot code and world data, boot the fork on its own URL; `NAME` defaults to the checkout's git branch |
 | `slipfork drop <NAME> [-f]` | Stop a fork and delete its snapshots; `-f` (`--force`) discards uncommitted changes in the fork checkout |

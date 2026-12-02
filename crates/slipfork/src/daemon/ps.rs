@@ -87,7 +87,7 @@ fn take(
 pub fn checkout_problem(fork: Option<&str>, world: &str) -> String {
     match fork {
         Some(fork) => format!("checkout missing — run `slipfork drop {fork}`"),
-        None => format!("checkout missing — restore it or run `slipfork down {world}`"),
+        None => format!("checkout missing — restore it or run `slipfork drop {world}`"),
     }
 }
 
@@ -99,7 +99,7 @@ pub fn with_remedy(problem: &str, fork: Option<&str>, world: &str) -> String {
     }
     let remedy = match fork {
         Some(fork) => format!("run `slipfork drop {fork}`"),
-        None => format!("restore it or run `slipfork down {world}`"),
+        None => format!("restore it or run `slipfork drop {world}`"),
     };
     format!("{problem} — {remedy}")
 }
