@@ -4824,3 +4824,11 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-02T21:55 [M3.229] (lead) created (task) M3.227 follow-ups
 - 2026-12-02T21:56 [M3.227] (lead) final Triad: arch PASS, tests PASS, UX FAIL on one invalid-world double next: wording (deferred to M3.229 with the other non-data findings); make check 731 pass
 - 2026-12-02T21:56 [M3.227] (lead) status active -> done
+- 2026-12-02T21:57 [M3.230] (conductor) created (task) Live journey asserts the pre-M3.227 down behaviour (PR #9 CI red)
+- 2026-12-02T21:57 [M3.230] (conductor) status ready -> active
+- 2026-12-02T23:59 [M3.230] (lead) status active -> done
+- 2026-12-03T00:05 [M3.231] (conductor) created (task) Live harness: target the lab's own daemon and reap leaked lab daemons
+- 2026-12-03T00:05 [M3.231] (conductor) status ready -> active
+- 2026-12-03T00:07 [M3.232] (conductor) created (task) Packages: opensuse/tumbleweed leg can't refresh repo-oss, crun missing
+- 2026-12-03T00:07 [M3.232] (conductor) status ready -> active
+- 2026-12-03T00:11 [M3.232] (lead) status active -> done
