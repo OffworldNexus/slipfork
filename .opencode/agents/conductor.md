@@ -16,6 +16,16 @@ permissions:
   - action: shell
     resource: "git push --set-upstream origin release/*"
     effect: allow
+  # Throwaway CI probe branches (reproduce runner-only failures); never develop/main.
+  - action: shell
+    resource: "git push origin ci/*"
+    effect: allow
+  - action: shell
+    resource: "git push -u origin ci/*"
+    effect: allow
+  - action: shell
+    resource: "git push origin --delete ci/*"
+    effect: allow
   - action: shell
     resource: "git push *--force*"
     effect: deny
