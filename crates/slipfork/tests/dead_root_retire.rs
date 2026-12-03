@@ -26,37 +26,36 @@ use dead_root::{
 };
 use slipfork_world::{ChainEntry, ForkName, ForkRequest, RootRequest, WorldName};
 
-/// A same-name checkout's `up` retires the dead row instead of adopting it.
+/// A same-name checkout off Btrfs is refused before any registry change: the dead row keeps its
+/// checkout and its store, and nothing is retired or booted. The retire path itself runs on Btrfs
+/// in `dead_root_btrfs` (feature `live`).
 #[test]
-fn adopting_a_dead_root_retires_it_before_the_fresh_boot() {
+fn a_refused_off_btrfs_checkout_leaves_the_dead_row_unchanged() {
     let _lab = lab();
     let scratch = Scratch::new(&plain_base());
     let root = scratch.root().to_path_buf();
     let dead_store = dead_hello(&scratch);
+    let dead_checkout = root.join("a/hello");
 
     let new = root.join("b/hello");
     checkout(&new);
     let up = run(&root, &new, &["up"]);
     let out = text(&up);
-    assert!(!out.contains("adopted world"), "no adoption: {out}");
+    assert_eq!(up.status.code(), Some(1), "{out}");
     assert!(
-        out.contains("retired `hello`: its checkout"),
-        "one informational retire line: {out}"
+        out.contains(&format!("`{}` is not on Btrfs", new.display())),
+        "the refusal names the new checkout and its cause: {out}"
     );
+    assert_eq!(out.matches("next:").count(), 1, "one remedy: {out}");
     assert!(
-        !out.contains(&format!("store: `{}`", dead_store.display())),
-        "the fresh boot never fails against the dead store: {out}"
+        !out.contains("adopted world") && !out.contains("retired `hello`"),
+        "a refused checkout changes nothing in the registry: {out}"
     );
     let owned = named_rows(&scratch.state(), "hello");
-    assert_eq!(owned.len(), 1, "exactly one `hello` row: {owned:?}");
     assert_eq!(
-        owned[0].0,
-        new.display().to_string(),
-        "the new checkout owns it"
-    );
-    assert_ne!(
-        owned[0].1, dead_store,
-        "the new row never binds the dead store"
+        owned,
+        vec![(dead_checkout.display().to_string(), dead_store)],
+        "the dead row still names its old checkout and store"
     );
 }
 

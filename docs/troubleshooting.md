@@ -47,6 +47,8 @@ emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
 | Symptom | Command |
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | [Mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) and move the checkout there |
+| `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: `up` refused before it adopted the old world. Move the checkout onto Btrfs, then run `slipfork up` there |
+| `checkout missing — restore it or run slipfork drop <world>` in `ps` | The registry still owns a checkout that is gone. Restore it, or run `slipfork drop <world>` to delete that world |
 | `crun not installed` | `sudo apt-get install crun` · `sudo dnf install crun` · `sudo pacman -S crun` · `sudo apk add crun` |
 | Rootless containers blocked by AppArmor | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
 | `rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |

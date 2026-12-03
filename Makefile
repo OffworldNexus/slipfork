@@ -28,6 +28,7 @@ LIVE_SUITES := \
 	slipfork-world/socket_paths_live \
 	slipfork/critical_world_journey \
 	slipfork/critical_heads_live \
+	slipfork/root_adopt_live \
 	slipfork/critical_fork_live \
 	slipfork/critical_registry_live \
 	slipfork/logs_colour_live \

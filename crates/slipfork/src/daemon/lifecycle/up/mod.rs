@@ -6,6 +6,7 @@
 mod adopt;
 mod append;
 mod boot_log;
+mod checkout;
 mod heal;
 mod idle;
 mod plan;
@@ -262,6 +263,9 @@ impl Core {
     /// runs it, so a fork checkout booted without its ancestors repairs the chain from disk
     /// instead of demanding a row nobody wrote. A moved root is adopted first, and every row it
     /// registers stays in the root's recorded store, not the leaf checkout's mount.
+    ///
+    /// The checkouts a registration would touch are proven usable first (Btrfs, readable, a
+    /// compiling `Forkfile`), so a refused checkout leaves the ledger exactly as it was.
     pub(crate) fn ensure_chain(
         &mut self,
         project: &Path,
@@ -270,6 +274,10 @@ impl Core {
         let chain = self.chain_entries(project, requested)?;
         let root_checkout = chain[0].checkout_path.clone();
         let root_world = chain[0].world_name.clone();
+        checkout::validate(project)?;
+        if root_checkout != project {
+            checkout::validate(&root_checkout)?;
+        }
         let adopted = self.adopt_moved(&root_checkout, &root_world)?;
         let store = adopted.map_or_else(|| self.store_root(&root_checkout), |row| row.store_root);
         self.ledger
