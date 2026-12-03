@@ -2,7 +2,7 @@
 id: M3.236
 title: "M3.233 gate follow-ups: env concurrency, LOC splits, weak tests, stale-daemon UX, pnpm audit"
 kind: task
-status: ready
+status: done
 owner: implementer
 priority: 3
 depends_on: []
@@ -13,24 +13,30 @@ paths:
   - "crates/slipfork-world/tests/world_env_live.rs"
   - "crates/slipfork-forkfile/src/boot.rs"
   - "crates/slipfork-forkfile/src/boot/**"
+  - crates/slipfork/src/daemon/mod.rs
   - "crates/slipfork/src/daemon/lifecycle/up/**"
   - crates/slipfork/src/daemon/identity.rs
   - crates/slipfork/src/daemon/boot.rs
+  - crates/slipfork/src/daemon/lease.rs
+  - "crates/slipfork/src/daemon/lease/**"
   - "crates/slipfork/src/world/runtime/**"
+  - crates/slipfork/src/world/up.rs
+  - "crates/slipfork/src/daemon/lifecycle/logs/**"
   - crates/slipfork/src/ui/report/failure.rs
   - crates/slipfork/tests/critical_cli_surface.rs
   - crates/slipfork/tests/critical_status_live.rs
   - crates/slipfork/tests/critical_world_journey.rs
   - crates/slipfork/tests/critical_fork_live.rs
+  - crates/slipfork/tests/critical_forkfile.rs
   - docs/cli.md
   - "docs/agents-and-opencode.md"
   - "specs/02-cli-ux.md"
   - README.md
-attempts: 0
+attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-12-03T02:39"
-updated: "2026-12-03T12:56"
+updated: "2026-12-03T16:23"
 ---
 
 # Owner

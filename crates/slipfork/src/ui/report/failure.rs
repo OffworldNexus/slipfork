@@ -285,15 +285,15 @@ mod tests {
     fn an_embedded_next_wins_over_the_fallback_remedy() {
         let failure = Failure::remedied(
             "supervisor-exited",
-            "the supervisor exited\nnext: inspect `.slipfork/supervisor.log`",
+            "the supervisor exited\nnext: inspect `host.boot.log`",
             "retry `slipfork up`",
         );
-        assert_eq!(failure.next, "inspect `.slipfork/supervisor.log`");
+        assert_eq!(failure.next, "inspect `host.boot.log`");
         assert_eq!(
             failure.human(Palette::new(false), false),
             vec![
                 "error: the supervisor exited".to_owned(),
-                "next: inspect `.slipfork/supervisor.log`".to_owned(),
+                "next: inspect `host.boot.log`".to_owned(),
             ]
         );
     }
@@ -302,13 +302,13 @@ mod tests {
     fn the_json_projection_keeps_every_message_line() {
         let value = Failure::new(
             "boot-failed",
-            "the supervisor exited\n\ninspect `.slipfork/supervisor.log`",
+            "the supervisor exited\n\ninspect `host.boot.log`",
             "run `slipfork up`",
         )
         .json();
         assert_eq!(
             value["error"]["message"],
-            "the supervisor exited\ninspect `.slipfork/supervisor.log`"
+            "the supervisor exited\ninspect `host.boot.log`"
         );
     }
 

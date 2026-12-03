@@ -12,6 +12,7 @@ use super::super::super::Failure;
 use super::super::super::rpc::key_of;
 use super::super::core::{Core, World};
 use super::super::stream::{SHELLABLE, load_document, project_param, world_rows};
+use super::super::up::HOST_BOOT_STEM;
 use super::{LogStream, RunIndex, log_store_of};
 use crate::ps::PsKind;
 use crate::world::features::WorldFeatures;
@@ -431,7 +432,11 @@ fn service_ids(project: &Path, document: Option<&Forkfile>) -> Result<Vec<String
         .collect())
 }
 
-/// Every `<id>.log` stem in one world's capture directory, sorted.
+/// Stems in the world's capture dir that are not services: the host boot log (named by its path in a
+/// failure), the supervisor journal, and the egress forwarder log.
+const NON_SERVICE_CAPTURES: [&str; 3] = [HOST_BOOT_STEM, "supervisor", "slirp4netns"];
+
+/// Every service `<id>.log` stem in one world's capture directory, sorted.
 fn capture_ids(dir: &Path) -> Vec<String> {
     let mut ids: Vec<String> = fs::read_dir(dir)
         .map(|entries| {
@@ -439,11 +444,36 @@ fn capture_ids(dir: &Path) -> Vec<String> {
                 .flatten()
                 .filter_map(|entry| {
                     let name = entry.file_name().into_string().ok()?;
-                    name.strip_suffix(".log").map(str::to_owned)
+                    name.strip_suffix(".log")
+                        .filter(|id| !NON_SERVICE_CAPTURES.contains(id))
+                        .map(str::to_owned)
                 })
                 .collect()
         })
         .unwrap_or_default();
     ids.sort();
     ids
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use std::fs;
+
+    use super::capture_ids;
+
+    /// Only service captures are ids: the host boot log, the supervisor journal, and the egress
+    /// forwarder log share the world's capture dir but are not services.
+    #[test]
+    fn capture_ids_lists_only_service_captures() {
+        let dir = tempfile::TempDir::new_in("/var/tmp").expect("disk-backed capture dir");
+        for name in [
+            "boot.log",
+            "host.boot.log",
+            "supervisor.log",
+            "slirp4netns.log",
+        ] {
+            fs::write(dir.path().join(name), "captured\n").expect("seed a capture");
+        }
+        assert_eq!(capture_ids(dir.path()), ["boot"]);
+    }
 }

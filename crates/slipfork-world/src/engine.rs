@@ -1,5 +1,7 @@
+mod envs;
 mod observe;
 pub(crate) mod readiness;
+mod strip;
 mod teardown;
 
 use std::fs::{self, File};
@@ -11,6 +13,16 @@ use crate::error::{Error, Result};
 use crate::layout::{self, ForkName, StoreLayout, WorldName};
 use crate::port::{Dirtiness, ForkPaths, WorldEngine};
 use crate::resources::ResourceKind;
+
+/// Whether `path` is a live subvolume. An entry a racing reaper already unlinked is `false`; every
+/// other probe failure propagates, so a fork that cannot classify an entry fails closed instead of
+/// silently dropping it from the snapshot set.
+fn is_live_subvolume(path: &Path) -> Result<bool> {
+    match btrfs::is_subvolume_path(path) {
+        Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        probe => probe,
+    }
+}
 
 /// Btrfs adapter behind the [`WorldEngine`] port.
 ///
@@ -127,56 +139,6 @@ impl BtrfsEngine {
         let parent = Self::open_dir(&parent)?;
         btrfs::destroy(&parent, path, &name)
     }
-
-    /// Strips Slipfork's own bookkeeping out of a freshly created checkout.
-    ///
-    /// `SNAP_CREATE_V2` clones the whole project tree, so the parent's `.forks` tree and the
-    /// `.slipfork-store` mount store would surface inside the new checkout (as nested stubs or as
-    /// copied entries) and be advertised as phantom forks. Both names are removed from the
-    /// checkout only — the parent tree is never mutated. A nested subvolume is unsealed and
-    /// destroyed through the engine, anything else through `remove_dir_all`, and an entry a
-    /// racing reaper already unlinked is `Ok(())`.
-    fn strip_managed_dirs(&self, checkout: &Path) -> Result<()> {
-        let entries =
-            fs::read_dir(checkout).map_err(|source| Error::io("read", checkout, source))?;
-        for entry in entries {
-            let entry = entry.map_err(|source| Error::io("read", checkout, source))?;
-            let name = entry.file_name();
-            if !layout::is_managed_entry(&name) {
-                continue;
-            }
-            let path = entry.path();
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(source) if source.kind() == io::ErrorKind::NotFound => continue,
-                Err(source) => return Err(Error::io("inspect", &path, source)),
-            };
-            if metadata.is_dir() {
-                let is_subvolume = match btrfs::is_subvolume_path(&path) {
-                    Ok(is_subvolume) => is_subvolume,
-                    Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                // Reachable when the project itself is the Btrfs mount root: `<project>/.slipfork-store`
-                // is then a real nested subvolume and must go through `SNAP_DESTROY_V2`. A normal
-                // project snapshot only surfaces an `ino == 2` stub, which `remove_dir_all` reaps.
-                if is_subvolume {
-                    Self::destroy_subvolume(&path)?;
-                } else if let Err(source) = fs::remove_dir_all(&path)
-                    && source.kind() != io::ErrorKind::NotFound
-                {
-                    return Err(Error::io("remove", &path, source));
-                }
-            } else if let Err(source) = fs::remove_file(&path)
-                && source.kind() != io::ErrorKind::NotFound
-            {
-                return Err(Error::io("remove", &path, source));
-            }
-        }
-        Ok(())
-    }
 }
 
 impl BtrfsEngine {
@@ -220,36 +182,6 @@ impl BtrfsEngine {
     }
 }
 
-impl BtrfsEngine {
-    /// Every `envs/<world>/<image>` entry of `owner`, subvolume or not, keyed by its image name.
-    fn env_entries(owner: &Path) -> Result<Vec<(String, PathBuf)>> {
-        if !owner.is_dir() {
-            return Ok(Vec::new());
-        }
-        let entries = fs::read_dir(owner).map_err(|source| Error::io("read", owner, source))?;
-        let mut envs = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|source| Error::io("read", owner, source))?;
-            if let Some(image) = entry.file_name().to_str() {
-                envs.push((image.to_owned(), entry.path()));
-            }
-        }
-        Ok(envs)
-    }
-
-    /// Destroys every venv in one `envs/<owner>` directory, then the emptied directory itself.
-    fn drop_env_dir(owner: &Path) -> Result<()> {
-        for (_, path) in Self::env_entries(owner)? {
-            teardown::destroy_if_present(&path)?;
-        }
-        match fs::remove_dir(owner) {
-            Ok(()) => Ok(()),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(Error::io("remove", owner, source)),
-        }
-    }
-}
-
 impl WorldEngine for BtrfsEngine {
     fn ensure_store(&self) -> Result<()> {
         // The data-home fallback (`<data_home>/slipfork/store`) and a fresh project mount both
@@ -277,31 +209,7 @@ impl WorldEngine for BtrfsEngine {
     }
 
     fn ensure_env(&self, world: &WorldName, image: &str) -> Result<PathBuf> {
-        // An image name is one path component; anything else could escape `envs/<world>`.
-        if image.is_empty() || image == "." || image == ".." || image.contains('/') {
-            return Err(Error::UnsupportedPath {
-                path: self.layout.world_env(world, image),
-            });
-        }
-        self.ensure_store()?;
-        let path = self.layout.world_env(world, image);
-        if path.exists() && !btrfs::is_subvolume_path(&path)? {
-            // A plain leftover (a crash mid-create) is never a venv; replace it with a subvolume.
-            teardown::destroy_if_present(&path)?;
-        }
-        if !path.exists() {
-            let dir = self.layout.world_envs(world);
-            fs::create_dir_all(&dir).map_err(|source| Error::io("create", &dir, source))?;
-            // Services of one image start in the same instant and race here. The loser's create
-            // fails with `EEXIST` once the winner's subvolume is in place, so adopt that subvolume
-            // instead of failing the start. Any other create failure still surfaces unchanged.
-            match Self::create_subvolume(&path) {
-                Ok(()) => {}
-                Err(_) if btrfs::is_subvolume_path(&path).unwrap_or(false) => {}
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(path)
+        self.ensure_world_env(world, image)
     }
 
     fn create_subvolume(&self, path: &Path) -> Result<()> {
@@ -357,23 +265,29 @@ impl WorldEngine for BtrfsEngine {
                 let file_name = entry.file_name();
                 let reusable = file_name.to_str().is_some_and(crate::pod::is_reusable_pod);
                 let source_path = entry.path();
-                if reusable && btrfs::is_subvolume_path(&source_path).unwrap_or(false) {
+                if reusable && is_live_subvolume(&source_path)? {
                     jobs.push((source_path, fork_pods.join(file_name)));
                 }
             }
         }
         // Every world-owned venv of the parent forks with it, in the same transaction: the fork's
         // `uv` env is its own subvolume, so a host `uv add` or a fork's setup never reaches the parent.
-        let parent_envs = Self::env_entries(&self.layout.world_envs(world))?;
-        if !parent_envs.is_empty() {
+        // Every venv is probed before the fork directory exists, so a probe error leaves nothing behind.
+        let mut env_jobs = Vec::new();
+        for (image, source_path) in Self::env_entries(&self.layout.world_envs(world))? {
+            if is_live_subvolume(&source_path)? {
+                env_jobs.push((source_path, image));
+            }
+        }
+        if !env_jobs.is_empty() {
             let fork_envs = self.layout.world_envs(&forked);
             fs::create_dir_all(&fork_envs)
                 .map_err(|source| Error::io("create", &fork_envs, source))?;
-            for (image, source_path) in parent_envs {
-                if btrfs::is_subvolume_path(&source_path).unwrap_or(false) {
-                    jobs.push((source_path, fork_envs.join(image)));
-                }
-            }
+            jobs.extend(
+                env_jobs
+                    .into_iter()
+                    .map(|(source_path, image)| (source_path, fork_envs.join(image))),
+            );
         }
         // Issue every `SNAP_CREATE_V2` ioctl concurrently so they join the same Btrfs transaction
         // (`cur_trans->transaction->pending_snapshots`) and share one superblock barrier commit.

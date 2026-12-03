@@ -1241,6 +1241,12 @@ fn world_up_restart_down_journey() {
     let project_before = fs::metadata(&good).expect("stat the project");
     let app_before = fs::metadata(good.join("app.py")).expect("stat app.py");
     let forkfile_before = fs::metadata(good.join("Forkfile")).expect("stat Forkfile");
+    // A host `.venv` the checkout owns: `up` must leave its inode untouched, never replace or fill it.
+    let host_venv = good.join(".venv");
+    fs::create_dir_all(host_venv.join("bin")).expect("host .venv bin");
+    fs::write(host_venv.join("pyvenv.cfg"), "home = /host/python\n").expect("host pyvenv.cfg");
+    let venv_before = fs::metadata(&host_venv).expect("stat the host .venv");
+    let venv_cfg_before = fs::metadata(host_venv.join("pyvenv.cfg")).expect("stat pyvenv.cfg");
     let listing_before = sorted_listing(&parent);
 
     // 1. First boot: exactly one deduplicated `uv sync`, then hooks and both services.
@@ -1272,6 +1278,56 @@ fn world_up_restart_down_journey() {
         (forkfile_after.ino(), forkfile_after.dev()),
         (forkfile_before.ino(), forkfile_before.dev()),
         "`up` must leave `Forkfile` in place"
+    );
+    // The `uv` venv is world-owned: the first `up` creates `envs/good/app` in the store, and the
+    // checkout never gains a `.venv` of its own (pods bind the world venv, never the host's).
+    let world_env = StoreLayout::at(&journey.store_root)
+        .world_env(&WorldName::parse("good").expect("world name"), "app");
+    // Probe entries with `symlink_metadata`, never through them: uv's `bin/python` links to the
+    // image's own interpreter, a path that exists only inside the pod, so it dangles on the host.
+    // `pyvenv.cfg` is uv's regular-file marker of a created venv.
+    let missing = |path: &Path, err: io::Error| {
+        format!(
+            "`up` must create the world venv entry `{}`: {err}\n`up` stderr:\n{}",
+            path.display(),
+            first_err
+        )
+    };
+    let env_entry = fs::symlink_metadata(&world_env)
+        .unwrap_or_else(|err| panic!("{}", missing(&world_env, err)));
+    assert!(
+        env_entry.is_dir(),
+        "the world venv `{}` must be the store's venv directory",
+        world_env.display()
+    );
+    let python = world_env.join("bin/python");
+    let python_entry =
+        fs::symlink_metadata(&python).unwrap_or_else(|err| panic!("{}", missing(&python, err)));
+    assert!(
+        python_entry.file_type().is_symlink() || python_entry.is_file(),
+        "`{}` must be uv's interpreter link",
+        python.display()
+    );
+    let cfg = world_env.join("pyvenv.cfg");
+    let cfg_entry =
+        fs::symlink_metadata(&cfg).unwrap_or_else(|err| panic!("{}", missing(&cfg, err)));
+    assert!(
+        cfg_entry.is_file(),
+        "`{}` must be uv's regular-file venv marker",
+        cfg.display()
+    );
+    let venv_after = fs::metadata(&host_venv).expect("restat the host .venv after `up`");
+    assert_eq!(
+        (venv_after.ino(), venv_after.dev()),
+        (venv_before.ino(), venv_before.dev()),
+        "`up` must leave the checkout's `.venv` inode in place"
+    );
+    let venv_cfg_after =
+        fs::metadata(host_venv.join("pyvenv.cfg")).expect("restat pyvenv.cfg after `up`");
+    assert_eq!(
+        (venv_cfg_after.ino(), venv_cfg_after.dev()),
+        (venv_cfg_before.ino(), venv_cfg_before.dev()),
+        "`up` must leave the checkout's `.venv/pyvenv.cfg` in place"
     );
     assert_eq!(
         fs::read_to_string(good.join("app.py")).expect("read app.py after `up`"),
@@ -4118,3 +4174,76 @@ pathlib.Path("s3.codes").write_text(
 )
 time.sleep(600)
 "#;
+
+const MANIFEST_FORKFILE: &str = r#"# forkfile: 0.1
+image app . {
+  dockerfile Dockerfile
+  service worker {
+    run: @uv run python worker.py
+  }
+}
+"#;
+
+/// The same uv project as `PYPROJECT`, with one dependency added and nothing else changed.
+const PYPROJECT_WITH_SIX: &str = "[project]\nname = \"manifest\"\nversion = \"0.1.0\"\nrequires-python = \">=3.12\"\ndependencies = [\"six\"]\n";
+
+/// Whether `module` is installed in the world venv: uv writes `lib/python<ver>/site-packages/`.
+fn venv_installs_module(env: &Path, module: &str) -> bool {
+    let Ok(libs) = fs::read_dir(env.join("lib")) else {
+        return false;
+    };
+    libs.flatten().any(|lib| {
+        fs::metadata(
+            lib.path()
+                .join("site-packages")
+                .join(format!("{module}.py")),
+        )
+        .is_ok()
+    })
+}
+
+/// A `pyproject.toml`-only edit re-syncs the pod env on the next `up`: the install stamp hashes the
+/// manifest uv reads, so a new dependency is installed into the world venv after the second boot.
+#[test]
+fn pyproject_only_edit_reinstalls_the_pod_env() {
+    let journey = Journey::new();
+    require_tool("crun");
+    let unshare = require_tool("unshare");
+    require_userns(&unshare);
+    require_registry_egress();
+
+    let project = journey.project("manifest", MANIFEST_FORKFILE);
+    let first = journey.slipfork(&project, &["up"]);
+    assert!(
+        first.status.success(),
+        "{}",
+        up_failure(&journey.store_root, "first `up` failed", &first)
+    );
+    let env = StoreLayout::at(&journey.store_root)
+        .world_env(&WorldName::parse("manifest").expect("world name"), "app");
+    assert!(
+        !venv_installs_module(&env, "six"),
+        "control: six is not installed before the edit"
+    );
+
+    fs::write(project.join("pyproject.toml"), PYPROJECT_WITH_SIX)
+        .expect("edit pyproject.toml only");
+    let second = journey.slipfork(&project, &["up"]);
+    assert!(
+        second.status.success(),
+        "{}",
+        up_failure(
+            &journey.store_root,
+            "`up` after a pyproject-only edit failed",
+            &second
+        )
+    );
+    assert!(
+        venv_installs_module(&env, "six"),
+        "a pyproject-only edit must re-sync the world venv; six is missing from `{}`",
+        env.display()
+    );
+
+    let down = journey.slipfork(&project, &["down"]);
+    assert!(down.status.success(), "{}", stderr(&down));
+}

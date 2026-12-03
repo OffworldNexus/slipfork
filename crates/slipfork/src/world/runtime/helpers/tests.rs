@@ -212,7 +212,7 @@ fn a_shebang_interpreter_the_image_lacks_is_named_not_left_to_the_kernel() {
         error
             .remedy
             .as_deref()
-            .is_some_and(|remedy| remedy.contains("python:3.14-slim")),
+            .is_some_and(|remedy| remedy.contains("the image whose `FROM` built the venv")),
         "{error:?}"
     );
 

@@ -1,15 +1,17 @@
 //! Setup/hook pods and long-lived service pods, staged with zero supervisor lock held.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use slipfork_forkfile::{PrequelTool, uv_interpreter_mismatch};
-use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream};
+use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream, WorldName};
 
 use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
 use super::ready::{Ready, Staged};
+use crate::daemon::lease;
 use crate::world::supervise::BootSink;
 
 /// The fix for a `requires-python` the image's own Python cannot satisfy; pods never download one.
@@ -43,6 +45,32 @@ impl UvHintBlock {
         }
         self.open = false;
         false
+    }
+}
+
+/// The tail lines a failed step's error body keeps. For uv, the `hint:` advice and its indented rows
+/// are terminal-only, so the body drops them; every other line, the `error:` cause included, stays
+/// in order. Kept lines lose their terminal escapes: the body is plain text in every surface.
+fn visible_tail(tail: Vec<String>, is_uv_install: bool) -> Vec<String> {
+    let mut hints = UvHintBlock::default();
+    tail.into_iter()
+        .filter(|line| !(is_uv_install && hints.hides(line)))
+        .map(|line| crate::ui::strip(&line).into_owned())
+        .collect()
+}
+
+/// Records the lock-only refresh a successful uv step earned. Without a baseline, or when the final
+/// snapshot cannot be taken, the record is cleared so the boot refuses on any drift.
+fn record_uv_refresh(project: &Path, world: &WorldName, before: Option<&lease::refresh::Snapshot>) {
+    let Some(before) = before else {
+        lease::refresh::clear(project);
+        return;
+    };
+    match lease::refresh::snapshot(project, world) {
+        Ok(after) => {
+            lease::refresh::record(project, before, &after);
+        }
+        Err(_) => lease::refresh::clear(project),
     }
 }
 
@@ -104,6 +132,11 @@ impl WorldRuntime {
         // Setup and hook pods run to completion over `control.sock` with their pipes attached, so
         // independent nodes never stall behind a long `pre-deploy` seed.
         let is_uv_install = PrequelTool::lookup("uv").is_some_and(|tool| tool.install == command);
+        // A `uv sync` may rewrite the checkout's `uv.lock`; the step's start is the baseline that
+        // proves whether that write was its only change.
+        let uv_before = is_uv_install
+            .then(|| lease::refresh::snapshot(&self.project, &self.world).ok())
+            .flatten();
         let mut uv_hints = UvHintBlock::default();
         let mut tail: VecDeque<String> = VecDeque::new();
         let code = self
@@ -120,6 +153,9 @@ impl WorldRuntime {
             })
             .map_err(|error| BootFailure::new(error.to_string()))?;
         if code == 0 {
+            if is_uv_install {
+                record_uv_refresh(&self.project, &self.world, uv_before.as_ref());
+            }
             Ok("ok".to_owned())
         } else {
             // A command that printed nothing still leaves one real line in its run capture, so a
@@ -135,7 +171,7 @@ impl WorldRuntime {
                 );
             }
             let mut message = line;
-            for line in tail {
+            for line in visible_tail(tail, is_uv_install) {
                 message.push_str("\n  ");
                 message.push_str(&line);
             }

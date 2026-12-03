@@ -177,9 +177,12 @@ impl DaemonIdentity {
     /// one (the usual stale auto-spawned `__daemon`), else the packaged-unit paths.
     fn remedy(&self, pid: Option<u32>) -> String {
         match pid {
-            Some(pid) => format!("kill {pid} (the stale daemon), then run `slipfork up`"),
+            // Killing the daemon orphans its live worlds, so `down` comes first whenever they are up.
+            Some(pid) => format!(
+                "run `slipfork down` if worlds are up; otherwise kill {pid} (the stale daemon); then run `slipfork up`"
+            ),
             None => {
-                "run `systemctl --user stop slipfork`, or `pkill -f 'slipfork __daemon'`".to_owned()
+                "run `slipfork down` if worlds are up, then `systemctl --user stop slipfork`, or `pkill -u \"$USER\" -f 'slipfork __daemon'`".to_owned()
             }
         }
     }
@@ -271,6 +274,7 @@ mod tests {
         assert!(error.message.contains(env!("CARGO_PKG_VERSION")));
         let next = single_next(&error);
         assert!(next.contains("kill 7 (the stale daemon)"), "{next}");
+        assert!(next.starts_with("next: run `slipfork down`"), "{next}");
         assert!(next.contains("`slipfork up`"), "{next}");
         assert!(!next.contains("systemctl"), "{next}");
     }
@@ -299,7 +303,10 @@ mod tests {
         );
         let next = single_next(&error);
         assert!(next.contains("systemctl --user stop slipfork"), "{next}");
-        assert!(next.contains("pkill -f 'slipfork __daemon'"), "{next}");
+        assert!(
+            next.contains("pkill -u \"$USER\" -f 'slipfork __daemon'"),
+            "{next}"
+        );
         assert!(!next.contains("the stale daemon"), "{next}");
     }
 
@@ -342,7 +349,10 @@ mod tests {
             .expect_err("a different binary must be refused");
         let next = single_next(&error);
         assert!(next.contains("systemctl --user stop slipfork"), "{next}");
-        assert!(next.contains("pkill -f 'slipfork __daemon'"), "{next}");
+        assert!(
+            next.contains("pkill -u \"$USER\" -f 'slipfork __daemon'"),
+            "{next}"
+        );
         assert!(!next.contains("kill 0"), "{next}");
         assert!(!next.contains("the stale daemon"), "{next}");
     }
@@ -365,6 +375,7 @@ mod tests {
         assert!(error.message.contains(env!("CARGO_PKG_VERSION")));
         let next = single_next(&error);
         assert!(next.contains("kill 7 (the stale daemon)"), "{next}");
+        assert!(next.starts_with("next: run `slipfork down`"), "{next}");
         assert!(next.contains("`slipfork up`"), "{next}");
         assert!(!next.contains("systemctl"), "{next}");
     }

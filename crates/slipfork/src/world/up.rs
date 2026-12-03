@@ -148,7 +148,7 @@ impl Session {
                 if event["event"].as_str() == Some("failed") && tui.failed() {
                     return;
                 }
-                // The daemon rotated a read-only `supervisor.log`; one plain line, never verbose-only
+                // The daemon rotated a read-only `host.boot.log`; one plain line, never verbose-only
                 // and never forwarded to the pane (no double row under `-v`, dropped under `--json`).
                 if event["kind"].as_str() == Some(ROTATION_NOTE) {
                     if !args.json {

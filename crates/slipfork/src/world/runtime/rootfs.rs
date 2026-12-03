@@ -156,6 +156,25 @@ mod tests {
     use super::super::helpers::{LaunchRoots, ServiceLaunch};
     use super::{is_file_in_rootfs, uv_envs_ready, venv_python_ready};
 
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use slipfork_world::{NodeKey, StoreLayout, WorldName};
+
+    use crate::world::ImageHead;
+
+    /// A sealed-image head whose rootfs is the fixture directory; only `rootfs` is read here.
+    fn image_head(rootfs: &Path) -> ImageHead {
+        ImageHead {
+            key: NodeKey::world(&[], "fixture"),
+            rootfs: rootfs.to_path_buf(),
+            inherited_env: Vec::new(),
+            argv: Vec::new(),
+            workdir: "/".to_owned(),
+            state: "built".to_owned(),
+        }
+    }
+
     fn disk_temp(prefix: &str) -> TempDir {
         tempfile::Builder::new()
             .prefix(prefix)
@@ -182,6 +201,37 @@ mod tests {
             workdir,
             rootfs,
         }
+    }
+
+    /// A matching head over a deleted `envs/<world>/<image>` is not ready: disk decides, so the idle
+    /// gate reconciles and re-syncs instead of reporting `up to date`. The venv is real: its
+    /// `bin/python` links to an executable inside the image.
+    #[test]
+    fn a_deleted_uv_env_under_a_matching_head_is_not_ready() {
+        let root = disk_temp("slipfork-uvenv-ready-");
+        let rootfs = disk_temp("slipfork-uvenv-image-");
+        write_exec(&rootfs, "usr/bin/python3");
+        fs::set_permissions(
+            rootfs.path().join("usr/bin/python3"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("make the image interpreter executable");
+        let layout = StoreLayout::at(root.path().join("store"));
+        let world = WorldName::parse("demo").expect("world name");
+        let env = layout.world_env(&world, "app");
+        fs::create_dir_all(env.join("bin")).expect("venv bin");
+        symlink("/usr/bin/python3", env.join("bin/python")).expect("venv python link");
+        let images = BTreeMap::from([("app".to_owned(), image_head(rootfs.path()))]);
+
+        assert!(
+            uv_envs_ready(&layout, &world, ["app"], &images),
+            "a healthy venv under a matching head is ready"
+        );
+        fs::remove_dir_all(&env).expect("delete the venv");
+        assert!(
+            !uv_envs_ready(&layout, &world, ["app"], &images),
+            "a deleted venv under a matching head must re-sync"
+        );
     }
 
     #[test]

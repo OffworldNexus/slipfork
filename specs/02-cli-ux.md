@@ -165,7 +165,7 @@ flowchart TD
 ```
 
 - **Two-level `plan` frame:** before the first `started`, the daemon emits `{"event":"plan","rows":[{"kind","name"}…],"total":N}` (`fork` prepends `snapshot` and `branch <name>`; `down`/`drop` announce pods plus teardown). The renderer latches outer `keyword` and `target` widths once from that frame and inner lowercase instruction widths from the planned stage, so columns never shift mid-stream.
-- **Outer `[i/n]` and inner `n/N` rows:** outer steps sit at column 0 (`✓ [1/2] image  web  built 3 steps  1.4s  #b7f2a1`); cold image builds open `→ [1/2] image  web  running` and nest indented `  ✓ 1/3 from  python:3.13-slim  <1ms` rows (no `[` brackets, no repeated target), while a cached image emits `✓ [1/2] image  web  cached  8ms` with zero inner rows.
+- **Outer `[i/n]` and inner `n/N` rows:** outer steps sit at column 0 (`✓ [1/2] image  web  built 3 steps  1.4s  #b7f2a1`); cold image builds open `→ [1/2] image  web  running` and nest indented `  ✓ 1/3 from  python:3.14-slim  <1ms` rows (no `[` brackets, no repeated target), while a cached image emits `✓ [1/2] image  web  cached  8ms` with zero inner rows.
 - **Status-line counter:** the counter reads `outer_done/outer_total` while the label reads `[i/n] image <id> · step k/K <VERB>`; inner progress settles into scrollback rows and never widens the status line.
 - **Resize and narrow terminals:** `SIGWINCH` re-measures the terminal and `Pane::resize(cols)` re-clamps the one status line and repaints; under `NO_COLOR`/`TERM=dumb` there is no status line at all — rows append plainly with zero `\x1b[` and zero `\r`.
 
@@ -218,7 +218,7 @@ An image build replays as one `#<id>  image  <target>  <started>` header, one lo
 ```text
 #b7f2a1  image  backend  2026-11-22 23:09:12
 
-  23:09:12.104  1/4 FROM python:3.13-slim
+  23:09:12.104  1/4 FROM python:3.14-slim
   23:09:12.118  2/4 COPY . /app
   23:09:12.290  3/4 RUN sh -c "npm run build"
   23:09:12.517 ┃ npm ERR! code ELIFECYCLE

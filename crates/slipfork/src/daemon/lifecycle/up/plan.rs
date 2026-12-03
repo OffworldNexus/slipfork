@@ -144,3 +144,98 @@ fn wait_or_kill(pid: u32, pods_dir: &Path, mut child: Option<Child>, budget: Dur
     }
     slipfork_world::reap_world_tree(pid, Some(pods_dir), REAP_BUDGET);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::{Path, PathBuf};
+
+    use slipfork_image::RegistryCredentials;
+    use slipfork_world::{NodeKey, StoreLayout, WorldName};
+    use tempfile::TempDir;
+
+    use super::setup_envs_ready;
+    use crate::world::{HEADS_VERSION, HostEnv, ImageHead, WorldHeads};
+
+    const FORKFILE: &str = "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n";
+
+    fn host(root: &Path) -> HostEnv {
+        HostEnv {
+            exe: root.join("slipfork"),
+            path: vec![PathBuf::from("/usr/bin")],
+            runtime_dir: root.join("run"),
+            state_dir: root.join("state"),
+            mounts: vec![PathBuf::from("/")],
+            arch: std::env::consts::ARCH,
+            uid: 1000,
+            gid: 1000,
+            resolv_conf: PathBuf::from("/etc/resolv.conf"),
+            home: Some(root.join("home")),
+            install_root: PathBuf::from("/"),
+            display: false,
+            ssh: false,
+            color: false,
+            opener: None,
+            env: BTreeMap::new(),
+            config_dir: root.join("config"),
+            registry_credentials: RegistryCredentials::default(),
+            store_override: Some(root.join("store")),
+        }
+    }
+
+    /// The idle gate's disk check through the real wrapper: a deleted `envs/<world>/<image>` under
+    /// a matching head answers `false`, so `up` re-syncs instead of reporting `up to date`.
+    #[test]
+    fn a_deleted_env_under_a_matching_head_is_not_ready() {
+        let root = TempDir::new_in("/var/tmp").expect("disk-backed root");
+        let project = root.path().join("project");
+        fs::create_dir_all(&project).expect("project directory");
+        fs::write(project.join("Forkfile"), FORKFILE).expect("write Forkfile");
+        fs::write(project.join("Dockerfile"), "FROM scratch\n").expect("write Dockerfile");
+        fs::write(project.join("uv.lock"), "version = 1\n").expect("write uv.lock");
+        let host = host(root.path());
+        let world = WorldName::parse("demo").expect("world name");
+
+        let rootfs = root.path().join("image");
+        fs::create_dir_all(rootfs.join("usr/bin")).expect("image bin");
+        let python = rootfs.join("usr/bin/python3");
+        fs::write(&python, "#!/bin/sh\n").expect("image interpreter");
+        fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).expect("executable");
+        let env = StoreLayout::at(root.path().join("store")).world_env(&world, "app");
+        fs::create_dir_all(env.join("bin")).expect("venv bin");
+        symlink("/usr/bin/python3", env.join("bin/python")).expect("venv python link");
+
+        let heads = WorldHeads {
+            v: HEADS_VERSION,
+            world: world.as_str().to_owned(),
+            image_inputs: BTreeMap::new(),
+            built_at_ms: 0,
+            images: BTreeMap::from([(
+                "app".to_owned(),
+                ImageHead {
+                    key: NodeKey::world(&[], "fixture"),
+                    rootfs,
+                    inherited_env: Vec::new(),
+                    argv: Vec::new(),
+                    workdir: "/".to_owned(),
+                    state: "built".to_owned(),
+                },
+            )]),
+        };
+        heads
+            .save(&WorldHeads::path(&host.runtime_dir, &world))
+            .expect("save the matching heads");
+
+        assert!(
+            setup_envs_ready(&host, &project, &world),
+            "a healthy venv under a matching head is ready"
+        );
+        fs::remove_dir_all(&env).expect("delete the venv");
+        assert!(
+            !setup_envs_ready(&host, &project, &world),
+            "a deleted venv under a matching head must not be Idle"
+        );
+    }
+}

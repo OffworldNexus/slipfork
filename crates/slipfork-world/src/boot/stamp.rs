@@ -133,3 +133,37 @@ impl StampStore {
         fs::rename(&temporary, &target).map_err(|source| Error::io("rename", &target, source))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{StampStore, StepStamp};
+
+    /// A uv stamp whose digest matches on disk is still refused once the env it guards is found
+    /// broken: `distrust` overrides the recorded digest, so the setup step re-runs.
+    #[test]
+    fn a_matching_stamp_over_a_broken_env_is_not_trusted() {
+        let project = tempfile::TempDir::new_in("/var/tmp").expect("disk-backed project");
+        let stamp = StepStamp {
+            key: "setup-deadbeef.stamp".to_owned(),
+            digest: "0123456789abcdef".to_owned(),
+        };
+        StampStore::gated(project.path(), true)
+            .record(&stamp)
+            .expect("record the stamp");
+
+        let trusted = StampStore::gated(project.path(), true);
+        assert!(
+            trusted.is_current(&stamp),
+            "a matching stamp over a healthy env is trusted"
+        );
+
+        let broken = StampStore::gated(project.path(), true).distrust([stamp.key.clone()]);
+        assert!(
+            !broken.is_current(&stamp),
+            "a matching stamp must stop being trusted once its env is broken"
+        );
+
+        let untrusted_boot = StampStore::gated(project.path(), false);
+        assert!(!untrusted_boot.is_current(&stamp));
+    }
+}

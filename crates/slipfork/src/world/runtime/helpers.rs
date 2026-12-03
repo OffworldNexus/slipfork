@@ -259,7 +259,7 @@ fn resolve_wrapper(
                 "`{}` runs `{interpreter}`, which the image does not provide",
                 direct.program(roots.workdir)
             ),
-            "build the setup and the service from one image that ships that interpreter, e.g. `FROM python:3.14-slim`",
+            "build the setup and the service from one image that ships that interpreter (the image whose `FROM` built the venv)",
         ));
     }
     Ok(Some(ResolvedPrefix {

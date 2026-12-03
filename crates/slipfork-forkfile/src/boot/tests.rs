@@ -28,9 +28,16 @@ fn table_matches_the_declared_at_tools_and_installs() {
             bin_dir: "/opt/slipfork/venv/bin",
         })
     );
+    // The literal pairs a `uv` pod must carry: spelled out, never compared to the constant itself.
     assert_eq!(
         PrequelTool::lookup("uv").map(|tool| tool.pod_env),
-        Some(UV_POD_ENV)
+        Some(
+            &[
+                ("UV_PYTHON_DOWNLOADS", "never"),
+                ("UV_PYTHON_PREFERENCE", "only-system"),
+                ("UV_PROJECT_ENVIRONMENT", "/opt/slipfork/venv"),
+            ][..]
+        )
     );
     assert!(PrequelTool::lookup("pnpm").is_some_and(|tool| tool.pod_env.is_empty()));
     assert_eq!(
@@ -136,5 +143,36 @@ fn stamps_are_pure_and_track_every_byte() {
     assert_ne!(
         stamp_of(&[(lock, None)]),
         stamp_of(&[(PathBuf::from("uv.lock"), Some(Vec::new()))])
+    );
+}
+
+/// `uv sync` reads `pyproject.toml`, so an edit to that manifest alone stales the install stamp,
+/// while the same workspace with only `uv.lock` stays current (a missing manifest hashes as absent).
+#[test]
+fn a_pyproject_edit_stales_the_uv_install_stamp() {
+    let root = std::path::PathBuf::from("/var/tmp")
+        .join(format!("slipfork-stamp-manifest-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("disk-backed workspace");
+    std::fs::write(root.join("uv.lock"), "version = 1\n").expect("write uv.lock");
+    let doc = crate::parse(
+        "# forkfile: 0.1\n\nimage app . {\n  service web {\n    run: @uv run app\n  }\n}\n",
+    )
+    .expect("the uv service parses");
+    let node = boot_plan(&doc, &root).nodes[0].clone();
+    assert!(
+        node.is_current(&root),
+        "a lockfile-only workspace is current"
+    );
+
+    std::fs::write(
+        root.join("pyproject.toml"),
+        "[project]\nname = \"app\"\ndependencies = [\"six\"]\n",
+    )
+    .expect("write pyproject.toml");
+    let stale = !node.is_current(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        stale,
+        "a pyproject-only edit must stale the install that the head already counts"
     );
 }

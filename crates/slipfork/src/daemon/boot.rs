@@ -13,7 +13,7 @@ use slipfork_world::LiveFork;
 use slipfork_world::WorldName;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
 
-use super::lease::{self, Planned};
+use super::lease::{self, Head, Planned};
 use super::now_ms;
 use super::rpc::{world_answers, world_call_within};
 use super::{Daemon, Failure};
@@ -28,7 +28,7 @@ pub(super) struct BootSession {
     key: String,
     /// Ledger row this boot publishes.
     world_id: i64,
-    /// `supervisor.log` the child's stderr is appended to.
+    /// `host.boot.log` in the store's per-world logs dir: the child's stderr is appended to it.
     log: PathBuf,
     /// Supervisor stdout, taken before the `Child` moved into the world map.
     stdout: Option<ChildStdout>,
@@ -173,6 +173,33 @@ impl BootSession {
         }
     }
 
+    /// Whether the checkout still describes the planned head.
+    ///
+    /// The one move the boot may absorb is a uv step's own lock write (see `lease::refresh`): the
+    /// planned head then adopts the post-step head, so the lease `ready` persists describes the
+    /// checkout it serves. Any other move answers `false`.
+    fn checkout_matches(&mut self, world: &WorldName) -> bool {
+        let Ok(current) = lease::desired_for(&self.project, world) else {
+            return false;
+        };
+        if current.spec == self.planned.0.spec {
+            return true;
+        }
+        if !lease::refresh::accepts(&self.project, &self.planned.0.spec, &current.spec) {
+            return false;
+        }
+        let lease = &mut self.planned.1;
+        lease.spec = current.spec.clone();
+        lease.world_epoch = current.world_epoch.clone();
+        lease.head = lease.derived_head();
+        self.planned.0 = Head {
+            spec: current.spec,
+            head: lease.head,
+            world_epoch: current.world_epoch,
+        };
+        true
+    }
+
     /// Writes the preplanned lease verbatim, then publishes the row `live`.
     fn publish(
         &mut self,
@@ -203,9 +230,7 @@ impl BootSession {
         self.pods_dir = pods_dir.clone();
         // The plan was sealed before the boot; a checkout edit during the boot must fail closed
         // instead of publishing a stale head. This probe is pure and runs outside the core lock.
-        let drifted = lease::desired_for(&self.project, &world_name)
-            .map_or(true, |head| head.spec != self.planned.0.spec);
-        if drifted {
+        if !self.checkout_matches(&world_name) {
             self.stop();
             daemon.core()?.forget(&self.key);
             lease::remove(&self.store_root, &world_name);
@@ -273,9 +298,7 @@ impl BootSession {
         let Ok(world_name) = WorldName::parse(world) else {
             return self.fail_boot(daemon);
         };
-        let drifted = lease::desired_for(&self.project, &world_name)
-            .map_or(true, |head| head.spec != self.planned.0.spec);
-        if drifted {
+        if !self.checkout_matches(&world_name) {
             return self.fail_boot(daemon);
         }
         lease::write(&self.store_root, &world_name, &self.planned.1)?;
@@ -296,7 +319,7 @@ impl BootSession {
         Ok(())
     }
 
-    /// The last ~20 non-empty lines of this boot's supervisor log, so the cause is not lost with
+    /// The last ~20 non-empty lines of this boot's host log (`host.boot.log`), so the cause is not lost with
     /// the scratch tree that fork cleanup removes.
     fn log_tail(&self) -> String {
         let Ok(text) = std::fs::read_to_string(&self.log) else {

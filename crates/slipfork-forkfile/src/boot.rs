@@ -5,7 +5,6 @@
 //! inputs against per-node stamps. No ambient process state, no globals.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::ast::*;
@@ -39,55 +38,10 @@ pub struct PrequelTool {
     pub pod_env: &'static [(&'static str, &'static str)],
 }
 
-/// The fixed in-pod path of the world-owned venv every pod of a `uv` world binds. Never the host's
-/// `.venv`: pods never read or write the checkout, and the venv lives in a world-owned Btrfs
-/// subvolume that forks snapshot with the world.
-pub const UV_PROJECT_VENV: &str = "/opt/slipfork/venv";
-
-/// The `uv` environment pinned on pods: the image's own interpreter only, never a managed CPython
-/// downloaded into a pod's `$HOME` (which the service pod would not have), and the container
-/// venv at [`UV_PROJECT_VENV`].
-pub const UV_POD_ENV: &[(&str, &str)] = &[
-    ("UV_PYTHON_DOWNLOADS", "never"),
-    ("UV_PYTHON_PREFERENCE", "only-system"),
-    ("UV_PROJECT_ENVIRONMENT", UV_PROJECT_VENV),
-];
-
-/// The `uv` error that means the image's Python cannot satisfy `requires-python`, as one line.
-///
-/// Both wordings uv uses for an unsatisfiable interpreter are matched; any other failure stays
-/// the raw exit line.
-#[must_use]
-pub fn uv_interpreter_mismatch(lines: &[String]) -> Option<String> {
-    lines.iter().find_map(|line| {
-        let plain = strip_ansi(line);
-        let text = plain.trim().strip_prefix("error:")?.trim();
-        (text.starts_with("No interpreter found for Python")
-            || text.contains("incompatible with the project's Python requirement"))
-        .then(|| text.to_owned())
-    })
-}
-
-/// Removes CSI colour and style sequences. Pods force `CLICOLOR_FORCE=1`, so uv colours its
-/// `error:` label even though the pod's stdout is a pipe.
-fn strip_ansi(line: &str) -> String {
-    let mut plain = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            // A CSI sequence ends at its first final byte, `@` through `~`.
-            for next in chars.by_ref() {
-                if ('@'..='~').contains(&next) {
-                    break;
-                }
-            }
-        } else {
-            plain.push(ch);
-        }
-    }
-    plain
-}
+mod uv;
+pub use uv::{UV_POD_ENV, UV_PROJECT_VENV, uv_interpreter_mismatch};
+mod inputs;
+use inputs::stamp_inputs;
 
 /// The complete `@<tool>` table, in diagnostic order.
 pub const PREQUEL_TOOLS: &[PrequelTool] = &[
@@ -295,8 +249,12 @@ impl SetupNode {
         if self.patterns.is_empty() {
             return false;
         }
-        let inputs = read_inputs(root, &self.patterns);
-        if inputs.iter().any(|(_, bytes)| bytes.is_none()) {
+        let inputs = stamp_inputs(root, &self.directory, self.tool.as_deref(), &self.patterns);
+        // Only the declared patterns must exist: the optional manifest hashes as absent when missing.
+        if inputs[..self.patterns.len()]
+            .iter()
+            .any(|(_, bytes)| bytes.is_none())
+        {
             return false;
         }
         self.stamp == stamp_of(&inputs)
@@ -372,13 +330,6 @@ fn mix(mut hash: u64, bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
-}
-
-fn read_inputs(root: &Path, patterns: &[PathBuf]) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    patterns
-        .iter()
-        .map(|pattern| (pattern.clone(), fs::read(root.join(pattern)).ok()))
-        .collect()
 }
 
 struct Planner<'a> {
@@ -460,7 +411,12 @@ impl Planner<'_> {
             }
             patterns.dedup();
             let command = tool.map_or_else(|| command.text(), |tool| tool.install.to_string());
-            let stamp = stamp_of(&read_inputs(self.root, &patterns));
+            let stamp = stamp_of(&stamp_inputs(
+                self.root,
+                &directory,
+                tool.map(|tool| tool.name),
+                &patterns,
+            ));
             let key = (
                 image.to_string(),
                 directory.clone(),

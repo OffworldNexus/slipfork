@@ -4951,3 +4951,62 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T14:30 [M3.229] (lead) make check rc 0 after the critical_ingress fix (749 workspace tests, 0 failed; the helper now carries leftover bytes). Triad: arch pass with minors (spec 03 lin
 - 2026-12-03T14:30 [M3.229] (lead) status active -> review
 - 2026-12-03T14:30 [M3.229] (lead) status review -> done
+- 2026-12-03T14:30 [M3.236] (lead) status ready -> active
+- 2026-12-03T14:30 [M3.236] (lead) attempt 1/3 started
+- 2026-12-03T14:30 [M3.236] (lead) base 31c04a5df672600ffdb7d7a5cf7edbdfe2fecfd7
+- 2026-12-03T14:37 [M3.236] (lead) implementer stopped at attempt 1 with clippy red (unused std::fs in up/mod.rs) and verification not run; continued in the same session with the full verificatio
+- 2026-12-03T14:52 [M3.236] (unknown) attempt 1 disposition. FIXED: (1) ensure_env EEXIST: create-race adoption already in base 575d61e; ensure_world_env now returns the original create error when t
+- 2026-12-03T14:52 [M3.236] (unknown) FIXED (cont): (5) engine.rs 472 LOC: env code to engine/envs.rs, checkout strip to engine/strip.rs, teardown.rs. (6) boot.rs 487 LOC: UV_POD_ENV, UV_PROJECT_VEN
+- 2026-12-03T14:52 [M3.236] (unknown) FIXED (cont): (16) StampStore::distrust test (stamp.rs) and the StampStore gating; (17) critical_world_journey venv assertion added (live).
+- 2026-12-03T14:52 [M3.236] (unknown) FAIL-BEFORE/PASS-AFTER (non-live, real mutation, source restored and cmp-verified): stamp distrust removed -> a_matching_stamp_over_a_broken_env FAILS; manifest
+- 2026-12-03T14:52 [M3.236] (unknown) DEFERRED with reason: (a) strip_ansi -> console::strip_ansi_codes: slipfork-forkfile is a pure compiler crate with no terminal dependency; the 12-line strip sta
+- 2026-12-03T14:52 [M3.236] (unknown) OPEN RISK for the owner: a pyproject-only edit now moves the head (lease), so up reconciles; but the uv install step's stamp still hashes uv.lock only (SetupNod
+- 2026-12-03T14:54 [M3.240] (lead) created (task) uv install stamp must hash pyproject.toml, not only uv.lock (stale venv after a pyproject-only edit)
+- 2026-12-03T14:56 [M3.236] (lead) stale gate stopped before the droplet sync (local make check passed: 65 ok). One final gate runs after the fix pass.
+- 2026-12-03T15:07 [M3.236] (unknown) ATTEMPT 2 consolidated Triad fix pass (same tree, edits held until MAKE_CHECK_EXIT=0 in gate.out). TESTS: T1 world_env_live RunGuard unlinks the self-referentia
+- 2026-12-03T15:07 [M3.236] (unknown) ARCH: A1 envs.rs ensure_world_env checks presence with symlink_metadata (new entry_present: only NotFound is absent; other errors propagate). A2 a probe failure
+- 2026-12-03T15:07 [M3.236] (unknown) FAIL-BEFORE / PASS-AFTER (non-live, real mutation, source restored and cmp-verified): capture filter removed -> capture_ids_lists FAILS, left [boot, host.boot, 
+- 2026-12-03T15:07 [M3.236] (unknown) PARTIAL: the pyproject-only edit moves the lease head (A3 path, test a_workspace_manifest_outside_the_image_context_moves_the_head) but the uv install step's ow
+- 2026-12-03T15:07 [M3.236] (unknown) DEFERRAL WORDING: critical_cli_surface:556 socket flake: not reproduced; the 20 s NotFound retry budget in daemon/client/mod.rs was exhausted under load. No cha
+- 2026-12-03T15:07 [M3.236] (unknown) GATE RECORD (final tree, after all edits): cargo fmt --check rc=0; clippy --workspace --all-targets -D warnings rc=0; cargo test -p slipfork-world -p slipfork-f
+- 2026-12-03T15:18 [M3.236] (lead) final gate (sync 0): do_vm.py test TEST_EXIT=101, critical_world_journey world_up_restart_down_journey: the new venv assertion (critical_world_journey.rs:1286, 
+- 2026-12-03T15:19 [M3.236] (lead) edited fields
+- 2026-12-03T15:19 [M3.236] (lead) owner: the pyproject.toml stamp gap is a correctness bug in this node (not a deferral): stamp key includes pyproject.toml and workspace member manifests; a lab 
+- 2026-12-03T15:19 [M3.240] (lead) absorbed into M3.236 per owner (the stamp key fix is in M3.236, with the live pyproject-only test).
+- 2026-12-03T15:27 [M3.236] (unknown) LIVE FAILURE (droplet, world_up_restart_down_journey alone, 3.2 s), critical_world_journey.rs:1286. Diagnosis: my M3.236 check asserted world_env/bin/python is_
+- 2026-12-03T15:27 [M3.236] (unknown) PARTIAL -> FIXED (correctness, owner directive): the uv install stamp now hashes the workspace pyproject.toml beside the lockfile (crates/slipfork-forkfile/src/
+- 2026-12-03T15:27 [M3.236] (unknown) M3.240 pointer retired by this change: the pyproject-only rebuild is fixed here, so M3.240 is not needed for the stamp; M3.240 is still the right home only if t
+- 2026-12-03T15:27 [M3.236] (unknown) GATE (local, after attempt-3 edits): make check rc=0 (759 Rust tests passed, 0 failed); cargo fmt --check rc=0; clippy -D warnings rc=0; journey --no-run (featu
+- 2026-12-03T15:30 [M3.236] (lead) journey run (droplet, alone, synced tree): world_up_restart_down_journey PASS (27.69 s) after the venv check fix; pyproject_only_edit_reinstalls_the_pod_env FAI
+- 2026-12-03T16:07 [M3.236] (unknown) DROPLET journey3 (/var/tmp/m3236-journey3.log): world_up_restart_down_journey PASSES (27.7 s). pyproject_only_edit_reinstalls_the_pod_env FAILS BEFORE THE FIX: 
+- 2026-12-03T16:07 [M3.236] (unknown) FIX (mechanism): crates/slipfork/src/daemon/lease/refresh.rs. The uv step (world/runtime/steps.rs) snapshots the head spec and every checkout file digest before
+- 2026-12-03T16:07 [M3.236] (unknown) TESTS: unit, real disk, no mocks: refresh::tests::a_lock_only_write_is_the_only_refreshable_change (lock-only rewrite earns a refresh; lock + manifest edit earn
+- 2026-12-03T16:07 [M3.236] (unknown) PATH EXCEPTION (flag): crates/slipfork/src/daemon/mod.rs changed one line, 'mod lease;' -> 'pub(crate) mod lease;', because the world runtime (steps.rs) must re
+- 2026-12-03T16:07 [M3.236] (unknown) RESIDUALS: (a) the tree snapshot walks the whole checkout (excluding .slipfork) twice per uv step; large trees (node_modules) cost time at each uv step. (b) A n
+- 2026-12-03T16:07 [M3.236] (unknown) GATE (final, after the refresh change): make check rc=0 (log /var/tmp/m3236-make-final.log; 761 Rust tests passed, 0 failed); cargo fmt --check rc=0; test (3 cr
+- 2026-12-03T16:07 [M3.236] (lead) edited fields
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): live_boots_once_paints_the_panel_reconciles_orphans_and_replays_logs test result: ok. 7 passed; 0 faile
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): btrfs_lifecycle test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): native_oci_pull_lifecycle test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; f
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtere
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; f
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finis
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_world_journey.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered 
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_fork_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered 
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): child_colour_reaches_a_real_terminal_and_every_other_viewer_is_escape_free test result: ok. 1 passed; 0
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finish
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
+- 2026-12-03T16:21 [M3.236] (lead) final live gate (do_vm.py test, 20 suites, synced tree): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T16:21 [M3.236] (lead) final live gate: do_vm.py test TEST_EXIT=0 (/var/tmp/m3236-test-final.log); unit active after test (/var/tmp/m3236-unit-final.log). Journey alone on the droplet
+- 2026-12-03T16:23 [M3.236] (lead) make check rc 0 on the final tree (/var/tmp/m3236-make-final2.log, 65 ok). Triad: arch pass (minors fixed); tests blockers fixed (RunGuard unlink order, deleted
+- 2026-12-03T16:23 [M3.236] (lead) status active -> review
+- 2026-12-03T16:23 [M3.236] (lead) status review -> done
+- 2026-12-03T16:23 [M3.240] (lead) status ready -> superseded

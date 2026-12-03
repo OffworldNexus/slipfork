@@ -11,17 +11,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sha2::{Digest, Sha256};
 use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_world::{
     BtrfsEngine, GC_GRACE_MS, LEASE_FILE, Lease, LeaseEntry, NodeKey, Pin, SnapshotStore,
-    StoreLayout, WorldName, WorldPlan, plan_epoch,
+    StoreLayout, WorldName, WorldPlan,
 };
 
 use crate::daemon::Failure;
+
+mod head;
+pub(crate) mod refresh;
 use crate::world::features::WorldFeatures;
 use crate::world::{HostEnv, WorldHeads};
+use head::spec_head;
 
 /// One desired head: the canonical spec digest, the `world` key, and the paired `world_epoch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +49,7 @@ pub(crate) fn path(store_root: &Path, world: &WorldName) -> PathBuf {
 /// This never reads `WorldHeads`, so it is the cheap drift probe a boot re-runs at `ready`.
 pub(crate) fn desired_for(project: &Path, world: &WorldName) -> Result<Head, Failure> {
     let (doc, features, plan) = compile(project)?;
-    Ok(spec_head(project, world, &doc, &features, &plan))
+    spec_head(project, world, &doc, &features, &plan)
 }
 
 /// Reads the sealed `WorldHeads` and pairs the head spec with a lease over their image keys.
@@ -136,45 +139,6 @@ pub(crate) fn compile(project: &Path) -> Result<(Forkfile, FeatureSet, WorldPlan
     )?;
     Ok((*checked.document, features, plan))
 }
-
-/// Hashes the canonical `Forkfile`, the resolved features, the compiled world plan, and every
-/// image's `Dockerfile` + copied-context digest into one lowercase hex sha256.
-fn spec_head(
-    project: &Path,
-    world: &WorldName,
-    doc: &Forkfile,
-    features: &FeatureSet,
-    plan: &WorldPlan,
-) -> Head {
-    let inputs = crate::world::image_inputs(project, world, doc, &plan.images, features);
-    let world_epoch = plan_epoch(plan, features, &inputs);
-    let canonical = slipfork_forkfile::format(doc);
-    let mut seed = format!(
-        "slipfork-world-head-v1\0world={}\0epoch={world_epoch}\0canonical={canonical}\0",
-        world.as_str()
-    );
-    for (image, digest) in &inputs {
-        seed.push_str(&format!("image|{image}|{digest}\n"));
-    }
-    // A checkout's `uv.lock` / `pyproject.toml` are not image inputs, but a host `uv add` must
-    // still move the head: otherwise `up` takes the idle path and the pods never re-sync.
-    for node in &slipfork_forkfile::boot_plan_with(doc, project, features).nodes {
-        seed.push_str(&format!(
-            "setup|{}|{}|{}|{}\n",
-            node.image,
-            node.directory.display(),
-            node.command,
-            node.stamp
-        ));
-    }
-    let spec = hex::encode(Sha256::digest(seed.as_bytes()));
-    Head {
-        head: NodeKey::world(&[], &spec),
-        spec,
-        world_epoch,
-    }
-}
-
 /// Writes the lease beside its world with tmp + rename; a missing world fails closed.
 pub(crate) fn write(store_root: &Path, world: &WorldName, lease: &Lease) -> Result<(), Failure> {
     let world_dir = StoreLayout::at(store_root.to_path_buf()).world(world);
@@ -397,6 +361,63 @@ mod tests {
             desired_for(root.path(), &world).expect("head after restoring uv.lock"),
             "restoring the lockfile restores the head"
         );
+    }
+
+    /// A workspace `pyproject.toml` above the image directory is outside that image's build context,
+    /// yet `uv sync` reads it, so an edit there must still move the head.
+    #[test]
+    fn a_workspace_manifest_outside_the_image_context_moves_the_head() {
+        let root = temp("slipfork-head-manifest");
+        fs::create_dir_all(root.path().join("api")).expect("api directory");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage app ./api {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n",
+        )
+        .expect("write Forkfile");
+        fs::write(
+            root.path().join("api/Dockerfile"),
+            "FROM scratch\nCOPY seed.txt /seed.txt\n",
+        )
+        .expect("write Dockerfile");
+        fs::write(root.path().join("api/seed.txt"), "one").expect("write the copied context");
+        fs::write(
+            root.path().join("pyproject.toml"),
+            "[project]\nname = \"gs\"\n",
+        )
+        .expect("write the workspace manifest");
+        fs::write(root.path().join("uv.lock"), "version = 1\n").expect("write uv.lock");
+        let world = WorldName::parse("demo").expect("valid world name");
+        let locked = desired_for(root.path(), &world).expect("head the locked workspace");
+        fs::write(
+            root.path().join("pyproject.toml"),
+            "[project]\nname = \"gs\"\ndependencies = [\"granian\"]\n",
+        )
+        .expect("edit the workspace manifest");
+        assert_ne!(
+            locked,
+            desired_for(root.path(), &world).expect("head after a manifest edit"),
+            "a workspace pyproject.toml outside the image context must move the head"
+        );
+    }
+
+    /// A workspace manifest that exists but cannot be read fails the head: an unreadable input must
+    /// never hash as absent, or a broken checkout would keep a head that no longer describes it.
+    #[test]
+    fn an_unreadable_workspace_manifest_fails_the_head() {
+        let root = temp("slipfork-head-unreadable");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n",
+        )
+        .expect("write Forkfile");
+        fs::write(root.path().join("Dockerfile"), "FROM scratch\n").expect("write Dockerfile");
+        fs::write(root.path().join("uv.lock"), "version = 1\n").expect("write uv.lock");
+        fs::create_dir(root.path().join("pyproject.toml"))
+            .expect("a directory where the manifest belongs cannot be read as a file");
+        let world = WorldName::parse("demo").expect("valid world name");
+        let error = desired_for(root.path(), &world)
+            .expect_err("an unreadable manifest must fail the head");
+        assert_eq!(error.code, "lease-head", "{}", error.message);
     }
 
     /// A fork world has its own head even when it shares the parent's bytes.

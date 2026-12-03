@@ -120,7 +120,7 @@ $ slipfork docker pull postgres:18
 ✓ Pulled postgres:18 sha256:… sealed
 
 $ slipfork docker build backend --target runtime
-[1/6] FROM python:3.13-slim
+[1/6] FROM python:3.14-slim
 [2/6] ENV PYTHONUNBUFFERED=1
 …
 ✓ Built backend sha256:… (5 hits, 0 misses)

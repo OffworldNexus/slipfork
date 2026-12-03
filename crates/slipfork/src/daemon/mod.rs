@@ -13,7 +13,7 @@ mod host;
 mod identity;
 pub(crate) mod image;
 mod ingress;
-mod lease;
+pub(crate) mod lease;
 mod lifecycle;
 mod lock;
 mod reconcile;

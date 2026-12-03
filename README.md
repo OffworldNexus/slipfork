@@ -73,7 +73,7 @@ flowchart LR
   K --- DBF[("CoW snapshot")]
 ```
 
-Because `.venv`, `node_modules`, database pages and bucket objects already exist on Btrfs, the fork
+Because the checkout's `.venv`, the world's pod venv (`envs/`), `node_modules`, database pages and bucket objects already exist on Btrfs, the fork
 costs a snapshot rather than a rebuild.
 
 `dev` is built in: `slipfork up` bind-mounts your checkout at `/project` for live reload. Drop it for
