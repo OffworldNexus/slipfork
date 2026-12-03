@@ -102,11 +102,44 @@ fn btrfs_journey_adopts_refuses_keeps_then_drops() {
     );
     assert!(exists_as_subvolume(&data), "a refusal keeps the data");
 
-    // Stop the fork and drop its leftovers, then `down` the root: stopped, data kept, one remedy.
-    let stop_fork = run(&root, &root, &["down", "bonjour"]);
+    // The owner's checkout comes back at its path, so its fork is stopped and dropped from there.
+    git_checkout(&new);
+    let stop_fork = run(&root, &new, &["down", "bonjour"]);
     assert_eq!(stop_fork.status.code(), Some(0), "{}", text(&stop_fork));
-    let drop_fork = run(&root, &root, &["drop", "bonjour"]);
+
+    // A sibling project's directory never drops this fork: the refusal names the owner, and the
+    // fork's subvolume and row are untouched.
+    let fork_name = ForkName::parse("bonjour").expect("a valid fork name");
+    let root_world = WorldName::parse(&name).expect("a valid root name");
+    let fork_world = StoreLayout::fork_world_name(&root_world, &fork_name);
+    let fork_data = StoreLayout::at(&store).fork_world(&root_world, &fork_name);
+    let foreign_dir = root.join("h").join("hello");
+    checkout(&foreign_dir);
+    let foreign = run(&root, &foreign_dir, &["drop", "bonjour"]);
+    let out = text(&foreign);
+    assert_ne!(foreign.status.code(), Some(0), "{out}");
+    assert!(
+        out.contains(&format!(
+            "fork `bonjour` belongs to `{}`, not this project",
+            new.display()
+        )),
+        "{out}"
+    );
+    assert!(
+        exists_as_subvolume(&fork_data),
+        "a refused drop keeps the data"
+    );
+    assert_eq!(
+        named_rows(&state, &fork_world.to_string()).len(),
+        1,
+        "a refused drop keeps the fork row: {out}"
+    );
+
+    // The owner drops its own fork, then its checkout vanishes again, as the rest of the journey
+    // expects; the root is stopped with its data kept.
+    let drop_fork = run(&root, &new, &["drop", "bonjour"]);
     assert_eq!(drop_fork.status.code(), Some(0), "{}", text(&drop_fork));
+    fs::remove_dir_all(&new).expect("the owner checkout vanishes again");
     let down = run(&root, &root, &["down", &name]);
     let out = text(&down);
     assert_eq!(down.status.code(), Some(0), "{out}");
@@ -193,8 +226,9 @@ fn a_gone_fork_keeps_its_subvolume_through_down_and_drop_destroys_it() {
         "`down` keeps the fork row: {out}"
     );
 
-    // `drop` runs the fork drop path: the subvolume and the row are both destroyed.
-    let drop = run(&root, &root, &["drop", "bonjour"]);
+    // `drop` runs the fork drop path from the owner's directory: the subvolume and the row are both
+    // destroyed.
+    let drop = run(&root, &new, &["drop", "bonjour"]);
     assert_eq!(drop.status.code(), Some(0), "{}", text(&drop));
     assert!(
         !exists_as_subvolume(&fork_data),
