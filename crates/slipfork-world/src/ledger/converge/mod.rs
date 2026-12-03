@@ -2,6 +2,9 @@
 //!
 //! This module performs no I/O, reads no clock, and never touches disk; the `ConvergeExecutor`
 //! in the daemon applies the plan and feeds the post-action facts back for idempotence.
+//!
+//! Converge never removes a fork checkout. A checkout with no row is reported and left on disk;
+//! a fork row whose checkout is still present is kept for `drop`, which refuses dirty work.
 
 mod input;
 
@@ -61,10 +64,17 @@ pub enum ConvergeAction {
         /// The user's next action.
         remedy: String,
     },
-    /// Remove a stub or `.partial-*` stage that has no row.
+    /// Remove an empty stub or `.partial-*` stage that has no row; one holding entries is kept.
     DeleteUntracked {
         /// Family root id.
         root_id: i64,
+        /// The `.forks/<name>` entry.
+        name: String,
+        /// Its absolute path.
+        checkout_path: PathBuf,
+    },
+    /// Report a `.forks/<name>` checkout with no row and no Forkfile; it stays on disk.
+    ReportUntracked {
         /// The `.forks/<name>` entry.
         name: String,
         /// Its absolute path.
@@ -92,7 +102,7 @@ pub enum ConvergeAction {
         /// The store holding the subvolumes.
         store_root: PathBuf,
     },
-    /// Remove the fork's `checkout_path`.
+    /// Remove the fork's `checkout_path` once it is gone or empty.
     RemoveCheckout {
         /// Row id.
         world_id: i64,
@@ -125,6 +135,14 @@ pub enum ConvergeAction {
         /// The observed pod directories.
         pod_dirs: Vec<PathBuf>,
     },
+}
+
+impl ConvergeAction {
+    /// Whether the action only reports: it settles nothing, so it never keeps a pass running.
+    #[must_use]
+    pub const fn is_report(&self) -> bool {
+        matches!(self, Self::ReportUntracked { .. })
+    }
 }
 
 /// Plans every §7.4 divergence deterministically; a settled ledger yields an empty plan.
@@ -262,7 +280,19 @@ fn plan_world(world: &WorldRow, is_fork: bool, facts: &WorldFacts, out: &mut Vec
 fn rollback(world: &WorldRow, is_fork: bool, facts: &WorldFacts, out: &mut Vec<ConvergeAction>) {
     reap(world, out);
     sweep_pods(world, facts, out);
-    if is_fork {
+    if is_fork && facts.checkout_holds_work {
+        // A fork checkout that holds work is never destroyed here: its row and data stay until
+        // `drop`, which checks for uncommitted work, settles it.
+        out.push(ConvergeAction::MarkBroken {
+            world_id: world.id,
+            world_name: world.world_name.clone(),
+            problem: format!(
+                "checkout `{}` holds uncommitted work",
+                world.checkout_path.display()
+            ),
+            remedy: format!("slipfork drop {}", world.world_name),
+        });
+    } else if is_fork {
         destroy(world, facts, out);
         remove_checkout(world, out);
         delete_row(world, out);
@@ -375,8 +405,7 @@ fn untracked_action(fork: &UnregisteredFork) -> ConvergeAction {
         UntrackedKind::Checkout {
             has_forkfile: false,
             ..
-        } => ConvergeAction::DeleteUntracked {
-            root_id: fork.root_id,
+        } => ConvergeAction::ReportUntracked {
             name: fork.name.clone(),
             checkout_path: fork.checkout_path.clone(),
         },

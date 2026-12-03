@@ -3,6 +3,9 @@
 //! The daemon feeds the pure `plan_converge` planner with the engine's on-disk facts, applies
 //! every returned action here, and re-lists rows until the plan is empty (three rounds per store).
 //! No frame is emitted: convergence runs before `up`/`fork`/`drop` answers, never on `ps`/`status`.
+//!
+//! Converge never removes a checkout that holds work: an untracked one is reported and left on
+//! disk, and only an empty stub or `.partial-*` leftover is removed here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -64,6 +67,8 @@ impl Core {
             .iter()
             .map(|row| row.store_root.clone())
             .collect();
+        // Each report is printed once per pass, however many rounds the store takes to settle.
+        let mut reported: BTreeSet<String> = BTreeSet::new();
         for store_root in stores {
             let engine = BtrfsEngine::new(StoreLayout::at(store_root));
             for _ in 0..CONVERGE_ROUNDS {
@@ -79,10 +84,18 @@ impl Core {
                     .into_iter()
                     .filter(|action| world_id(action).is_none_or(|id| !booting.contains(&id)))
                     .collect();
-                if actions.is_empty() {
+                // A report settles nothing, so it never keeps the loop going.
+                let (reports, work): (Vec<ConvergeAction>, Vec<ConvergeAction>) =
+                    actions.into_iter().partition(ConvergeAction::is_report);
+                for report in reports {
+                    if reported.insert(format!("{report:?}")) {
+                        self.apply(report, &engine)?;
+                    }
+                }
+                if work.is_empty() {
                     break;
                 }
-                for action in actions {
+                for action in work {
                     self.apply(action, &engine)?;
                 }
                 rows = self.ledger.list().map_err(ledger_failure)?;
@@ -249,13 +262,16 @@ impl Core {
             ConvergeAction::DeleteUntracked { checkout_path, .. } => {
                 self.remove_checkout(&checkout_path, engine);
             }
+            ConvergeAction::ReportUntracked { checkout_path, .. } => {
+                Self::report_untracked(&checkout_path);
+            }
             ConvergeAction::AdoptFork {
                 root_id,
                 name,
                 checkout_path,
                 parent_hint,
                 ..
-            } => self.adopt_fork(root_id, &name, &checkout_path, parent_hint, engine)?,
+            } => self.adopt_fork(root_id, &name, &checkout_path, parent_hint)?,
             ConvergeAction::DestroyWorldData {
                 world_name,
                 store_root,
@@ -322,13 +338,14 @@ impl Core {
     }
 
     /// Registers a real untracked `.forks/<name>` checkout as a stopped fork row.
+    ///
+    /// A checkout the ledger refuses is reported and left on disk, never removed.
     fn adopt_fork(
         &mut self,
         root_id: i64,
         name: &str,
         checkout_path: &Path,
         parent_hint: Option<String>,
-        engine: &BtrfsEngine,
     ) -> Result<(), Failure> {
         // The lease's `origin` names the real parent; a hint with no row is reported instead of
         // silently flattening the fork onto the root.
@@ -351,7 +368,7 @@ impl Core {
         };
         let Ok(fork) = ForkName::parse(name) else {
             Self::note(&format!("cannot adopt `{name}`: invalid fork name"));
-            self.remove_checkout(checkout_path, engine);
+            Self::report_untracked(checkout_path);
             return Ok(());
         };
         let request = ForkRequest {
@@ -372,7 +389,7 @@ impl Core {
                 Self::note(&format!(
                     "cannot adopt `{name}`: the ledger refused the fork name"
                 ));
-                self.remove_checkout(checkout_path, engine);
+                Self::report_untracked(checkout_path);
             }
             Err(error) => return Err(ledger_failure(error)),
         }
@@ -437,8 +454,30 @@ impl Core {
         }
     }
 
-    /// Removes a fork checkout: a Btrfs subvolume through the engine, else a plain directory.
+    /// Removes a fork checkout that holds nothing but `.partial-*` leftovers (or nothing at all).
+    ///
+    /// Any other entry is real work: the directory is reported and left on disk, whatever the
+    /// caller planned. An unreadable directory fails closed the same way.
     fn remove_checkout(&self, path: &Path, engine: &BtrfsEngine) {
+        match fs::read_dir(path) {
+            Ok(entries) => {
+                // An unreadable entry counts as work: never delete what cannot be proven empty.
+                let holds_work = entries.into_iter().any(|entry| {
+                    !entry.is_ok_and(|entry| {
+                        entry.file_name().to_string_lossy().starts_with(".partial-")
+                    })
+                });
+                if holds_work {
+                    Self::report_held(path);
+                    return;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                Self::note(&format!("cannot inspect `{}`: {error}", path.display()));
+                return;
+            }
+        }
         if is_subvolume_path(path).unwrap_or(false) {
             match engine.destroy(path, Dirtiness::Clean, true) {
                 Ok(()) => {}
@@ -456,6 +495,29 @@ impl Core {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => Self::note(&format!("remove `{}`: {error}", path.display())),
         }
+    }
+
+    /// Reports a `.forks/<name>` checkout with no row and no Forkfile. The remedies are the ones
+    /// the binary performs: a restored Forkfile is adopted by the next `up`; `slipfork fork` refuses
+    /// an existing name, and its `drop -f` remedy would delete the work, so it is never printed.
+    fn report_untracked(path: &Path) {
+        eprintln!(
+            "slipfork daemon: converge: `{}` has no fork row and was left on disk",
+            path.display()
+        );
+        eprintln!(
+            "next: add its Forkfile back and run `slipfork up` to adopt it, or remove it by hand: rm -rf {}",
+            path.display()
+        );
+    }
+
+    /// Reports a directory holding real work that converge will not remove.
+    fn report_held(path: &Path) {
+        eprintln!(
+            "slipfork daemon: converge: `{}` holds files and was left on disk",
+            path.display()
+        );
+        eprintln!("next: remove it by hand: rm -rf {}", path.display());
     }
 
     /// One stderr line naming the convergence step that could not finish.
@@ -476,6 +538,7 @@ fn world_id(action: &ConvergeAction) -> Option<i64> {
         | ConvergeAction::RemoveCheckout { world_id, .. }
         | ConvergeAction::DeleteRow { world_id, .. } => Some(*world_id),
         ConvergeAction::DeleteUntracked { .. }
+        | ConvergeAction::ReportUntracked { .. }
         | ConvergeAction::AdoptFork { .. }
         | ConvergeAction::DestroyOrphan { .. }
         | ConvergeAction::SweepOrphanPods { .. } => None,

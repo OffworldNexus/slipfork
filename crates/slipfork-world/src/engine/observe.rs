@@ -97,8 +97,20 @@ impl super::BtrfsEngine {
         if runtime_pods.is_dir() && !pod_dirs.contains(&runtime_pods) {
             pod_dirs.push(runtime_pods);
         }
+        // Only `.partial-*` stages are staging leftovers; any other entry is work converge keeps.
+        let checkout_holds_work = row.checkout_path.is_dir()
+            && fs::read_dir(&row.checkout_path)
+                .map_err(|source| Error::io("read", &row.checkout_path, source))?
+                .try_fold(false, |held, entry| {
+                    let entry =
+                        entry.map_err(|source| Error::io("read", &row.checkout_path, source))?;
+                    Ok::<bool, Error>(
+                        held || !entry.file_name().to_string_lossy().starts_with(".partial-"),
+                    )
+                })?;
         Ok(WorldFacts {
             checkout_exists: row.checkout_path.is_dir(),
+            checkout_holds_work,
             world_data_exists,
             supervisor_alive: row.supervisor_pid.is_some_and(|pid| alive.contains(&pid)),
             lease,

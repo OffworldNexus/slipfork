@@ -89,6 +89,8 @@ pub struct WorldFacts {
     pub serving: bool,
     /// Existing pod directories for this world.
     pub pod_dirs: Vec<PathBuf>,
+    /// The checkout holds work beyond `.partial-*` stages: converge never rolls such a fork back.
+    pub checkout_holds_work: bool,
 }
 
 /// What an untracked `<root>/.forks/<name>` directory looks like.

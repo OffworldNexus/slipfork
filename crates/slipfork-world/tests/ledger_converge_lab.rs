@@ -61,6 +61,7 @@ fn facts(
         lease,
         serving: false,
         pod_dirs: pods,
+        checkout_holds_work: false,
     }
 }
 
@@ -207,7 +208,9 @@ fn settle(mut input: ConvergeInput) -> ConvergeInput {
                 input.facts.entry(*world_id).or_default().checkout_exists = false;
             }
             ConvergeAction::DeleteRow { world_id, .. } => deleted.push(*world_id),
+            // A report keeps the entry on disk, but the user owns it now: the model settles it.
             ConvergeAction::DeleteUntracked { name, .. }
+            | ConvergeAction::ReportUntracked { name, .. }
             | ConvergeAction::AdoptFork { name, .. } => {
                 input.untracked.retain(|fork| fork.name != *name);
             }
@@ -299,7 +302,8 @@ fn plan_covers_every_divergence_in_order() {
     );
     assert!(has!(plan, ConvergeAction::DeleteUntracked { name, .. } if name == "stub"));
     assert!(has!(plan, ConvergeAction::DeleteUntracked { name, .. } if name == "stage"));
-    assert!(has!(plan, ConvergeAction::DeleteUntracked { name, .. } if name == "empty"));
+    assert!(has!(plan, ConvergeAction::ReportUntracked { name, .. } if name == "empty"));
+    assert!(!has!(plan, ConvergeAction::DeleteUntracked { name, .. } if name == "empty"));
     assert!(
         has!(plan, ConvergeAction::AdoptFork { name, branch, .. } if name == "ghost" && branch.is_empty())
     );
@@ -350,6 +354,31 @@ fn a_stopped_root_survives_a_missing_checkout() {
         ),
         "{:?}",
         plan_converge(&fork)
+    );
+}
+
+/// A fork row left `creating` over a checkout that holds work is kept for `drop`: converge marks it
+/// broken and never destroys its data, removes its checkout, or deletes its row.
+#[test]
+fn a_creating_fork_holding_work_is_kept_for_drop() {
+    let mut input = input();
+    input.facts.entry(4).or_default().checkout_holds_work = true;
+    let plan = plan_converge(&input);
+    assert!(
+        plan.iter().any(|action| matches!(
+            action,
+            ConvergeAction::MarkBroken { world_id: 4, remedy, .. } if remedy == "slipfork drop fork4"
+        )),
+        "the held fork is marked broken for drop: {plan:?}"
+    );
+    assert!(
+        !plan.iter().any(|action| matches!(
+            action,
+            ConvergeAction::DestroyWorldData { world_id: 4, .. }
+                | ConvergeAction::RemoveCheckout { world_id: 4, .. }
+                | ConvergeAction::DeleteRow { world_id: 4, .. }
+        )),
+        "nothing destroys the held fork: {plan:?}"
     );
 }
 
