@@ -33,7 +33,7 @@ const STYLES: Styles = Styles::styled()
 #[command(
     name = "slipfork",
     version,
-    about = "Copy-on-write Btrfs environments for polyglot apps and AI coding agents.",
+    about = "Compose without Docker: your stack, database and S3 bucket, forkable for agents",
     override_usage = "slipfork <command> [options]",
     disable_help_subcommand = true,
     after_help = EXAMPLES,
