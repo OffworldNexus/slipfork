@@ -41,7 +41,7 @@ A Btrfs checkout is a subvolume, and a fork of it is a copy-on-write snapshot. A
 
 ```text
 <btrfs mount>/
-├── home/you/projects/acme-shop/        # project: code, .venv, node_modules, .slipfork/
+├── home/you/projects/acme-shop/        # project: code, node_modules, .slipfork/
 │   └── .forks/
 │       └── billing-api/                # fork checkout, a CoW snapshot
 └── .slipfork-store/
@@ -70,7 +70,7 @@ flowchart LR
   Up --> URL["http://billing-api--acme-shop.localhost"]
 ```
 
-A fork inherits `.venv`, `node_modules`, the live PostgreSQL, Redis and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
+A fork inherits the world's pod venv under `envs/`, `node_modules`, the live PostgreSQL, Redis and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
 
 On the 4-vCPU reference VM, the snapshot step targets `~150–365ms` with a `< 500ms` ceiling.
 

@@ -218,7 +218,7 @@ One home per artifact: build/check helpers live in `scripts/` (`build-bundle`, `
 
 ## 11. OpenCode Plugin (`@slipfork/opencode`)
 
-Parallel agents editing one checkout collide on files, ports, and databases. `@slipfork/opencode` gives every OpenCode session its own Btrfs fork — code, `.venv`/`node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
+Parallel agents editing one checkout collide on files, ports, and databases. `@slipfork/opencode` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
 ```console
 $ bun add -d @slipfork/opencode

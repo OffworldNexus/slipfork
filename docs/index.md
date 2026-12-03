@@ -86,7 +86,7 @@ def app(environ, start_response):
 
 ```dockerfile
 # Dockerfile
-FROM python:3.13-slim AS dev
+FROM python:3.14-slim AS dev
 ARG port
 RUN pip install --no-cache-dir uv
 WORKDIR /project

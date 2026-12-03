@@ -47,16 +47,10 @@ Start with the code, the way you would without Slipfork. These commands create
 `hello/` and write its `pyproject.toml` and `uv.lock`:
 
 ```console
-$ uv init --python 3.13 hello
+$ uv init --python 3.14 hello
 $ cd hello
 $ uv add fastapi uvicorn
 ```
-
-!!! warning "Pin Python 3.13"
-
-    `uv init` defaults to Python 3.12, but the image runs 3.13. Without the pin, the venv
-    points at an interpreter the image lacks, and `slipfork up` fails with
-    `exec …/.venv/bin/uvicorn: No such file or directory`. For an existing project, run `uv python pin 3.13`.
 
 Write the API in `hello/app.py`:
 
@@ -79,7 +73,7 @@ Now name the runtime those files need. Save the image recipe as
 
 ```dockerfile
 # hello/Dockerfile
-FROM python:3.13-slim
+FROM python:3.14-slim
 
 # uv is the dependency manager and runner inside the world
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -106,7 +100,7 @@ image hello . {
 **What this says**
 
 - `image hello .` names an image and builds the `Dockerfile` here.
-- `FROM python:3.13-slim` is the base image and runtime; no project code is
+- `FROM python:3.14-slim` is the base image and runtime; no project code is
   baked in.
 - `COPY --from=…uv…` puts `uv` in the image, so `run:` finds it.
 - `WORKDIR /project` is where your live checkout is mounted.
@@ -123,9 +117,9 @@ Your checkout is bind-mounted at that `WORKDIR`, transparently: host inotify
 events cross it, so a dev server, HMR or auto-reload sees your edits without a
 rebuild. A stage with no `WORKDIR` has nowhere to mount and refuses a `dev` boot.
 
-The pod's identity maps back to your host user, so everything it writes —
-`uv sync`'s `.venv`, codegen, formatters, test snapshots — lands owned by you,
-never root: no root-owned files, no `sudo chown`.
+The pod's identity maps back to your host user, so everything it writes — codegen, formatters, test snapshots — lands owned by you, never root: no root-owned files, no `sudo chown`.
+
+Your checkout's `.venv` stays the host's: pods sync their own environment in Slipfork's store, so a pod's `uv sync` never touches it. A host `uv add` is fine; the next `slipfork up` re-syncs the pods from the lockfile.
 
 `uv run` on its own would sync implicitly at each start; the `@uv` prequel makes
 that install an explicit, stamp-gated step, so a new dependency needs only a
@@ -327,7 +321,7 @@ keeps a single source of truth:
 
 ```dockerfile
 # hello/Dockerfile
-FROM python:3.13-slim AS base
+FROM python:3.14-slim AS base
 
 # uv is the dependency manager and runner inside the world
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/

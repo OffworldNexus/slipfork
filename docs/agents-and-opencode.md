@@ -78,7 +78,7 @@ $ slipfork drop billing-api
 
 On the 4-vCPU reference VM, the snapshot targets `~150–365ms` with a `< 500ms` ceiling. A real 8-component `uvicorn --reload` + `vite dev` stack takes a `~5.5s` median end to end (ceiling `< 8.0s`), and the app's own first requests dominate that time.
 
-A fork inherits `.venv`, `node_modules`, input stamps and the live database snapshot, so the first
+A fork inherits the world's pod venv (`envs/`), `node_modules`, input stamps and the live database snapshot, so the first
 command in the new checkout does not install anything. `slipfork drop` stops the fork world before it
 deletes the snapshots.
 
