@@ -339,12 +339,12 @@ fn control_requests_round_trip_over_a_real_socket_and_refuse_bad_input() {
     assert!(slipfork_world::decode_init_frame("not json").is_err());
 
     let pods_root = Path::new("/run/user/1000/slipfork/pods/demo");
-    assert!(
-        control::control_socket_path(pods_root)
-            .expect("short tmpfs path")
-            .ends_with(control::CONTROL_SOCKET)
+    let control_path = control::control_socket_path(pods_root).expect("short tmpfs path");
+    assert_eq!(
+        control_path.parent(),
+        Some(Path::new("/run/user/1000/slipfork"))
     );
-    let long = format!("/run/user/1000/{}", "a".repeat(120));
+    let long = format!("/run/user/1000/{}/slipfork/pods/demo", "a".repeat(120));
     assert!(
         control::control_socket_path(Path::new(&long)).is_err(),
         "an overlong sun_path must fail closed"
@@ -434,9 +434,13 @@ fn pty_requests_and_canonical_log_paths_round_trip() {
     );
     let socket = control::console_socket_path(Path::new("/run/user/1000/slipfork/pods/demo"), 3)
         .expect("short console socket path");
-    assert_eq!(
-        socket.file_name().and_then(|name| name.to_str()),
-        Some("pty-3.sock")
+    assert_eq!(socket.parent(), Some(Path::new("/run/user/1000/slipfork")));
+    assert!(
+        socket
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with("-pty-3.sock")),
+        "the console socket is `<digest>-pty-3.sock` beside the pods"
     );
 
     let lab = lab("canonical-log");

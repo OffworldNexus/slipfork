@@ -25,6 +25,7 @@ LIVE_SUITES := \
 	slipfork-world/critical_snapshot_graph \
 	slipfork-world/pod_control_lab \
 	slipfork-world/pod_run_live \
+	slipfork-world/socket_paths_live \
 	slipfork/critical_world_journey \
 	slipfork/critical_heads_live \
 	slipfork/critical_fork_live \
@@ -78,6 +79,8 @@ check:
 	$(CARGO) test -p slipfork -p slipfork-world -p slipfork-image --features slipfork/live,slipfork-world/live,slipfork-image/live --no-run
 	bash editors/zed/check.sh
 	$(MAKE) packages-check
+	$(MAKE) test-tools
+	$(MAKE) guard
 
 # The plugin's tests spawn the real binary from this workspace, never a stand-in.
 js-test:

@@ -16,7 +16,7 @@ mod resolve;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use crate::control::CONTROL_SOCKET;
+use crate::control::control_socket_path;
 use crate::layout::{ForkName, ProjectScope, StoreLayout, WorldName};
 use crate::runtime_dir::RuntimePods;
 
@@ -248,13 +248,12 @@ impl ForkLedger {
                 limit: 63,
             });
         }
-        let socket =
-            RuntimePods::world_root(&request.runtime_dir, &world_name).join(CONTROL_SOCKET);
-        if socket.as_os_str().as_encoded_bytes().len() >= 108 {
+        let pods_root = RuntimePods::world_root(&request.runtime_dir, &world_name);
+        if control_socket_path(&pods_root).is_err() {
             return Err(LedgerError::NameTooLong {
                 kind: "control socket path",
-                name: socket.display().to_string(),
-                limit: 107,
+                name: pods_root.display().to_string(),
+                limit: 99,
             });
         }
         let checkout = StoreLayout::project_fork(Path::new(&root.checkout_path), &request.name);

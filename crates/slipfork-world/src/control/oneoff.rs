@@ -6,21 +6,15 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// The socket name inside the pods directory.
-const ONEOFF_SOCKET: &str = "oneoff.sock";
+use super::socket::one_off_socket_path;
+
 /// The longest one door call waits on either side before it gives up.
 pub const ONEOFF_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// `<pods>/oneoff.sock`.
-#[must_use]
-pub fn one_off_socket_path(pods_root: &Path) -> PathBuf {
-    pods_root.join(ONEOFF_SOCKET)
-}
 
 /// One request the daemon sends the supervisor, as one JSON line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +151,14 @@ mod tests {
 
     use tempfile::TempDir;
 
+    /// The pod root shape the daemon composes (`<runtime>/slipfork/pods/<world>`), so the socket
+    /// lands in the tempdir's own `slipfork/` directory rather than beside it.
+    fn pods_root(dir: &TempDir) -> std::path::PathBuf {
+        let root = dir.path().join("slipfork/pods/door");
+        fs::create_dir_all(&root).expect("create the pod root shape");
+        root
+    }
+
     use super::{OneOffAnswer, OneOffCall, discard_one_off, launch_one_off, one_off_socket_path};
 
     /// Binds a real socket at the door path under `dir` and answers one connection with `answer`,
@@ -187,8 +189,11 @@ mod tests {
     fn the_one_off_codec_round_trips_over_a_real_socket() {
         let dir = TempDir::new_in("/var/tmp").expect("disk-backed pods dir");
 
-        let codec = answer_once(dir.path(), OneOffAnswer::launched("oneoff-7".to_owned()));
-        let pod = launch_one_off(dir.path(), "web", "app").expect("launch names a pod");
+        let codec = answer_once(
+            &pods_root(&dir),
+            OneOffAnswer::launched("oneoff-7".to_owned()),
+        );
+        let pod = launch_one_off(&pods_root(&dir), "web", "app").expect("launch names a pod");
         assert_eq!(pod, "oneoff-7");
         assert_eq!(
             codec.join().expect("codec thread"),
@@ -198,8 +203,8 @@ mod tests {
             }
         );
 
-        let codec = answer_once(dir.path(), OneOffAnswer::done());
-        discard_one_off(dir.path(), "oneoff-7").expect("discard acknowledges");
+        let codec = answer_once(&pods_root(&dir), OneOffAnswer::done());
+        discard_one_off(&pods_root(&dir), "oneoff-7").expect("discard acknowledges");
         assert_eq!(
             codec.join().expect("codec thread"),
             OneOffCall::Discard {
@@ -208,10 +213,10 @@ mod tests {
         );
 
         let codec = answer_once(
-            dir.path(),
+            &pods_root(&dir),
             OneOffAnswer::refused("`web` has no sealed image head"),
         );
-        let refusal = discard_one_off(dir.path(), "oneoff-9").expect_err("refusal surfaces");
+        let refusal = discard_one_off(&pods_root(&dir), "oneoff-9").expect_err("refusal surfaces");
         assert_eq!(refusal, "`web` has no sealed image head");
         codec.join().expect("codec thread");
     }
