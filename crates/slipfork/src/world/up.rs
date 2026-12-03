@@ -200,17 +200,7 @@ impl Session {
             }
             Ok(_) => ExitCode::FAILURE,
             Err(error) => {
-                // A cause-specific remedy wins; otherwise the failed run's replay is the one `next:`.
-                let next = remedy
-                    .or_else(|| run_id.map(|id| format!("slipfork logs -r {id}")))
-                    .unwrap_or_else(|| {
-                        if line > 0 {
-                            format!("fix Forkfile:{line}, then run `slipfork up`")
-                        } else {
-                            "run `slipfork logs` for the failing step, then retry `slipfork up`"
-                                .to_owned()
-                        }
-                    });
+                let next = failure_next(remedy, run_id, line);
                 self.lifecycle_failure(
                     Failure::remedied(error.code.clone(), error.message.clone(), next),
                     args.json,
@@ -440,5 +430,48 @@ impl Session {
                 tui.failed(),
             ),
         }
+    }
+}
+
+/// The one `next:` line a failed `up` prints. A cause-specific remedy leads and the failed run's
+/// replay follows on the same line, so the user always has the `slipfork logs -r <id>` pointer. With
+/// no remedy the replay stands alone, and with neither the line names the Forkfile line to fix.
+fn failure_next(remedy: Option<String>, run_id: Option<String>, line: u32) -> String {
+    match (remedy, run_id) {
+        (Some(remedy), Some(id)) => format!("{remedy}; replay with `slipfork logs -r {id}`"),
+        (Some(remedy), None) => remedy,
+        (None, Some(id)) => format!("slipfork logs -r {id}"),
+        (None, None) if line > 0 => format!("fix Forkfile:{line}, then run `slipfork up`"),
+        (None, None) => {
+            "run `slipfork logs` for the failing step, then retry `slipfork up`".to_owned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure_next;
+
+    /// A failed node install keeps its remedy and the replay pointer on one `next:` line, and a
+    /// plain failure keeps the replay alone.
+    #[test]
+    fn a_remedy_and_the_replay_share_one_next_line() {
+        let remedy = "allow the build in pnpm-workspace.yaml, then `slipfork up`".to_owned();
+        let both = failure_next(Some(remedy.clone()), Some("3f9c21".to_owned()), 9);
+        assert!(both.starts_with(&remedy), "{both}");
+        assert!(
+            both.ends_with("replay with `slipfork logs -r 3f9c21`"),
+            "{both}"
+        );
+        assert!(!both.contains('\n'), "one next: line: {both}");
+        assert_eq!(
+            failure_next(None, Some("3f9c21".to_owned()), 9),
+            "slipfork logs -r 3f9c21"
+        );
+        assert_eq!(
+            failure_next(None, None, 9),
+            "fix Forkfile:9, then run `slipfork up`"
+        );
+        assert!(failure_next(None, None, 0).starts_with("run `slipfork logs`"));
     }
 }

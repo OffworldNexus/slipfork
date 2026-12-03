@@ -3,6 +3,7 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::{LaunchRoots, ServiceLaunch, env_bind, project_binds};
+use crate::world::runtime::nodes::NodeMount;
 use slipfork_world::{BindSource, PodEnv};
 
 /// `/project` is a dev-only bind: dropping `dev` leaves pods on the built rootfs alone.
@@ -104,6 +105,7 @@ fn resolve_launch(
         env,
         workdir: container_workdir,
         rootfs,
+        nodes: &[],
     };
     ServiceLaunch::resolve(&roots, path, command).expect("resolve the launch")
 }
@@ -196,6 +198,7 @@ fn a_shebang_interpreter_the_image_lacks_is_named_not_left_to_the_kernel() {
         env: env.path(),
         workdir: "/project",
         rootfs: rootfs.path(),
+        nodes: &[],
     };
     let error = ServiceLaunch::resolve(
         &roots,
@@ -340,4 +343,55 @@ fn a_host_venv_binary_is_never_launched_for_uv() {
         ["/bin/sh", "-c", "uv run uvicorn app.main:app"],
         "an empty world venv must fall back to the wrapper, not the checkout's `.venv`"
     );
+}
+
+/// Under a dev overmount, `@pnpm exec` resolves its shim from the world-owned env the pod sees,
+/// never from the host checkout's `node_modules`. The host copy below is the wrong one: the pod
+/// must launch the env's shim, and a shim only the host has must fall back to the wrapper.
+#[test]
+fn a_pnpm_shim_under_an_overmount_resolves_from_the_env_not_the_host() {
+    let project = disk_temp("slipfork-node-launch-proj-");
+    let store = disk_temp("slipfork-node-launch-env-");
+    let rootfs = disk_temp("slipfork-node-launch-rootfs-");
+    touch(&rootfs, "bin/sh");
+    touch(&project, "front/node_modules/.bin/host-only");
+    touch(&store, "app.node.front/.bin/vite");
+    let overmount = [NodeMount {
+        target: "/project/front/node_modules".to_owned(),
+        env: store.path().join("app.node.front"),
+    }];
+    let roots = LaunchRoots {
+        project: project.path(),
+        env: store.path(),
+        workdir: "/project/front",
+        rootfs: rootfs.path(),
+        nodes: &overmount,
+    };
+    let from_env = ServiceLaunch::resolve(&roots, "/image/bin", "@pnpm exec vite dev --port 5173")
+        .expect("resolve the overmount launch");
+    assert_eq!(
+        from_env.argv,
+        [
+            "/project/front/node_modules/.bin/vite",
+            "dev",
+            "--port",
+            "5173"
+        ],
+        "the overmount's shim launches in place of the host path"
+    );
+    let host_only = ServiceLaunch::resolve(&roots, "/image/bin", "@pnpm exec host-only")
+        .expect("resolve the host-only launch");
+    assert_eq!(
+        host_only.argv,
+        ["/bin/sh", "-c", "pnpm exec host-only"],
+        "a shim only the host holds is hidden by the overmount, so the wrapper runs in the pod"
+    );
+}
+
+/// A disk-backed temporary directory: fixtures never land on the RAM-backed `/tmp`.
+fn disk_temp(prefix: &str) -> TempDir {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/var/tmp")
+        .expect("create a /var/tmp directory")
 }

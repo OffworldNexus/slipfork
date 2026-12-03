@@ -18,6 +18,7 @@ use slipfork_world::{
 use super::HostEnv;
 use super::heads::{ImageHead, WorldHeads};
 use super::supervise::Emitter;
+pub(crate) use nodes::node_envs_ready;
 pub(crate) use rootfs::uv_envs_ready;
 
 pub(crate) mod capture;
@@ -27,6 +28,7 @@ pub(crate) mod frames;
 mod helpers;
 mod identities;
 mod lifecycle;
+mod nodes;
 pub(crate) mod notes;
 mod oneoff;
 mod pods;
@@ -52,6 +54,8 @@ pub(super) struct WorldRuntime {
     /// Whether this world binds the live checkout at `/project` (a `dev` world); only then every pod
     /// gets the world-owned venv and the owner's `uv` env.
     uv_world: bool,
+    /// The `(image, lockdir)` node installs this dev world overmounts; empty outside a dev world.
+    node_dirs: Vec<(String, String)>,
     /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
     host_env: BTreeMap<String, String>,
     supervisor: Mutex<WorldSupervisor>,
@@ -240,6 +244,11 @@ impl WorldRuntime {
         // as `front/`. Every pod of it binds the world venv and pins the owner's `uv` env. A
         // non-dev world has no host bind and cannot touch the checkout, so it needs neither.
         let uv_world = features.contains("dev");
+        let node_dirs = if uv_world {
+            nodes::node_install_dirs(&plan.steps)
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             host_env: env.env.clone(),
             engine,
@@ -249,6 +258,7 @@ impl WorldRuntime {
             features,
             resolved_env,
             uv_world,
+            node_dirs,
             supervisor: Mutex::new(supervisor),
             pods_dir,
             pod_host,

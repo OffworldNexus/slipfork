@@ -13,6 +13,7 @@ use slipfork_world::{
 use super::WorldRuntime;
 use super::dev::DevMount;
 use super::helpers::{dev_binds, env_bind, merge_env, upsert_env};
+use super::nodes::node_env_ready;
 use super::rootfs::venv_python_ready;
 use crate::world::heads::ImageHead;
 use crate::world::supervise::BootSink;
@@ -135,6 +136,7 @@ impl WorldRuntime {
                 .collect();
             upsert_env(&mut env, pinned);
         }
+        self.pin_node_env(&mut env, image);
         env
     }
 
@@ -158,28 +160,36 @@ impl WorldRuntime {
                 .map_err(|error| error.to_string())?;
             binds.push(env_bind(&env));
         }
+        binds.extend(self.node_binds(image)?);
         Ok(binds)
     }
 
-    /// The conditional `uv sync` stamps this boot may not skip. A recorded digest is trusted only
-    /// when disk agrees: an env that is missing, empty, or broken inside its image re-syncs.
+    /// The conditional setup stamps this boot may not skip. A recorded digest is trusted only when
+    /// disk agrees: a `uv` env missing, empty, or broken inside its image re-syncs, and a node env
+    /// with no finished install's marker re-installs.
     pub(in crate::world) fn env_stale_stamps(&self, steps: &[BootStep]) -> Vec<String> {
-        let Some(install) = PrequelTool::lookup("uv").map(|tool| tool.install) else {
-            return Vec::new();
-        };
         if !self.uv_world {
             return Vec::new();
         }
+        let uv_install = PrequelTool::lookup("uv").map(|tool| tool.install);
         steps
             .iter()
-            .filter(|step| step.command.as_deref() == Some(install))
             .filter_map(|step| {
                 let stamp = step.stamp.as_ref()?;
+                let command = step.command.as_deref()?;
                 let image = step.image.as_deref()?;
-                let ready = self
-                    .heads
-                    .get(image)
-                    .is_some_and(|head| venv_python_ready(&self.env_dir(image), &head.rootfs));
+                let ready = if Some(command) == uv_install {
+                    self.heads
+                        .get(image)
+                        .is_some_and(|head| venv_python_ready(&self.env_dir(image), &head.rootfs))
+                } else {
+                    let tool = slipfork_forkfile::node_tool_for_command(command)?;
+                    let dir = step.setup_dir.as_deref()?;
+                    let env = self
+                        .layout
+                        .world_env(&self.world, &slipfork_forkfile::node_env_name(image, dir));
+                    node_env_ready(&env, tool.markers)
+                };
                 (!ready).then(|| stamp.key.clone())
             })
             .collect()

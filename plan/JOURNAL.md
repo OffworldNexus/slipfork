@@ -5101,3 +5101,74 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T18:15 [M3.238] (lead) make check: first run of the final tree exited 2 on one bun test (packages/opencode-slipfork contract.test.ts 'binary lookup > explicit option wins...' timed ou
 - 2026-12-03T18:16 [M3.238] (lead) status active -> review
 - 2026-12-03T18:16 [M3.238] (lead) status review -> done
+- 2026-12-03T18:16 [M3.239] (lead) status ready -> active
+- 2026-12-03T18:16 [M3.239] (lead) attempt 1/3 started
+- 2026-12-03T18:16 [M3.239] (lead) base a49231421fc3ecdd869a3cb78ba1a15467784e3e
+- 2026-12-03T18:28 [M3.239] (unknown) M1 deviation: the node env suffix is `.node`, not `-node`: image ids allow `-`, so `app-node` (a real image id) would collide with image `app`'s node env. Image
+- 2026-12-03T18:28 [M3.239] (unknown) M1 deviation: the host mount point (`<checkout>/<lockdir>/node_modules`) is created by the per-user daemon process, which runs as the invoking user, not through
+- 2026-12-03T18:28 [M3.242] (lead) added from M3.239: crates/slipfork-world/tests/boot_dag.rs (741 at HEAD) and pod_control_lab.rs (1299 at HEAD) are over the cap; M3.239 added one setup_dir line
+- 2026-12-03T18:48 [M3.239] (lead) edited fields
+- 2026-12-03T18:48 [M3.239] (lead) live gate run 1: make check 0; sync 0; do_vm.py test TEST_EXIT=101 at node_modules_live: 'fail closed: pnpm is not on PATH'. The droplet has no node/npm/pnpm (s
+- 2026-12-03T18:49 [M3.239] (lead) edited fields
+- 2026-12-03T18:49 [M3.239] (lead) CI: .github/workflows/ci.yml live job now pins Node 22.20.0 (actions/setup-node) and pnpm 12.25.1 (pnpm/action-setup), the same constants the droplet toolchain 
+- 2026-12-03T18:52 [M3.239] (unknown) Toolchain pins (tools/do_vm/config.py is the one source): Node.js NODE_VERSION 22.20.0 from the official linux-x64 tarball, digest NODE_LINUX_X64_SHA256 (00bbd0
+- 2026-12-03T18:53 [M3.242] (lead) added from M3.239: specs/03-under-the-hood.md is 580 lines (576 at HEAD, over the cap): split it by surface.
+- 2026-12-03T18:53 [M3.242] (lead) dropped the specs/03-under-the-hood.md (580 lines) split item: the 500-LOC cap in AGENTS.md applies to code, not specs or docs; docs are judged on value, short 
+- 2026-12-03T19:08 [M3.239] (lead) gate run 2 (droplet): make check 0; sync 0 (toolchain present); do_vm.py test TEST_EXIT=101 at node_modules_live.rs:236: host pnpm install failed: ERR_PNPM_IGNO
+- 2026-12-03T19:10 [M3.239] (unknown) pnpm 12.25.1 build allowance: a dependency's install script (esbuild under vite) runs only when pnpm-workspace.yaml says allowBuilds: {esbuild: true}. Probed wi
+- 2026-12-03T19:15 [M3.239] (unknown) Node stamp now hashes pnpm-workspace.yaml and .npmrc beside package.json and the lockfile (NODE_MANIFESTS in boot/node.rs), so an allowBuilds or registry edit a
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 137.91s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.43s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 211.4
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_world_journey.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 69.88s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_fork_live.rs test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 135.89s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.31s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.90s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.75s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/node_modules_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.95s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate (do_vm.py test): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+- 2026-12-03T19:26 [M3.239] (lead) final live gate: sync 0; do_vm.py test 0 (/var/tmp/m3239-test2.log); unit active after the run. make check MAKE_CHECK_EXIT=0 on the same tree (/var/tmp/m3239-ma
+- 2026-12-03T19:28 [M3.239] (lead) Triad: arch (2 MAJOR: lockdir env-name collision a/b vs a.b; node disk logic in rootfs.rs), tests (2 MAJOR: toolchain no-op test host-dependent; live journey la
+- 2026-12-03T19:37 [M3.239] (unknown) Triad fix pass, make check on the final tree: CARGO_TARGET_DIR=/var/tmp/m3239-target make check, MAKE_CHECK_EXIT=0 (/var/tmp/m3239-make-check5.log). Changes in 
+- 2026-12-03T19:51 [M3.239] (lead) edited fields
+- 2026-12-03T19:51 [M3.239] (lead) droplet rerun (after the fix pass): sync 0; do_vm.py test TEST_EXIT=101 at node_modules_live.rs:399: the new fork step failed: 'cannot switch .../.forks/feat to
+- 2026-12-03T19:52 [M3.239] (lead) fork fixture: the live test now git-inits the project and creates the fork branch before fork (as the other fork tests do). Test-only change: make check's live-
+- 2026-12-03T20:05 [M3.239] (lead) droplet rerun 3: sync 0; test TEST_EXIT=101 at node_modules_live.rs:434: the fork passed its branch step, then the fork's control socket path exceeded AF_UNIX 1
+- 2026-12-03T20:06 [M3.239] (unknown) Test-only fix (no product change): the node live suite's private runtime dir is now nm-<pid> under XDG_RUNTIME_DIR, not nodemods-<pid>-<nanos>, and Run::new ass
+- 2026-12-03T20:06 [M3.239] (lead) socket path headroom (computed from crates/slipfork-world/src/control/mod.rs unix_path: refuses >= 100 bytes; pods root = <runtime>/slipfork/pods; control.sock 
+- 2026-12-03T20:06 [M3.243] (lead) created (task) Socket paths are length-independent: a long fork or project name must not make fork refuse on AF_UNIX 108 bytes
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished i
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finish
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished i
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finishe
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_world_journey.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_fork_live.rs test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.17
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.38s
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/node_modules_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.4
+- 2026-12-03T20:20 [M3.239] (lead) final live gate (do_vm.py test, 21 suites): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished i
+- 2026-12-03T20:20 [M3.239] (lead) final live gate: sync 0; do_vm.py test 0 (/var/tmp/m3239-test2.log); unit active after the run. make check MAKE_CHECK_EXIT=0 (/var/tmp/m3239-make-check5.log) on
+- 2026-12-03T20:20 [M3.239] (lead) status active -> review
+- 2026-12-03T20:20 [M3.239] (lead) status review -> done

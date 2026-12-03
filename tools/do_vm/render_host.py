@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from do_vm.config import ProvisionConfig, PROVISION
 from do_vm.shell import authorized_key_entries, sh_quote
+from do_vm.render_toolchain import render_toolchain_install
 from do_vm.render_volume import (
     render_volume_discovery,
     render_automount_teardown,
@@ -297,6 +298,7 @@ if [ "$(printf '%s\\n%s\\n' "{config.rust_min}" "$_cargo_number" | sort -V | hea
   exit 1
 fi
 
+{render_toolchain_install(config)}
 if command -v docker >/dev/null 2>&1; then
   echo "slipfork: docker is installed; the lab VM must prove the Docker-free path" >&2
   exit 1

@@ -10,6 +10,7 @@ use slipfork_forkfile::{DirectBin, FeatureSet, UV_PROJECT_VENV, direct_bin};
 use slipfork_world::{Bind, BindSource, BootFailure, PodEnv};
 
 use super::dev::DevMount;
+use super::nodes::{NodeMount, overmount_backing, overmount_bin_backing};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -121,6 +122,8 @@ pub(super) struct LaunchRoots<'a> {
     pub(super) workdir: &'a str,
     /// The image rootfs every in-image symlink target is judged against.
     pub(super) rootfs: &'a Path,
+    /// The node overmounts this image's pods get: each in-pod `node_modules` and its host subvolume.
+    pub(super) nodes: &'a [NodeMount],
 }
 
 /// A resolved service launch: the exact argv to exec plus any additive env entries that point
@@ -172,6 +175,9 @@ impl ServiceLaunch {
 /// The host path that backs `container_path` in this launch: the venv subvolume for everything
 /// under [`UV_PROJECT_VENV`], the checkout for the workdir. Any other path is the image's own.
 fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf> {
+    if let Some(host) = overmount_backing(roots.nodes, container_path) {
+        return Some(host);
+    }
     if let Some(rest) = strip_dir(container_path, UV_PROJECT_VENV) {
         return Some(roots.env.join(rest));
     }
@@ -232,6 +238,9 @@ fn host_workdir(project: &Path, container_workdir: &str) -> Option<PathBuf> {
 fn host_bin_dir(roots: &LaunchRoots<'_>, direct: &DirectBin<'_>) -> Option<PathBuf> {
     if direct.tool.name == "uv" {
         return Some(roots.env.join("bin"));
+    }
+    if let Some(host) = overmount_bin_backing(roots.nodes, &direct.bin_dir(roots.workdir)) {
+        return Some(host);
     }
     host_workdir(roots.project, roots.workdir).map(|dir| dir.join(direct.exec.bin_dir))
 }

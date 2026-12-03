@@ -32,6 +32,8 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
     ├── logs/<world>/runs/index.jsonl             # One catalog record per executed run (survives failed up & down)
     ├── logs/<world>/runs/<run_id>.log            # That run's captured stdout/stderr (`logs -r <id>`)
     ├── envs/<world>/<image>                      # World-owned uv venv, bound at /opt/slipfork/venv (never the checkout)
+    ├── envs/<world>/<image>.node[.<lockdir>]     # World-owned node_modules, overmounted over the checkout's (dev worlds)
+    ├── cache/node/{pnpm,npm,yarn,bun}/           # Store-level package-manager stores and caches, bound at /opt/slipfork/cache/node
     ├── pods/<world>/                             # Ephemeral writable pod rootfs clones (deleted on down & drop)
     └── worlds/
         ├── demo/                                 # World subvolume: s3/ + redis/ + .slipfork-{lease,world-stamp}.json
@@ -41,6 +43,16 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
 ```
 
 The pod environment is world-owned: every pod of an image binds `<store>/envs/<world>/<image>` read-write at `/opt/slipfork/venv`, with `UV_PROJECT_ENVIRONMENT` pinned there, so no pod ever writes your checkout's `.venv`. A dev world (`features` contains `dev`) binds the checkout and always gets this env, so a plain `uv run` in a dev world writes the env, not the checkout; a non-dev world binds no checkout at all, so no pod there can reach one. Forks CoW-clone `envs/` with their world, and setup re-runs whenever that env is missing, empty, or broken. The host boot log for `up` lives at `<store>/logs/<world>/host.boot.log`, never in the checkout.
+
+The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at `<workdir>/<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs).
+
+The bind sits over the checkout's directory at the same path, so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
+
+The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
+
+A host `pnpm install` is fine, and the next `up` syncs every pod from the lockfile.
+
+Package-manager stores and caches go to `<store>/cache/node`, bound at `/opt/slipfork/cache/node` and pinned by `PNPM_CONFIG_STORE_DIR`, `PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy`, `npm_config_cache`, `YARN_CACHE_FOLDER` and `BUN_INSTALL_CACHE_DIR`, so no pod's `$HOME` holds a store. A non-dev world binds no checkout and gets no overmount.
 
 A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, `≤50ms` ceiling) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
 
@@ -90,7 +102,7 @@ Slipfork pulls zero external S3 images and runs zero distributed daemons. Detach
   - Before `fork`, `PostgresLauncher` sends `CHECKPOINT;` as a PostgreSQL v3 Simple Query over `Request::Dial { port: 5432 }` (`SCM_RIGHTS`, no `crun exec`/`psql` spawn) and then one `syncfs(2)` commits the flushed `shared_buffers`/`wal_buffers` page-cache writes into the Btrfs tree, so `INSERT`s committed immediately before `fork` survive.
 - **Redis 7 (`~5–15ms` start, direct `redis-server` exec):** `RedisLauncher` `exec`s `redis-server` directly by absolute path (never `docker-entrypoint.sh`) with `--bind 127.0.0.1 --dir /data --save "" --appendonly yes --appendfsync no` on `<world>/redis/<id>`, polling `:6379` every **`2ms`**.
 - **Leased image heads & verbatim Python commands:** On `fork` with a matching `world_epoch`, the forked world boots straight from the image heads recorded in the snapshotted `<world>/.slipfork-lease.json` (`cached`, `~1ms`, zero reconcile; §6). `@uv run <bin>` execs `/opt/slipfork/venv/bin/<bin>` directly; other `run:` commands run verbatim with uv pointed at the env. Slipfork never injects `uv` flags, so a non-`dev` world writes `uv run --no-sync …` itself.
-- **Direct-bin service launch (`@uv run <bin>` / `@pnpm exec <bin>`):** Once the setup node installed dependencies, the launcher resolves `@uv run <bin>` straight to `/opt/slipfork/venv/bin/<bin>` (never `<workdir>/.venv/bin/<bin>`) and `@pnpm exec <bin>` to `<workdir>/node_modules/.bin/<bin>`, then `exec`s it, skipping `uv`/corepack wrapper startup on every pod boot. A shim whose shebang interpreter the image does not provide is refused by name, never reported as a missing dynamic library.
+- **Direct-bin service launch (`@uv run <bin>` / `@pnpm exec <bin>`):** Once the setup node installed dependencies, the launcher resolves `@uv run <bin>` straight to `/opt/slipfork/venv/bin/<bin>` (never `<workdir>/.venv/bin/<bin>`) and `@pnpm exec <bin>` to `<workdir>/node_modules/.bin/<bin>`, which in a dev world is the overmount's own shim under `envs/<world>/<image>.node[.<lockdir>]/.bin/<bin>` (the tree the pod sees; a `node_modules` no overmount covers resolves on the host checkout, exactly as the pod sees it), then `exec`s it, skipping `uv`/corepack wrapper startup on every pod boot. A shim whose shebang interpreter the image does not provide is refused by name, never reported as a missing dynamic library.
 
 ```mermaid
 flowchart LR

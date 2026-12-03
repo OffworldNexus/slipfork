@@ -36,6 +36,7 @@ fn hook_plan(command: &str, lock: Option<&str>) -> WorldPlan {
                 digest: digest.to_owned(),
             }),
             line: 7,
+            setup_dir: None,
             deps: Vec::new(),
         }],
         ..WorldPlan::default()

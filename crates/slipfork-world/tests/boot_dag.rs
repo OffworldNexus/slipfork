@@ -40,6 +40,7 @@ fn step(label: &str, deps: Vec<usize>) -> BootStep {
         command: Some("true".to_owned()),
         stamp: None,
         line: 1,
+        setup_dir: None,
         deps,
     }
 }

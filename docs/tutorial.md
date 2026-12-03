@@ -210,8 +210,9 @@ Still in `hello/`, scaffold the app next to `app.py`, choosing pnpm when asked:
 $ npx sv create front
 ```
 
-That creates `hello/front`. Install once so it writes `pnpm-lock.yaml`, which
-later boots install from:
+That creates `hello/front`. Allow vite's esbuild build before the first install: pnpm 12 fails the install with `ERR_PNPM_IGNORED_BUILDS` until the build is allowed, so add `allowBuilds: {esbuild: true}` to `front/pnpm-workspace.yaml` first.
+
+Install once so it writes `pnpm-lock.yaml`, which later boots install from:
 
 ```console
 $ pnpm --dir front install
@@ -229,8 +230,7 @@ RUN corepack enable
 WORKDIR /project/front
 ```
 
-Replace `hello/Forkfile` with the full file. The API moves under `/api`, and the
-front takes the rest of the domain:
+Replace `hello/Forkfile` with the full file; the API moves under `/api`, and the front takes the rest of the domain:
 
 ```forkfile
 # forkfile: 0.1
@@ -271,7 +271,8 @@ image frontend ./front {
 - `port 5173` is Vite's port, declared on the service.
 - `route /` is the catch-all route for the domain.
 - `@pnpm` is the same prequel: one `pnpm install` for the image as a cached
-  step, then `node_modules/.bin/vite` starts on the service port.
+  step, then `node_modules/.bin/vite` starts on the service port. Pods keep their
+  own `node_modules`, and a host `pnpm add` reaches them on the next `slipfork up`.
 - `route /api` on `web` claims that prefix and forwards it unchanged to the API.
 
 The ingress picks the longest match, so `/` still reaches the front. Each image

@@ -10,6 +10,7 @@ use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream, WorldNam
 use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
+use super::nodes::node_build_remedy;
 use super::ready::{Ready, Staged};
 use crate::daemon::lease;
 use crate::world::supervise::BootSink;
@@ -170,12 +171,18 @@ impl WorldRuntime {
                     BootFailure::with_remedy(cause, UV_INTERPRETER_REMEDY).with_exit_code(code)
                 );
             }
+            // pnpm refused a dependency's build script: that install owns its own remedy.
+            let node_remedy = node_build_remedy(&command, &tail);
             let mut message = line;
             for line in visible_tail(tail, is_uv_install) {
                 message.push_str("\n  ");
                 message.push_str(&line);
             }
-            Err(BootFailure::new(message).with_exit_code(code))
+            let failure = match node_remedy {
+                Some(remedy) => BootFailure::with_remedy(message, remedy),
+                None => BootFailure::new(message),
+            };
+            Err(failure.with_exit_code(code))
         }
     }
 
@@ -235,6 +242,7 @@ impl WorldRuntime {
         let mut launch_env = Vec::new();
         let (argv, display) = if let (Some(label), Some((command, _))) = (&step.command, &bound) {
             let env_dir = self.env_dir(image);
+            let nodes = self.node_mounts(Some(image));
             let roots = LaunchRoots {
                 project: &self.project,
                 env: &env_dir,
@@ -242,6 +250,7 @@ impl WorldRuntime {
                     .as_ref()
                     .map_or(built.workdir.as_str(), |mount| mount.workdir.as_str()),
                 rootfs: &rootfs,
+                nodes: &nodes,
             };
             let launch = ServiceLaunch::resolve(&roots, &path, command)?;
             launch_env = launch.env;

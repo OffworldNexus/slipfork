@@ -94,7 +94,7 @@ Secrets never enter an image layer or a build step. Pod bundles, including their
 
 ## The boot DAG
 
-`@uv`, `@pnpm` and friends synthesize one deduplicated install node per `(image, lockfile directory)`, so two services that need the same install share it.
+`@uv`, `@pnpm` and friends synthesize one deduplicated install node per `(image, lockfile directory)`, so two services that need the same install share it. In a dev world each node install writes a world-owned `node_modules` that every pod of its image overmounts over the checkout's, so the host and the pods never share one tree.
 
 ```mermaid
 flowchart LR

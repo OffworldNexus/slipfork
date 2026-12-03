@@ -19,6 +19,7 @@ from do_vm.identity import load_identity
 from do_vm.proc import run_process, stream_process
 from do_vm.product import build_product, install_product
 from do_vm.render_lab import render_sync_replace
+from do_vm.render_toolchain import render_toolchain_install
 from do_vm.ssh import known_hosts_for, ssh_argv, run_remote_script, step_failed
 from do_vm.units import render_user_unit_sync
 from do_vm.demo import seed_demo
@@ -31,7 +32,9 @@ def _git_files(root: Path, *args: str) -> list[PurePosixPath]:
 
 def _short_rev(root: Path) -> str:
     """The 7-char local HEAD for the `sync <rev>` demo message (`local` before any commit)."""
-    result = run_process(["git", "rev-parse", "--short=7", "HEAD"], cwd=root, check=False)
+    result = run_process(
+        ["git", "rev-parse", "--short=7", "HEAD"], cwd=root, check=False
+    )
     return result.stdout.strip() or "local"
 
 
@@ -106,6 +109,14 @@ def cmd_sync(args: argparse.Namespace) -> int:
             identity,
             f"install -d -o {REMOTE_USER} -g {REMOTE_USER} -m 700 {SUITE_TEST_ROOT}",
         )
+    )
+    step_failed(
+        "toolchain",
+        run_remote_script(
+            droplet, known_hosts, identity, "toolchain", render_toolchain_install()
+        ),
+        droplet,
+        known_hosts,
     )
     seed_demo(droplet, known_hosts, identity, _short_rev(root))
     build_product(droplet, known_hosts, identity)

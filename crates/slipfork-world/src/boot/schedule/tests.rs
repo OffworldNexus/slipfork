@@ -13,6 +13,7 @@ fn service_step(id: &str) -> BootStep {
         command: Some("true".to_owned()),
         stamp: None,
         line: 1,
+        setup_dir: None,
         deps: Vec::new(),
     }
 }

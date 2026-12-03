@@ -268,6 +268,13 @@ image backend . {
 `before-start when changed(...)` hashes its inputs against `.slipfork/` stamps. An unchanged step
 skips, and the stamps travel into every fork.
 
+In a `dev` world, a node install (`@pnpm`, `@npm`, `@yarn`, `@bun`) writes the world's own
+`node_modules`, overmounted at the same path over the checkout's in every pod of that image. Host
+`pnpm install` is fine and stays on your machine: no pod reads it.
+
+The next `slipfork up` installs into the pods from the lockfile when `pnpm-lock.yaml`,
+`package.json`, `pnpm-workspace.yaml` or `.npmrc` changes. A host `pnpm add` needs nothing else.
+
 An `@`-prefixed tool (`@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`,
 `@go`, `@cargo`) installs its lockfile dependencies once per image before the service starts.
 Keep those tool lines under `on dev`: a `dev` world may sync, while a non-`dev` command writes

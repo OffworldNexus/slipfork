@@ -680,6 +680,7 @@ fn boot_graph_refuses_a_dependency_cycle() {
         command: Some("true".to_owned()),
         stamp: None,
         line: 1,
+        setup_dir: None,
         deps,
     };
     let cyclic = WorldPlan {

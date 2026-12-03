@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use slipfork_forkfile::ast::Forkfile;
-use slipfork_forkfile::boot::boot_plan_with;
+use slipfork_forkfile::boot::{boot_plan_with, node_tool};
 
 use super::plan::{Parts, image_of, lookup};
 use super::stamp::{StepStamp, stamp_key};
@@ -24,6 +24,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             command: None,
             stamp: None,
             line: image.line,
+            setup_dir: None,
             deps: Vec::new(),
         });
         image_steps.push(parts.steps.len() - 1);
@@ -50,6 +51,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             command: None,
             stamp: None,
             line: resource.line,
+            setup_dir: None,
             deps,
         });
         resource_steps.push(parts.steps.len() - 1);
@@ -92,6 +94,11 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
                 digest: node.stamp.clone(),
             }),
             line,
+            setup_dir: node
+                .tool
+                .as_deref()
+                .filter(|tool| node_tool(tool).is_some())
+                .map(|_| node.directory.to_string_lossy().into_owned()),
             deps: image_idx.into_iter().collect(),
         });
     }
@@ -131,6 +138,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             command: service.command.clone(),
             stamp: None,
             line: service.line,
+            setup_dir: None,
             deps,
         });
         service_steps.push(parts.steps.len() - 1);

@@ -200,6 +200,7 @@ mod tests {
             env,
             workdir,
             rootfs,
+            nodes: &[],
         }
     }
 

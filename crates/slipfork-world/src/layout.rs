@@ -29,6 +29,9 @@ pub const LOGS_DIR: &str = "logs";
 /// World-owned `uv` venv subvolumes live here as `envs/<world>/<image>`, outside `worlds/<world>`
 /// for the same reason as pod clones: a nested subvolume inside a world turns into a stub on fork.
 pub const ENVS_DIR: &str = "envs";
+
+/// Store-level shared state that outlives every world: package-manager stores and caches live under `cache/`.
+pub const CACHE_DIR: &str = "cache";
 /// Content-addressed sealed nodes live here (`specs/03` §6).
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 /// Project-relative directory holding project snapshots.
@@ -108,6 +111,13 @@ impl StoreLayout {
     #[must_use]
     pub fn world_env(&self, world: &WorldName, image: &str) -> PathBuf {
         self.world_envs(world).join(image)
+    }
+
+    /// `<mount>/.slipfork-store/cache/node`: the package-manager stores and caches every dev pod shares,
+    /// bound at `/opt/slipfork/cache/node`. Shared across worlds, so no fork or drop touches it.
+    #[must_use]
+    pub fn node_cache(&self) -> PathBuf {
+        self.store_root.join(CACHE_DIR).join("node")
     }
 
     /// `<mount>/.slipfork-store/envs`: every world's venv subvolumes.

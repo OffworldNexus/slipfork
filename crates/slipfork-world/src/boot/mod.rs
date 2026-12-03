@@ -188,6 +188,9 @@ pub struct BootStep {
     pub line: u32,
     /// Indexes of nodes that must finish first.
     pub deps: Vec<usize>,
+    /// Root-relative lockfile directory of a node-tool install (`pnpm install` and kin), which names
+    /// the world-owned `node_modules` env it writes. `None` for every other step.
+    pub setup_dir: Option<String>,
 }
 
 impl BootStep {

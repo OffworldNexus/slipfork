@@ -134,6 +134,26 @@ RUSTUP_INIT_SHA256 = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d968
 
 RUST_MIN_VERSION = "1.94.0"
 
+# The Node.js and pnpm toolchain every droplet and every CI job pins. This is the ONE place these
+# values live: CI (`.github/workflows/ci.yml`) mirrors them, and the test's `packageManager` pin is
+# the pnpm the suite user runs. Node is the official linux-x64 tarball; its digest is the
+# `node-v22.20.0-linux-x64.tar.xz` line of https://nodejs.org/dist/v22.20.0/SHASUMS256.txt.
+NODE_VERSION = "22.20.0"
+
+NODE_LINUX_X64_SHA256 = (
+    "00bbd05e306ea68b6e13e17360d0e2f680b493ef95f2fea1c4296ff7437530bc"
+)
+
+NODE_URL = (
+    f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.xz"
+)
+
+PNPM_VERSION = "12.25.1"
+
+# Node unpacks here, so `node`, `npm`, `npx`, `corepack` and the global `pnpm` shim are on every
+# account's default `PATH` (Ubuntu's default includes `/usr/local/bin`).
+TOOLCHAIN_PREFIX = "/usr/local"
+
 # The live suites are the Makefile's `LIVE_SUITES` (one source of truth), read through the
 # `print-live-suites` target. Each suite runs one at a time (`--test-threads=1`): each boots real
 # worlds on real Btrfs, so they must never share a scratch root or a pod namespace.
@@ -241,6 +261,11 @@ class ProvisionConfig:
     rustup_url: str = RUSTUP_INIT_URL
     rustup_sha256: str = RUSTUP_INIT_SHA256
     rust_min: str = RUST_MIN_VERSION
+    node_version: str = NODE_VERSION
+    node_url: str = NODE_URL
+    node_sha256: str = NODE_LINUX_X64_SHA256
+    pnpm_version: str = PNPM_VERSION
+    toolchain_prefix: str = TOOLCHAIN_PREFIX
     apt_wait_attempts: int = 30
     apt_wait_seconds: int = 5
     device_wait_attempts: int = 30

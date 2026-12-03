@@ -15,7 +15,7 @@ use slipfork_world::{StoreLayout, WorldName};
 use crate::daemon::lease;
 use crate::daemon::rpc::pid_alive;
 use crate::world::features::WorldFeatures;
-use crate::world::{HostEnv, WorldHeads, uv_envs_ready};
+use crate::world::{HostEnv, WorldHeads, node_envs_ready, uv_envs_ready};
 
 /// Longest a single reconcile control call may block (`List`, `Stop`, `Shutdown`).
 const RECONCILE_CALL: Duration = Duration::from_secs(10);
@@ -81,7 +81,7 @@ pub(crate) fn reconcile(plan: Reconcile) {
 /// must re-sync even when the head and bundles match. Any unreadable input answers `false`, so the
 /// `up` reconciles and reports the real error from the boot.
 pub(crate) fn setup_envs_ready(host: &HostEnv, project: &Path, world: &WorldName) -> bool {
-    let Ok((_, _, plan)) = lease::compile(project) else {
+    let Ok((_, features, plan)) = lease::compile(project) else {
         return false;
     };
     let Ok(heads) = WorldHeads::load(&WorldHeads::path(&host.runtime_dir, world)) else {
@@ -94,7 +94,10 @@ pub(crate) fn setup_envs_ready(host: &HostEnv, project: &Path, world: &WorldName
         .filter(|step| install.is_some() && step.command.as_deref() == install)
         .filter_map(|step| step.image.as_deref());
     let layout = StoreLayout::at(host.store_root_for(project));
-    uv_envs_ready(&layout, world, uv_images, &heads.images)
+    // A node env is overmounted only into a dev world, so only a dev world's node installs are
+    // checked against disk: a deleted `<image>.node` env re-installs instead of reporting `up to date`.
+    let node_ready = !features.contains("dev") || node_envs_ready(&layout, world, &plan.steps);
+    node_ready && uv_envs_ready(&layout, world, uv_images, &heads.images)
 }
 
 /// Whether every service the current `Forkfile` declares already wrote its pod bundle.
@@ -158,6 +161,9 @@ mod tests {
 
     use super::setup_envs_ready;
     use crate::world::{HEADS_VERSION, HostEnv, ImageHead, WorldHeads};
+    use slipfork_forkfile::node_env_name;
+
+    const PNPM_FORKFILE: &str = "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @pnpm exec vite dev\n  }\n}\n";
 
     const FORKFILE: &str = "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n";
 
@@ -236,6 +242,60 @@ mod tests {
         assert!(
             !setup_envs_ready(&host, &project, &world),
             "a deleted venv under a matching head must not be Idle"
+        );
+    }
+
+    /// A `pnpm` service in a dev world overmounts its `<image>.node` env, so the idle gate reads
+    /// that env's marker: a finished install under a matching head is idle, and a deleted env must
+    /// re-install instead of reporting `up to date`.
+    #[test]
+    fn a_deleted_node_env_under_a_matching_head_is_not_ready() {
+        let root = TempDir::new_in("/var/tmp").expect("disk-backed root");
+        let project = root.path().join("project");
+        fs::create_dir_all(&project).expect("project directory");
+        fs::write(project.join("Forkfile"), PNPM_FORKFILE).expect("write Forkfile");
+        fs::write(project.join("Dockerfile"), "FROM scratch\n").expect("write Dockerfile");
+        fs::write(project.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").expect("lockfile");
+        fs::write(project.join("package.json"), "{}\n").expect("manifest");
+        let host = host(root.path());
+        let world = WorldName::parse("demo").expect("world name");
+        let heads = WorldHeads {
+            v: HEADS_VERSION,
+            world: world.as_str().to_owned(),
+            image_inputs: BTreeMap::new(),
+            built_at_ms: 0,
+            images: BTreeMap::from([(
+                "app".to_owned(),
+                ImageHead {
+                    key: NodeKey::world(&[], "fixture"),
+                    rootfs: root.path().join("image"),
+                    inherited_env: Vec::new(),
+                    argv: Vec::new(),
+                    workdir: "/".to_owned(),
+                    state: "built".to_owned(),
+                },
+            )]),
+        };
+        heads
+            .save(&WorldHeads::path(&host.runtime_dir, &world))
+            .expect("save the matching heads");
+
+        let env = StoreLayout::at(root.path().join("store"))
+            .world_env(&world, &node_env_name("app", "."));
+        fs::create_dir_all(&env).expect("node env subvolume");
+        assert!(
+            !setup_envs_ready(&host, &project, &world),
+            "an env with no finished install is not ready"
+        );
+        fs::write(env.join(".modules.yaml"), "layoutVersion: 5\n").expect("pnpm marker");
+        assert!(
+            setup_envs_ready(&host, &project, &world),
+            "a finished pnpm install under a matching head is ready"
+        );
+        fs::remove_dir_all(&env).expect("delete the node env");
+        assert!(
+            !setup_envs_ready(&host, &project, &world),
+            "a deleted node env under a matching head must not be Idle"
         );
     }
 }
