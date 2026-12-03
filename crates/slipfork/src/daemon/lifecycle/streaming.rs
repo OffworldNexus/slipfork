@@ -12,13 +12,14 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use slipfork_world::control::{FrameLines, InitFrame, StreamFrame};
+use slipfork_world::control::{
+    FrameLines, InitFrame, StreamFrame, discard_one_off, launch_one_off,
+};
 
 use super::super::frames::{FrameReader, write_frame};
 use super::super::{Daemon, Failure, wire};
 use super::pty::PtyLink;
 use super::stream::{ExecLookup, ExecTarget, finish};
-use crate::world::oneoff;
 
 /// A one-off pod this `exec` started: the door that made it, its id, and the dim line it prints.
 struct OneOffPod {
@@ -76,7 +77,7 @@ impl Daemon {
             ExecLookup::OneOff(spec) => {
                 let note = spec.note();
                 let pods_dir = self.core()?.live_pods_dir(&spec.project)?;
-                let pod = oneoff::launch(&pods_dir, &spec.subject, &spec.image)
+                let pod = launch_one_off(&pods_dir, &spec.subject, &spec.image)
                     .map_err(|error| Failure::new("oneoff-failed", error))?;
                 let target = ExecTarget {
                     project: spec.project,
@@ -102,7 +103,7 @@ impl Daemon {
             self.relay_exec_frames(request, reader, writer, &target, note)
         };
         if let Some(one_off) = one_off
-            && let Err(error) = oneoff::discard(&one_off.pods_dir, &one_off.pod)
+            && let Err(error) = discard_one_off(&one_off.pods_dir, &one_off.pod)
         {
             // The pod is still in the world: say so on the stream, before the final reply.
             let line = format!(

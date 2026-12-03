@@ -106,16 +106,13 @@ impl Core {
                 "`argv` must be a non-empty array",
             ));
         }
-        let reply = self.ps()?;
-        let mut ids = Vec::new();
-        for world in world_rows(&reply, &project) {
-            for service in &world.services {
-                if kinds.contains(&service.kind) && service.running && !ids.contains(&service.id) {
-                    ids.push(service.id.clone());
-                }
-            }
-        }
-        if world_rows(&reply, &project).next().is_none() {
+        let resolve = ExecResolve {
+            reply: self.ps()?,
+            project,
+            kinds,
+        };
+        let ids = resolve.running_ids();
+        if !resolve.has_world() {
             return Err(Failure::new(
                 "no-world",
                 "no world is running in this directory",
@@ -123,12 +120,16 @@ impl Core {
         }
         if let Some(target) = target
             && !ids.iter().any(|id| id == target)
-            && let Some(spec) = one_off_for(&reply, &project, target, kinds, &argv)
+            && let Some(spec) = resolve.one_off(target, &argv)
         {
             return Ok(ExecLookup::OneOff(spec));
         }
         let pod = choose(target, &ids, select)?;
-        Ok(ExecLookup::Running(ExecTarget { project, pod, argv }))
+        Ok(ExecLookup::Running(ExecTarget {
+            project: resolve.project,
+            pod,
+            argv,
+        }))
     }
 
     /// Opens the world stream for one resolved live `exec` target; the caller pumps stdin.
@@ -190,32 +191,57 @@ impl Core {
     }
 }
 
-/// A non-running declared service, or an image id, that a one-off pod can start from.
-fn one_off_for(
-    reply: &PsReply,
-    project: &Path,
-    target: &str,
-    kinds: &[PsKind],
-    argv: &[String],
-) -> Option<OneOffSpec> {
-    let service = world_rows(reply, project).find_map(|world| {
-        world.services.iter().find(|service| {
-            service.id == target
-                && kinds.contains(&service.kind)
-                && matches!(service.kind, PsKind::Service | PsKind::Image)
+/// One `exec` lookup over a `ps` reply: the roster, the project it belongs to, and the kinds the
+/// verb may target. Every question about the target is answered from this one reply.
+struct ExecResolve {
+    reply: PsReply,
+    project: PathBuf,
+    kinds: &'static [PsKind],
+}
+
+impl ExecResolve {
+    /// The running ids of the targetable kinds in this project's worlds, in first-seen order.
+    fn running_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for world in world_rows(&self.reply, &self.project) {
+            for service in &world.services {
+                if self.kinds.contains(&service.kind)
+                    && service.running
+                    && !ids.contains(&service.id)
+                {
+                    ids.push(service.id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    /// Whether a world, or one of its forks, runs in this project.
+    fn has_world(&self) -> bool {
+        world_rows(&self.reply, &self.project).next().is_some()
+    }
+
+    /// A non-running declared service, or an image id, that a one-off pod can start from.
+    fn one_off(&self, target: &str, argv: &[String]) -> Option<OneOffSpec> {
+        let service = world_rows(&self.reply, &self.project).find_map(|world| {
+            world.services.iter().find(|service| {
+                service.id == target
+                    && self.kinds.contains(&service.kind)
+                    && matches!(service.kind, PsKind::Service | PsKind::Image)
+            })
+        })?;
+        let (image, service_target) = match service.kind {
+            PsKind::Image => (service.id.clone(), false),
+            _ => (service.image.clone()?, true),
+        };
+        Some(OneOffSpec {
+            project: self.project.clone(),
+            subject: service.id.clone(),
+            image,
+            service: service_target,
+            argv: argv.to_vec(),
         })
-    })?;
-    let (image, service_target) = match service.kind {
-        PsKind::Image => (service.id.clone(), false),
-        _ => (service.image.clone()?, true),
-    };
-    Some(OneOffSpec {
-        project: project.to_path_buf(),
-        subject: service.id.clone(),
-        image,
-        service: service_target,
-        argv: argv.to_vec(),
-    })
+    }
 }
 
 fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, Failure> {

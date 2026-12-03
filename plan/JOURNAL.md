@@ -5010,3 +5010,55 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T16:23 [M3.236] (lead) status active -> review
 - 2026-12-03T16:23 [M3.236] (lead) status review -> done
 - 2026-12-03T16:23 [M3.240] (lead) status ready -> superseded
+- 2026-12-03T16:23 [M3.237] (lead) status ready -> active
+- 2026-12-03T16:23 [M3.237] (lead) attempt 1/3 started
+- 2026-12-03T16:23 [M3.237] (lead) base 018acc370747b55e8043636dd1d4db30476f3567
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): ansi_split_bar_halves_measure_as_one_24_cell_run test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.57s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.24
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_world_journey.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 66
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_fork_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 149.34
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.24s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.67s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.66s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+- 2026-12-03T16:52 [M3.237] (lead) live gate (do_vm.py test, 20 suites): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48
+- 2026-12-03T16:52 [M3.237] (lead) live gate: sync 0; do_vm.py test 0 (/var/tmp/m3237-test.log); unit active after test. Liveness rule: pure PodPurpose decision (unit table); the one-off path nev
+- 2026-12-03T16:52 [M3.237] (lead) status active -> review
+- 2026-12-03T16:52 [M3.237] (lead) status review -> done
+- 2026-12-03T16:53 [M3.241] (lead) created (task) One-off pods never keep an empty world alive: live proof of start_pod wiring and empty-world teardown
+- 2026-12-03T16:53 [M3.241] (lead) edited fields
+- 2026-12-03T16:53 [M3.238] (lead) added from M3.237 arch: crates/slipfork/src/daemon/lifecycle/core.rs is 510 LOC (pre-existing, over the 500 cap): split a cohesive submodule.
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 141.02s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 212.03s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.47s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_world_journey.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 69.64s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.93s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_fork_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 150.23s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.24s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.80s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.32s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.75s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.30s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate (20 suites): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+- 2026-12-03T17:13 [M3.237] (lead) final live gate on the fixed tree: sync 0; do_vm.py test 0 (/var/tmp/m3237-test.log); unit active after test. make check exit 0 on the same tree (/var/tmp/m3237
+- 2026-12-03T17:13 [M3.237] (lead) status done -> review
+- 2026-12-03T17:13 [M3.237] (lead) status review -> done

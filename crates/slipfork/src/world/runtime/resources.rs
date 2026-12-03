@@ -69,6 +69,7 @@ pub(super) fn start_resource(
             buckets,
         };
         control::configure_s3(runtime.pods_dir(), config).map_err(|error| error.to_string())?;
+        // The S3 endpoint is live without a pod, so it marks the world directly; pods use start_pod.
         runtime.mark_live_world();
         return Ok(Staged {
             state: BootState::Ready,

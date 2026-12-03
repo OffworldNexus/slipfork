@@ -20,7 +20,8 @@ use slipfork_world::{
 use super::Failure;
 use super::lifecycle::core::{Core, Serving, World, ledger_failure};
 use super::now_ms;
-use super::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call_within};
+use super::rpc::{key_of, pid_alive, scan_supervisors, world_answers};
+use slipfork_world::control::request_within;
 
 /// Longest one converge control call or process reap may block.
 const CONVERGE_BUDGET: Duration = Duration::from_secs(5);
@@ -272,7 +273,7 @@ impl Core {
                         v: PROTOCOL_VERSION,
                         id: "daemon-converge-shutdown".to_owned(),
                     };
-                    let _ = world_call_within(dir, &shutdown, CONVERGE_BUDGET);
+                    let _ = request_within(dir, &shutdown, CONVERGE_BUDGET);
                     reap_world_tree(0, Some(dir), CONVERGE_BUDGET);
                 }
                 self.sweep_pod_dirs(&pod_dirs, engine);

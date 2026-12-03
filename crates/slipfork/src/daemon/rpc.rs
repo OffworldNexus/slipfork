@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -11,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use slipfork_world::WorldName;
-use slipfork_world::control::{self, InitFrame, Request};
+use slipfork_world::control::{self, Request};
 
 use crate::world::{SuperviseArgs, WorldHeads};
 
@@ -74,40 +73,5 @@ pub(super) fn scan_supervisors(runtime_dir: &Path) -> BTreeMap<String, u32> {
 
 /// Sends one request to `<pods>/control.sock` and returns its `ok` payload.
 pub(super) fn world_call(pods_dir: &Path, request: &Request) -> Result<Value, String> {
-    world_call_within(pods_dir, request, REPLY_TIMEOUT)
-}
-
-/// Like [`world_call`], but with a caller-bounded reply wait.
-pub(super) fn world_call_within(
-    pods_dir: &Path,
-    request: &Request,
-    timeout: Duration,
-) -> Result<Value, String> {
-    let path = control::control_socket_path(pods_dir).map_err(|error| error.to_string())?;
-    let mut stream = UnixStream::connect(&path)
-        .map_err(|error| format!("connect `{}`: {error}", path.display()))?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|error| format!("configure `{}`: {error}", path.display()))?;
-    let bytes = control::encode(request).map_err(|error| error.to_string())?;
-    stream
-        .write_all(&bytes)
-        .and_then(|()| stream.flush())
-        .map_err(|error| format!("send: {error}"))?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|error| format!("read reply: {error}"))?;
-    match control::decode_init_frame(line.trim()).map_err(|error| error.to_string())? {
-        InitFrame::Reply { ok, error, .. } => match (error, ok) {
-            (Some(error), _) => Err(error.message),
-            (None, Some(value)) => Ok(value),
-            (None, None) => Err("the world sent an empty reply".to_owned()),
-        },
-        InitFrame::Stopped { .. } => Err("the world stopped before replying".to_owned()),
-        InitFrame::Output { .. } | InitFrame::Ready { .. } => {
-            Err("unexpected frame on a reply-only channel".to_owned())
-        }
-    }
+    control::request_within(pods_dir, request, REPLY_TIMEOUT).map_err(|error| error.to_string())
 }

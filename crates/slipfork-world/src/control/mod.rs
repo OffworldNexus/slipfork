@@ -6,9 +6,11 @@
 //! The same frames are also served over `<pods>/control.sock` (mode `0600`) so a separate
 //! `slipfork down` / `slipfork restart` process can reach the world without the supervisor.
 
+mod call;
 mod config;
 mod dial;
 mod frames;
+mod oneoff;
 mod stream;
 
 use std::fmt;
@@ -19,11 +21,15 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use slipfork_forkfile::{BucketPolicy, SecretValue};
 
+pub use call::{RequestError, request, request_within};
 pub use config::{configure_s3, launch_pod, list_pods, run_once};
 pub use dial::dial_tcp;
 pub use frames::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Stream, check_version,
     decode_init_frame, encode,
+};
+pub use oneoff::{
+    ONEOFF_TIMEOUT, OneOffAnswer, OneOffCall, discard_one_off, launch_one_off, one_off_socket_path,
 };
 pub use stream::{
     OutputEvent, StreamClient, StreamFrame, StreamInput, exec, exit_code, finish, logs, logs_window,

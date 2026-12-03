@@ -11,11 +11,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use slipfork_world::LiveFork;
 use slipfork_world::WorldName;
-use slipfork_world::control::{PROTOCOL_VERSION, Request};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, request_within};
 
 use super::lease::{self, Head, Planned};
 use super::now_ms;
-use super::rpc::{world_answers, world_call_within};
+use super::rpc::world_answers;
 use super::{Daemon, Failure};
 
 const ABORT_CALL: Duration = Duration::from_secs(5);
@@ -275,7 +275,7 @@ impl BootSession {
                 v: PROTOCOL_VERSION,
                 id: "daemon-boot-abort".to_owned(),
             };
-            let _ = world_call_within(&self.pods_dir, &shutdown, ABORT_CALL);
+            let _ = request_within(&self.pods_dir, &shutdown, ABORT_CALL);
         }
         if let Ok(pid) = i32::try_from(self.supervisor_pid) {
             slipfork_world::kill_group(pid);

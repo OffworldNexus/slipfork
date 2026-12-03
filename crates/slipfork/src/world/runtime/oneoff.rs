@@ -7,10 +7,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
+use slipfork_world::control::{self, PROTOCOL_VERSION, Request, RequestError};
 use slipfork_world::{Dirtiness, PodSpec, WorldEngine};
 
 use super::WorldRuntime;
-use crate::world::oneoff::stop_pod;
+use super::pods::PodPurpose;
 
 /// The one-off pod's main process: an idle keepalive that the `exec` argv attaches to.
 const KEEPALIVE: &str = "while :; do sleep 3600; done";
@@ -50,7 +51,7 @@ impl WorldRuntime {
             files: Vec::new(),
             identity: Some(identity),
         };
-        if let Err(error) = self.launch_pod(&spec) {
+        if let Err(error) = self.start_pod(&spec, PodPurpose::OneOff) {
             // A refused launch leaves neither a rootfs clone nor a bundle folder behind.
             self.reap_rootfs(&rootfs);
             let _ = fs::remove_dir_all(self.pods_dir.join(&id));
@@ -73,7 +74,14 @@ impl WorldRuntime {
             .map_err(|_| "one-off registry lock poisoned".to_owned())?
             .remove(pod)
             .ok_or_else(|| format!("`{pod}` is not a one-off pod of this world"))?;
-        if let Err(error) = stop_pod(&self.pods_dir, pod) {
+        // Stopping through `control.sock` kills the pod's process group and deletes it, exactly as
+        // `restart` stops a service.
+        let stop = Request::Stop {
+            v: PROTOCOL_VERSION,
+            id: format!("oneoff-stop-{pod}"),
+            pod: pod.to_owned(),
+        };
+        if let Err(error) = stop_outcome(control::request(&self.pods_dir, &stop), pod) {
             self.one_offs
                 .lock()
                 .map_err(|_| "one-off registry lock poisoned".to_owned())?
@@ -90,5 +98,19 @@ impl WorldRuntime {
         if let Ok(mut clones) = self.clones.lock() {
             clones.retain(|clone| clone != rootfs);
         }
+    }
+}
+
+/// Words one `Request::Stop` outcome the way the daemon prints it on the exec stream. An empty
+/// reply counts as stopped; every other fault keeps the text the stop path always printed.
+fn stop_outcome<T>(reply: Result<T, RequestError>, pod: &str) -> Result<(), String> {
+    match reply {
+        Ok(_) | Err(RequestError::Empty) => Ok(()),
+        Err(RequestError::Send(cause)) => Err(format!("send stop for `{pod}`: {cause}")),
+        Err(RequestError::Read(cause)) => Err(format!("read stop answer for `{pod}`: {cause}")),
+        Err(RequestError::Stopped | RequestError::UnexpectedFrame) => Err(format!(
+            "the world init answered the stop of `{pod}` with an unexpected frame"
+        )),
+        Err(other) => Err(other.to_string()),
     }
 }

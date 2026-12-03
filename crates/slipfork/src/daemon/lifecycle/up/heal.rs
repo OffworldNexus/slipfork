@@ -7,9 +7,9 @@ use slipfork_world::control::{PROTOCOL_VERSION, Request};
 
 use super::Heal;
 use crate::daemon::Failure;
-use crate::daemon::rpc::world_call_within;
 use crate::ps::PsService;
 use crate::ui::report::Outcome;
+use slipfork_world::control::request_within;
 
 const HEAL_INSPECT: Duration = Duration::from_secs(2);
 const HEAL_RESTART: Duration = Duration::from_secs(30);
@@ -41,7 +41,9 @@ pub(crate) fn settle(plan: Heal, emit: &mut dyn FnMut(Value)) -> Result<Value, F
             id: format!("daemon-up-restart-{}", row.id),
             service: Some(row.id.clone()),
         };
-        if let Err(error) = world_call_within(&plan.pods_dir, &request, HEAL_RESTART) {
+        if let Err(error) = request_within(&plan.pods_dir, &request, HEAL_RESTART)
+            .map_err(|error| error.to_string())
+        {
             restart_error
                 .get_or_insert_with(|| error.lines().next().unwrap_or("restart failed").to_owned());
         }
@@ -90,8 +92,8 @@ fn down_rows(plan: &Heal, id: &str, timeout: Duration) -> Result<Vec<PsService>,
         v: PROTOCOL_VERSION,
         id: id.to_owned(),
     };
-    let reply = world_call_within(&plan.pods_dir, &request, timeout)
-        .map_err(|error| world_failure(&plan.world, &error))?;
+    let reply = request_within(&plan.pods_dir, &request, timeout)
+        .map_err(|error| world_failure(&plan.world, &error.to_string()))?;
     let pods = slipfork_world::pod_statuses(&reply)
         .map_err(|error| world_failure(&plan.world, &error.to_string()))?;
     Ok(crate::daemon::lifecycle::ps::WorldView::new(

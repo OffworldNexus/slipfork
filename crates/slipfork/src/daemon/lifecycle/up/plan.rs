@@ -9,11 +9,11 @@ use std::process::Child;
 use std::time::{Duration, Instant};
 
 use slipfork_forkfile::PrequelTool;
-use slipfork_world::control::{PROTOCOL_VERSION, Request};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, request_within};
 use slipfork_world::{StoreLayout, WorldName};
 
 use crate::daemon::lease;
-use crate::daemon::rpc::{pid_alive, world_call_within};
+use crate::daemon::rpc::pid_alive;
 use crate::world::features::WorldFeatures;
 use crate::world::{HostEnv, WorldHeads, uv_envs_ready};
 
@@ -35,7 +35,7 @@ pub(crate) struct Reconcile {
 pub(crate) fn reconcile(plan: Reconcile) {
     let declared = declared_ids(&plan.project);
     if let Some(declared) = &declared
-        && let Ok(pods) = world_call_within(
+        && let Ok(pods) = request_within(
             &plan.pods_dir,
             &Request::List {
                 v: PROTOCOL_VERSION,
@@ -48,7 +48,7 @@ pub(crate) fn reconcile(plan: Reconcile) {
             if !pod.running || declared.iter().any(|id| id == &pod.id) {
                 continue;
             }
-            let _ = world_call_within(
+            let _ = request_within(
                 &plan.pods_dir,
                 &Request::Stop {
                     v: PROTOCOL_VERSION,
@@ -59,7 +59,7 @@ pub(crate) fn reconcile(plan: Reconcile) {
             );
         }
     }
-    let _ = world_call_within(
+    let _ = request_within(
         &plan.pods_dir,
         &Request::Shutdown {
             v: PROTOCOL_VERSION,
