@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -63,17 +65,37 @@ def _finish_run(
         for line in (result.stdout or "").splitlines():
             print(line)
         if result.returncode != 0:
-            print((result.stderr or "").strip() or process_detail(result), file=sys.stderr)
+            print(
+                (result.stderr or "").strip() or process_detail(result), file=sys.stderr
+            )
     return failed_rc
+
+
+# One `<package>/<test>` per printed line, nothing else: any stray make output is a failure.
+_LIVE_SUITE_LINE = re.compile(r"([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)")
+
+# Make's recursion state. Under a parent make, `MAKEFLAGS` carries `w` (print-directory) and
+# `make -C` then prints `make[N]: Entering directory ...` on stdout, which is not a suite.
+_MAKE_RECURSION_VARS = frozenset({"MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES"})
+
+
+def _top_level_make_env() -> dict[str, str]:
+    """The caller's environment without make's recursion state: the query is a top-level make."""
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _MAKE_RECURSION_VARS
+    }
 
 
 def read_live_suites(root: Path) -> list[tuple[str, str]]:
     """The `(cargo package, integration test)` pairs of the Makefile's `LIVE_SUITES`, in order."""
     result = subprocess.run(
-        ["make", "-s", "-C", str(root), LIVE_SUITES_TARGET],
+        ["make", "--no-print-directory", "-s", "-C", str(root), LIVE_SUITES_TARGET],
         capture_output=True,
         text=True,
         check=False,
+        env=_top_level_make_env(),
     )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip() or "no output"
@@ -83,16 +105,13 @@ def read_live_suites(root: Path) -> list[tuple[str, str]]:
         )
     suites: list[tuple[str, str]] = []
     for line in result.stdout.splitlines():
-        entry = line.strip()
-        if not entry:
-            continue
-        package, slash, test = entry.partition("/")
-        if not (slash and package and test):
+        match = _LIVE_SUITE_LINE.fullmatch(line)
+        if match is None:
             raise HarnessError(
-                f"LIVE_SUITES entry '{entry}' is not <package>/<test>; "
+                f"`make {LIVE_SUITES_TARGET}` printed {line!r}, not <package>/<test>; "
                 "next: fix LIVE_SUITES in the Makefile"
             )
-        suites.append((package, test))
+        suites.append((match.group(1), match.group(2)))
     if not suites:
         raise HarnessError(
             "LIVE_SUITES lists no suites; next: fix LIVE_SUITES in the Makefile"

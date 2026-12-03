@@ -15,6 +15,7 @@ An opt-out is allowed only with a written reason, one entry per target, in `LIVE
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -57,18 +58,36 @@ def live_cfg_gated(text: str) -> bool:
 
 def live_suites(makefile: Path = MAKEFILE) -> set[str]:
     """`<package>/<test>` for every entry the Makefile's `print-live-suites` prints."""
+    # A top-level query: under a parent make, inherited `MAKEFLAGS` (print-directory) would add
+    # `make[N]: Entering directory` lines to stdout.
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES")
+    }
     result = subprocess.run(
-        ["make", "-s", "-f", str(makefile), "print-live-suites"],
+        [
+            "make",
+            "--no-print-directory",
+            "-s",
+            "-f",
+            str(makefile),
+            "print-live-suites",
+        ],
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     if result.returncode != 0:
         raise AssertionError(
             f"make print-live-suites failed ({result.returncode}): {result.stderr.strip()}"
         )
-    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    suites = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+    malformed = sorted(suite for suite in suites if suite.count("/") != 1)
+    assert not malformed, f"print-live-suites printed non-suite lines: {malformed}"
+    return suites
 
 
 def integration_targets(crates: Path = CRATES) -> dict[str, tuple[Path, str]]:

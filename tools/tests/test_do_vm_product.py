@@ -140,6 +140,7 @@ class ProductTests(HarnessCase):
         assert "slipfork daemon install" in commands
         assert "slipfork daemon install --ingress" in commands
         assert any(entry.startswith("loginctl enable-linger") for entry in commands)
+        assert any(entry.startswith("unshare --user") for entry in commands)
         for binary in PRODUCT_BINARIES:
             assert (installed / binary).is_file()
 

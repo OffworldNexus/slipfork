@@ -356,6 +356,15 @@ printf 'profiles are in enforce mode.\\n   slipfork\\n'
 """
 
 
+# The userns probe `runuser -u <user> -- unshare --user ... -- true` is a live-host property. Ubuntu
+# 24.04 runners deny unprivileged user namespaces (AppArmor), so the unit lab cannot run it. The
+# droplet runs the same rendered probe for real: `tools/do_vm.py test` installs and checks it.
+SCRIPT_UNSHARE = """#!/bin/sh
+echo "unshare $*" >> "$SCRIPT_COMMAND_LOG"
+exit 0
+"""
+
+
 SCRIPT_ID = """#!/bin/sh
 echo "id $*" >> "$SCRIPT_COMMAND_LOG"
 echo 1000
@@ -374,6 +383,7 @@ def script_bin(tmp_path: Path) -> Path:
         "id": SCRIPT_ID,
         "loginctl": SCRIPT_LOGINCTL,
         "runuser": SCRIPT_RUNUSER,
+        "unshare": SCRIPT_UNSHARE,
     }.items():
         _write_executable(bin_dir / name, body)
     return bin_dir
