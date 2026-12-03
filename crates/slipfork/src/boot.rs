@@ -15,6 +15,7 @@ mod progress;
 mod render;
 mod status;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -26,6 +27,7 @@ use crate::ui::report::Palette;
 use crate::ui::report::Pane;
 
 use self::build::Narrative;
+use self::layout::clamp_visible;
 use self::progress::BootProgress;
 use self::render as text;
 use self::status::{Append, StatusLine, Ticker};
@@ -41,7 +43,8 @@ pub use self::render::{
 /// One live boot pane; drop it (via [`BootTui::finish`]) before printing the final result.
 pub struct BootTui {
     mode: UiMode,
-    width: usize,
+    /// The injected column source: rows read its cell, and the status ticker re-samples it.
+    columns: ColumnSource,
     started: Instant,
     status: Option<Arc<Mutex<StatusLine>>>,
     ticker: Option<Ticker>,
@@ -60,46 +63,91 @@ pub struct BootTui {
     append: Append,
 }
 
-/// The measured terminal size, or `None` when it cannot be measured (zero rows included).
-fn terminal_size() -> Option<(usize, usize)> {
-    let (cols, rows) = crossterm::terminal::size().ok()?;
-    let (cols, rows) = normalize_size(usize::from(cols), usize::from(rows));
-    (rows > 0).then_some((cols, rows))
+/// The terminal's visible columns as one injected value.
+///
+/// The composition root builds it around the one ambient probe ([`crate::compose`]); this type only
+/// holds the probe and the last column count it measured. Every row reads [`Self::cols`], a plain
+/// cell, and only a successful [`Self::sample`] (the pane's start and the status ticker) refills it.
+#[derive(Clone)]
+pub struct ColumnSource {
+    probe: Arc<dyn Fn() -> Option<(usize, usize)> + Send + Sync>,
+    cols: Arc<AtomicUsize>,
+}
+
+impl ColumnSource {
+    /// A source over `probe` (`(cols, rows)`, `None` when unmeasurable), reading `fallback` columns
+    /// until the first successful sample.
+    pub fn new(
+        fallback: usize,
+        probe: impl Fn() -> Option<(usize, usize)> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            probe: Arc::new(probe),
+            cols: Arc::new(AtomicUsize::new(fallback)),
+        }
+    }
+
+    /// The last measured column count, or the fallback before any successful sample.
+    #[must_use]
+    pub fn cols(&self) -> usize {
+        self.cols.load(Ordering::Relaxed)
+    }
+
+    /// Re-samples the injected probe and refills the cell; `None` when it cannot be measured
+    /// (zero rows included, which every caller reads as "no anchored region").
+    fn sample(&self) -> Option<(usize, usize)> {
+        let (cols, rows) = (self.probe)()?;
+        let (cols, rows) = normalize_size(cols, rows);
+        if rows == 0 {
+            return None;
+        }
+        self.cols.store(cols, Ordering::Relaxed);
+        Some((cols, rows))
+    }
+}
+
+impl std::fmt::Debug for ColumnSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ColumnSource")
+            .field("cols", &self.cols())
+            .finish_non_exhaustive()
+    }
 }
 
 impl BootTui {
     /// A pane with the anchored progress bar (`up`, `restart`, `fork`).
     #[must_use]
-    pub fn boot(mode: UiMode, width: usize, title: &str, verbose: bool) -> Self {
-        Self::new(mode, width, title, true, verbose)
+    pub fn boot(mode: UiMode, columns: ColumnSource, title: &str, verbose: bool) -> Self {
+        Self::new(mode, columns, title, true, verbose)
     }
 
     /// Rows only, no status line (`down`, `drop`).
     #[must_use]
-    pub fn rows(mode: UiMode, width: usize, title: &str) -> Self {
-        Self::new(mode, width, title, false, false)
+    pub fn rows(mode: UiMode, columns: ColumnSource, title: &str) -> Self {
+        Self::new(mode, columns, title, false, false)
     }
 
-    fn new(mode: UiMode, width: usize, title: &str, summary: bool, verbose: bool) -> Self {
-        // The only ambient-terminal probe lives here, at the composition root.
+    fn new(mode: UiMode, columns: ColumnSource, title: &str, summary: bool, verbose: bool) -> Self {
         let progress = BootProgress::new(title);
         let narrative = Narrative::new(verbose);
-        let measured = terminal_size();
+        // The only ambient-terminal probe lives at the composition root; a pane samples only the
+        // injected source, and a pipe never samples it at all.
+        let measured = mode.interactive().then(|| columns.sample()).flatten();
         let live = summary && mode.color() && measured.is_some();
-        let cols = measured.map_or(width, |(cols, _)| cols).max(width);
         let status = live.then(|| {
             Arc::new(Mutex::new(StatusLine::new(
                 progress.clone(),
                 narrative.steps(),
-                Pane::new(cols),
+                Pane::new(columns.cols()),
             )))
         });
-        let ticker = status
-            .clone()
-            .map(|status| Ticker::start(status, || terminal_size().map(|(cols, _)| cols)));
+        let ticker = status.clone().map(|status| {
+            let source = columns.clone();
+            Ticker::start(status, move || source.sample().map(|(cols, _)| cols))
+        });
         Self {
             mode,
-            width,
+            columns,
             started: Instant::now(),
             status,
             ticker,
@@ -119,12 +167,24 @@ impl BootTui {
         self.failed
     }
 
+    /// The visible width one streamed row may fill: the injected column cell on a TTY, so a resize
+    /// applies to the next line once the ticker re-samples. A pipe, CI log, or docs capture has no
+    /// column edge: it is unbounded, so nothing wraps or clips and one line stays one row.
+    fn row_width(&self) -> usize {
+        if !self.mode.interactive() {
+            return usize::MAX;
+        }
+        self.columns.cols()
+    }
+
     /// Renders one typed daemon `event` frame; `--json` frames never reach the renderer.
     pub fn observe(&mut self, event: &Value) {
         if self.mode.json() {
             return;
         }
         let palette = Palette::new(self.mode.color());
+        let width = self.row_width();
+        self.narrative.set_width(width);
         match event["event"].as_str().unwrap_or_default() {
             "plan" => self.plan_event(event),
             "started" => self.started_node(event, palette),
@@ -135,7 +195,7 @@ impl BootTui {
                 self.apply(actions, palette);
             }
             "log" => {
-                let actions = self.narrative.log(event, self.width, palette);
+                let actions = self.narrative.log(event, width, palette);
                 self.apply(actions, palette);
             }
             "note" => {
@@ -179,6 +239,7 @@ impl BootTui {
 
     /// Routes one narrative action through the one status-line emitter or plain stdout.
     fn apply(&mut self, actions: Vec<build::Action>, palette: Palette) {
+        let width = self.row_width();
         for action in actions {
             match action {
                 build::Action::Output {
@@ -186,11 +247,13 @@ impl BootTui {
                     text,
                     indent,
                 } => {
-                    let rows = build::wrap_gutter(&stream, &text, self.width, palette, indent);
+                    let rows = build::wrap_gutter(&stream, &text, width, palette, indent);
                     self.emit_rows(&rows);
                 }
+                // A settled or printed row never soft-wraps in the terminal: over the real width it
+                // is cut at the edge (a pipe is unbounded, so it passes through unchanged).
                 build::Action::Settle(row) | build::Action::Print(row) => {
-                    self.emit_rows(&[row]);
+                    self.emit_rows(&[clamp_visible(&row, width)]);
                 }
                 build::Action::Diagnose(row) => {
                     if self.status.is_some() {

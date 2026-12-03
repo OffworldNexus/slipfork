@@ -132,7 +132,7 @@ impl Session {
         let mut nodes = Vec::new();
         let mut tui = BootTui::boot(
             self.ui(),
-            self.terminal().cols,
+            self.columns(),
             &format!("Booting {}", resolved.world.as_str()),
             args.verbose,
         );
@@ -265,11 +265,7 @@ impl Session {
         let mut elapsed_ms = 0_u64;
         let mut removed = false;
         let mut world = resolved.world.as_str().to_owned();
-        let mut tui = BootTui::rows(
-            self.ui(),
-            self.terminal().cols,
-            &format!("Stopping {world}"),
-        );
+        let mut tui = BootTui::rows(self.ui(), self.columns(), &format!("Stopping {world}"));
         let outcome = client.call_streaming(
             "down",
             json!({ "project": resolved.project }),
@@ -366,7 +362,7 @@ impl Session {
         let mut nodes = Vec::new();
         let mut tui = BootTui::boot(
             self.ui(),
-            self.terminal().cols,
+            self.columns(),
             &format!("Restarting {}", resolved.world.as_str()),
             args.verbose,
         );

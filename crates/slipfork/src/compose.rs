@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use slipfork_image::RegistryCredentials;
 
+use crate::boot::ColumnSource;
 use crate::mounts;
 use crate::ui::report::WallZone;
 use crate::ui::{Terminal, TerminalEnv};
@@ -20,6 +21,16 @@ pub fn terminal(args: &[OsString]) -> Terminal {
         term_dumb: std::env::var_os("TERM").is_some_and(|term| term == "dumb"),
     };
     Terminal::detect(args, &env)
+}
+
+/// The one ambient terminal-size probe, injected into every live boot pane.
+///
+/// The pane samples it at its start and on each status tick; no row ever probes the terminal.
+pub fn column_source(fallback: usize) -> ColumnSource {
+    ColumnSource::new(fallback, || {
+        let (cols, rows) = crossterm::terminal::size().ok()?;
+        Some((usize::from(cols), usize::from(rows)))
+    })
 }
 
 /// Resolves the one local wall clock for this invocation, reading `$TZ` then `/etc/localtime`.

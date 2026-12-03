@@ -10,10 +10,30 @@ use crate::ui::elapsed_text;
 use crate::ui::report::Palette;
 use crate::ui::report::{Counter, Done, Outcome, Row};
 
+use super::super::layout::fit_completed_row;
 use super::super::phase::{Phase, tail_label};
 use super::Narrative;
 
 impl Narrative {
+    /// Sets the visible columns a settled outer row must fit, re-measured before each frame.
+    pub(in crate::boot) fn set_width(&mut self, width: usize) {
+        self.width = width;
+    }
+
+    /// The settled outer row for `phase`. Over the real width its command gives way with `…`; the
+    /// state and elapsed time always stay whole, and a cached row has no command to shorten.
+    pub(in crate::boot) fn settled_outer(
+        &self,
+        phase: &Phase,
+        row: Row,
+        up_to_date: bool,
+        palette: Palette,
+    ) -> String {
+        // A cached step ran no command; the width policy itself lives in `layout`.
+        let command = if up_to_date { "" } else { phase.shown_args() };
+        fit_completed_row(row, command, &self.outer, palette, self.width)
+    }
+
     /// The typed row for a finished step that opened a live phase: its own counter, verb, target,
     /// and registered command, never the frame's human `detail`.
     pub(in crate::boot) fn live_row(

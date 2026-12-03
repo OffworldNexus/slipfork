@@ -2,8 +2,7 @@
 
 mod streaming;
 
-use super::super::super::layout::truncate_visible;
-use super::super::{Action, Columns, Narrative, gutter_line, wrap_gutter};
+use super::super::{Action, Columns, Narrative, wrap_gutter};
 use super::phase;
 use crate::ui::report::Palette;
 
@@ -37,21 +36,19 @@ fn the_live_row_uses_settled_double_space_separators_and_truncates_args() {
         wide.trim_start_matches('⠹'),
         settled.trim_start_matches('✓')
     );
-    assert_eq!(truncate_visible("abcdef", 4), "abc…");
-    assert_eq!(truncate_visible("abc", 4), "abc");
 }
 
 #[test]
-fn gutter_lines_truncate_and_wrap_at_both_outer_and_inner_indents() {
+fn gutter_rows_keep_their_indent_and_never_clip_a_line_that_fits_the_pipe() {
     let palette = Palette::new(false);
     assert_eq!(
-        gutter_line("stdout", "0123456789", 10, palette, 2),
-        "  │ 01234…"
+        wrap_gutter("stdout", "0123456789", usize::MAX, palette, 2),
+        ["  │ 0123456789"]
     );
-    assert_eq!(gutter_line("stderr", "abc", 10, palette, 2), "  ┃ abc");
+    assert_eq!(wrap_gutter("stderr", "abc", 10, palette, 2), ["  ┃ abc"]);
     assert_eq!(
-        gutter_line("stdout", "fetching installer", 40, palette, 4),
-        "    │ fetching installer"
+        wrap_gutter("stdout", "fetching installer", 40, palette, 4),
+        ["    │ fetching installer"]
     );
     let rows = wrap_gutter("stdout", "abcdefghijklmnopqrstuvwxyz", 14, palette, 2);
     assert_eq!(rows.len(), 3, "{rows:?}");

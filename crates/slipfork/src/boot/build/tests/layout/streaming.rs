@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::super::super::{Action, Columns, LiveKey, Narrative, Phase, gutter_line, wrap_gutter};
+use super::super::super::{Action, Columns, LiveKey, Narrative, Phase, wrap_gutter};
 use crate::ui::report::Palette;
 
 #[test]
@@ -273,7 +273,7 @@ fn no_color_journals_emit_zero_escapes_and_zero_carriage_returns() {
                 stream,
                 indent,
             } => {
-                texts.push(gutter_line(stream, text, 80, plain, *indent));
+                texts.extend(wrap_gutter(stream, text, usize::MAX, plain, *indent));
             }
             Action::Settle(row) | Action::Print(row) | Action::Diagnose(row) => {
                 texts.push(row.clone());
@@ -317,8 +317,25 @@ fn a_coloured_child_line_wraps_at_visible_width_without_splitting_the_sequence()
     // The reset closes the row, so colour never bleeds onto the next one.
     assert!(rows[0].ends_with("\u{1b}[0m"), "{:?}", rows[0]);
 
-    let clipped = gutter_line("stdout", line, 8, plain, 2);
-    assert_eq!(crate::ui::strip(&clipped), "  │ abc…");
-    assert!(crate::ui::visible_width(&clipped) <= 8, "{clipped:?}");
-    assert!(!crate::ui::strip(&clipped).contains('\u{1b}'));
+    // A pipe never wraps: the same escaped word stays one whole row.
+    let piped = wrap_gutter("stdout", line, usize::MAX, plain, 2);
+    assert_eq!(piped.len(), 1, "{piped:?}");
+    assert_eq!(crate::ui::strip(&piped[0]), "  │ abcdefghij");
+}
+
+#[test]
+fn a_streamed_line_wraps_at_word_boundaries_and_keeps_the_gutter_on_every_row() {
+    let plain = Palette::new(false);
+    let line = "Collecting pip-resolver dependencies from the lockfile and verifying hashes";
+    let rows = wrap_gutter("stdout", line, 40, plain, 2);
+    assert!(rows.len() >= 2, "{rows:?}");
+    for row in &rows {
+        assert!(
+            row.starts_with("  │ "),
+            "every row keeps the gutter: {row:?}"
+        );
+        assert!(crate::ui::visible_width(row) <= 40, "{row:?}");
+    }
+    let words: Vec<&str> = rows.iter().map(|row| &row["  │ ".len()..]).collect();
+    assert_eq!(words.join(" "), line, "rows split only at spaces: {rows:?}");
 }

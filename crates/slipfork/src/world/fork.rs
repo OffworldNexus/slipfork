@@ -52,7 +52,7 @@ impl Session {
         };
         let mut tui = BootTui::boot(
             self.ui(),
-            self.terminal().cols,
+            self.columns(),
             &format!("Forking {}", args.name.as_deref().unwrap_or("fork")),
             args.verbose,
         );
@@ -138,7 +138,7 @@ impl Session {
         };
         let mut tui = BootTui::rows(
             self.ui(),
-            self.terminal().cols,
+            self.columns(),
             &format!("Dropping {}", args.name),
         );
         let outcome = client.call_streaming(

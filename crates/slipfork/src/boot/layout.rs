@@ -4,9 +4,9 @@
 //! machine while every byte it prints stays testable in isolation. A `NO_COLOR` palette returns
 //! these same strings with zero escapes.
 
-use crate::ui::report::Palette;
+use crate::ui::report::{Palette, Row};
 
-use super::render::OuterWidths;
+use super::render::{OuterWidths, completed_row};
 
 /// The widest instruction/verb and target column painted for a build or outer boot step.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -38,26 +38,89 @@ impl Columns {
     }
 }
 
+/// The narrowest budget a streamed line wraps into, so a degenerate width still makes progress.
+const MIN_BUDGET: usize = 8;
+
+/// One visible character with the zero-width escapes that style it.
+struct Atom {
+    text: String,
+    cells: usize,
+    space: bool,
+}
+
+/// Splits a styled line into one atom per visible character; escapes ride on the next character.
+fn atoms(styled: &str) -> Vec<Atom> {
+    let mut atoms = Vec::new();
+    let mut escapes = String::new();
+    for (slice, escape) in crate::ui::segments(styled) {
+        if escape {
+            escapes.push_str(slice);
+            continue;
+        }
+        for ch in slice.chars() {
+            let mut buffer = [0_u8; 4];
+            let cells = console::measure_text_width(ch.encode_utf8(&mut buffer));
+            let mut text = std::mem::take(&mut escapes);
+            text.push(ch);
+            atoms.push(Atom {
+                text,
+                cells,
+                space: ch == ' ',
+            });
+        }
+    }
+    if !escapes.is_empty() {
+        atoms.push(Atom {
+            text: escapes,
+            cells: 0,
+            space: false,
+        });
+    }
+    atoms
+}
+
+/// The rows built so far plus the row in progress, measured in visible cells.
+struct Rows {
+    done: Vec<String>,
+    row: String,
+    used: usize,
+}
+
+impl Rows {
+    fn push(&mut self, text: &str, cells: usize) {
+        self.row.push_str(text);
+        self.used += cells;
+    }
+
+    /// Closes the row in progress when it holds anything, so the next word starts a fresh row.
+    fn turn(&mut self) {
+        if self.used > 0 {
+            close_sgr(&mut self.row);
+            self.done.push(std::mem::take(&mut self.row));
+            self.used = 0;
+        }
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        if !self.row.is_empty() || self.done.is_empty() {
+            close_sgr(&mut self.row);
+            self.done.push(self.row);
+        }
+        self.done
+    }
+}
+
 /// One streamed child line in the gutter shape: `{indent}│ text` / `{indent}┃ text`.
 ///
 /// The indent follows the level of the row that owns the output: `2` under an outer boot step,
 /// `4` under an indented inner Dockerfile step.
-pub(super) fn gutter_line(
-    stream: &str,
-    text: &str,
-    width: usize,
-    palette: Palette,
-    indent: usize,
-) -> String {
-    let text = truncate_visible(text, width.saturating_sub(indent + 2));
-    format!("{}{} {text}", " ".repeat(indent), palette.gutter(stream))
-}
-
-/// A scrollback line in full: wrapped at `width`, the gutter glyph repeated on every row.
 ///
-/// Escape sequences are zero-width atoms: a coloured line never loses a cell count and a sequence
-/// is never split across rows. A wrapped row that carried SGR closes it before the next row, so
-/// colour never bleeds past its own line.
+/// The line wraps to `width` visible terminal columns, every row repeating the gutter. Rows break
+/// only at spaces, so a word stays whole; a word wider than the row alone breaks inside itself.
+/// Escape sequences are zero-width atoms, so a coloured word never splits, and a row that carried
+/// SGR closes it before the next row, so colour never bleeds past its own line.
+///
+/// A pipe, CI log, or docs capture passes `usize::MAX`: nothing breaks, and one line stays one row.
 pub(super) fn wrap_gutter(
     stream: &str,
     text: &str,
@@ -65,37 +128,55 @@ pub(super) fn wrap_gutter(
     palette: Palette,
     indent: usize,
 ) -> Vec<String> {
-    let budget = width.saturating_sub(indent + 2).max(8);
-    let glyph = palette.gutter(stream);
-    let lead = " ".repeat(indent);
-    if text.is_empty() {
-        return vec![format!("{lead}{glyph} ")];
-    }
-    let mut rows = Vec::new();
-    let mut current = String::new();
-    let mut used = 0usize;
-    for (slice, escape) in crate::ui::segments(text) {
-        if escape {
-            current.push_str(slice);
+    let budget = width.saturating_sub(indent + 2).max(MIN_BUDGET);
+    let mut rows = Rows {
+        done: Vec::new(),
+        row: String::new(),
+        used: 0,
+    };
+    let mut gap = String::new();
+    let mut gap_cells = 0_usize;
+    for run in atoms(text).chunk_by(|left, right| left.space == right.space) {
+        if run[0].space {
+            for atom in run {
+                gap.push_str(&atom.text);
+                gap_cells += atom.cells;
+            }
             continue;
         }
-        for ch in slice.chars() {
-            let mut buffer = [0_u8; 4];
-            let cell = console::measure_text_width(ch.encode_utf8(&mut buffer));
-            if used > 0 && used + cell > budget {
-                close_sgr(&mut current);
-                rows.push(format!("{lead}{glyph} {current}"));
-                current.clear();
-                used = 0;
+        let cells: usize = run.iter().map(|atom| atom.cells).sum();
+        if rows.used + gap_cells + cells <= budget {
+            rows.push(&gap, gap_cells);
+            for atom in run {
+                rows.push(&atom.text, atom.cells);
             }
-            current.push(ch);
-            used += cell;
+        } else if cells <= budget {
+            rows.turn();
+            for atom in run {
+                rows.push(&atom.text, atom.cells);
+            }
+        } else {
+            // A word wider than the whole row starts on its own row and breaks only inside itself.
+            rows.turn();
+            for atom in run {
+                if rows.used + atom.cells > budget {
+                    rows.turn();
+                }
+                rows.push(&atom.text, atom.cells);
+            }
         }
+        gap.clear();
+        gap_cells = 0;
     }
-    if !current.is_empty() {
-        rows.push(format!("{lead}{glyph} {current}"));
+    if rows.used + gap_cells <= budget {
+        rows.push(&gap, gap_cells);
     }
-    rows
+    let glyph = palette.gutter(stream);
+    let lead = " ".repeat(indent);
+    rows.finish()
+        .into_iter()
+        .map(|content| format!("{lead}{glyph} {content}"))
+        .collect()
 }
 
 /// Joins a styled `prefix`, plain `args`, and styled `suffix` into `width` visible cells.
@@ -178,6 +259,29 @@ fn keep_suffix(suffix: String) -> String {
     suffix.trim_start_matches(' ').to_owned()
 }
 
+/// The settled outer row of one finished step, fitted to `width` visible cells.
+///
+/// Over the width, `command` gives way with `…` while the state and elapsed time stay whole. An
+/// empty `command` (a cached step ran none) or a row that already fits is returned as rendered.
+pub(super) fn fit_completed_row(
+    row: Row,
+    command: &str,
+    outer: &OuterWidths,
+    palette: Palette,
+    width: usize,
+) -> String {
+    let settled = completed_row(&row, outer, palette);
+    let excess = visible_width_escaped(&settled).saturating_sub(width);
+    if excess == 0 || command.is_empty() {
+        return settled;
+    }
+    let fitted = fit_args(
+        command,
+        console::measure_text_width(command).saturating_sub(excess),
+    );
+    completed_row(&row.with_command(Some(fitted)), outer, palette)
+}
+
 /// Shortens `args` to `available` visible cells, ending in `…` when it had to be cut.
 fn fit_args(args: &str, available: usize) -> String {
     if console::measure_text_width(args) <= available {
@@ -200,31 +304,102 @@ fn fit_args(args: &str, available: usize) -> String {
     head
 }
 
-/// Truncates `text` to at most `max` visible characters, ending in `…` when it was cut.
-pub(super) fn truncate_visible(text: &str, max: usize) -> String {
-    if visible_width_escaped(text) <= max {
-        return text.to_owned();
+#[cfg(test)]
+mod tests {
+    use super::{clamp_visible, fit_args, fit_completed_row, wrap_gutter};
+    use crate::boot::render::OuterWidths;
+    use crate::ui::report::{Counter, Done, Outcome, Palette, Row};
+
+    #[test]
+    fn clamp_visible_cuts_at_the_real_edge_and_closes_its_colour() {
+        assert_eq!(clamp_visible("abcdef", 4), "abc…");
+        assert_eq!(clamp_visible("abc", 4), "abc");
+        assert_eq!(clamp_visible("abcdef", 0), "");
+        let styled = clamp_visible("\u{1b}[31mabcdef\u{1b}[0m", 4);
+        assert_eq!(crate::ui::strip(&styled), "abc…");
+        assert!(styled.ends_with("\u{1b}[0m…"), "{styled:?}");
     }
-    if max == 0 {
-        return String::new();
+
+    #[test]
+    fn fit_args_keeps_whole_args_and_ends_a_cut_in_an_ellipsis() {
+        assert_eq!(fit_args("uv run granian", 40), "uv run granian");
+        assert_eq!(fit_args("uv run granian", 8), "uv run …");
+        assert_eq!(
+            console::measure_text_width(&fit_args("uv run granian", 8)),
+            8
+        );
+        assert_eq!(fit_args("uv run", 0), "");
     }
-    let mut head = String::new();
-    let mut used = 0usize;
-    'outer: for (slice, escape) in crate::ui::segments(text) {
-        if escape {
-            head.push_str(slice);
-            continue;
-        }
-        for ch in slice.chars() {
-            let mut buffer = [0_u8; 4];
-            let cell = console::measure_text_width(ch.encode_utf8(&mut buffer));
-            if used + cell > max.saturating_sub(1) {
-                break 'outer;
-            }
-            head.push(ch);
-            used += cell;
-        }
+
+    #[test]
+    fn a_settled_row_gives_its_command_to_the_edge_and_keeps_its_elapsed_time() {
+        const COMMAND: &str = "uv run granian --interface asgi --host 127.0.0.1 --port 8080";
+        let row = || {
+            Row::settled(
+                Some(Counter { index: 2, total: 2 }),
+                "start",
+                "web",
+                Outcome::from_state("running").unwrap_or(Outcome::Ok(Done::Settled)),
+                Some(1200),
+            )
+            .with_command(Some(COMMAND.to_owned()))
+        };
+        let plain = Palette::new(false);
+        let outer = OuterWidths::default();
+        let whole = fit_completed_row(row(), COMMAND, &outer, plain, usize::MAX);
+        assert!(whole.contains(COMMAND), "{whole:?}");
+        let fitted = fit_completed_row(row(), COMMAND, &outer, plain, 50);
+        assert!(crate::ui::visible_width(&fitted) <= 50, "{fitted:?}");
+        assert!(
+            fitted.ends_with("1.2s"),
+            "the elapsed time stays whole: {fitted:?}"
+        );
+        assert!(
+            fitted.contains('…') && !fitted.contains(COMMAND),
+            "{fitted:?}"
+        );
+        let cached = fit_completed_row(row(), "", &outer, plain, 10);
+        assert!(
+            cached.ends_with("1.2s"),
+            "a cached step has no command to cut: {cached:?}"
+        );
     }
-    close_sgr(&mut head);
-    format!("{head}…")
+
+    #[test]
+    fn rows_break_only_at_spaces_and_each_repeats_the_gutter() {
+        let plain = Palette::new(false);
+        let rows = wrap_gutter(
+            "stdout",
+            "compare the backpressure of the streams",
+            16,
+            plain,
+            2,
+        );
+        assert_eq!(
+            rows,
+            [
+                "  │ compare the",
+                "  │ backpressure",
+                "  │ of the",
+                "  │ streams",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_word_wider_than_the_row_breaks_inside_itself() {
+        let plain = Palette::new(false);
+        let rows = wrap_gutter("stdout", "supercalifragilistic is short", 14, plain, 2);
+        assert_eq!(rows, ["  │ supercalif", "  │ ragilistic", "  │ is short"]);
+    }
+
+    #[test]
+    fn an_unbounded_width_keeps_one_line_as_one_row() {
+        let plain = Palette::new(false);
+        let text = "a line that would overflow any terminal width ".repeat(4);
+        assert_eq!(
+            wrap_gutter("stdout", text.trim_end(), usize::MAX, plain, 2),
+            [format!("  │ {}", text.trim_end())]
+        );
+    }
 }

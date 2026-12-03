@@ -104,7 +104,13 @@ fn main() -> ExitCode {
     }
     cli::run(
         argv,
-        commands::Session::new(cwd, terminal, host, renderer.wall().clone()),
+        commands::Session::new(
+            cwd,
+            terminal,
+            compose::column_source(terminal.cols),
+            host,
+            renderer.wall().clone(),
+        ),
     )
 }
 

@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 use serde_json::json;
 
+use crate::boot::ColumnSource;
 use crate::daemon::{DaemonClient, DaemonError};
 use crate::ui::report::{Failure, Report, ReportRenderer, StreamKind, WallZone};
 use crate::ui::{Terminal, UiMode};
@@ -44,6 +45,7 @@ pub use timeparse::{parse_since, parse_until};
 pub struct Session {
     cwd: PathBuf,
     terminal: Terminal,
+    columns: ColumnSource,
     host: HostEnv,
     wall: WallZone,
 }
@@ -64,10 +66,17 @@ impl Session {
     /// Builds a session from the injected working directory, terminal, host state, and wall clock.
     /// No handler below ever re-probes stdio or reads the environment.
     #[must_use]
-    pub fn new(cwd: PathBuf, terminal: Terminal, host: HostEnv, wall: WallZone) -> Self {
+    pub fn new(
+        cwd: PathBuf,
+        terminal: Terminal,
+        columns: ColumnSource,
+        host: HostEnv,
+        wall: WallZone,
+    ) -> Self {
         Self {
             cwd,
             terminal,
+            columns,
             host,
             wall,
         }
@@ -93,10 +102,10 @@ impl Session {
         self.terminal.mode
     }
 
-    /// The terminal geometry and mode resolved once by the composition root.
+    /// The injected column source every live boot pane draws its rows from.
     #[must_use]
-    pub(crate) fn terminal(&self) -> Terminal {
-        self.terminal
+    pub(crate) fn columns(&self) -> ColumnSource {
+        self.columns.clone()
     }
 
     /// Whether ANSI styling is allowed for this invocation.

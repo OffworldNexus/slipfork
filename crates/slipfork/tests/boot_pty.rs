@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use slipfork::boot::BootTui;
+use slipfork::boot::{BootTui, ColumnSource};
 use slipfork::ui::UiMode;
 
 const PROMPT: &str = "slipfork@slipfork-dev-vm:~/demo$ slipfork up";
@@ -189,7 +189,18 @@ fn boot_render_fixture() {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(0);
-    let mut tui = BootTui::boot(UiMode::Interactive { color: true }, width, "boot", false);
+    // `plain` is the pipe contract: the same binary-side renderer with no terminal behind it.
+    let mode = if std::env::var("SLIPFORK_BOOT_MODE").as_deref() == Ok("plain") {
+        UiMode::Plain
+    } else {
+        UiMode::Interactive { color: true }
+    };
+    // The fixture is its own composition root: the real PTY probe, with `width` as the fallback.
+    let columns = ColumnSource::new(width, || {
+        let (cols, rows) = crossterm::terminal::size().ok()?;
+        Some((usize::from(cols), usize::from(rows)))
+    });
+    let mut tui = BootTui::boot(mode, columns, "boot", false);
     for frame in frames(&fixture) {
         tui.observe(&frame);
         if pace > 0 {
@@ -427,21 +438,61 @@ fn frames(fixture: &str) -> Vec<Value> {
             }));
             frames
         }
+        "wrapped" => vec![
+            plan(&[("image", "api"), ("service", "web")], 2),
+            image_started(1, 2),
+            json!({
+                "event": "started",
+                "step": 2,
+                "total": 2,
+                "kind": "service",
+                "name": "web",
+                "command": WRAP_COMMAND,
+            }),
+            json!({
+                "event": "log",
+                "kind": "service",
+                "name": "web",
+                "stream": "stdout",
+                "line": WRAP_LINE,
+            }),
+            service_finished(),
+        ],
         other => panic!("unknown fixture {other:?}"),
     }
 }
+
+/// The start command the `wrapped` fixture runs: 97 cells, so it fits 160 columns whole and is
+/// cut with `…` at the real edge of an 80-column terminal.
+const WRAP_COMMAND: &str = "uv run granian --interface asgi --host 127.0.0.1 --port 8080 --workers 2 --reload blastit.app:app";
+/// One streamed child line, several times wider than 100 or 160 columns, made of short words.
+const WRAP_LINE: &str = "Collecting pip-resolver dependencies from the lockfile, downloading wheels for every platform tag, then compiling native extensions for the blastit runtime and verifying each installed distribution against its recorded hash before the service may accept connections on loopback";
+/// The start row's visible prefix before its command: `→ [2/2] start  web  running  `.
+const WRAP_ANCHOR: &str = "→ [2/2] start  web  running  ";
 
 // ---------------------------------------------------------------------------
 // Visible PTY captures.
 // ---------------------------------------------------------------------------
 
 fn spawn(fixture: &str, rows: u16, cols: u16, resize: Option<(Duration, u16, u16)>) -> PtyRun {
+    spawn_with_fallback(fixture, rows, cols, cols, resize)
+}
+
+/// Runs the fixture on a PTY of `cols` columns, handing the renderer a `fallback` width instead.
+/// The real PTY size must win over that fallback, exactly as the composition root's probe does.
+fn spawn_with_fallback(
+    fixture: &str,
+    rows: u16,
+    cols: u16,
+    fallback: u16,
+    resize: Option<(Duration, u16, u16)>,
+) -> PtyRun {
     let exe = std::env::current_exe().expect("the test binary path");
     let mut command = Command::new(exe);
     command.args(["--exact", "boot_render_fixture", "--ignored", "--nocapture"]);
     command
         .env("SLIPFORK_BOOT_FIXTURE", fixture)
-        .env("SLIPFORK_BOOT_WIDTH", cols.to_string())
+        .env("SLIPFORK_BOOT_WIDTH", fallback.to_string())
         .env(
             "SLIPFORK_BOOT_PACE_MS",
             if resize.is_some() { "120" } else { "0" },
@@ -697,6 +748,143 @@ fn a_resize_from_110x30_to_80x24_mid_run_keeps_every_row_and_narrows_the_status_
     );
 }
 
+#[test]
+fn a_streamed_line_wraps_at_word_boundaries_with_the_gutter_at_100_and_160_columns() {
+    for cols in [100_u16, 160] {
+        // The fallback is 80, so a wrap at the real width proves the PTY size was measured.
+        let run = spawn_with_fallback("wrapped", 30, cols, 80, None);
+        assert!(run.status.success(), "{:?}", run.output);
+        assert!(run.output.ends_with('\n'), "{:?}", run.output);
+        assert_append_only(&run.output, usize::from(cols), None);
+        assert_prompt(&run.output, cols);
+        let text = completed_transcript(&run.output);
+        let rows: Vec<&str> = text
+            .lines()
+            .skip_while(|line| !line.starts_with(WRAP_ANCHOR))
+            .skip(1)
+            .take_while(|line| line.starts_with("  │ "))
+            .collect();
+        assert!(rows.len() >= 2, "a {cols}-column line must wrap:\n{text}");
+        // An 80-column wrap can never fill past 80 cells; a real-width wrap fills to within one
+        // word of the edge. Both halves are needed: the first rules out the fallback width.
+        let widest = rows
+            .iter()
+            .map(|row| console::measure_text_width(row))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            widest > 80 && widest + 20 >= usize::from(cols),
+            "a {cols}-column wrap must fill the real width, not the 80-column fallback \
+             (widest row {widest}):\n{text}"
+        );
+        for row in &rows {
+            assert!(
+                console::measure_text_width(row) <= usize::from(cols),
+                "{row:?} overflows {cols} columns"
+            );
+        }
+        let words: Vec<&str> = rows.iter().map(|row| &row["  │ ".len()..]).collect();
+        assert_eq!(
+            words.join(" "),
+            WRAP_LINE,
+            "rows break only at spaces, never inside a word:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn the_start_command_is_whole_at_160_columns_and_cut_at_the_real_edge_at_80() {
+    let full = format!("{WRAP_ANCHOR}{WRAP_COMMAND}");
+    let wide = spawn_with_fallback("wrapped", 30, 160, 80, None);
+    assert!(wide.status.success(), "{:?}", wide.output);
+    let wide_text = completed_transcript(&wide.output);
+    assert!(
+        wide_text.lines().any(|line| line == full),
+        "the start row shows its whole command at 160 columns:\n{wide_text}"
+    );
+
+    let narrow = spawn_with_fallback("wrapped", 24, 80, 160, None);
+    assert!(narrow.status.success(), "{:?}", narrow.output);
+    assert_append_only(&narrow.output, 80, None);
+    let narrow_text = completed_transcript(&narrow.output);
+    let row = narrow_text
+        .lines()
+        .find(|line| line.starts_with(WRAP_ANCHOR))
+        .unwrap_or_else(|| panic!("the start row is printed:\n{narrow_text}"));
+    assert_eq!(
+        console::measure_text_width(row),
+        80,
+        "the start row fills the real 80-column edge: {row:?}"
+    );
+    assert!(
+        row.ends_with('…'),
+        "a cut command ends in an ellipsis: {row:?}"
+    );
+    assert!(
+        full.starts_with(row.trim_end_matches('…')),
+        "the cut keeps a clean prefix of the command: {row:?}"
+    );
+    assert!(
+        !narrow_text.contains(WRAP_COMMAND),
+        "the full command is not printed at 80 columns:\n{narrow_text}"
+    );
+    let settled = narrow_text
+        .lines()
+        .find(|line| line.starts_with("✓ [2/2] start  web  running  "))
+        .unwrap_or_else(|| panic!("the settled start row is printed:\n{narrow_text}"));
+    assert!(
+        console::measure_text_width(settled) <= 80,
+        "the settled row fits the real edge: {settled:?}"
+    );
+    assert!(
+        settled.ends_with("1.2s"),
+        "the settled row keeps its elapsed time: {settled:?}"
+    );
+}
+
+#[test]
+fn a_piped_run_never_wraps_or_clips_a_streamed_line() {
+    let text = spawn_piped("wrapped", 80);
+    assert!(
+        !text.contains('\u{1b}') && !text.contains('\r'),
+        "a pipe carries no escapes or carriage returns: {text:?}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line == format!("{WRAP_ANCHOR}{WRAP_COMMAND}")),
+        "the start row is whole in a pipe:\n{text}"
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|line| *line == format!("  │ {WRAP_LINE}"))
+            .count(),
+        1,
+        "one log line in, one line out, byte for byte:\n{text}"
+    );
+}
+
+/// Runs the fixture with a real pipe as stdout (no PTY), the way CI and docs capture run `up`.
+fn spawn_piped(fixture: &str, width: u16) -> String {
+    let exe = std::env::current_exe().expect("the test binary path");
+    let output = Command::new(exe)
+        .args(["--exact", "boot_render_fixture", "--ignored", "--nocapture"])
+        .env("SLIPFORK_BOOT_FIXTURE", fixture)
+        .env("SLIPFORK_BOOT_WIDTH", width.to_string())
+        .env("SLIPFORK_BOOT_MODE", "plain")
+        .env("SLIPFORK_BOOT_PACE_MS", "0")
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the piped fixture");
+    assert!(
+        output.status.success(),
+        "piped fixture {fixture:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("the piped boot output is UTF-8")
+}
+
 /// Every expected row appears exactly once, as a complete line, in arrival order.
 fn assert_expected(output: &str, expected: &[&str]) {
     let text = completed_transcript(output);
@@ -746,8 +934,9 @@ fn completed_transcript(output: &str) -> String {
     strip_ansi(&out).replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Fails on any cursor addressing, region, clear, alt-screen, or DSR byte; enforces the
-/// `\r\x1b[2K<line>`-only carriage-return contract and the visible status width.
+/// The M3.152 append-only byte guard (`assert_append_only`): fails on any cursor addressing,
+/// region, clear, alt-screen, or DSR byte; enforces the `\r\x1b[2K<line>`-only carriage-return
+/// contract and the visible status width. Every PTY capture in this file runs through it.
 fn assert_append_only(output: &str, cols: usize, post_resize: Option<(usize, usize)>) {
     for forbidden in [
         "\x1b[r",

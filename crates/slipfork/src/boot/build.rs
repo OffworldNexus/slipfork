@@ -22,10 +22,10 @@ use crate::ui::report::Palette;
 use self::rows::tail_row;
 use self::tally::ImageSteps;
 use super::phase::tail_phase;
-use super::render::{OuterWidths, completed_row, outer_row, outer_verb};
+use super::render::{OuterWidths, outer_row, outer_verb};
 
 use super::layout::clamp_visible;
-pub(super) use super::layout::{Columns, gutter_line, wrap_gutter};
+pub(super) use super::layout::{Columns, wrap_gutter};
 pub(super) use super::phase::{LiveKey, LiveSteps, Phase};
 
 /// One routing decision from the narrative to the live driver.
@@ -54,6 +54,8 @@ pub(super) struct Narrative {
     images: Vec<ImageSteps>,
     streamed: Vec<String>,
     outer: OuterWidths,
+    /// The visible columns a settled outer row must fit; unbounded until the pane sets one.
+    width: usize,
     verbose: bool,
     /// Append-only: the step the previous printed line belonged to.
     last_printed: Option<LiveKey>,
@@ -70,6 +72,7 @@ impl Narrative {
             images: Vec::new(),
             streamed: Vec::new(),
             outer: OuterWidths::default(),
+            width: usize::MAX,
             verbose,
             last_printed: None,
             headed: BTreeSet::new(),
@@ -285,7 +288,11 @@ impl Narrative {
         });
         let Some((key, phase)) = matched else {
             if candidates.is_empty() && target.is_none() {
-                return vec![Action::Print(gutter_line(stream, &text, width, palette, 2))];
+                return vec![Action::Output {
+                    stream: stream.to_owned(),
+                    text: text.into_owned(),
+                    indent: 2,
+                }];
             }
             return Vec::new();
         };
@@ -343,7 +350,8 @@ impl Narrative {
         // command; prep rows get their detail from [`settled_row`] instead.
         let row = self.live_row(&live.phase, up_to_date, &state, millis);
         self.retire_key(&live.phase.key);
-        Some(Action::Settle(completed_row(&row, &self.outer, palette)))
+        let settled = self.settled_outer(&live.phase, row, up_to_date, palette);
+        Some(Action::Settle(settled))
     }
 
     /// Whether `image` already streamed its instructions, so its `finished` row must not repeat.
