@@ -20,6 +20,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use slipfork_world::{BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName};
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
+use lab_daemons::{LabDaemons, StopOnDrop};
+
 const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
 const TMPFS_MAGIC: u64 = 0x0102_1994;
 const RED: &str = "\u{1b}[31mred\u{1b}[0m";
@@ -141,6 +147,8 @@ struct Lab {
     project: PathBuf,
     world: WorldName,
     store: PathBuf,
+    /// Stops this lab's own daemon on every exit path; never another lab's, even on a shared runtime.
+    daemons: StopOnDrop,
 }
 
 impl Lab {
@@ -174,6 +182,7 @@ impl Lab {
             &data_home,
             true,
         );
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &run.join("state")));
         Self {
             run,
             runtime,
@@ -181,6 +190,7 @@ impl Lab {
             project,
             world,
             store,
+            daemons,
         }
     }
 
@@ -361,4 +371,6 @@ fn child_colour_reaches_a_real_terminal_and_every_other_viewer_is_escape_free() 
         "`NO_COLOR` on a TTY carried ESC:\n{no_color_out}"
     );
     assert!(no_color_out.contains("red"));
+
+    lab.daemons.0.assert_none_left();
 }

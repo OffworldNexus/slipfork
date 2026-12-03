@@ -126,6 +126,8 @@ SUITE_HOME = f"{STATE_DIR}/home"
 SUITE_TEST_ROOT = STATE_DIR
 # A real tmpfs `XDG_RUNTIME_DIR` for suite session sockets: never `/tmp` and never disk.
 SUITE_RUNTIME_DIR = "/dev/shm/slipfork-runtime"
+# The Makefile `live-test` runtime base (`LIVE_RUNTIME_DIR` there): its suites leak daemons here too.
+LIVE_RUNTIME_DIR = "/dev/shm/sf-live-runtime"
 OWNER_HOME = f"{STATE_DIR}/root-home"
 MOUNT_OPTIONS = "user_subvol_rm_allowed,noatime,nofail"
 BTRFS_MAGIC = "9123683e"
@@ -145,41 +147,10 @@ RUSTUP_INIT_URL = (
 )
 RUSTUP_INIT_SHA256 = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
 RUST_MIN_VERSION = "1.94.0"
-# Every entry is `(cargo package, integration test binary, repo-relative file, owning node)`.
-# The five protected live suites run one at a time (`--test-threads=1`): each one boots real
+# The live suites are the Makefile's `LIVE_SUITES` (one source of truth), read through the
+# `print-live-suites` target. Each suite runs one at a time (`--test-threads=1`): each boots real
 # worlds on real Btrfs, so they must never share a scratch root or a pod namespace.
-SUITES = (
-    (
-        "slipfork-world",
-        "critical_btrfs_live",
-        "crates/slipfork-world/tests/critical_btrfs_live.rs",
-        "M3.39.1",
-    ),
-    (
-        "slipfork-image",
-        "critical_oci_live",
-        "crates/slipfork-image/tests/critical_oci_live.rs",
-        "M3.39.2",
-    ),
-    (
-        "slipfork-image",
-        "critical_dockerfile_live",
-        "crates/slipfork-image/tests/critical_dockerfile_live.rs",
-        "M3.39.3",
-    ),
-    (
-        "slipfork-world",
-        "critical_pod_runtime",
-        "crates/slipfork-world/tests/critical_pod_runtime.rs",
-        "M3.39.4",
-    ),
-    (
-        "slipfork",
-        "critical_world_journey",
-        "crates/slipfork/tests/critical_world_journey.rs",
-        "M3.39.5",
-    ),
-)
+LIVE_SUITES_TARGET = "print-live-suites"
 AUTHORIZED_KEY_USERS = ("root", REMOTE_USER)
 EXCLUDED_TOP_LEVEL = frozenset({"target", "site", ".worktrees"})
 SSH_AUTH_FAILURE = (
@@ -641,6 +612,221 @@ def store_subvolume_scope_awk() -> str:
 }"""
 
 
+def render_daemon_reap(
+    runtime: str = SUITE_RUNTIME_DIR,
+    test_root: str = SUITE_TEST_ROOT,
+    live_runtime: str = LIVE_RUNTIME_DIR,
+) -> str:
+    """Stop lab daemons a previous failed run leaked, under the suite runtime or the test root.
+
+    SIGTERM first, then SIGKILL for any survivor after a ~2 s grace.
+
+    Same scope as the Makefile `live-test` reap: a process is a lab daemon only when its
+    `XDG_RUNTIME_DIR` is one of the two scopes or lives under it (`<scope>/`, a whole path
+    component, so a sibling such as `<runtime>-old` never matches), and its argv carries
+    `__daemon`, `__supervise` or a `slipfork-world-init` helper. The system unit runs under
+    `/run/user/<uid>`, and an installed `/usr/bin` or `/usr/local/bin` slipfork is refused by
+    argv[0] outright. Runs as root over SSH, before the store reset, because a live daemon holds
+    the store the reset deletes.
+    """
+    # `cat ... 2>/dev/null` keeps a process that exits mid-scan from logging a read error.
+    return f"""set -u
+runtime={_q(runtime)}
+test_root={_q(test_root)}
+live_runtime={_q(live_runtime)}
+reaped=0
+victims=""
+proc_alive() {{ s=$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1); [ -n "$s" ] && [ "$s" != Z ]; }}
+for envf in /proc/[0-9]*/environ; do
+  pid=${{envf#/proc/}}; pid=${{pid%/environ}}
+  cat "$envf" 2>/dev/null | tr '\\0' '\\n' |
+    grep -qE "^XDG_RUNTIME_DIR=($runtime|$test_root|$live_runtime)(/|\\$)" || continue
+  argv=$(cat "/proc/$pid/cmdline" 2>/dev/null | tr '\\0' '\\n') || continue
+  case "$(printf '%s\\n' "$argv" | sed -n 1p)" in
+    /usr/bin/slipfork|/usr/local/bin/slipfork) continue ;;
+  esac
+  printf '%s\\n' "$argv" |
+    grep -qE '^(__daemon|__supervise)$|(^|/)slipfork-world-init$' || continue
+  victims="$victims $pid"
+done
+for pid in $victims; do
+  kill -TERM "$pid" 2>/dev/null && reaped=$((reaped + 1))
+done
+i=0
+while [ "$i" -lt 20 ]; do
+  alive=""
+  for pid in $victims; do proc_alive "$pid" && alive=1; done
+  [ -z "$alive" ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
+for pid in $victims; do
+  proc_alive "$pid" && kill -9 "$pid" 2>/dev/null
+done
+[ "$reaped" -eq 0 ] || printf 'slipfork: reaped %s leaked lab daemon(s) from a previous run\\n' "$reaped"
+"""
+
+
+def render_sync_replace(
+    tree: str = REMOTE_TREE,
+    staging: str = REMOTE_STAGING,
+    owner: str = f"{REMOTE_USER}:{REMOTE_USER}",
+) -> str:
+    """Swap the staged source into the tree, keep `target/`, and re-stamp every synced file.
+
+    A synced file keeps its local mtime, which can be older than the artifacts this droplet built
+    during an earlier sync, so cargo trusts a stale fingerprint (E0432/E0425). `touch` stamps each
+    source with the droplet's own clock, so the workspace crates rebuild while the registry
+    dependencies in `target/` stay cached. `target/` is pruned, so its artifacts keep their times.
+    """
+    return (
+        "set -e; "
+        f"rm -rf {staging}/target; "
+        f"if [ -d {tree}/target ]; then mv {tree}/target {staging}/target; fi; "
+        f"rm -rf {tree}; mv {staging} {tree}; "
+        f"find {tree} -path {tree}/target -prune -o -type f -exec touch {{}} +; "
+        f"chown -R {owner} {tree}"
+    )
+
+
+# The package's user unit runs `/usr/bin/slipfork __daemon`, and `daemon install` is not a verb of
+# this build, so nothing else retargets it. Sync writes a drop-in in the suite user's own unit
+# directory (systemd reads it after the package unit) that runs the binary this sync installed.
+USER_UNIT_DROPIN_DIR = ".config/systemd/user/slipfork.service.d"
+USER_UNIT_DROPIN_NAME = "10-do-vm-exec.conf"
+USER_UNIT_DROPIN_BODY = """# Written by tools/do_vm.py sync: the user unit runs the binary that sync installed.
+[Service]
+ExecStart=
+ExecStart=@EXE@ __daemon
+"""
+# The effective ExecStart is the last `ExecStart=` that `systemctl --user cat` prints: the drop-in's
+# empty `ExecStart=` resets the package's, so the line after it is the one systemd runs.
+USER_UNIT_EXEC_CHECK = """effective=$(u cat slipfork | grep '^ExecStart=' | tail -n 1)
+[ "$effective" = "ExecStart=$exe __daemon" ] || {
+  echo "slipfork: slipfork.service runs '${effective#ExecStart=}', not $exe __daemon; next: systemctl --user cat slipfork (as $user), then remove the stale unit copy" >&2
+  exit 1
+}
+"""
+USER_UNIT_SYNC_SCRIPT = """set -u
+user=@USER@
+home=@HOME@
+exe=@EXE@
+uid=$(id -u "$user") || { echo "slipfork: no account $user; next: tools/do_vm.py up" >&2; exit 1; }
+runtime=/run/user/$uid
+u() {
+  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="$runtime" \\
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" systemctl --user "$@"
+}
+proc_alive() { s=$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1); [ -n "$s" ] && [ "$s" != Z ]; }
+# Linger keeps the user manager (and its bus) up across logouts; the bus must exist before use.
+loginctl enable-linger "$user" || { echo "slipfork: cannot enable linger for $user; next: loginctl enable-linger $user" >&2; exit 1; }
+systemctl start "user@$uid.service" || { echo "slipfork: cannot start user@$uid.service; next: systemctl start user@$uid.service" >&2; exit 1; }
+i=0
+until [ -S "$runtime/bus" ]; do
+  [ "$i" -lt 100 ] || { echo "slipfork: no user bus at $runtime/bus; next: loginctl enable-linger $user && systemctl start user@$uid.service" >&2; exit 1; }
+  sleep 0.1; i=$((i + 1))
+done
+dropin_dir="$home/@DROPIN_DIR@"
+runuser -u "$user" -- install -d -m 755 "$dropin_dir" || { echo "slipfork: cannot create $dropin_dir as $user; next: sudo chown -R $user: $home/.config" >&2; exit 1; }
+runuser -u "$user" -- sh -c 'cat > "$1"' sh "$dropin_dir/@DROPIN_NAME@" <<'SLIPFORK_EXEC'
+@DROPIN@SLIPFORK_EXEC
+u daemon-reload || { echo "slipfork: systemctl --user daemon-reload failed as $user; next: loginctl enable-linger $user" >&2; exit 1; }
+@EXEC_CHECK@
+# A daemon this sync did not start, still serving the runtime lock, would make the unit fail on
+# start: SIGTERM only (the daemon's own exit path), never SIGKILL, and only for this exact binary.
+main=$(u show -p MainPID --value slipfork 2>/dev/null) || main=0
+strays=""
+for envf in /proc/[0-9]*/environ; do
+  pid=${envf#/proc/}; pid=${pid%/environ}
+  [ "$pid" = "$main" ] && continue
+  tr '\\0' '\\n' < "$envf" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$runtime" || continue
+  argv=$(tr '\\0' '\\n' < "/proc/$pid/cmdline" 2>/dev/null) || continue
+  [ "$(printf '%s\\n' "$argv" | sed -n 1p)" = "$exe" ] || continue
+  [ "$(printf '%s\\n' "$argv" | sed -n 2p)" = __daemon ] || continue
+  strays="$strays $pid"
+done
+for pid in $strays; do
+  echo "slipfork: stopping $pid ($exe __daemon, not slipfork.service) to free the runtime lock" >&2
+  kill -TERM "$pid" 2>/dev/null || true
+done
+i=0
+while :; do
+  alive=""
+  for pid in $strays; do proc_alive "$pid" && alive="$alive $pid"; done
+  [ -z "$alive" ] && break
+  [ "$i" -lt 100 ] || { echo "slipfork: $exe __daemon pid(s)$alive ignored SIGTERM for 10 s; next: kill -TERM$alive, then re-run tools/do_vm.py sync" >&2; exit 1; }
+  sleep 0.1; i=$((i + 1))
+done
+u enable slipfork || { echo "slipfork: cannot enable slipfork.service as $user; next: loginctl enable-linger $user" >&2; exit 1; }
+u restart slipfork || { echo "slipfork: cannot restart slipfork.service; next: journalctl --user -u slipfork -n 20 (as $user)" >&2; exit 1; }
+i=0
+until u is-active --quiet slipfork; do
+  [ "$i" -lt 150 ] || { echo "slipfork: slipfork.service is not active; next: journalctl --user -u slipfork -n 20 (as $user), then re-run tools/do_vm.py sync" >&2; exit 1; }
+  sleep 0.1; i=$((i + 1))
+done
+# Restart=on-failure hides a daemon that dies right after start: active must hold after a settle.
+sleep 2
+u is-active --quiet slipfork || { echo "slipfork: slipfork.service went inactive after start; next: journalctl --user -u slipfork -n 20 (as $user)" >&2; exit 1; }
+echo "slipfork.service active: main pid $(u show -p MainPID --value slipfork 2>/dev/null) runs $exe __daemon"
+"""
+
+
+def render_user_unit_sync(config: ProvisionConfig = PROVISION) -> str:
+    """Point the suite user's `slipfork.service` at the installed binary, then fail closed unless active.
+
+    The package's unit runs `/usr/bin/slipfork`, a stale copy after an upgrade: the drop-in makes the
+    unit run this sync's binary, a stray daemon holding the runtime lock is stopped first, and the
+    unit's ExecStart and `is-active` are checked with `systemctl --user` under the user's runtime.
+    """
+    exe = f"{config.install_bin_dir}/slipfork"
+    return (
+        USER_UNIT_SYNC_SCRIPT.replace("@EXEC_CHECK@", USER_UNIT_EXEC_CHECK)
+        .replace("@USER@", _q(config.remote_user))
+        .replace("@HOME@", _q(config.remote_home))
+        .replace("@EXE@", _q(exe))
+        .replace("@DROPIN_DIR@", USER_UNIT_DROPIN_DIR)
+        .replace("@DROPIN_NAME@", USER_UNIT_DROPIN_NAME)
+        .replace("@DROPIN@", USER_UNIT_DROPIN_BODY.replace("@EXE@", exe))
+    )
+
+
+# The shell prelude every user-unit step shares: `_u` runs `systemctl --user` as the suite user under
+# that user's own runtime dir and bus. The caller defines `user` and `home`.
+USER_UNIT_PRELUDE = """_suid=$(id -u "$user") || { echo "slipfork: no account $user; next: tools/do_vm.py up" >&2; exit 1; }
+_sruntime=/run/user/$_suid
+_u() {
+  runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="$_sruntime" \\
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$_sruntime/bus" systemctl --user "$@"
+}
+"""
+USER_UNIT_START = """_u start slipfork || { echo "slipfork: cannot start slipfork.service as $user after @AFTER@; next: sudo -iu $user systemctl --user start slipfork" >&2; exit 1; }
+"""
+# `is-active` must print exactly `active`: the unit's own state, not an rc that a dead daemon can fake.
+USER_UNIT_ACTIVE_CHECK = """_sstate=$(_u is-active slipfork 2>/dev/null) || true
+[ "$_sstate" = active ] || { echo "slipfork: the per-user slipfork.service is not active after @AFTER@; next: sudo -iu $user systemctl --user start slipfork" >&2; exit 1; }
+echo "slipfork.service active after @AFTER@: $_sstate"
+"""
+
+
+def user_unit_steps(after: str, *, start: bool) -> str:
+    """The shell steps that (optionally) start `slipfork.service` and require it `active`.
+
+    `after` names the step in the failure line; the rendered script must define `user` and `home`.
+    """
+    steps = (
+        USER_UNIT_PRELUDE + (USER_UNIT_START if start else "") + USER_UNIT_ACTIVE_CHECK
+    )
+    return steps.replace("@AFTER@", after)
+
+
+def render_user_unit_active(after: str, config: ProvisionConfig = PROVISION) -> str:
+    """Fail closed unless the suite user's `slipfork.service` is `active` right now (no start)."""
+    return (
+        f"set -u\nuser={_q(config.remote_user)}\nhome={_q(config.remote_home)}\n"
+        + user_unit_steps(after, start=False)
+    )
+
+
 def render_store_reset(config: ProvisionConfig = PROVISION) -> str:
     """Delete the suite store so every run starts from a cold image cache.
 
@@ -663,6 +849,8 @@ def render_store_reset(config: ProvisionConfig = PROVISION) -> str:
     home = _q(config.remote_home)
     rel = _q(store_rel)
     scope = _q(store_subvolume_scope_awk())
+    # After the wipe: the store reset stopped the unit, so bring it back on the synced binary.
+    start_unit = user_unit_steps("the store reset", start=True)
     return f"""\
 set -eu
 root={root}
@@ -698,7 +886,7 @@ if [ -e "$store" ]; then
   exit 1
 fi
 echo "cold store $store"
-"""
+{start_unit}"""
 
 
 def render_demo_seed(config: ProvisionConfig = PROVISION, rev: str = "local") -> str:
@@ -2234,14 +2422,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         sync_paths,
         ssh_argv(droplet, known_hosts, identity, f"tar -x -C {REMOTE_STAGING}"),
     )
-    replace = (
-        f"set -e; "
-        f"if [ -d {REMOTE_TREE}/target ]; then "
-        f"mv {REMOTE_TREE}/target {REMOTE_STAGING}/target; fi; "
-        f"rm -rf {REMOTE_TREE}; mv {REMOTE_STAGING} {REMOTE_TREE}; "
-        f"chown -R {REMOTE_USER}:{REMOTE_USER} {REMOTE_TREE}"
-    )
-    _run(ssh_argv(droplet, known_hosts, identity, replace))
+    _run(ssh_argv(droplet, known_hosts, identity, render_sync_replace()))
     _run(
         ssh_argv(
             droplet,
@@ -2253,6 +2434,14 @@ def cmd_sync(args: argparse.Namespace) -> int:
     _seed_demo(droplet, known_hosts, identity, _short_rev(root))
     _build_product(droplet, known_hosts, identity)
     _install_product(droplet, known_hosts, identity)
+    _step_failed(
+        "slipfork.service sync",
+        _run_remote_script(
+            droplet, known_hosts, identity, "unit-sync", render_user_unit_sync()
+        ),
+        droplet,
+        known_hosts,
+    )
     print(f"synced {len(sync_paths)} file(s) to {REMOTE_TREE} on {droplet.ip}")
     return 0
 
@@ -2311,18 +2500,62 @@ def _parse_cargo_version(output: str) -> tuple[int, ...]:
     raise HarnessError(f"cannot parse a cargo version from: {output.strip()!r}")
 
 
+def read_live_suites(root: Path) -> list[tuple[str, str]]:
+    """The `(cargo package, integration test)` pairs of the Makefile's `LIVE_SUITES`, in order."""
+    result = subprocess.run(
+        ["make", "-s", "-C", str(root), LIVE_SUITES_TARGET],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or "no output"
+        raise HarnessError(
+            f"`make {LIVE_SUITES_TARGET}` failed ({result.returncode}): {detail}; "
+            "next: fix LIVE_SUITES in the Makefile"
+        )
+    suites: list[tuple[str, str]] = []
+    for line in result.stdout.splitlines():
+        entry = line.strip()
+        if not entry:
+            continue
+        package, slash, test = entry.partition("/")
+        if not (slash and package and test):
+            raise HarnessError(
+                f"LIVE_SUITES entry '{entry}' is not <package>/<test>; "
+                "next: fix LIVE_SUITES in the Makefile"
+            )
+        suites.append((package, test))
+    if not suites:
+        raise HarnessError(
+            "LIVE_SUITES lists no suites; next: fix LIVE_SUITES in the Makefile"
+        )
+    return suites
+
+
+def suite_test_path(root: Path, package: str, test: str) -> str:
+    """The repo-relative source of one live suite: `tests/<test>.rs`, else `tests/<test>/main.rs`."""
+    candidates = (
+        f"crates/{package}/tests/{test}.rs",
+        f"crates/{package}/tests/{test}/main.rs",
+    )
+    for candidate in candidates:
+        if (root / candidate).is_file():
+            return candidate
+    raise HarnessError(
+        f"missing live Btrfs conformance suite {package}/{test}: no "
+        + " or ".join(candidates)
+        + "; next: fix LIVE_SUITES in the Makefile"
+    )
+
+
 def cmd_test(args: argparse.Namespace) -> int:
     raw_identity = args.identity[0] if args.identity else None
     root = args.root
-    missing = [
-        f"{path} ({node})" for _, _, path, node in SUITES if not (root / path).is_file()
+    suites = [
+        (package, test, suite_test_path(root, package, test))
+        for package, test in read_live_suites(root)
     ]
-    if missing:
-        raise HarnessError(
-            "missing live Btrfs conformance suite(s): "
-            + ", ".join(missing)
-            + "; the VM suites cannot run yet"
-        )
     identity = load_identity(raw_identity, home=args.home)
     droplet = _single_droplet(args.doctl)
     known_hosts = known_hosts_for(root, droplet)
@@ -2334,7 +2567,7 @@ def cmd_test(args: argparse.Namespace) -> int:
         raise HarnessError(
             f"the droplet is not provisioned: {MARKER} is absent; run `tools/do_vm.py up`"
         )
-    for _, _, path, _ in SUITES:
+    for _, _, path in suites:
         remote = f"{REMOTE_TREE}/{path}"
         probe = _run(
             ssh_argv(droplet, known_hosts, identity, f"test -f {remote}"), check=False
@@ -2381,6 +2614,14 @@ def cmd_test(args: argparse.Namespace) -> int:
     _build_product(droplet, known_hosts, identity)
     _install_product(droplet, known_hosts, identity)
     _step_failed(
+        "leaked daemon reap",
+        _run_remote_script(
+            droplet, known_hosts, identity, "daemon-reap", render_daemon_reap()
+        ),
+        droplet,
+        known_hosts,
+    )
+    _step_failed(
         "cold store reset",
         _run_remote_script(
             droplet, known_hosts, identity, "store-reset", render_store_reset()
@@ -2389,7 +2630,8 @@ def cmd_test(args: argparse.Namespace) -> int:
         known_hosts,
     )
 
-    for package, test, _, _ in SUITES:
+    failed_rc = 0
+    for package, test, _ in suites:
         command = (
             f"cargo test -p {package} --features {package}/live "
             f"--test {test} -- --test-threads=1"
@@ -2400,8 +2642,25 @@ def cmd_test(args: argparse.Namespace) -> int:
             check=False,
         )
         if result.returncode != 0:
-            return result.returncode
-    return 0
+            failed_rc = result.returncode
+            break
+    # The store reset stops `slipfork.service`; start it again whether or not a suite failed, so the
+    # product is left running the synced binary.
+    unit = _run_remote_script(
+        droplet,
+        known_hosts,
+        identity,
+        "unit-active-test",
+        render_user_unit_active("test"),
+    )
+    if failed_rc == 0:
+        _step_failed("slipfork.service after test", unit, droplet, known_hosts)
+        return 0
+    for line in (unit.stdout or "").splitlines():
+        print(line)
+    if unit.returncode != 0:
+        print((unit.stderr or "").strip() or _detail(unit), file=sys.stderr)
+    return failed_rc
 
 
 def cmd_ssh(args: argparse.Namespace) -> int:

@@ -15,12 +15,20 @@ use std::time::{Duration, Instant};
 
 use slipfork_world::{is_btrfs_path, is_subvolume_path};
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
+use lab_daemons::{LabDaemons, StopOnDrop};
+
 const RUN_TIMEOUT: Duration = Duration::from_secs(240);
 
-/// Isolated daemon runtime (`tmpfs`) and state directory (`SLIPFORK_TEST_ROOT` disk).
+/// Isolated daemon runtime (`tmpfs`) and state directory (`SLIPFORK_TEST_ROOT` disk). Dropping it
+/// stops this lab's own daemons, and no other lab's, on every exit path.
 struct LabEnv {
     runtime: PathBuf,
     state: PathBuf,
+    daemons: StopOnDrop,
 }
 
 impl LabEnv {
@@ -35,7 +43,12 @@ impl LabEnv {
         let state = root.join(format!(".state-{pid}-heads"));
         fs::create_dir_all(&runtime).expect("create the isolated runtime directory");
         fs::create_dir_all(&state).expect("create the isolated state directory");
-        Self { runtime, state }
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &state));
+        Self {
+            runtime,
+            state,
+            daemons,
+        }
     }
 }
 
@@ -311,6 +324,8 @@ fn heads_seal_warm_reuse_and_refuse_unsealed_corrupt_or_missing_files() {
     fs::remove_file(&heads).expect("remove the heads file");
     let out = supervise(&project, &env, &world, &heads);
     refused(&out, "cannot read image heads");
+
+    env.daemons.0.assert_none_left();
 }
 
 /// Runs the hidden supervisor directly, so heads validation is observed before any pod spawns.
@@ -454,4 +469,6 @@ fn unchanged_head_restarts_two_pods_in_place_then_up_is_idle() {
 
     let down = run(&project, &env, &["down"]);
     assert!(down.status.success(), "down:\n{}", text(&down));
+
+    env.daemons.0.assert_none_left();
 }

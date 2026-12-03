@@ -155,40 +155,14 @@ fn unique_suffix() -> String {
     format!("{}-{nanos}", std::process::id())
 }
 
-/// Every `__daemon` whose environment names this lab's runtime directory or whose argv mentions it.
-fn daemons_for(runtime: &Path) -> Vec<u32> {
-    use std::os::unix::ffi::OsStrExt;
-    let scope = runtime.as_os_str().as_bytes();
-    let mut found = Vec::new();
-    let Ok(entries) = fs::read_dir("/proc") else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(cmdline) = fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let is_target = cmdline.split(|byte| *byte == 0).any(|arg| {
-            arg == b"__daemon" || arg == b"__supervise" || arg.ends_with(b"slipfork-world-init")
-        });
-        if !is_target {
-            continue;
-        }
-        let names_the_scope = cmdline.windows(scope.len()).any(|window| window == scope);
-        let Ok(environ) = fs::read(entry.path().join("environ")) else {
-            continue;
-        };
-        if names_the_scope || environ.windows(scope.len()).any(|window| window == scope) {
-            found.push(pid);
-        }
-    }
-    found
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
+/// Every daemon-side process of ONE lab: its exact `XDG_RUNTIME_DIR` and `XDG_STATE_HOME`. The
+/// suites share one runtime base, so a substring match here would count another lab's daemon.
+fn daemons_for(runtime: &Path, state: &Path) -> Vec<u32> {
+    lab_daemons::LabDaemons::new(runtime, state).survivors()
 }
 
 /// Every process whose argv or environment names `scope`; a leaked supervisor or pod shows up here.
@@ -442,17 +416,54 @@ impl Lab {
     }
 
     /// The one `__daemon` serving this lab runtime; its pid names the lease publish temp file.
+    ///
+    /// Only a daemon whose `XDG_RUNTIME_DIR` EQUALS this lab's runtime counts. A leaked daemon from
+    /// an earlier run may name a runtime that merely contains ours; picking it would block the
+    /// wrong daemon's publish, so anything other than exactly one exact match fails closed.
     fn daemon_pid(&self) -> u32 {
-        daemons_for(&self.runtime)
-            .into_iter()
-            .find(|pid| {
-                fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmdline| {
-                    cmdline
-                        .split(|byte| *byte == 0)
-                        .any(|arg| arg == b"__daemon")
-                })
-            })
-            .expect("the lab must have one `__daemon` for its runtime")
+        let mut serving = Vec::new();
+        let mut candidates = Vec::new();
+        for pid in daemons_for(&self.runtime, &self.state_home) {
+            let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
+                continue;
+            };
+            if !cmdline
+                .split(|byte| *byte == 0)
+                .any(|arg| arg == b"__daemon")
+            {
+                continue;
+            }
+            let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            let runtime_entry = format!("XDG_RUNTIME_DIR={}", self.runtime.display());
+            let environ_runtime = environ
+                .split(|byte| *byte == 0)
+                .find(|entry| entry.starts_with(b"XDG_RUNTIME_DIR="))
+                .map(|entry| String::from_utf8_lossy(entry).into_owned());
+            let exact = environ
+                .split(|byte| *byte == 0)
+                .any(|entry| entry == runtime_entry.as_bytes());
+            let argv = cmdline
+                .split(|byte| *byte == 0)
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ");
+            candidates.push(format!(
+                "pid {pid} [{}] `{argv}`",
+                environ_runtime.unwrap_or_else(|| "no XDG_RUNTIME_DIR".to_owned())
+            ));
+            if exact {
+                serving.push(pid);
+            }
+        }
+        match serving.as_slice() {
+            [pid] => *pid,
+            _ => fail_closed(&format!(
+                "expected exactly one `__daemon` with XDG_RUNTIME_DIR={} but found {}; candidates: [{}]",
+                self.runtime.display(),
+                serving.len(),
+                candidates.join("; ")
+            )),
+        }
     }
 
     fn run_in(&self, directory: &Path, args: &[&str]) -> Output {
@@ -674,7 +685,7 @@ impl Drop for Lab {
             self.shutdown_daemon();
         }
         let _ = wait_until(
-            || daemons_for(&self.runtime).is_empty(),
+            || daemons_for(&self.runtime, &self.state_home).is_empty(),
             Duration::from_secs(10),
         );
         let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
@@ -1318,11 +1329,11 @@ fn fork_and_drop_a_live_world_without_leaving_snapshots() {
     lab.shutdown_daemon();
     assert!(
         wait_until(
-            || daemons_for(&lab.runtime).is_empty(),
+            || daemons_for(&lab.runtime, &lab.state_home).is_empty(),
             Duration::from_secs(10)
         ),
         "no `__daemon` or supervisor may survive: {:?}",
-        daemons_for(&lab.runtime)
+        daemons_for(&lab.runtime, &lab.state_home)
     );
 }
 
@@ -1819,7 +1830,7 @@ impl Drop for ForkLab {
             let _ = stream.read(&mut reply);
         }
         let _ = wait_until(
-            || daemons_for(&self.runtime).is_empty(),
+            || daemons_for(&self.runtime, &self.root.join("state")).is_empty(),
             Duration::from_secs(10),
         );
         let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
@@ -2106,11 +2117,11 @@ fn up_in_a_fork_registers_its_ancestry_and_fork_from_a_fork_succeeds() {
     lab.shutdown_daemon();
     assert!(
         wait_until(
-            || daemons_for(&lab.runtime).is_empty(),
+            || daemons_for(&lab.runtime, &lab.root.join("state")).is_empty(),
             Duration::from_secs(10)
         ),
         "no daemon survives the journey: {:?}",
-        daemons_for(&lab.runtime)
+        daemons_for(&lab.runtime, &lab.root.join("state"))
     );
 }
 

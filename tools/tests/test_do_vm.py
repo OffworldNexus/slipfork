@@ -17,13 +17,16 @@ import json
 import os
 import re
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest import mock
 
 import tempfile
+import time
 import unittest
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent
@@ -319,8 +322,10 @@ class Harness:
         return do_vm_mod.load_identity(None, materialize=True).path
 
     def suite_files(self) -> None:
-        for _, _, relative, _ in do_vm_mod.SUITES:
-            path = self.root / relative
+        # `cmd_test` reads LIVE_SUITES through `make` in the harness root, so it needs the Makefile.
+        shutil.copyfile(REPO_ROOT / "Makefile", self.root / "Makefile")
+        for package, test in do_vm_mod.read_live_suites(REPO_ROOT):
+            path = self.root / f"crates/{package}/tests/{test}.rs"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("#[test]\nfn live() {}\n", encoding="utf-8")
 
@@ -540,6 +545,11 @@ os.chmod(args[-1], 0o755)
 
 FAKE_SYSTEMCTL = """#!/bin/sh
 echo "systemctl $*" >> "$FAKE_COMMAND_LOG"
+if [ "$2" = cat ]; then
+  echo "# /usr/lib/systemd/user/slipfork.service"
+  echo "ExecStart=${FAKE_EXEC_START:-/usr/local/bin/slipfork __daemon}"
+  exit 0
+fi
 if [ "$1" = "show" ]; then
   for _arg in "$@"; do
     _unit="$_arg"
@@ -1133,13 +1143,15 @@ class HarnessTests(unittest.TestCase):
 
     def test_test_names_missing_suites_and_nodes(self):
         harness = self.harness
+        # The suite list comes from the Makefile, so the harness root needs one to read it.
+        shutil.copyfile(REPO_ROOT / "Makefile", harness.root / "Makefile")
         result = harness.run("test")
         assert result.code == 2
+        package, test = do_vm_mod.read_live_suites(REPO_ROOT)[0]
         for needle in (
-            "crates/slipfork-world/tests/critical_btrfs_live.rs",
-            "crates/slipfork/tests/critical_world_journey.rs",
-            "M3.39.1",
-            "M3.39.5",
+            f"{package}/{test}",
+            f"crates/{package}/tests/{test}.rs",
+            "next: fix LIVE_SUITES",
         ):
             assert needle in result.stderr
         assert harness.ssh_calls() == []
@@ -1149,13 +1161,15 @@ class HarnessTests(unittest.TestCase):
         harness.suite_files()
         harness.write_state("droplet.json", _droplet_state())
         harness.materialize_identity()
-        failed = harness.run("test", env={"FAKE_WORLD_EXIT": "101"})
+        failed = harness.run(
+            "test", env={"FAKE_WORLD_EXIT": "101", "FAKE_CLI_EXIT": "101"}
+        )
         assert failed.code == 101
         suites = _lines(harness.state / "suites.log")
         assert len(suites) == 1
+        package, test = do_vm_mod.read_live_suites(REPO_ROOT)[0]
         assert (
-            "cargo test -p slipfork-world --features slipfork-world/live "
-            "--test critical_btrfs_live"
+            f"cargo test -p {package} --features {package}/live --test {test}"
         ) in suites[0]
         assert "-- --test-threads=1" in suites[0]
         assert "--nocapture" not in suites[0]
@@ -1183,11 +1197,11 @@ class HarnessTests(unittest.TestCase):
             for line in reset.splitlines()
         )
         suites = _lines(harness.state / "suites.log")
-        assert len(suites) == len(do_vm_mod.SUITES) > 0
+        assert len(suites) == len(do_vm_mod.read_live_suites(REPO_ROOT)) > 0
         expected = [
             f"cargo test -p {package} --features {package}/live "
             f"--test {test} -- --test-threads=1"
-            for package, test, _, _ in do_vm_mod.SUITES
+            for package, test in do_vm_mod.read_live_suites(REPO_ROOT)
         ]
         for command, needle in zip(suites, expected, strict=True):
             assert needle in command
@@ -2054,7 +2068,8 @@ class HarnessTests(unittest.TestCase):
             )
         )
         install = calls.index(_only(calls, "bash -s product-install"))
-        assert replace < demo < build < install
+        unit = calls.index(_only(calls, "bash -s unit-sync"))
+        assert replace < demo < build < install < unit
         assert "synced 1 file(s) to /home/slipfork/slipfork" in result.stdout
         demo_script = (harness.state / "demo-seed.sh").read_text(encoding="utf-8")
         assert do_vm_mod.DEMO_STAMP in demo_script
@@ -2099,7 +2114,194 @@ class HarnessTests(unittest.TestCase):
         assert build < install
         assert "runuser -u slipfork" in calls[build]
         assert "HOME=/var/lib/slipfork/home" in calls[build]
-        assert len(_lines(harness.state / "suites.log")) == len(do_vm_mod.SUITES)
+        assert len(_lines(harness.state / "suites.log")) == len(
+            do_vm_mod.read_live_suites(REPO_ROOT)
+        )
+
+    def test_test_checks_the_user_unit_after_the_suites_on_success_and_on_failure(self):
+        harness = self.harness
+        harness.suite_files()
+        harness.write_state("droplet.json", _droplet_state())
+        harness.materialize_identity()
+        result = harness.run("test")
+        assert result.code == 0, result.stderr
+        calls = harness.ssh_calls()
+        last_suite = max(
+            index for index, call in enumerate(calls) if "cargo test -p " in call
+        )
+        check = calls.index(_only(calls, "bash -s unit-active-test"))
+        assert last_suite < check, "the unit check runs after the suite loop"
+        rendered = (harness.state / "unit-active-test.sh").read_text(encoding="utf-8")
+        assert "_sstate=$(_u is-active slipfork" in rendered
+        assert "after test" in rendered
+
+        failed = harness.run(
+            "test", env={"FAKE_WORLD_EXIT": "101", "FAKE_CLI_EXIT": "101"}
+        )
+        assert failed.code == 101, "a failed suite still returns its own code"
+        assert "_sstate=$(_u is-active slipfork" in (
+            harness.state / "unit-active-test.sh"
+        ).read_text(encoding="utf-8")
+
+        unit_down = (
+            "slipfork: the per-user slipfork.service is not active after test; "
+            "next: sudo -iu slipfork systemctl --user start slipfork"
+        )
+        inactive = harness.run(
+            "test",
+            env={
+                "FAKE_UNIT_ACTIVE_TEST_EXIT": "1",
+                "FAKE_UNIT_ACTIVE_TEST_STDERR": unit_down,
+            },
+        )
+        assert inactive.code == 2, "a passing run with a down unit fails"
+        assert "not active after test" in inactive.stderr
+        assert "next: sudo -iu" in inactive.stderr
+
+        both = harness.run(
+            "test",
+            env={
+                "FAKE_WORLD_EXIT": "101",
+                "FAKE_CLI_EXIT": "101",
+                "FAKE_UNIT_ACTIVE_TEST_EXIT": "1",
+                "FAKE_UNIT_ACTIVE_TEST_STDERR": unit_down,
+            },
+        )
+        assert both.code == 101, "a suite failure keeps its own code"
+        assert "not active after test" in both.stderr
+
+    def test_test_reaps_leaked_daemons_before_the_store_reset(self):
+        harness = self.harness
+        harness.suite_files()
+        harness.write_state("droplet.json", _droplet_state())
+        harness.materialize_identity()
+        result = harness.run("test")
+        assert result.code == 0, result.stderr
+        calls = harness.ssh_calls()
+        reap = calls.index(_only(calls, "bash -s daemon-reap"))
+        reset = calls.index(_only(calls, "bash -s store-reset"))
+        assert reap < reset
+
+
+class DaemonReapScopeTests(unittest.TestCase):
+    """The rendered reap kills only lab daemons under the suite runtime (real processes, no mocks)."""
+
+    def setUp(self) -> None:
+        # Disk-backed scratch, not the RAM-backed default /tmp.
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.runtime = self.base / "slipfork-runtime"
+        self.procs: list[subprocess.Popen[bytes]] = []
+
+    def tearDown(self) -> None:
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+        self._tmp.cleanup()
+
+    def spawn(
+        self, argv0: str, runtime: str, *tokens: str, inner: str = "read _"
+    ) -> subprocess.Popen[bytes]:
+        # `exec -a` gives the real process the argv0 under test; `inner` keeps it alive on stdin.
+        proc = subprocess.Popen(
+            ["bash", "-c", 'exec -a "$0" bash -c "$SF_INNER" "$@"', argv0, *tokens],
+            stdin=subprocess.PIPE,
+            env={
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "XDG_RUNTIME_DIR": runtime,
+                "SF_INNER": inner,
+            },
+        )
+        self.procs.append(proc)
+        return proc
+
+    def wait_dead(self, proc: subprocess.Popen[bytes]) -> bool:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_reap_kills_only_lab_daemons_under_the_suite_runtime(self):
+        runtime = str(self.runtime)
+        lab_daemon = self.spawn("__daemon", runtime)
+        lab_supervisor = self.spawn("__supervise", f"{runtime}/3")
+        lab_world = self.spawn("/opt/x/slipfork-world-init", f"{runtime}/4")
+        sibling = self.spawn("__daemon", f"{runtime}-old")
+        # A registry-live lab daemon leaked under the test root, outside the suite runtime.
+        test_root = self.base / "root"
+        lab_registry = self.spawn("__daemon", f"{test_root}/registry-live-7")
+        # A SIGTERM-ignoring lab daemon: the reap must escalate to SIGKILL after its grace.
+        stubborn = self.spawn("__daemon", f"{runtime}/5", inner="trap '' TERM; read _")
+        # The Makefile `live-test` base: a `colour` slot leaked by an earlier run is in scope too.
+        live_base = self.base / "live"
+        lab_live = self.spawn("__daemon", f"{live_base}/14/colour-1")
+        live_sibling = self.spawn("__daemon", f"{self.base}/live-old/14")
+        root_sibling = self.spawn("__daemon", f"{self.base}/root-old/x")
+        system_unit = self.spawn("/usr/bin/slipfork", runtime, "__daemon")
+        installed_unit = self.spawn("/usr/local/bin/slipfork", runtime, "__daemon")
+        unrelated = self.spawn("sleep-like", runtime)
+        for proc in self.procs:
+            assert proc.poll() is None, "a fixture process died before the reap"
+
+        result = subprocess.run(
+            ["sh", "-s"],
+            input=do_vm_mod.render_daemon_reap(
+                runtime=runtime,
+                test_root=str(test_root),
+                live_runtime=str(live_base),
+            ),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "reaped 6 leaked lab daemon(s)" in result.stdout
+
+        for proc in (lab_daemon, lab_supervisor, lab_world, lab_registry, lab_live):
+            assert self.wait_dead(proc), "a lab-scoped process survived the reap"
+            assert proc.returncode == -signal.SIGTERM, (
+                "a lab daemon must die of SIGTERM"
+            )
+        assert self.wait_dead(stubborn), (
+            "a SIGTERM-ignoring lab daemon survived the reap"
+        )
+        assert stubborn.returncode == -signal.SIGKILL, "the survivor must be SIGKILLed"
+        for proc in (
+            sibling,
+            root_sibling,
+            live_sibling,
+            system_unit,
+            installed_unit,
+            unrelated,
+        ):
+            assert proc.poll() is None, (
+                "the reap touched a process outside the lab scope"
+            )
+
+    def test_default_reap_targets_the_suite_runtime_and_never_the_system_unit(self):
+        script = do_vm_mod.render_daemon_reap()
+        assert f"runtime={do_vm_mod.SUITE_RUNTIME_DIR}\n" in script
+        assert f"test_root={do_vm_mod.SUITE_TEST_ROOT}\n" in script
+        assert f"live_runtime={do_vm_mod.LIVE_RUNTIME_DIR}\n" in script
+        assert "/usr/bin/slipfork" in script
+        assert "/usr/local/bin/slipfork" in script
+        assert "continue\n" in script
+        # Every kill sits behind the scope and argv gates, never a bare pid scan.
+        assert script.index("kill -9") > script.index(
+            "XDG_RUNTIME_DIR=($runtime|$test_root|$live_runtime)"
+        )
+        assert script.index("kill -9") > script.index("/usr/bin/slipfork")
+
+    def test_reap_fails_closed_on_the_system_user_unit_runtime(self):
+        # The per-user unit runs under /run/user/<uid>, which is in neither scope.
+        script = do_vm_mod.render_daemon_reap()
+        assert "/run/user" not in script
+        assert script.index("kill -9") > script.index(
+            "XDG_RUNTIME_DIR=($runtime|$test_root|$live_runtime)"
+        )
 
 
 class StoreResetScopeTests(unittest.TestCase):
@@ -2193,6 +2395,256 @@ class StoreResetScopeTests(unittest.TestCase):
             check=True,
         ).stdout
         assert out == ""
+
+
+class SyncReplaceTests(unittest.TestCase):
+    """The sync swap re-stamps every synced source newer than the kept artifacts (real disk, bash)."""
+
+    def setUp(self) -> None:
+        # Disk-backed scratch, not the RAM-backed default /tmp.
+        self._tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
+        self.base = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_synced_sources_are_newer_than_the_kept_artifacts(self):
+        old = 946684800  # 2000-01-01: older than any artifact a previous build left behind
+        tree = self.base / "slipfork"
+        staging = self.base / ".sync"
+        artifact = tree / "target" / "debug" / "libslipfork.rlib"
+        artifact.parent.mkdir(parents=True)
+        artifact.write_text("built\n", encoding="utf-8")
+        os.utime(artifact, (old, old))
+        source = staging / "src" / "lib.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("pub fn f() {}\n", encoding="utf-8")
+        os.utime(source, (old, old))
+        # A staging `target/` that survived an earlier swap must not nest the kept artifacts.
+        leftover = staging / "target" / "stale.rlib"
+        leftover.parent.mkdir(parents=True)
+        leftover.write_text("stale\n", encoding="utf-8")
+        script = do_vm_mod.render_sync_replace(
+            tree=str(tree), staging=str(staging), owner=f"{os.getuid()}:{os.getgid()}"
+        )
+        result = subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+        synced = tree / "src" / "lib.rs"
+        assert synced.read_text(encoding="utf-8") == "pub fn f() {}\n"
+        assert artifact.stat().st_mtime == old, (
+            "target/ artifacts must keep their times"
+        )
+        assert not (tree / "target" / "target").exists(), "artifacts were nested"
+        assert synced.stat().st_mtime > artifact.stat().st_mtime
+
+
+class UserUnitActiveTests(unittest.TestCase):
+    """The store reset starts the unit after the wipe; the test tail requires it `active` (real bash)."""
+
+    RUNUSER = """#!/bin/sh
+# Drops `runuser -u <user> --` and runs the rest as the current account (the test machine's user).
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+"""
+    SYSTEMCTL = """#!/bin/sh
+# Answers `is-active` from FAKE_UNIT_STATE; every other verb (start) succeeds.
+case "$*" in
+  *is-active*) echo "$FAKE_UNIT_STATE"; [ "$FAKE_UNIT_STATE" = active ] ;;
+  *) exit 0 ;;
+esac
+"""
+
+    def setUp(self) -> None:
+        # Disk-backed scratch, not the RAM-backed default /tmp.
+        self._tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
+        self.base = Path(self._tmp.name)
+        self.bin_dir = self.base / "bin"
+        self.bin_dir.mkdir()
+        _write_executable(self.bin_dir / "runuser", self.RUNUSER)
+        _write_executable(self.bin_dir / "systemctl", self.SYSTEMCTL)
+        self.config = replace(
+            do_vm_mod.PROVISION,
+            remote_user=getpass.getuser(),
+            remote_home=str(self.base),
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run(self, script: str, state: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "-c", script],
+            env={
+                **os.environ,
+                "PATH": f"{self.bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "FAKE_UNIT_STATE": state,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_store_reset_renders_stop_then_wipe_then_start(self):
+        script = do_vm_mod.render_store_reset(self.config)
+        stop = script.index("systemctl --user stop slipfork")
+        wipe = script.index('rm -rf "$store"')
+        start = script.index("_u start slipfork")
+        active = script.index("_sstate=$(_u is-active slipfork")
+        assert stop < wipe < start < active
+        assert (
+            "is not active after the store reset; next: sudo -iu $user "
+            "systemctl --user start slipfork"
+        ) in script
+
+    def test_the_test_tail_requires_an_active_unit_and_names_the_next_step(self):
+        script = do_vm_mod.render_user_unit_active("test", self.config)
+        assert "_u start slipfork" not in script, (
+            "the test tail only checks; it never starts"
+        )
+        syntax = subprocess.run(
+            ["bash", "-n"], input=script, capture_output=True, text=True, check=False
+        )
+        assert syntax.returncode == 0, syntax.stderr
+        active = self._run(script, "active")
+        assert active.returncode == 0, active.stderr
+        assert "slipfork.service active after test: active" in active.stdout
+        inactive = self._run(script, "inactive")
+        assert inactive.returncode == 1
+        assert (
+            "the per-user slipfork.service is not active after test" in inactive.stderr
+        )
+        assert (
+            f"next: sudo -iu {self.config.remote_user} systemctl --user start slipfork"
+            in inactive.stderr
+        )
+
+    def test_the_store_reset_start_is_rc_checked_and_then_requires_active(self):
+        steps = do_vm_mod.user_unit_steps("the store reset", start=True)
+        script = (
+            f"set -eu\nuser={self.config.remote_user}\nhome={self.config.remote_home}\n"
+            + steps
+        )
+        started = self._run(script, "active")
+        assert started.returncode == 0, started.stderr
+        assert "slipfork.service active after the store reset: active" in started.stdout
+        stopped = self._run(script, "inactive")
+        assert stopped.returncode == 1
+        assert "not active after the store reset" in stopped.stderr
+
+
+class UserUnitExecStartTests(unittest.TestCase):
+    """The ExecStart check reads real unit files: the packaged unit plus the sync drop-in."""
+
+    SHIM = """#!/bin/sh
+# Serves the fixture's real unit files the way `systemctl --user cat` prints them.
+if [ "$2" = cat ]; then
+  for f in "$UNIT_DIR/slipfork.service" "$UNIT_DIR"/slipfork.service.d/*.conf; do
+    [ -f "$f" ] || continue
+    echo "# $f"
+    cat "$f"
+  done
+  exit 0
+fi
+exit 1
+"""
+
+    def setUp(self) -> None:
+        # Disk-backed scratch, not the RAM-backed default /tmp.
+        self._tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
+        self.base = Path(self._tmp.name)
+        self.unit_dir = self.base / "systemd-user"
+        (self.unit_dir / "slipfork.service.d").mkdir(parents=True)
+        shutil.copyfile(
+            REPO_ROOT / "packaging" / "systemd" / "slipfork.service",
+            self.unit_dir / "slipfork.service",
+        )
+        self.bin_dir = self.base / "bin"
+        self.bin_dir.mkdir()
+        _write_executable(self.bin_dir / "systemctl", self.SHIM)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _check(self) -> subprocess.CompletedProcess[str]:
+        script = (
+            'u() { systemctl --user "$@"; }\n'
+            "exe=/usr/local/bin/slipfork\nuser=slipfork\n"
+            + do_vm_mod.USER_UNIT_EXEC_CHECK
+            + 'echo "exec ok: $effective"\n'
+        )
+        return subprocess.run(
+            ["bash", "-c", script],
+            env={
+                **os.environ,
+                "PATH": f"{self.bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "UNIT_DIR": str(self.unit_dir),
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_the_drop_in_points_the_unit_at_the_installed_binary(self):
+        body = do_vm_mod.USER_UNIT_DROPIN_BODY.replace(
+            "@EXE@", "/usr/local/bin/slipfork"
+        )
+        (
+            self.unit_dir / "slipfork.service.d" / do_vm_mod.USER_UNIT_DROPIN_NAME
+        ).write_text(body, encoding="utf-8")
+        result = self._check()
+        assert result.returncode == 0, result.stderr
+        assert "exec ok: ExecStart=/usr/local/bin/slipfork __daemon" in result.stdout
+
+    def test_the_packaged_unit_alone_fails_closed_and_names_the_stale_binary(self):
+        result = self._check()
+        assert result.returncode == 1, result.stdout
+        assert "/usr/bin/slipfork __daemon" in result.stderr
+        assert "not /usr/local/bin/slipfork __daemon" in result.stderr
+        assert "next:" in result.stderr
+
+    def test_sync_script_renders_the_drop_in_and_no_unrendered_placeholder(self):
+        script = do_vm_mod.render_user_unit_sync()
+        syntax = subprocess.run(
+            ["bash", "-n"], input=script, capture_output=True, text=True, check=False
+        )
+        assert syntax.returncode == 0, syntax.stderr
+        for placeholder in (
+            "@USER@",
+            "@EXE@",
+            "@DROPIN@",
+            "@EXEC_CHECK@",
+            "@DROPIN_DIR@",
+        ):
+            assert placeholder not in script, placeholder
+        assert "ExecStart=/usr/local/bin/slipfork __daemon" in script
+        assert ".config/systemd/user/slipfork.service.d" in script
+
+
+class LiveSuiteSourceTests(unittest.TestCase):
+    """`cmd_test` takes its suites from the Makefile `LIVE_SUITES` (real make, real crates)."""
+
+    def test_every_live_suite_resolves_to_a_test_file(self):
+        suites = do_vm_mod.read_live_suites(REPO_ROOT)
+        assert suites, "LIVE_SUITES must not be empty"
+        for package, test in suites:
+            path = do_vm_mod.suite_test_path(REPO_ROOT, package, test)
+            assert (REPO_ROOT / path).is_file(), path
+
+    def test_flat_and_directory_suites_both_resolve(self):
+        assert do_vm_mod.suite_test_path(REPO_ROOT, "slipfork", "image_rpc") == (
+            "crates/slipfork/tests/image_rpc/main.rs"
+        )
+        assert do_vm_mod.suite_test_path(REPO_ROOT, "slipfork", "dead_root_btrfs") == (
+            "crates/slipfork/tests/dead_root_btrfs.rs"
+        )
+
+    def test_a_missing_suite_fails_closed_with_a_next_line(self):
+        with self.assertRaises(do_vm_mod.HarnessError) as raised:
+            do_vm_mod.suite_test_path(REPO_ROOT, "slipfork", "no_such_live_suite")
+        assert "next:" in str(raised.exception)
 
 
 if __name__ == "__main__":

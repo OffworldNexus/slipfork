@@ -6,12 +6,31 @@ status: ready
 owner: implementer
 priority: 3
 depends_on: []
-paths: []
+paths:
+  - "crates/slipfork-world/src/engine.rs"
+  - "crates/slipfork-world/src/engine/**"
+  - "crates/slipfork-world/src/boot/stamp.rs"
+  - "crates/slipfork-world/tests/world_env_live.rs"
+  - "crates/slipfork-forkfile/src/boot.rs"
+  - "crates/slipfork-forkfile/src/boot/**"
+  - "crates/slipfork/src/daemon/lifecycle/up/**"
+  - crates/slipfork/src/daemon/identity.rs
+  - crates/slipfork/src/daemon/boot.rs
+  - "crates/slipfork/src/world/runtime/**"
+  - crates/slipfork/src/ui/report/failure.rs
+  - crates/slipfork/tests/critical_cli_surface.rs
+  - crates/slipfork/tests/critical_status_live.rs
+  - crates/slipfork/tests/critical_world_journey.rs
+  - crates/slipfork/tests/critical_fork_live.rs
+  - docs/cli.md
+  - "docs/agents-and-opencode.md"
+  - "specs/02-cli-ux.md"
+  - README.md
 attempts: 0
 max_attempts: 3
 escalation: none
 created: "2026-12-03T02:39"
-updated: "2026-12-03T02:39"
+updated: "2026-12-03T12:56"
 ---
 
 # Owner
@@ -59,7 +78,7 @@ Follow-up from the M3.233 Triad gate (45aead7 + e08cc47). Everything below is no
 - Earlier `critical_fork_live` reds (`:1380` rollback, `:2107` ancestry) reproduced only with leaked lab daemons (`__daemon`, `__supervise`, world-init, granian, slirp) from other labs left running on the shared droplet. After killing them they passed on the M3.233 tree. Fix: the suite should refuse to start while lab-scoped daemons exist, or reap them itself.
 
 ## Audit (deferred from M3.233 design item 7)
-- `@pnpm`, `@npm`, `@yarn`, `@bun` have the same host/pod `node_modules` clash. Analyse it and propose the same-pattern design (world-owned `node_modules` subvolume at a fixed in-pod path). No fix in this node; decide the design, then implement in a separate node.
+- `@pnpm`, `@npm`, `@yarn`, `@bun` have the same host/pod `node_modules` clash. Decided and implemented in M3.239 (world-owned `node_modules` overmount, reality-checked setup). Not in this node.
 
 Stale-daemon handover is tracked in M3.235, not here.
 
@@ -69,4 +88,4 @@ Stale-daemon handover is tracked in M3.235, not here.
 - The files named above are each under 500 LOC after the moves.
 - `make check` exits 0; `tools/check_docs_honesty.py` exits 0.
 - A live `up` with two parallel setup nodes of one image completes without EEXIST (the ensure_env race).
-- The pnpm/npm/yarn/bun audit ends with a written design and a proposed follow-up node id.
+- The pnpm/npm/yarn/bun item is closed by pointing at M3.239 (no audit here).

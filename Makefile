@@ -43,7 +43,11 @@ LIVE_SUITES := \
 LIVE_COLD_SUITES := slipfork/critical_status_live
 LIVE_RESET ?=
 
-.PHONY: fmt clippy test check coverage guard test-tools live-test lsp-assets js-test typecheck packages-check docs-check docs-serve docs-stop install uninstall
+# One `<package>/<test>` per line: `tools/do_vm.py test` and tools/tests/test_live_suites.py read it.
+print-live-suites:
+	@printf '%s\n' $(LIVE_SUITES)
+
+.PHONY: fmt clippy test check coverage guard test-tools live-test print-live-suites lsp-assets js-test typecheck packages-check docs-check docs-serve docs-stop install uninstall
 
 fmt:
 	$(CARGO) fmt --all
@@ -182,18 +186,23 @@ live-test:
 	rm -rf "$$root/.live"; install -d -m 700 "$$root" "$$root/.live" "$$root/.live/home" "$$root/.live/tmp" || { echo "live-test: cannot create $$root/.live/home; next: sudo chown \"$$(id -u):$$(id -g)\" $$root" >&2; exit 2; }; \
 	chmod 700 "$$root/.live/home" "$$root/.live/tmp"; \
 	rm -rf "$(LIVE_RUNTIME_DIR)" && install -d -m 700 "$(LIVE_RUNTIME_DIR)"; \
-	reaped=0; \
+	reaped=0; victims=""; \
+	proc_alive() { s=$$(sed 's/^.*) //' "/proc/$$1/stat" 2>/dev/null | cut -c1); [ -n "$$s" ] && [ "$$s" != Z ]; }; \
 	for envf in /proc/[0-9]*/environ; do \
 		[ -r "$$envf" ] || continue; \
-		tr '\0' '\n' < "$$envf" 2>/dev/null | grep -q "^XDG_RUNTIME_DIR=$(LIVE_RUNTIME_DIR)/" || continue; \
+		tr '\0' '\n' 2>/dev/null < "$$envf" | grep -Eq "^XDG_RUNTIME_DIR=($(LIVE_RUNTIME_DIR)|$$root)/" || continue; \
 		pid=$${envf#/proc/}; pid=$${pid%/environ}; \
 		cmd=$$(tr '\0' ' ' < "/proc/$$pid/cmdline" 2>/dev/null) || continue; \
+		case "$$cmd " in /usr/bin/slipfork\ *|/usr/local/bin/slipfork\ *) continue ;; esac; \
 		case " $$cmd " in \
 			*" __daemon "*|*" __supervise "*|*" slipfork-world-init "*) ;; \
 			*) continue ;; \
 		esac; \
-		kill -9 "$$pid" 2>/dev/null && reaped=$$((reaped + 1)); \
+		victims="$$victims $$pid"; \
 	done; \
+	for pid in $$victims; do kill -TERM "$$pid" 2>/dev/null && reaped=$$((reaped + 1)); done; \
+	i=0; while [ "$$i" -lt 20 ]; do alive=""; for pid in $$victims; do proc_alive "$$pid" && alive=1; done; [ -z "$$alive" ] && break; sleep 0.1; i=$$((i + 1)); done; \
+	for pid in $$victims; do proc_alive "$$pid" && kill -9 "$$pid" 2>/dev/null; done; \
 	[ "$$reaped" -eq 0 ] || printf 'live-test: reaped %s stale slipfork process(es) from a previous run\n' "$$reaped"
 	@case "$(LIVE_PROFILE)" in debug|release) ;; *) \
 		echo "live-test: unknown LIVE_PROFILE=$(LIVE_PROFILE); next: LIVE_PROFILE=debug make live-test" >&2; exit 2 ;; esac

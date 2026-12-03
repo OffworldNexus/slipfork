@@ -4878,3 +4878,45 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T11:34 [M3.234] (lead) live gate: make live-test 20/20 PASS on the droplet (LIVE_RESET=1, cold store; /var/tmp/m3234-live2.log). Driven through do_vm.py ssh because do_vm.py test cove
 - 2026-12-03T11:34 [M3.234] (lead) status active -> review
 - 2026-12-03T11:34 [M3.234] (lead) status review -> done
+- 2026-12-03T11:34 [M3.231] (lead) status ready -> active
+- 2026-12-03T11:34 [M3.231] (lead) attempt 1/3 started
+- 2026-12-03T11:34 [M3.231] (lead) base 8c6b5445df7e16d67c7da22f9fcccacaecf568e4
+- 2026-12-03T11:42 [M3.238] (lead) created (task) M3.231 Triad follow-ups: daemon_pid pure-helper test with real processes, do_vm.py and test_do_vm.py under 500 LOC
+- 2026-12-03T11:50 [M3.229] (lead) status ready -> active
+- 2026-12-03T11:50 [M3.229] (lead) attempt 1/3 started
+- 2026-12-03T11:50 [M3.229] (lead) base 8c6b5445df7e16d67c7da22f9fcccacaecf568e4
+- 2026-12-03T12:01 [M3.229] (unknown) edited fields
+- 2026-12-03T12:01 [M3.229] (unknown) attempt 2/3 fix pass: gone fork removed flag, drop <ROOT|FORK> docs, spec 03 line amended broken->stopped (binary already settles stopped; broken needs a conver
+- 2026-12-03T12:55 [M3.231] (lead) edited fields
+- 2026-12-03T12:55 [M3.231] (lead) owner-directed attempt 4: full do_vm.py test (TEST_EXIT=101) failed on 'no daemon survives' at critical_fork_live :1356 and :2144; leaked daemons from critical_
+- 2026-12-03T12:56 [M3.231] (lead) first live run of the harness (do_vm.py test, TEST_EXIT=101, /var/tmp/m3231-test2.log): critical_fork_live 'no daemon survives: [3472454]' at :1356 and :2144. 3
+- 2026-12-03T12:56 [M3.239] (conductor) created (task) Node prequels: pods get a world-owned node_modules mounted over the checkout's
+- 2026-12-03T12:56 [M3.236] (lead) edited fields
+- 2026-12-03T12:56 [M3.236] (lead) paths set (were empty); pnpm/npm/yarn/bun item closed by pointing at M3.239
+- 2026-12-03T13:15 [M3.231] (lead) edited fields
+- 2026-12-03T13:15 [M3.231] (lead) owner-directed attempt 5: gate run 4 (sync 0, unit active after sync; test 0, 20/20 green; unit INACTIVE after test: render_store_reset stops slipfork before th
+- 2026-12-03T13:16 [M3.231] (lead) owner (attempt 5): render_store_reset stops slipfork.service at ~30s into do_vm.py test and nothing restarts it. Fix: reset starts the unit after the store is r
+- 2026-12-03T13:33 [M3.231] (lead) gate run 5: sync 0, unit active after sync (3502658); test 0, 20/20 test result ok (0 failed), unit active after test (3505484). Three lab suite daemons survive
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.3
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.86s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished i
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_world_journey.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.4
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_fork_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 153.
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.22s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.61s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.10s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/world_env_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.59s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): tests/dead_root_btrfs.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+- 2026-12-03T13:35 [M3.231] (lead) gate-5 live (do_vm.py test, 20 suites): exec_enters_a_crashed_service_in_a_fresh_pod_and_leaves_it_failed test result: ok. 1 passed; 0 failed; 0 ignored; 0 meas
+- 2026-12-03T13:35 [M3.231] (lead) gate-5: sync exit 0, unit active after sync (3502658); do_vm.py test exit 0, unit active after test (3505484). Logs: /var/tmp/m3231-gate2.out, /var/tmp/m3231-te
+- 2026-12-03T13:35 [M3.231] (lead) status active -> review
+- 2026-12-03T13:35 [M3.231] (lead) status review -> done
