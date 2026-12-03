@@ -7,8 +7,14 @@
 //! The store is `<scratch>/store`, never the host's mount-derived store, and the world name is
 //! unique to the scratch root.
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
 #[path = "support/dead_root.rs"]
 mod dead_root;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 
 use std::fs;
 use std::io;

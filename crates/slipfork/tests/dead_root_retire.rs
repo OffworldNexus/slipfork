@@ -7,8 +7,14 @@
 //! runs on every host. The Btrfs journey is in `dead_root_btrfs.rs` (feature `live`).
 //! Run as a non-root user: the unreadable-store test relies on a 0o000 folder binding this user.
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
 #[path = "support/dead_root.rs"]
 mod dead_root;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;

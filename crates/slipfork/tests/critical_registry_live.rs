@@ -27,6 +27,12 @@ use slipfork_world::{BtrfsEngine, Dirtiness, StoreLayout, WorldEngine, is_btrfs_
 #[path = "support/registry.rs"]
 mod registry;
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
+use lab_daemons::{LabDaemons, StopOnDrop};
+
 const USER: &str = "octo";
 const SECRET: &str = "s3cret";
 const TOKEN: &str = "lab-token";
@@ -409,6 +415,7 @@ struct Lab {
     sealed: Mutex<Vec<PathBuf>>,
     references: Mutex<Vec<String>>,
     images_root: Mutex<Option<PathBuf>>,
+    daemons: StopOnDrop,
 }
 
 impl Lab {
@@ -423,6 +430,7 @@ impl Lab {
         for directory in [&project, &home, &config, &state, &data, &runtime] {
             fs::create_dir_all(directory).expect("create an isolated lab directory");
         }
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &state));
         Self {
             root,
             project,
@@ -434,6 +442,7 @@ impl Lab {
             sealed: Mutex::new(Vec::new()),
             references: Mutex::new(Vec::new()),
             images_root: Mutex::new(None),
+            daemons,
         }
     }
 
@@ -460,6 +469,7 @@ impl Lab {
 
 impl Drop for Lab {
     fn drop(&mut self) {
+        self.daemons.0.stop();
         let images_root = self.images_root.lock().ok().and_then(|slot| slot.clone());
         if let Some(images_root) = images_root
             && let Some(store_root) = images_root.parent()
@@ -811,4 +821,5 @@ fn private_registry_login_pull_and_copy_from_build_never_leak_the_credential() {
         );
     }
     assert_no_secret_under(&rootfs, SECRET.as_bytes());
+    lab.daemons.0.assert_none_left();
 }

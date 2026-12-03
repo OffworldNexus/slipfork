@@ -12,7 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use lab_daemons::{LabDaemons, StopOnDrop};
 use slipfork_world::{BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName, is_btrfs_path};
+
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 
 const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
 const WORLD: &str = "uvdev";
@@ -47,6 +52,7 @@ struct Run {
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
+    daemons: StopOnDrop,
 }
 
 impl Run {
@@ -68,12 +74,15 @@ impl Run {
         let store_root = expected_store_root(&root, &data_home);
         let project = root.join(WORLD);
         fs::create_dir_all(&project).expect("create project directory");
+        let runtime = require_tmpfs_runtime_dir();
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
-            runtime: require_tmpfs_runtime_dir(),
+            runtime,
             root,
             project,
             data_home,
             store_root,
+            daemons,
         }
     }
 
@@ -103,7 +112,9 @@ impl Drop for Run {
         if let Ok(world) = WorldName::parse(WORLD) {
             let _ = BtrfsEngine::new(StoreLayout::at(&self.store_root)).drop_world(&world);
         }
+        self.daemons.0.stop();
         let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 
@@ -132,7 +143,19 @@ fn require_tmpfs_runtime_dir() -> PathBuf {
         "fail closed: `{}` is not a tmpfs runtime directory.\nnext: export XDG_RUNTIME_DIR=/run/user/{uid} (a tmpfs)",
         dir.display()
     );
-    dir
+    // A private runtime per run: a shared base would let one lab's `daemon.sock` answer another.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock before epoch")
+        .as_nanos();
+    let private = dir.join(format!("uvdev-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&private).expect("create the private runtime dir");
+    fs::set_permissions(
+        &private,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("chmod the private runtime dir");
+    private
 }
 
 const TMPFS_MAGIC: u64 = 0x0102_1994;
@@ -254,4 +277,5 @@ fn dev_world_uv_run_without_prequel_leaves_the_checkout_venv_alone() {
         stdout(&up),
         stderr(&up)
     );
+    run.daemons.0.assert_none_left();
 }

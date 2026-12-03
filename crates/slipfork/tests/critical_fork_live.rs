@@ -159,6 +159,8 @@ fn unique_suffix() -> String {
 #[allow(dead_code)]
 mod lab_daemons;
 
+use lab_daemons::{LabDaemons, StopOnDrop};
+
 /// Every daemon-side process of ONE lab: its exact `XDG_RUNTIME_DIR` and `XDG_STATE_HOME`. The
 /// suites share one runtime base, so a substring match here would count another lab's daemon.
 fn daemons_for(runtime: &Path, state: &Path) -> Vec<u32> {
@@ -316,6 +318,8 @@ struct Lab {
     store_root: PathBuf,
     /// Isolated `$XDG_STATE_HOME`: the daemon's SQLite ledger, lock, and log live under it.
     state_home: PathBuf,
+    /// This lab's own daemons: stopped on every exit path, never another lab's.
+    daemons: StopOnDrop,
 }
 
 impl Lab {
@@ -403,11 +407,13 @@ impl Lab {
                 .expect("run git");
             assert!(status.success(), "git {args:?} failed");
         }
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &state_home));
         Self {
             project,
             runtime,
             store_root,
             state_home,
+            daemons,
         }
     }
 
@@ -421,48 +427,17 @@ impl Lab {
     /// an earlier run may name a runtime that merely contains ours; picking it would block the
     /// wrong daemon's publish, so anything other than exactly one exact match fails closed.
     fn daemon_pid(&self) -> u32 {
-        let mut serving = Vec::new();
-        let mut candidates = Vec::new();
-        for pid in daemons_for(&self.runtime, &self.state_home) {
-            let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
-                continue;
-            };
-            if !cmdline
-                .split(|byte| *byte == 0)
-                .any(|arg| arg == b"__daemon")
-            {
-                continue;
-            }
-            let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-            let runtime_entry = format!("XDG_RUNTIME_DIR={}", self.runtime.display());
-            let environ_runtime = environ
-                .split(|byte| *byte == 0)
-                .find(|entry| entry.starts_with(b"XDG_RUNTIME_DIR="))
-                .map(|entry| String::from_utf8_lossy(entry).into_owned());
-            let exact = environ
-                .split(|byte| *byte == 0)
-                .any(|entry| entry == runtime_entry.as_bytes());
-            let argv = cmdline
-                .split(|byte| *byte == 0)
-                .map(|arg| String::from_utf8_lossy(arg).into_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
-            candidates.push(format!(
-                "pid {pid} [{}] `{argv}`",
-                environ_runtime.unwrap_or_else(|| "no XDG_RUNTIME_DIR".to_owned())
-            ));
-            if exact {
-                serving.push(pid);
-            }
-        }
-        match serving.as_slice() {
-            [pid] => *pid,
-            _ => fail_closed(&format!(
-                "expected exactly one `__daemon` with XDG_RUNTIME_DIR={} but found {}; candidates: [{}]",
-                self.runtime.display(),
-                serving.len(),
-                candidates.join("; ")
-            )),
+        let processes: Vec<(u32, Vec<u8>, Vec<u8>)> = daemons_for(&self.runtime, &self.state_home)
+            .into_iter()
+            .filter_map(|pid| {
+                let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+                let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+                Some((pid, cmdline, environ))
+            })
+            .collect();
+        match lab_daemons::exact_runtime_daemon(&self.runtime, &processes) {
+            Ok(pid) => pid,
+            Err(message) => fail_closed(&message),
         }
     }
 
@@ -684,10 +659,7 @@ impl Drop for Lab {
             let _ = self.run(&["down"]);
             self.shutdown_daemon();
         }
-        let _ = wait_until(
-            || daemons_for(&self.runtime, &self.state_home).is_empty(),
-            Duration::from_secs(10),
-        );
+        self.daemons.0.stop();
         let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
         if let Ok(world) = WorldName::parse("demo") {
             let _ = engine.drop_world(&world);
@@ -1513,6 +1485,7 @@ fn failed_fork_publish_rolls_back_without_leaking() {
     );
     let rollback_drop = lab.run(&["drop", "rollback", "-f", "--json"]);
     let _ = lab.json(&rollback_drop, "drop rollback");
+    lab.daemons.0.assert_none_left();
 }
 
 /// One isolated real-Btrfs scratch world shared by both fork journeys: an owner-shaped checkout,
@@ -1525,6 +1498,7 @@ struct ForkLab {
     store_root: PathBuf,
     project: PathBuf,
     world: String,
+    daemons: StopOnDrop,
 }
 
 const PLAIN_FORKFILE: &str = "# forkfile: 0.1\nimage app from python:3.13-slim {\n  service web {\n    run: python3 -m http.server 8000\n  }\n}\n";
@@ -1642,12 +1616,14 @@ impl ForkLab {
                 .expect("run git");
             assert!(status.success(), "git {args:?} failed");
         }
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             root,
             runtime,
             store_root,
             project,
             world: world.to_owned(),
+            daemons,
         }
     }
 
@@ -1824,15 +1800,7 @@ impl ForkLab {
 impl Drop for ForkLab {
     fn drop(&mut self) {
         let _ = self.run(&["down"]);
-        if let Ok(mut stream) = UnixStream::connect(self.runtime.join("daemon.sock")) {
-            let _ = stream.write_all(b"{\"v\":1,\"id\":\"bye\",\"method\":\"shutdown\"}\n");
-            let mut reply = [0_u8; 256];
-            let _ = stream.read(&mut reply);
-        }
-        let _ = wait_until(
-            || daemons_for(&self.runtime, &self.root.join("state")).is_empty(),
-            Duration::from_secs(10),
-        );
+        self.daemons.0.stop();
         let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
         if let Ok(world) = WorldName::parse(&self.world) {
             let _ = engine.drop_world(&world);
@@ -1959,6 +1927,7 @@ fn fork_copies_a_plain_checkout_without_touching_it() {
         !fork_project.exists(),
         "teardown must remove the copied checkout directory"
     );
+    lab.daemons.0.assert_none_left();
 }
 
 #[test]
@@ -2351,6 +2320,7 @@ fn fork_adopts_a_root_context_image_cached_across_a_branch_switch() {
         "{}",
         String::from_utf8_lossy(&down.stderr)
     );
+    lab.daemons.0.assert_none_left();
 }
 
 /// M3.133: `drop` is one two-row plan (`[1/2]`..`[2/2]`, one row per step) plus one verdict under
@@ -2514,4 +2484,113 @@ fn drop_prints_one_two_row_plan_and_json_mirrors_it() {
         "{}",
         String::from_utf8_lossy(&drop.stderr)
     );
+    lab.daemons.0.assert_none_left();
+}
+
+/// `daemon_pid`'s exact-runtime selection, unit-tested over REAL spawned processes: each fixture is
+/// a live `sh` whose argv carries `__daemon` and whose environment names one runtime, as a daemon's.
+#[cfg(test)]
+mod daemon_pid_selection {
+    use std::fs;
+    use std::os::unix::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::lab_daemons::exact_runtime_daemon;
+
+    /// A live `__daemon`-argv process group holding `XDG_RUNTIME_DIR=<runtime>`. Its `sleep` child
+    /// shares the group, so drop signals the whole group and leaves nothing behind.
+    struct Fixture(Child);
+
+    impl Fixture {
+        fn spawn(runtime: &Path) -> Self {
+            let child = Command::new("sh")
+                .args(["-c", "sleep 30; exit 0", "__daemon"])
+                .env("XDG_RUNTIME_DIR", runtime)
+                .process_group(0)
+                .spawn()
+                .expect("spawn a real process standing in for a daemon");
+            Self(child)
+        }
+
+        fn pid(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            if let Ok(pgid) = i32::try_from(self.pid()) {
+                // SAFETY: `kill(2)` with a negative pid signals only this fixture's own process
+                // group, created by `process_group(0)` in `spawn`.
+                unsafe {
+                    libc::kill(-pgid, libc::SIGTERM);
+                }
+            }
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The `(pid, cmdline, environ)` triples `daemon_pid` reads from `/proc`, for live fixtures.
+    fn observe(fixtures: &[&Fixture]) -> Vec<(u32, Vec<u8>, Vec<u8>)> {
+        fixtures
+            .iter()
+            .map(|fixture| {
+                let pid = fixture.pid();
+                let cmdline = fs::read(format!("/proc/{pid}/cmdline")).expect("read the argv");
+                let environ = fs::read(format!("/proc/{pid}/environ")).expect("read the environ");
+                (pid, cmdline, environ)
+            })
+            .collect()
+    }
+
+    fn unique_runtime() -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        PathBuf::from(format!(
+            "/run/slipfork-m3238-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    fn look_alike_old(runtime: &Path) -> PathBuf {
+        PathBuf::from(format!("{}-old", runtime.display()))
+    }
+
+    #[test]
+    fn exact_runtime_daemon_is_selected_over_leaked_look_alikes() {
+        let runtime = unique_runtime();
+        let exact = Fixture::spawn(&runtime);
+        let old = Fixture::spawn(&look_alike_old(&runtime));
+        let nested = Fixture::spawn(&runtime.join("x"));
+        let processes = observe(&[&exact, &old, &nested]);
+        assert_eq!(exact_runtime_daemon(&runtime, &processes), Ok(exact.pid()));
+    }
+
+    #[test]
+    fn zero_exact_matches_fail_closed_and_name_the_look_alikes() {
+        let runtime = unique_runtime();
+        let old = Fixture::spawn(&look_alike_old(&runtime));
+        let nested = Fixture::spawn(&runtime.join("x"));
+        let processes = observe(&[&old, &nested]);
+        let error = exact_runtime_daemon(&runtime, &processes)
+            .expect_err("no exact daemon must fail closed");
+        assert!(error.contains("but found 0"), "{error}");
+        assert!(error.contains(&format!("pid {}", old.pid())), "{error}");
+        assert!(error.contains(&format!("pid {}", nested.pid())), "{error}");
+    }
+
+    #[test]
+    fn two_exact_matches_fail_closed() {
+        let runtime = unique_runtime();
+        let first = Fixture::spawn(&runtime);
+        let second = Fixture::spawn(&runtime);
+        let processes = observe(&[&first, &second]);
+        let error = exact_runtime_daemon(&runtime, &processes)
+            .expect_err("two exact daemons must fail closed");
+        assert!(error.contains("but found 2"), "{error}");
+    }
 }

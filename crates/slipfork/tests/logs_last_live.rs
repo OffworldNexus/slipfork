@@ -11,12 +11,17 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use lab_daemons::{LabDaemons, StopOnDrop};
 use serde_json::Value;
 use slipfork_world::{BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName};
 
@@ -125,6 +130,7 @@ struct Lab {
     project: PathBuf,
     world: WorldName,
     store: PathBuf,
+    daemons: StopOnDrop,
 }
 
 impl Lab {
@@ -149,6 +155,7 @@ impl Lab {
             &data_home,
             true,
         );
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &run.join("state")));
         Self {
             run,
             runtime,
@@ -156,6 +163,7 @@ impl Lab {
             project,
             world,
             store,
+            daemons,
         }
     }
 
@@ -190,6 +198,7 @@ impl Drop for Lab {
     fn drop(&mut self) {
         let _ = self.slipfork(&["down"]);
         let _ = BtrfsEngine::new(StoreLayout::at(&self.store)).drop_world(&self.world);
+        self.daemons.0.stop();
         let _ = fs::remove_dir_all(&self.run);
         let _ = fs::remove_dir_all(&self.runtime);
     }
@@ -345,6 +354,7 @@ fn last_tails_history_and_follow_defaults_to_twenty() {
         zero_err.contains("next: use `--last 1` or omit it"),
         "{zero_err}"
     );
+    lab.daemons.0.assert_none_left();
     assert!(
         !zero_err.contains("panicked"),
         "a refused count must never panic:\n{zero_err}"

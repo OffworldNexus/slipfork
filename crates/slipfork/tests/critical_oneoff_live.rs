@@ -10,8 +10,14 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
 #[path = "support/dead_root.rs"]
 mod dead_root;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 
 use std::fs;
 use std::path::{Path, PathBuf};

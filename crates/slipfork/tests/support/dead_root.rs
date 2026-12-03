@@ -83,7 +83,11 @@ impl Drop for Scratch {
         if locked.is_dir() {
             let _ = fs::set_permissions(&locked, fs::Permissions::from_mode(0o755));
         }
-        shutdown(&self.root);
+        let left = crate::daemon_reap::reap(
+            &runtime_of(&self.root),
+            &self.root.join("state"),
+            &self.root.join("data"),
+        );
         let mut subvolumes = Vec::new();
         subvolumes_below(&self.root, &mut subvolumes);
         subvolumes.sort_by_key(|path| Reverse(path.components().count()));
@@ -92,6 +96,12 @@ impl Drop for Scratch {
         }
         let _ = fs::remove_dir_all(runtime_of(&self.root));
         let _ = fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            assert!(
+                left.is_empty(),
+                "the scratch root's daemon or worlds {left:?} survived teardown"
+            );
+        }
     }
 }
 

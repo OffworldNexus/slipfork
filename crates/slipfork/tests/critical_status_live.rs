@@ -23,6 +23,12 @@ use std::time::{Duration, Instant};
 #[path = "support/pty.rs"]
 mod pty;
 
+// This suite only needs `stop`; `assert_none_left` and `StopOnDrop` serve the other live suites.
+#[allow(dead_code)]
+#[path = "support/lab_daemons.rs"]
+mod lab_daemons;
+use lab_daemons::LabDaemons;
+
 use slipfork_world::control::{self, InitFrame, PROTOCOL_VERSION, Request};
 use slipfork_world::{
     BtrfsEngine, Dirtiness, ForkLedger, STORE_DIR, StoreLayout, WorldEngine, WorldName,
@@ -568,11 +574,11 @@ struct WorldGuard {
 
 impl Drop for WorldGuard {
     fn drop(&mut self) {
-        let socket = self.env.runtime.join("daemon.sock");
-        if socket.exists() {
+        if self.env.runtime.join("daemon.sock").exists() {
             let _ = run_quiet(&self.project, &self.env, &["down"]);
-            shutdown_isolated_daemon(&socket);
         }
+        // Lab-scoped: only this isolated daemon's processes, never the host user's.
+        LabDaemons::new(&self.env.runtime, &self.env.state).stop();
         if self.keep {
             return;
         }
@@ -584,20 +590,6 @@ impl Drop for WorldGuard {
         let _ = fs::remove_dir_all(&self.project);
         let _ = fs::remove_dir_all(&self.env.runtime);
         let _ = fs::remove_dir_all(&self.env.state);
-    }
-}
-
-fn shutdown_isolated_daemon(socket: &Path) {
-    if let Ok(mut stream) = UnixStream::connect(socket) {
-        let _ = stream
-            .write_all(b"{\"v\":1,\"id\":\"guard-bye\",\"method\":\"shutdown\",\"params\":{}}\n");
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let mut reply = [0_u8; 128];
-        let _ = stream.read(&mut reply);
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while socket.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(25));
     }
 }
 

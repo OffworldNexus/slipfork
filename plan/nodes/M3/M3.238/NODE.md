@@ -2,21 +2,38 @@
 id: M3.238
 title: "M3.231 Triad follow-ups: daemon_pid pure-helper test with real processes, do_vm.py and test_do_vm.py under 500 LOC"
 kind: task
-status: ready
+status: done
 owner: implementer
 priority: 3
 depends_on: [M3.231]
 paths:
   - crates/slipfork/tests/critical_fork_live.rs
+  - crates/slipfork/tests/critical_status_live.rs
+  - crates/slipfork/tests/critical_registry_live.rs
+  - crates/slipfork/tests/logs_last_live.rs
+  - crates/slipfork/tests/uv_dev_live.rs
+  - crates/slipfork/tests/critical_heads_live.rs
+  - crates/slipfork/tests/logs_colour_live.rs
   - "crates/slipfork/tests/support/**"
   - tools/do_vm.py
   - "tools/do_vm/**"
   - "tools/tests/**"
-attempts: 0
+  - Makefile
+  - crates/slipfork/src/daemon/lifecycle/core.rs
+  - "crates/slipfork/src/daemon/lifecycle/core/**"
+  - crates/slipfork/tests/critical_daemon.rs
+  - crates/slipfork/tests/critical_cli_surface.rs
+  - crates/slipfork/tests/critical_host_verbs.rs
+  - crates/slipfork/tests/critical_oneoff_live.rs
+  - crates/slipfork/tests/ansi_matrix.rs
+  - crates/slipfork/tests/daemon_skew_live.rs
+  - crates/slipfork/tests/dead_root_btrfs.rs
+  - crates/slipfork/tests/dead_root_retire.rs
+attempts: 1
 max_attempts: 3
 escalation: none
 created: "2026-12-03T11:42"
-updated: "2026-12-03T11:42"
+updated: "2026-12-03T18:16"
 ---
 
 # Goal

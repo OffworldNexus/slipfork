@@ -9,6 +9,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAKEFILE = REPO_ROOT / "Makefile"
 DO_VM = REPO_ROOT / "tools" / "do_vm.py"
+DO_VM_PACKAGE = REPO_ROOT / "tools" / "do_vm"
 
 
 def live_test_recipe() -> str:
@@ -50,7 +51,11 @@ class LiveHarnessStringsTests(unittest.TestCase):
             self.assertNotIn(typo, recipe)
 
     def test_do_vm_keeps_the_mount_root_and_cold_store_contract(self):
-        source = DO_VM.read_text(encoding="utf-8")
+        # The harness is the shim plus the `do_vm/` package: the contract strings live in the modules.
+        source = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in [DO_VM, *sorted(DO_VM_PACKAGE.glob("*.py"))]
+        )
         for needle in (
             "SLIPFORK_TEST_ROOT={SUITE_TEST_ROOT}",
             "SUITE_TEST_ROOT = STATE_DIR",

@@ -6,14 +6,18 @@
 //! also emit one parseable object. A real PTY (`script -qec`) proves colour appears only on an
 //! interactive terminal — and that `--json` stays one plain object even there.
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 #[path = "support/pty.rs"]
 mod pty;
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use slipfork::surface::VERBS;
@@ -108,53 +112,6 @@ fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
     })
 }
 
-/// Sends the daemon owned by this scratch runtime a typed shutdown, then waits for its socket.
-fn shutdown_daemon(root: &Path) {
-    let socket = root.join("run/daemon.sock");
-    if let Ok(mut stream) = UnixStream::connect(&socket) {
-        let _ = stream.write_all(b"{\"v\":1,\"id\":\"ansi-bye\",\"method\":\"shutdown\"}\n");
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let mut reply = [0_u8; 128];
-        let _ = stream.read(&mut reply);
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while socket.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// Kills any `__daemon` still carrying this lab's runtime directory, so no survivor leaks.
-fn kill_daemons(root: &Path) {
-    use std::os::unix::ffi::OsStrExt;
-    let scope = root.as_os_str().as_bytes();
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
-            continue;
-        };
-        if !cmdline.windows(b"__daemon".len()).any(|w| w == b"__daemon") {
-            continue;
-        }
-        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
-            continue;
-        };
-        if environ.windows(scope.len()).any(|window| window == scope) {
-            if let Ok(pid) = i32::try_from(pid) {
-                // SAFETY: `kill(2)` never dereferences memory.
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                }
-            }
-        }
-    }
-}
-
 /// One scratch root that reaps the daemon it may have started and then removes the disk tree.
 struct Lab {
     root: PathBuf,
@@ -168,8 +125,17 @@ impl Lab {
 
 impl Drop for Lab {
     fn drop(&mut self) {
-        shutdown_daemon(&self.root);
-        kill_daemons(&self.root);
+        let left = daemon_reap::reap(
+            &self.root.join("run"),
+            &self.root.join("state"),
+            &self.root.join("data"),
+        );
+        if !std::thread::panicking() {
+            assert!(
+                left.is_empty(),
+                "the lab's daemon or worlds {left:?} survived teardown"
+            );
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }

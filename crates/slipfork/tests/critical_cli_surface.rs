@@ -10,6 +10,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 #[path = "support/daemon_reap.rs"]
 mod reap;
 
@@ -358,7 +361,10 @@ fn fork_and_drop_ship_help_and_fail_with_one_next() {
         );
     }
     // `drop` still spawns the per-user daemon, so reap it before deleting the scratch root.
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let missing = run(&["drop"]);
     assert_eq!(missing.status.code(), Some(2));
     assert_eq!(
@@ -468,7 +474,10 @@ fn piped_lifecycle_verbs_replay_plain_rows_and_fail_closed() {
         );
     }
     // `restart` and `down` spawn the per-user daemon, so reap it before deleting the scratch root.
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -574,6 +583,9 @@ fn lifecycle_verbs_take_a_positional_target_and_refuse_unknown_names() {
             "{args:?} stays plain"
         );
     }
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

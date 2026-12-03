@@ -12,6 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
 /// A disk scratch tree under `/var/tmp` (never RAM `/tmp`), removed with its daemons.
 struct Scratch(PathBuf);
 
@@ -202,38 +209,15 @@ impl Daemons {
 
 impl Drop for Daemons {
     fn drop(&mut self) {
-        use std::os::unix::ffi::OsStrExt;
+        let mut left = Vec::new();
         for runtime in &self.runtimes {
-            let scope = runtime.as_os_str().as_bytes();
-            for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.parse::<i32>().ok())
-                else {
-                    continue;
-                };
-                let path = entry.path();
-                let Ok(cmdline) = fs::read(path.join("cmdline")) else {
-                    continue;
-                };
-                let is_daemon = {
-                    let line = String::from_utf8_lossy(&cmdline);
-                    line.contains("__daemon") || line.contains("old_style_daemon_server")
-                };
-                if !is_daemon {
-                    continue;
-                }
-                let Ok(environ) = fs::read(path.join("environ")) else {
-                    continue;
-                };
-                if environ.windows(scope.len()).any(|window| window == scope) {
-                    // SAFETY: `kill(2)` with a live pid never dereferences memory.
-                    unsafe {
-                        libc::kill(pid, libc::SIGKILL);
-                    }
-                }
-            }
+            left.extend(daemon_reap::reap_scope(runtime));
+        }
+        if !std::thread::panicking() {
+            assert!(
+                left.is_empty(),
+                "this test's daemon(s) {left:?} survived teardown"
+            );
         }
     }
 }

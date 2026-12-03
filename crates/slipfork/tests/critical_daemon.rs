@@ -6,8 +6,13 @@
 //! unix-socket server speaking the canonical `slipfork_world::control` frames. A world is never
 //! booted here: the control plane, the registry, `ps`, and child reaping are proven without Btrfs.
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 #[path = "support/reference_control.rs"]
 mod reference_control;
+
+use lab_daemons::LabDaemons;
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -114,17 +119,17 @@ fn wait_for_socket(socket: &Path, log: &Path, daemon: &mut Child) {
     panic!("the daemon never bound `{}`", socket.display());
 }
 
+/// Ends this test's daemon and its workers (TERM, then KILL) and asserts none is left on a clean exit.
 struct DaemonGuard {
-    pid: u32,
+    lab: LabDaemons,
 }
 
 impl Drop for DaemonGuard {
     fn drop(&mut self) {
-        if let Ok(pid) = i32::try_from(self.pid) {
-            // SAFETY: `kill(2)` with a recorded pid never dereferences memory.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-            }
+        if std::thread::panicking() {
+            self.lab.stop();
+        } else {
+            self.lab.assert_none_left();
         }
     }
 }
@@ -389,7 +394,9 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     fs::write(state_root.join("worlds.json"), "[]").expect("seed the legacy registry");
 
     let mut daemon = daemon_command(&runtime, &state);
-    let guard = DaemonGuard { pid: daemon.id() };
+    let guard = DaemonGuard {
+        lab: LabDaemons::new(&runtime, &state),
+    };
     wait_for_socket(&socket, &state_root.join("daemon.stderr"), &mut daemon);
     let daemon_pid = {
         let mut client = Client::connect(&socket);
@@ -889,7 +896,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         processes_mentioning(needle.as_bytes()).is_empty(),
         "no daemon/supervisor may survive shutdown"
     );
-    std::mem::forget(guard);
+    drop(guard);
     assert!(
         daemons_for(&runtime).is_empty(),
         "every `__daemon` for this runtime must be reaped"

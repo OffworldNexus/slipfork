@@ -5062,3 +5062,42 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T17:13 [M3.237] (lead) final live gate on the fixed tree: sync 0; do_vm.py test 0 (/var/tmp/m3237-test.log); unit active after test. make check exit 0 on the same tree (/var/tmp/m3237
 - 2026-12-03T17:13 [M3.237] (lead) status done -> review
 - 2026-12-03T17:13 [M3.237] (lead) status review -> done
+- 2026-12-03T17:13 [M3.238] (lead) status ready -> active
+- 2026-12-03T17:13 [M3.238] (lead) attempt 1/3 started
+- 2026-12-03T17:13 [M3.238] (lead) base 98cb677ea55fab4b4e7c844555598b7662215ee0
+- 2026-12-03T17:21 [M3.238] (lead) attempt 1 implementer ran out of steps with the split uncompiled and tests broken. Split into two fresh attempt-2 implementers: Python harness (tools/**) and Ru
+- 2026-12-03T17:30 [M3.238] (lead) edited fields
+- 2026-12-03T17:30 [M3.242] (lead) created (task) Test-suite hygiene: split the >500-LOC critical live files and make every live suite reap its own daemon with an end-of-test assert
+- 2026-12-03T17:30 [M3.238] (lead) owner-approved split: critical_fork_live/status_live/registry_live (>500, pre-existing) and the SIGKILL/no-assert suites are filed as M3.242; this node's accept
+- 2026-12-03T17:33 [M3.238] (implementer) fakes replaced: FAKE_READY_EXIT and FAKE_READY_STDERR are gone; the up tests (5 sites) now copy one real shell probe from tools/tests/suites/ready_{identity_rej
+- 2026-12-03T17:33 [M3.238] (implementer) fakes dropped: FAKE_UNIT_ACTIVE_TEST_EXIT and FAKE_UNIT_ACTIVE_TEST_STDERR removed from test_do_vm_test.py (the unit-inactive and both-failed cases); the same r
+- 2026-12-03T17:33 [M3.238] (implementer) reap: test_do_vm_reap.py tearDown was already complete (kill, wait, close proc.stdin); no edit needed. Harness: a suite failure keeps its own code (101) through
+- 2026-12-03T17:33 [M3.238] (implementer) verify (no commit, no cargo, no droplet): discover -s tools/tests rc=0, Ran 109 tests OK; do_vm.py --help rc=0; do_vm.py test --help rc=0; python -m do_vm --hel
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 134.12s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.88s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 216.67s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.48s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): changed_build_inputs_rebuild_and_restart_converges test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.95s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_fork_live.rs test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 148.88s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/logs_colour_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.47s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.74s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.31s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/world_env_live.rs test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.59s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate (20 suites): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+- 2026-12-03T17:48 [M3.238] (lead) final live gate: make check exit 0 (/var/tmp/m3238-make-check2.log); sync 0; do_vm.py test 0 (/var/tmp/m3238-test.log); unit active after the run; end-of-run re
+- 2026-12-03T17:57 [M3.238] (implementer) edited fields
+- 2026-12-03T17:57 [M3.238] (implementer) ATTEMPT 2 teardown table (Rust test support; every live suite stops its worlds then its own daemon, then asserts none left). Order everywhere: worlds down via C
+- 2026-12-03T17:57 [M3.238] (unknown) M3.238 attempt 2 triad fix pass, python harness only: end-of-run reap names each leaked owner (runtime/state suffix) and fails the run on any leak; start reap n
+- 2026-12-03T17:58 [M3.238] (unknown) M3.238 attempt 2 final verify after fixing one test assertion (owner label of the TERM-ignoring leak is runtime 5, not absent): unittest discover rc=0 (reap mod
+- 2026-12-03T18:15 [M3.238] (lead) make check: first run of the final tree exited 2 on one bun test (packages/opencode-slipfork contract.test.ts 'binary lookup > explicit option wins...' timed ou
+- 2026-12-03T18:16 [M3.238] (lead) status active -> review
+- 2026-12-03T18:16 [M3.238] (lead) status review -> done
