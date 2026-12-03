@@ -1,12 +1,15 @@
 //! The one thin client for `<runtime_dir>/daemon.sock`; it owns the daemon's lifetime.
 //!
 //! Every local verb connects here and nowhere else. When no daemon answers, the client spawns
-//! `slipfork __daemon` detached and waits up to twenty seconds for the socket.
+//! `slipfork __daemon` detached and waits up to twenty seconds for the socket. When an older
+//! build answers, the connecting verb hands it over (`handover`); a read-only verb refuses.
 
 mod call;
 mod error;
+mod handover;
 mod notice;
 mod pty;
+mod unit;
 mod wire;
 
 pub use error::DaemonError;
@@ -20,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::identity::DaemonIdentity;
+use super::identity::{DaemonIdentity, StaleDaemon, Standing};
 use super::socket_path;
 use super::spawn::spawn_daemon;
 use crate::world::HostEnv;
@@ -37,17 +40,21 @@ pub struct DaemonClient {
 impl DaemonClient {
     /// Connects to the daemon, starting one detached when the socket is absent or stale.
     ///
+    /// An older build that answers is handed over to this build (see `handover`), so an upgraded
+    /// CLI never refuses with a manual kill.
+    ///
     /// # Errors
     ///
     /// Fails after a twenty-second wait when a freshly spawned daemon never answers, reporting the
-    /// startup log's own `error:`/`next:` pair when it wrote one.
+    /// startup log's own `error:`/`next:` pair when it wrote one; and with one `next:` when a
+    /// handover is unsafe (see `handover::plan`).
     pub fn connect(
         host: &HostEnv,
         emit: &mut dyn FnMut(&ConnectNotice),
     ) -> Result<Self, DaemonError> {
         let socket = socket_path(host);
         match UnixStream::connect(&socket) {
-            Ok(stream) => return Self::handshake(stream, socket, host),
+            Ok(stream) => return Self::admit(stream, socket, host, emit),
             Err(error) if is_absent(&error) => {}
             Err(error) => {
                 return Err(DaemonError::new(
@@ -88,6 +95,9 @@ impl DaemonClient {
 
     /// Connects only when a daemon already answers; read-only verbs never spawn one.
     ///
+    /// A stale daemon is refused, not handed over: a read-only verb changes nothing, and its
+    /// refusal names `slipfork up`, which does the handover.
+    ///
     /// # Errors
     ///
     /// Propagates transport failures other than an absent or refused socket.
@@ -103,26 +113,45 @@ impl DaemonClient {
         }
     }
 
-    /// Pings the daemon once before any verb runs, so a stale binary is refused with one remedy.
-    ///
-    /// The auto-spawn path passes: the daemon it just started is this very binary.
-    fn handshake(stream: UnixStream, socket: PathBuf, host: &HostEnv) -> Result<Self, DaemonError> {
+    /// Verifies the daemon that answered; a current build is used, an older one is handed over.
+    fn admit(
+        stream: UnixStream,
+        socket: PathBuf,
+        host: &HostEnv,
+        emit: &mut dyn FnMut(&ConnectNotice),
+    ) -> Result<Self, DaemonError> {
+        let identity = DaemonIdentity::new(&host.exe);
         let mut client = Self::new(stream, socket);
-        client.verify_identity(host)?;
-        Ok(client)
+        match client.verify_identity(&identity)? {
+            Standing::Current => Ok(client),
+            Standing::Stale(stale) => client.hand_over(host, &identity, &stale, emit),
+        }
     }
 
-    fn verify_identity(&mut self, host: &HostEnv) -> Result<(), DaemonError> {
+    /// Verifies the daemon that answered, refusing any build but this one.
+    ///
+    /// The ephemeral start passes: the daemon it just spawned is this very binary.
+    fn handshake(stream: UnixStream, socket: PathBuf, host: &HostEnv) -> Result<Self, DaemonError> {
         let identity = DaemonIdentity::new(&host.exe);
+        let mut client = Self::new(stream, socket);
+        match client.verify_identity(&identity)? {
+            Standing::Current => Ok(client),
+            Standing::Stale(stale) => Err(identity.refusal(&stale, &client.socket)),
+        }
+    }
+
+    /// Pings the daemon once and classifies the build that answered.
+    ///
+    /// A daemon that cannot even answer `ping` predates the handshake and is stale.
+    fn verify_identity(&mut self, identity: &DaemonIdentity) -> Result<Standing, DaemonError> {
         let reply = match self.call_streaming("ping", json!({}), &mut |_| {}) {
             Ok(reply) => reply,
-            // A daemon that cannot even answer `ping` predates this handshake.
             Err(error) if error.code == "unknown-method" => {
-                return Err(identity.predates(None, &self.socket));
+                return Ok(Standing::Stale(StaleDaemon::unidentified()));
             }
             Err(error) => return Err(error),
         };
-        identity.verify(&reply, &self.socket)
+        identity.standing(&reply)
     }
 
     fn new(stream: UnixStream, socket: std::path::PathBuf) -> Self {

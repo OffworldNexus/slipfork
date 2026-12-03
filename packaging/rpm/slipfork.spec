@@ -52,6 +52,12 @@ if [ -d /run/systemd/system ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != ro
         [ -n "$runuser" ] && uid=$(id -u "$SUDO_USER" 2>/dev/null); then
         loginctl enable-linger "$SUDO_USER" >/dev/null 2>&1 || true
         systemctl start "user@$uid.service" >/dev/null 2>&1 || true
+        # Reload the user manager so it reads this package's unit (KillMode=process) before any
+        # restart. A running daemon keeps serving until the next `slipfork up` hands it over.
+        "$runuser" -u "$SUDO_USER" -- env \
+            XDG_RUNTIME_DIR="/run/user/$uid" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
         "$runuser" -u "$SUDO_USER" -- env \
             XDG_RUNTIME_DIR="/run/user/$uid" \
             DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \

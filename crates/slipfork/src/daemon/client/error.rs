@@ -4,7 +4,7 @@ use std::fmt;
 
 /// One typed daemon failure; `message` may carry its own trailing `next:` remedy, which every
 /// renderer prefers over its call site's generic fallback.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaemonError {
     pub code: String,
     pub message: String,

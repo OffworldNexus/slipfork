@@ -112,6 +112,32 @@ Every package installs `slipfork-lsp` beside `slipfork`. The Vim/Neovim plugin a
 
 The language server provides diagnostics, hover and format-on-save on Linux, macOS and Windows. The CLI itself is Linux-only because worlds need Btrfs and Linux namespaces.
 
+## Upgrading {#upgrading}
+
+Install the new package, or run `make install` from a checkout, and keep working. The next
+`slipfork up` hands the running daemon over to the new build:
+
+```sh
+slipfork up
+# upgraded daemon 0.2.0 -> 0.2.1
+```
+
+The old daemon stops and the new one starts. Your running worlds keep serving: each world's
+supervisor outlives the daemon, so the new daemon adopts it. The process and the URL stay the same,
+with no reboot.
+
+!!! info "A world still booting"
+
+    A handover never interrupts a boot. If a world is still booting, the handover refuses with
+    one `next:` line: wait for `slipfork status` to show it ready, then run `slipfork up`.
+
+Under the packaged user unit, the handover is `systemctl --user restart slipfork`. The unit stops
+only the daemon (`KillMode=process`), so the same is true for `systemctl --user stop slipfork` and
+for the stop that `make install` runs before it starts a dev daemon.
+
+`slipfork status` and `slipfork logs` only read. Against an older daemon they refuse with
+`next: slipfork up` and change nothing.
+
 ## Uninstall
 
 ```console

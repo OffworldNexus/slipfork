@@ -1,10 +1,11 @@
-//! Who is answering on `daemon.sock`: a client refuses a daemon that is not this very build.
+//! Who is answering on `daemon.sock`: a client tells the running daemon's build apart from its own.
 //!
 //! `make install`, or a package upgrade that leaves the old unit running, can keep
 //! `slipfork __daemon` serving old code on the same socket. The `ping` reply therefore carries
 //! the daemon's compiled version, canonical binary path, and a cheap build stamp (mtime + size
 //! read from one `metadata` call), so a rebuild at the same path invalidates the running daemon
-//! instead of silently serving the old behaviour.
+//! instead of silently serving the old behaviour. A connecting verb that finds a stale daemon
+//! hands it over (`client::handover`); a read-only verb refuses and names `slipfork up`.
 
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -59,6 +60,72 @@ pub(crate) struct DaemonIdentity {
     stamp: Option<BuildStamp>,
 }
 
+/// What a `ping` reply proves about the daemon that answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Standing {
+    /// The same binary path, compiled version, and build stamp as this CLI.
+    Current,
+    /// Another build is serving: an older daemon the connecting verb may hand over from.
+    Stale(StaleDaemon),
+}
+
+/// The running daemon a `ping` reply describes, when that daemon is not this build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StaleDaemon {
+    /// The pid the reply names, when it names one that can be signalled.
+    pub(crate) pid: Option<u32>,
+    /// The compiled version the daemon reports; `None` for a daemon that predates identity.
+    pub(crate) version: Option<String>,
+    /// Its binary path, when its reply names one.
+    exe: Option<PathBuf>,
+    skew: Skew,
+}
+
+impl StaleDaemon {
+    /// A daemon that cannot even answer `ping`: no pid, version, or path can be proven.
+    #[must_use]
+    pub(crate) fn unidentified() -> Self {
+        Self {
+            pid: None,
+            version: None,
+            exe: None,
+            skew: Skew::Predates,
+        }
+    }
+
+    /// The version as a handover line prints it: the daemon's own, or `unknown`.
+    #[must_use]
+    pub(crate) fn version_label(&self) -> &str {
+        self.version.as_deref().unwrap_or("unknown")
+    }
+}
+
+/// Why a `ping` reply from another build was classified stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Skew {
+    /// The reply carries no identity fields at all.
+    Predates,
+    /// Another binary, or another compiled version.
+    Other,
+    /// Same path and version, but the file there was rewritten after the daemon started.
+    Rebuilt,
+    /// Same path and version, but the daemon's `ping` predates the build stamp.
+    NoStamp,
+}
+
+impl Skew {
+    /// The clause that says why a same-path daemon is still a stale build.
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Predates | Self::Other => "",
+            Self::Rebuilt => {
+                " — a stale build: the binary at this path was rebuilt after that daemon started"
+            }
+            Self::NoStamp => " — a stale build: its `ping` carries no build stamp",
+        }
+    }
+}
+
 impl DaemonIdentity {
     /// This process's own identity, from the binary its composition root resolved.
     ///
@@ -103,106 +170,82 @@ impl DaemonIdentity {
         })
     }
 
-    /// Checks the `ping` reply of the daemon just connected to: same path, version, and stamp.
+    /// Classifies the `ping` reply of the daemon just connected to.
     ///
     /// # Errors
     ///
-    /// Returns the typed `daemon-skew` refusal when the daemon is another binary, another
-    /// version, an older build at this same path, or reports no build stamp at all; and the
-    /// `predates` variant when the reply carries no identity.
-    pub(crate) fn verify(&self, reply: &Value, socket: &Path) -> Result<(), DaemonError> {
+    /// Refuses with `daemon-skew` only when this CLI cannot stat its own binary: no build can be
+    /// proven, so no daemon is trusted and none is handed over to an unverifiable build.
+    pub(crate) fn standing(&self, reply: &Value) -> Result<Standing, DaemonError> {
         let pid = reply_pid(reply);
         let (Some(exe), Some(version)) = (
             reply.get("exe").and_then(Value::as_str),
             reply.get("version").and_then(Value::as_str),
         ) else {
-            return Err(self.predates(pid, socket));
+            return Ok(Standing::Stale(StaleDaemon {
+                pid,
+                version: None,
+                exe: None,
+                skew: Skew::Predates,
+            }));
         };
         let daemon = canonical_exe(Path::new(exe));
-        if daemon != self.exe || version != self.version {
-            return Err(self.skew(&daemon, version, pid, Skew::Other));
-        }
-        match (self.stamp, BuildStamp::from_reply(reply)) {
-            (Some(mine), Some(theirs)) if mine == theirs => Ok(()),
-            (Some(_), Some(_)) => Err(self.skew(&daemon, version, pid, Skew::Rebuilt)),
-            (Some(_), None) => Err(self.skew(&daemon, version, pid, Skew::NoStamp)),
-            // Fail closed: an unverifiable daemon is refused like any other stale build.
-            (None, _) => Err(self.skew(&daemon, version, pid, Skew::Unverifiable)),
-        }
+        let skew = if daemon != self.exe || version != self.version {
+            Skew::Other
+        } else {
+            match (self.stamp, BuildStamp::from_reply(reply)) {
+                (Some(mine), Some(theirs)) if mine == theirs => return Ok(Standing::Current),
+                (Some(_), Some(_)) => Skew::Rebuilt,
+                (Some(_), None) => Skew::NoStamp,
+                (None, _) => return Err(self.unverifiable()),
+            }
+        };
+        Ok(Standing::Stale(StaleDaemon {
+            pid,
+            version: Some(version.to_owned()),
+            exe: Some(daemon),
+            skew,
+        }))
     }
 
-    /// The refusal for a daemon whose `ping` carries no identity at all.
+    /// The refusal a read-only verb gives a stale daemon: `slipfork up` hands it over.
     #[must_use]
-    pub(crate) fn predates(&self, pid: Option<u32>, socket: &Path) -> DaemonError {
-        DaemonError::new(
-            "daemon-skew",
-            format!(
+    pub(crate) fn refusal(&self, stale: &StaleDaemon, socket: &Path) -> DaemonError {
+        let next = "next: slipfork up";
+        let message = match (stale.skew, stale.exe.as_deref()) {
+            (Skew::Predates, _) => format!(
                 "the running daemon at `{}` predates this CLI (its `ping` carries no version), \
-                 this CLI is `{}` ({})\n\
-                 next: {}",
+                 this CLI is `{}` ({})\n{next}",
                 socket.display(),
                 self.exe.display(),
                 self.version,
-                self.remedy(pid),
             ),
-        )
+            (skew, daemon) => format!(
+                "the running daemon is `{}` ({}){}; this CLI is `{}` ({})\n{next}",
+                daemon.unwrap_or(socket).display(),
+                stale.version_label(),
+                skew.detail(),
+                self.exe.display(),
+                self.version,
+            ),
+        };
+        DaemonError::new("daemon-skew", message)
     }
 
-    /// One typed refusal narrowing why a daemon of this path and version was still refused.
-    fn skew(&self, daemon: &Path, version: &str, pid: Option<u32>, kind: Skew) -> DaemonError {
-        let detail = match kind {
-            Skew::Other => "",
-            Skew::Rebuilt => {
-                " — a stale build: the binary at this path was rebuilt after that daemon started"
-            }
-            Skew::NoStamp => " — a stale build: its `ping` carries no build stamp",
-            Skew::Unverifiable => {
-                " — this CLI's own binary could not be stat'ed, so the running daemon cannot be verified"
-            }
-        };
+    fn unverifiable(&self) -> DaemonError {
         DaemonError::new(
             "daemon-skew",
             format!(
-                "the running daemon is `{}` ({version}){detail}; this CLI is `{}` ({})\n\
-                 next: {}",
-                daemon.display(),
-                self.exe.display(),
-                self.version,
-                self.remedy(pid),
+                "this CLI's own binary `{}` could not be stat'ed, so the running daemon cannot be verified\n\
+                 next: reinstall slipfork, then run `slipfork up`",
+                self.exe.display()
             ),
         )
     }
-
-    /// The single remedy line for the daemon that answered: its own pid when `ping` reported
-    /// one (the usual stale auto-spawned `__daemon`), else the packaged-unit paths.
-    fn remedy(&self, pid: Option<u32>) -> String {
-        match pid {
-            // Killing the daemon orphans its live worlds, so `down` comes first whenever they are up.
-            Some(pid) => format!(
-                "run `slipfork down` if worlds are up; otherwise kill {pid} (the stale daemon); then run `slipfork up`"
-            ),
-            None => {
-                "run `slipfork down` if worlds are up, then `systemctl --user stop slipfork`, or `pkill -u \"$USER\" -f 'slipfork __daemon'`".to_owned()
-            }
-        }
-    }
-}
-
-/// Why a `ping` reply from the same path and version was still refused.
-#[derive(Debug, Clone, Copy)]
-enum Skew {
-    /// Another binary, or another compiled version.
-    Other,
-    /// Same path and version, but the file there was rewritten after the daemon started.
-    Rebuilt,
-    /// Same path and version, but the daemon's `ping` predates the build stamp.
-    NoStamp,
-    /// This CLI could not stat its own binary, so no build can be proven to match.
-    Unverifiable,
 }
 
 /// The pid a `ping` reply reports, when it names one that can be signalled: a `0`, a negative,
-/// or an out-of-range value must never reach a `kill` line.
+/// or an out-of-range value must never reach a `kill`.
 fn reply_pid(reply: &Value) -> Option<u32> {
     reply
         .get("pid")
@@ -251,120 +294,106 @@ mod tests {
         next
     }
 
+    fn stale_of(standing: Standing) -> StaleDaemon {
+        match standing {
+            Standing::Stale(stale) => stale,
+            Standing::Current => panic!("expected a stale daemon"),
+        }
+    }
+
+    const SOCKET: &str = "/run/user/1000/slipfork/daemon.sock";
+
     #[test]
-    fn a_skewed_daemon_names_both_binaries_and_its_pid() {
+    fn a_daemon_from_another_binary_is_stale_and_its_refusal_names_both() {
         let (_directory, own) = scratch("slipfork", b"own");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
             "pid": 7,
             "version": "0.0.1",
             "exe": "/opt/slipfork/slipfork",
             "build": { "mtime_ns": 1, "len": 2 },
         });
-        let error = client
-            .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-            .expect_err("a different binary must be refused");
+        let stale = stale_of(client.standing(&reply).expect("a readable CLI classifies"));
+        assert_eq!(stale.pid, Some(7));
+        assert_eq!(stale.version_label(), "0.0.1");
+        let error = client.refusal(&stale, Path::new(SOCKET));
         assert!(error.message.contains("`/opt/slipfork/slipfork` (0.0.1)"));
         assert!(
             error
                 .message
                 .contains(&format!("`{}`", client.exe().display()))
         );
-        assert!(error.message.contains(env!("CARGO_PKG_VERSION")));
-        let next = single_next(&error);
-        assert!(next.contains("kill 7 (the stale daemon)"), "{next}");
-        assert!(next.starts_with("next: run `slipfork down`"), "{next}");
-        assert!(next.contains("`slipfork up`"), "{next}");
-        assert!(!next.contains("systemctl"), "{next}");
+        assert_eq!(single_next(&error), "next: slipfork up");
     }
 
-    /// An in-place upgrade keeps the path and version but swaps the bytes: the old build is
-    /// refused as a stale daemon. With no `pid`, the remedy falls back to the packaged unit.
+    /// An in-place upgrade keeps the path and version but swaps the bytes: the old build is stale.
     #[test]
-    fn a_rebuilt_binary_at_the_same_path_is_refused() {
+    fn a_rebuilt_binary_at_the_same_path_is_stale() {
         let (_directory, own) = scratch("slipfork", b"old build");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
+            "pid": 9,
             "version": env!("CARGO_PKG_VERSION"),
             "exe": client.exe().display().to_string(),
             "build": { "mtime_ns": 1, "len": 1 },
         });
-        let error = client
-            .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-            .expect_err("stale code at the same path must be refused");
+        let stale = stale_of(client.standing(&reply).expect("a readable CLI classifies"));
+        assert_eq!(stale.skew, Skew::Rebuilt);
+        assert_eq!(stale.pid, Some(9));
+        let error = client.refusal(&stale, Path::new(SOCKET));
         assert!(error.message.contains("stale build"), "{}", error.message);
         assert!(error.message.contains("rebuilt"), "{}", error.message);
-        assert!(
-            error
-                .message
-                .contains(&format!("`{}`", client.exe().display()))
-        );
-        let next = single_next(&error);
-        assert!(next.contains("systemctl --user stop slipfork"), "{next}");
-        assert!(
-            next.contains("pkill -u \"$USER\" -f 'slipfork __daemon'"),
-            "{next}"
-        );
-        assert!(!next.contains("the stale daemon"), "{next}");
+        assert_eq!(single_next(&error), "next: slipfork up");
     }
 
     /// A daemon that reports path and version but no stamp cannot prove it is this build.
     #[test]
-    fn a_reply_without_a_build_stamp_is_refused() {
+    fn a_reply_without_a_build_stamp_is_stale() {
         let (_directory, own) = scratch("slipfork", b"own");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
             "version": env!("CARGO_PKG_VERSION"),
             "exe": client.exe().display().to_string(),
         });
-        let error = client
-            .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-            .expect_err("a reply without a stamp must be refused");
+        let stale = stale_of(client.standing(&reply).expect("a readable CLI classifies"));
+        assert_eq!(stale.skew, Skew::NoStamp);
+        let error = client.refusal(&stale, Path::new(SOCKET));
         assert!(
             error.message.contains("no build stamp"),
             "{}",
             error.message
         );
-        let next = single_next(&error);
-        assert!(next.contains("systemctl --user stop slipfork"), "{next}");
     }
 
-    /// A reply naming a pid that cannot be signalled must never produce a `kill 0` line.
+    /// A reply naming a pid that cannot be signalled must never hand a `0` to a `kill`.
     #[test]
-    fn an_unusable_pid_falls_back_to_the_packaged_unit_remedy() {
+    fn an_unusable_pid_is_dropped_from_the_stale_daemon() {
         let (_directory, own) = scratch("slipfork", b"own");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
             "pid": 0,
             "version": "0.0.1",
             "exe": "/opt/slipfork/slipfork",
             "build": { "mtime_ns": 1, "len": 2 },
         });
-        let error = client
-            .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-            .expect_err("a different binary must be refused");
-        let next = single_next(&error);
-        assert!(next.contains("systemctl --user stop slipfork"), "{next}");
-        assert!(
-            next.contains("pkill -u \"$USER\" -f 'slipfork __daemon'"),
-            "{next}"
-        );
-        assert!(!next.contains("kill 0"), "{next}");
-        assert!(!next.contains("the stale daemon"), "{next}");
+        let stale = stale_of(client.standing(&reply).expect("a readable CLI classifies"));
+        assert_eq!(stale.pid, None);
     }
 
+    /// A pre-identity daemon has a pid and no version: stale, and refused without a version.
     #[test]
-    fn the_legacy_daemon_refusal_says_it_predates_this_cli() {
+    fn the_legacy_daemon_is_stale_and_names_no_version() {
         let (_directory, own) = scratch("slipfork", b"own");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({ "pong": true, "pid": 7, "worlds": 0 });
-        let error = client
-            .verify(&reply, Path::new("/run/user/1000/daemon.sock"))
-            .expect_err("a daemon without identity must be refused");
+        let reply = json!({ "pong": true, "pid": 7, "worlds": 0 });
+        let stale = stale_of(client.standing(&reply).expect("a readable CLI classifies"));
+        assert_eq!(stale.pid, Some(7));
+        assert_eq!(stale.version_label(), "unknown");
+        let error = client.refusal(&stale, Path::new("/run/user/1000/daemon.sock"));
         assert!(error.message.contains("predates this CLI"));
         assert!(error.message.contains("/run/user/1000/daemon.sock"));
         assert!(
@@ -372,51 +401,46 @@ mod tests {
                 .message
                 .contains(&format!("`{}`", client.exe().display()))
         );
-        assert!(error.message.contains(env!("CARGO_PKG_VERSION")));
-        let next = single_next(&error);
-        assert!(next.contains("kill 7 (the stale daemon)"), "{next}");
-        assert!(next.starts_with("next: run `slipfork down`"), "{next}");
-        assert!(next.contains("`slipfork up`"), "{next}");
-        assert!(!next.contains("systemctl"), "{next}");
+        assert_eq!(single_next(&error), "next: slipfork up");
     }
 
     #[test]
-    fn this_binarys_own_reply_passes() {
+    fn this_binarys_own_reply_is_current() {
         let (_directory, own) = scratch("slipfork", b"own");
         let client = DaemonIdentity::new(&own);
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
             "version": env!("CARGO_PKG_VERSION"),
             "exe": client.exe().display().to_string(),
             "build": client.build(),
         });
-        assert!(
-            client
-                .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-                .is_ok()
+        assert_eq!(
+            client.standing(&reply).expect("a readable CLI classifies"),
+            Standing::Current
         );
     }
 
-    /// An exe that cannot be stat'ed fails closed: no build can be proven, so the daemon is
-    /// refused rather than trusted against unknowable bytes.
+    /// An exe that cannot be stat'ed fails closed: no build can be proven, so no daemon is trusted.
     #[test]
     fn an_exe_that_cannot_be_statted_refuses_the_daemon() {
         let client = DaemonIdentity::new(Path::new("/nonexistent-slipfork/self"));
         assert!(client.build().is_null());
-        let reply = serde_json::json!({
+        let reply = json!({
             "pong": true,
             "version": env!("CARGO_PKG_VERSION"),
             "exe": "/nonexistent-slipfork/self",
         });
         let error = client
-            .verify(&reply, Path::new("/run/user/1000/slipfork/daemon.sock"))
-            .expect_err("an unverifiable daemon must be refused");
+            .standing(&reply)
+            .expect_err("an unverifiable CLI must refuse the daemon");
         assert!(
             error.message.contains("could not be stat'ed"),
             "{}",
             error.message
         );
-        let next = single_next(&error);
-        assert!(next.contains("systemctl --user stop slipfork"), "{next}");
+        assert_eq!(
+            single_next(&error),
+            "next: reinstall slipfork, then run `slipfork up`"
+        );
     }
 }

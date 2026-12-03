@@ -83,6 +83,15 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `the slipfork daemon did not answer at …` (then `see daemon.log`) | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
 | `` error: `shell` is missing a required argument: `<target>` `` | `slipfork shell <service\|resource>`; `shell` never runs without a target |
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then `slipfork doctor` |
+| `the running daemon is … (…); this CLI is …` from `status` or `logs` | `slipfork up` hands the older daemon over to this build |
+| `upgraded daemon <old> -> <new>` after `slipfork up` | Nothing: this CLI replaced the older daemon and your worlds kept serving |
+| `world … is still booting in the running daemon` | Wait for `slipfork status` to show it ready, then `slipfork up` |
+| `the packaged unit would stop the running worlds' supervisors on restart` | Run `docs/install.sh` to refresh the user unit, then `slipfork up` |
+| `the running daemon (pid N) did not stop within 10 seconds` | `kill N`, then `slipfork up`; your worlds keep serving through it |
+| `the running daemon at … names no pid` | `pkill -u "$USER" -f 'slipfork __daemon'`, then `slipfork up` |
+| `cannot read the running daemon's worlds` | `slipfork doctor` |
+| `the daemon started at … did not answer as this build` | `slipfork doctor`, then `slipfork up` |
+| `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then `slipfork up` |
 | `several routes match` | `slipfork open <service>` names the one route you want |
 | `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` (same as `--force`) discards the checkout |
 | `checkout missing` on a root or fork world | Restore the checkout to keep its data. Otherwise `slipfork drop <world>` deletes its data and rows (a root is refused while it runs; `slipfork down <world>` stops it first; a fork is stopped by `drop` itself) |

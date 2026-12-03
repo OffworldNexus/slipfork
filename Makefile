@@ -37,7 +37,8 @@ LIVE_SUITES := \
 	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
-	slipfork/critical_oneoff_live
+	slipfork/critical_oneoff_live \
+	slipfork/upgrade_handover_live
 
 # Suites that expect a `from:` image pull: a warm `.slipfork-store` settles it `cached`, so
 # `live-test` refuses to start warm unless `LIVE_RESET=1` provisions the cold store. The cold

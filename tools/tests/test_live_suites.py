@@ -171,7 +171,14 @@ class LiveSuitesDriftTests(unittest.TestCase):
 class DriftCheckRunsAndFailsClosed(unittest.TestCase):
     """The real check, run as its own process against real files (no mocks)."""
 
-    DROPPED = "slipfork/dead_root_btrfs \\\n\tslipfork/critical_oneoff_live\n"
+    # A gated suite, found by name: its position in LIVE_SUITES must not matter.
+    DROPPED_SUITE = "slipfork/critical_oneoff_live"
+
+    @classmethod
+    def _without_suite(cls, text: str, suite: str = DROPPED_SUITE) -> str:
+        """The Makefile with exactly one LIVE_SUITES line for `suite` removed, wherever it sits."""
+        line = re.compile(rf"^\t{re.escape(suite)}(?: \\)?\n", re.MULTILINE)
+        return line.sub("", text, count=1)
 
     def setUp(self) -> None:
         # Disk-backed scratch, not the RAM-backed default /tmp.
@@ -195,10 +202,14 @@ class DriftCheckRunsAndFailsClosed(unittest.TestCase):
 
     def test_dropping_a_gated_suite_fails_the_check_with_a_remedy(self) -> None:
         text = MAKEFILE.read_text(encoding="utf-8")
-        dropped = text.replace(self.DROPPED, "slipfork/dead_root_btrfs\n")
+        dropped = self._without_suite(text)
         self.assertNotEqual(
-            dropped, text, "fixture: critical_oneoff_live must be the last entry"
+            dropped,
+            text,
+            f"fixture: no LIVE_SUITES line names {self.DROPPED_SUITE}",
         )
+        self.assertIn(f"\t{self.DROPPED_SUITE}", text, "fixture: the suite is gated")
+        self.assertNotIn(f"\t{self.DROPPED_SUITE}", dropped, "fixture: dropped")
         fixture = self.base / "Makefile"
         fixture.write_text(dropped, encoding="utf-8")
         result = self._run_check(fixture)

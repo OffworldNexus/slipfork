@@ -155,16 +155,13 @@ fn refusal(output: &Output, verb: &str) -> serde_json::Value {
     value
 }
 
-/// The pid-bearing remedy: kill exactly this process, then let the CLI start its own daemon.
+/// A read-only verb's one remedy: `slipfork up` hands the stale daemon over, so no kill is named.
 fn assert_stale_remedy(next: &str, pid: u32) {
+    let command = next.strip_prefix("next: ").unwrap_or(next);
+    assert_eq!(command, "slipfork up", "the remedy hands over: {next}");
     assert!(
-        next.contains(&format!("kill {pid} (the stale daemon)")),
-        "the remedy names pid {pid}: {next}"
-    );
-    assert!(next.contains("slipfork up"), "the remedy re-ups: {next}");
-    assert!(
-        !next.contains("systemctl"),
-        "a live pid needs no unit command: {next}"
+        !next.contains(&pid.to_string()),
+        "the remedy never names the old pid {pid}: {next}"
     );
 }
 
@@ -311,12 +308,10 @@ fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
     );
     assert_stale_stderr(&stderr, started_pid);
 
-    // Every machine verb carries the daemon's remedy exactly once, as pure JSON.
-    for verb in [
-        &["status", "--json"][..],
-        &["env", "--json"][..],
-        &["logs", "--json"][..],
-    ] {
+    // Every read-only machine verb carries the daemon's remedy exactly once, as pure JSON. The
+    // connecting verbs (`env`, `up`, ...) hand the stale daemon over instead; `migration_live`
+    // and `upgrade_handover_live` prove that path.
+    for verb in [&["status", "--json"][..], &["logs", "--json"][..]] {
         let output = client(&beta, &runtime, &state, root, verb);
         let value = refusal(&output, verb[0]);
         assert!(
