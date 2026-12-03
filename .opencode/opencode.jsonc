@@ -112,6 +112,9 @@
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/*", "effect": "deny" },
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/**", "effect": "deny" },
     { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
+    // AGENTS.md puts build targets, logs, loop images and lab stores on disk under /var/tmp.
+    { "action": "external_directory", "resource": "/var/tmp/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/var/tmp/**", "effect": "allow" },
     { "action": "external_directory", "resource": "~/.cache/*", "effect": "allow" },
     { "action": "external_directory", "resource": "~/.cargo/*", "effect": "allow" },
     { "action": "external_directory", "resource": "~/.rustup/*", "effect": "allow" },
