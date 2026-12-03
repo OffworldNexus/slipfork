@@ -16,6 +16,19 @@ permissions:
   - action: shell
     resource: "git push --set-upstream origin release/*"
     effect: allow
+  # Repository metadata (description, homepage, topics) set by the owner's request; never visibility/rename/delete.
+  - action: shell
+    resource: "gh repo edit --description *"
+    effect: allow
+  - action: shell
+    resource: "gh repo edit --homepage *"
+    effect: allow
+  - action: shell
+    resource: "gh repo edit --add-topic *"
+    effect: allow
+  - action: shell
+    resource: "gh repo view*"
+    effect: allow
   # Throwaway CI probe branches (reproduce runner-only failures); never develop/main.
   - action: shell
     resource: "git push origin ci/*"
