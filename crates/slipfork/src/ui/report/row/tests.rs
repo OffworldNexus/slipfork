@@ -389,3 +389,40 @@ fn a_docker_step_pads_its_lowercase_keyword_once_from_the_plan_width() {
     );
     assert!(!colored.contains("failed"), "a step repeats no state word");
 }
+
+/// A generic service failure carries no remedy of its own, so its catalog run is the one `next:`.
+#[test]
+fn a_service_failure_replays_its_catalog_run_as_its_one_next() {
+    let event = serde_json::json!({
+        "event": "failed",
+        "kind": "service",
+        "name": "broken",
+        "message": "service `broken` exited (exit 7)",
+        "run_id": "abc123",
+        "exit_code": 7,
+    });
+    let facts = FailureFacts::from_event(&event, None);
+    assert_eq!(facts.next, "slipfork logs -r abc123");
+    assert_eq!(facts.exit_code, Some(7));
+}
+
+/// The uv `requires-python` mismatch keeps its one cause line and its own single remedy, even
+/// though its catalog run is also recorded: the cause-specific fix replaces the generic replay.
+#[test]
+fn a_specific_remedy_replaces_the_catalog_replay_with_one_cause_and_one_next() {
+    let remedy = "use a base image whose Python satisfies `requires-python` (e.g. `FROM python:3.14-slim`), or lower `requires-python` in pyproject.toml";
+    let event = serde_json::json!({
+        "event": "failed",
+        "kind": "step",
+        "name": "uv sync",
+        "message": "No interpreter found for Python >=3.14 in the environment\n  hint: pods never download one",
+        "remedy": remedy,
+        "run_id": "def456",
+    });
+    let facts = FailureFacts::from_event(&event, None);
+    assert_eq!(
+        facts.reason,
+        "No interpreter found for Python >=3.14 in the environment"
+    );
+    assert_eq!(facts.next, remedy);
+}

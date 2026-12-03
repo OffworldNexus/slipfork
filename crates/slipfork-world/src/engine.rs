@@ -292,7 +292,14 @@ impl WorldEngine for BtrfsEngine {
         if !path.exists() {
             let dir = self.layout.world_envs(world);
             fs::create_dir_all(&dir).map_err(|source| Error::io("create", &dir, source))?;
-            Self::create_subvolume(&path)?;
+            // Services of one image start in the same instant and race here. The loser's create
+            // fails with `EEXIST` once the winner's subvolume is in place, so adopt that subvolume
+            // instead of failing the start. Any other create failure still surfaces unchanged.
+            match Self::create_subvolume(&path) {
+                Ok(()) => {}
+                Err(_) if btrfs::is_subvolume_path(&path).unwrap_or(false) => {}
+                Err(err) => return Err(err),
+            }
         }
         Ok(path)
     }

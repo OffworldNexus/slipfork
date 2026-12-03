@@ -276,10 +276,9 @@ fn wait_tcp(
             if let Some(tail) = tail.as_mut() {
                 tail.settle();
             }
-            return Err(BootFailure::with_remedy(
-                format!("`{label}` never opened `:{port}` within 10s"),
-                format!("run `slipfork logs {service}`"),
-            ));
+            return Err(BootFailure::new(format!(
+                "`{label}` never opened `:{port}` within 10s"
+            )));
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -342,10 +341,10 @@ fn wait_unix(
     if let Some(fault) = last_fault {
         return Err(BootFailure::with_remedy(fault.to_string(), fault.remedy()));
     }
-    Err(BootFailure::with_remedy(
-        format!("`{label}` never opened `{}` within 10s", socket.display()),
-        format!("run `slipfork logs {service}`"),
-    ))
+    Err(BootFailure::new(format!(
+        "`{label}` never opened `{}` within 10s",
+        socket.display()
+    )))
 }
 
 fn wait_portless(
@@ -387,22 +386,21 @@ fn pod_health(pods_dir: &Path, service: &str) -> Option<ServiceHealth> {
     Some(classify_service(status.exit_code))
 }
 
-/// The one failure a premature pod exit produces, carrying its code only when it is known.
+/// The one failure a premature pod exit produces, carrying its code only when it is known. It has
+/// no remedy of its own: the catalog run that captured the exit is the one `next:` a human replays
+/// (`slipfork logs -r <id>`), and a generic `slipfork logs <service>` hint must not displace it.
 fn exit_failure(service: &str, health: ServiceHealth) -> BootFailure {
     match health {
-        ServiceHealth::Exited(0) => BootFailure::with_remedy(
-            format!("service `{service}` exited before it was ready"),
-            format!("run `slipfork logs {service}`"),
-        ),
-        ServiceHealth::Exited(code) => BootFailure::with_remedy(
-            format!("service `{service}` exited (exit {code})"),
-            format!("run `slipfork logs {service}`"),
-        )
-        .with_exit_code(code),
-        ServiceHealth::Running => BootFailure::with_remedy(
-            format!("service `{service}` exited during boot"),
-            format!("run `slipfork logs {service}`"),
-        ),
+        ServiceHealth::Exited(0) => {
+            BootFailure::new(format!("service `{service}` exited before it was ready"))
+        }
+        ServiceHealth::Exited(code) => {
+            BootFailure::new(format!("service `{service}` exited (exit {code})"))
+                .with_exit_code(code)
+        }
+        ServiceHealth::Running => {
+            BootFailure::new(format!("service `{service}` exited during boot"))
+        }
     }
 }
 

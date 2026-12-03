@@ -7,6 +7,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use slipfork_world::{
@@ -126,6 +128,55 @@ fn a_world_venv_is_kept_forks_independently_and_drops_with_its_owner() {
 
     engine.drop_world(&world).expect("drop world");
     assert!(!layout.world_envs(&world).exists(), "world venv is gone");
+    assert!(!layout.world(&world).exists());
+    let _ = fs::remove_dir_all(&run);
+}
+
+/// Services of one image start in the same instant and each resolves the venv, so concurrent
+/// `ensure_env` calls for one `(world, image)` must all succeed on one shared subvolume.
+#[test]
+fn concurrent_ensure_env_adopts_one_subvolume() {
+    const CALLERS: usize = 8;
+    let run = live_run_root();
+    let store = run.join("mount");
+    fs::create_dir_all(&store).expect("create mount");
+    let engine = BtrfsEngine::new(StoreLayout::new(&store));
+    let layout = engine.layout().clone();
+    let world = WorldName::parse("race").expect("world name");
+    engine.create_world(&world).expect("create world");
+
+    let barrier = Barrier::new(CALLERS);
+    let results = thread::scope(|scope| {
+        let handles: Vec<_> = (0..CALLERS)
+            .map(|_| {
+                let engine = engine.clone();
+                let world = world.clone();
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    engine.ensure_env(&world, "dev")
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("caller thread must not panic"))
+            .collect::<Vec<_>>()
+    });
+
+    let env = layout.world_env(&world, "dev");
+    for result in &results {
+        match result {
+            Ok(path) => assert_eq!(path, &env, "every caller resolves the same venv"),
+            Err(err) => panic!("concurrent ensure_env must adopt the winner's subvolume: {err:?}"),
+        }
+    }
+    assert!(
+        is_subvolume_path(&env).expect("probe venv"),
+        "the shared venv is one subvolume"
+    );
+
+    engine.drop_world(&world).expect("drop world");
     assert!(!layout.world(&world).exists());
     let _ = fs::remove_dir_all(&run);
 }

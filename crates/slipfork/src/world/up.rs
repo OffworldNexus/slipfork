@@ -126,6 +126,8 @@ impl Session {
         };
         let began = Instant::now();
         let mut remedy: Option<String> = None;
+        // The failed step's catalog run: the one `next:` a generic failure replays.
+        let mut run_id: Option<String> = None;
         let mut line = 0_u32;
         let mut nodes = Vec::new();
         let mut tui = BootTui::boot(
@@ -168,6 +170,9 @@ impl Session {
                 if let Some(value) = event["remedy"].as_str() {
                     remedy = Some(value.to_owned());
                 }
+                if event["event"].as_str() == Some("failed") {
+                    run_id = event["run_id"].as_str().map(str::to_owned);
+                }
                 if let Some(value) = event["line"].as_u64() {
                     line = u32::try_from(value).unwrap_or(0);
                 }
@@ -195,14 +200,17 @@ impl Session {
             }
             Ok(_) => ExitCode::FAILURE,
             Err(error) => {
-                let next = remedy.unwrap_or_else(|| {
-                    if line > 0 {
-                        format!("fix Forkfile:{line}, then run `slipfork up`")
-                    } else {
-                        "run `slipfork logs` for the failing step, then retry `slipfork up`"
-                            .to_owned()
-                    }
-                });
+                // A cause-specific remedy wins; otherwise the failed run's replay is the one `next:`.
+                let next = remedy
+                    .or_else(|| run_id.map(|id| format!("slipfork logs -r {id}")))
+                    .unwrap_or_else(|| {
+                        if line > 0 {
+                            format!("fix Forkfile:{line}, then run `slipfork up`")
+                        } else {
+                            "run `slipfork logs` for the failing step, then retry `slipfork up`"
+                                .to_owned()
+                        }
+                    });
                 self.lifecycle_failure(
                     Failure::remedied(error.code.clone(), error.message.clone(), next),
                     args.json,

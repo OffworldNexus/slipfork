@@ -123,6 +123,11 @@ jobs:
           shm_gb=$(( $(df -Pk /dev/shm | awk 'NR==2 {print $2}') / 1048576 ))
           [ "$shm_gb" -ge 4 ] || { echo "error: /dev/shm is ${shm_gb}G, below the 4G the live suites need; next: sudo mount -o remount,size=4G /dev/shm" >&2; exit 1; }
           stat -f -c 'dev/shm fstype magic: %t' /dev/shm
+      # `uv_dev_live` runs plain `uv run` and fails closed without uv on PATH, so the live job pins
+      # the uv this lab runs (0.13.12) instead of depending on whatever the runner image ships.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.12"
       - name: Live suites (make live-test)
         run: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test
       - name: Unmount the loop file
