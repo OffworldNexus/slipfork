@@ -1,8 +1,10 @@
 //! Streaming verbs: `exec` target resolution and the `shell` → `exec` pipe hand-off.
 //!
-//! The daemon never re-renders output: it forwards typed `line`/`divider`/`eof` events and lets
-//! the CLI own gutters and colour. Targets resolve against the typed `ps` projection, never by
-//! re-compiling the `Forkfile` in the CLI; the real-PTY links live in [`super::pty`].
+//! The daemon never re-renders output: it forwards typed `line`/`divider`/`note`/`eof` events and
+//! lets the CLI own gutters and colour. Targets resolve against the typed `ps` projection, never by
+//! re-compiling the `Forkfile` in the CLI; the real-PTY links live in [`super::pty`]. A service that
+//! is not running, or an image id, resolves to a [`OneOffSpec`]: the supervisor starts a fresh pod
+//! for it, and the daemon discards that pod when the command ends.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,38 +37,47 @@ const DATABASES: &[PsKind] = &[PsKind::Postgres];
 /// Kinds `slipfork exec --select redis` may target.
 const CACHES: &[PsKind] = &[PsKind::Redis];
 
-/// One validated `exec` destination: the owning project, pod id, and argv.
+/// One validated `exec` destination inside a live pod: the owning project, pod id, and argv.
 pub(super) struct ExecTarget {
     pub(super) project: PathBuf,
     pub(super) pod: String,
     pub(super) argv: Vec<String>,
 }
 
-impl Core {
-    /// Resolves one `exec` target and opens its world stream; the caller pumps stdin.
-    pub(crate) fn open_exec(&mut self, params: &Value) -> Result<(StreamClient, bool), Failure> {
-        let ExecTarget { project, pod, argv } = self.resolve_exec(params)?;
-        let stdin = params
-            .get("stdin")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let pods_dir = self.live_pods_dir(&project)?;
-        let mut client = StreamClient::open(&pods_dir)
-            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
-        client
-            .send(&Request::Exec {
-                v: PROTOCOL_VERSION,
-                id: "daemon-exec".to_owned(),
-                pod,
-                argv,
-                stdin,
-            })
-            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
-        Ok((client, stdin))
-    }
+/// A one-off `exec`: a fresh pod from `image`, with `subject`'s env, started for one command.
+pub(super) struct OneOffSpec {
+    pub(super) project: PathBuf,
+    /// The service id, or the image id when the target was an image.
+    pub(super) subject: String,
+    pub(super) image: String,
+    /// Whether the target was a declared service that is not running (as opposed to an image id).
+    pub(super) service: bool,
+    pub(super) argv: Vec<String>,
+}
 
+impl OneOffSpec {
+    /// The one dim line `exec` prints before the command starts in its fresh pod.
+    pub(super) fn note(&self) -> String {
+        if self.service {
+            format!(
+                "{} isn't running; running in a fresh pod of image {}",
+                self.subject, self.image
+            )
+        } else {
+            format!("running in a fresh pod of image {}", self.image)
+        }
+    }
+}
+
+/// How one `exec` target resolved: a live pod to enter, or a one-off pod to start first.
+pub(super) enum ExecLookup {
+    Running(ExecTarget),
+    OneOff(OneOffSpec),
+}
+
+impl Core {
     /// Resolves one `exec` `target`/`argv` pair against the live roster; the one validation path.
-    pub(super) fn resolve_exec(&mut self, params: &Value) -> Result<ExecTarget, Failure> {
+    pub(super) fn resolve_exec(&mut self, params: &Value) -> Result<ExecLookup, Failure> {
         let project = project_param(params)?;
         let select = params
             .get("select")
@@ -104,8 +115,45 @@ impl Core {
                 }
             }
         }
+        if world_rows(&reply, &project).next().is_none() {
+            return Err(Failure::new(
+                "no-world",
+                "no world is running in this directory",
+            ));
+        }
+        if let Some(target) = target
+            && !ids.iter().any(|id| id == target)
+            && let Some(spec) = one_off_for(&reply, &project, target, kinds, &argv)
+        {
+            return Ok(ExecLookup::OneOff(spec));
+        }
         let pod = choose(target, &ids, select)?;
-        Ok(ExecTarget { project, pod, argv })
+        Ok(ExecLookup::Running(ExecTarget { project, pod, argv }))
+    }
+
+    /// Opens the world stream for one resolved live `exec` target; the caller pumps stdin.
+    pub(super) fn open_exec(
+        &mut self,
+        params: &Value,
+        target: &ExecTarget,
+    ) -> Result<(StreamClient, bool), Failure> {
+        let stdin = params
+            .get("stdin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let pods_dir = self.live_pods_dir(&target.project)?;
+        let mut client = StreamClient::open(&pods_dir)
+            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
+        client
+            .send(&Request::Exec {
+                v: PROTOCOL_VERSION,
+                id: "daemon-exec".to_owned(),
+                pod: target.pod.clone(),
+                argv: target.argv.clone(),
+                stdin,
+            })
+            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
+        Ok((client, stdin))
     }
 
     /// Resolves one `shell` target into the `exec` payload the daemon relays for a piped stdio.
@@ -140,6 +188,34 @@ impl Core {
                 .ok_or_else(|| Failure::new("no-world", "no world is running in this directory")),
         }
     }
+}
+
+/// A non-running declared service, or an image id, that a one-off pod can start from.
+fn one_off_for(
+    reply: &PsReply,
+    project: &Path,
+    target: &str,
+    kinds: &[PsKind],
+    argv: &[String],
+) -> Option<OneOffSpec> {
+    let service = world_rows(reply, project).find_map(|world| {
+        world.services.iter().find(|service| {
+            service.id == target
+                && kinds.contains(&service.kind)
+                && matches!(service.kind, PsKind::Service | PsKind::Image)
+        })
+    })?;
+    let (image, service_target) = match service.kind {
+        PsKind::Image => (service.id.clone(), false),
+        _ => (service.image.clone()?, true),
+    };
+    Some(OneOffSpec {
+        project: project.to_path_buf(),
+        subject: service.id.clone(),
+        image,
+        service: service_target,
+        argv: argv.to_vec(),
+    })
 }
 
 fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, Failure> {

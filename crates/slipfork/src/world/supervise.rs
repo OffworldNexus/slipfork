@@ -134,6 +134,10 @@ fn supervisor_main(
     })?);
     let pods_dir = runtime.pods_dir().to_path_buf();
     let world_dir = runtime.world_dir();
+    // The one-off door answers `exec` into a service that is not running, or an image, for as long
+    // as this supervisor lives; it is bound before any pod boots so a crash-looping service never
+    // closes it.
+    crate::world::oneoff::serve(Arc::clone(&runtime), &pods_dir)?;
 
     // Epoch-paired stamps gate every conditional skip: `fork` snapshots the world and each typed
     // PG sibling together, so matching pairs reuse `@<tool>` and `before-start`/`pre-deploy`

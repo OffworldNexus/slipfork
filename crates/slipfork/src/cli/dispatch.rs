@@ -120,11 +120,8 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             argv,
         } => {
             if argv.is_empty() {
-                return usage_error(
-                    "`exec` needs `--` before the command, e.g. `slipfork exec api -- pytest -q`",
-                    "run `slipfork exec --help` to see the shipped form",
-                    &renderer,
-                );
+                let (message, next) = exec_needs_command(target.as_deref());
+                return usage_error(&message, &next, &renderer);
             }
             session.exec(&ExecArgs {
                 target,
@@ -269,6 +266,18 @@ fn print_help(topic: Option<&str>, renderer: &ReportRenderer) -> ExitCode {
 fn usage_error(message: &str, next: &str, renderer: &ReportRenderer) -> ExitCode {
     let _ = renderer.emit(&Report::failure(Failure::new("usage", message, next)));
     ExitCode::from(2)
+}
+
+/// The refusal for `exec` without `--`: its message and `next:` remedy. A named target points at
+/// `slipfork shell <target>`, the verb that opens an interactive shell in that same service.
+fn exec_needs_command(target: Option<&str>) -> (String, String) {
+    let message =
+        "`exec` needs `--` before the command, e.g. `slipfork exec api -- pytest -q`".to_owned();
+    let next = match target {
+        Some(target) => format!("run `slipfork shell {target}` for an interactive shell"),
+        None => "run `slipfork exec --help` to see the shipped form".to_owned(),
+    };
+    (message, next)
 }
 
 /// Names the argument clap found missing, with the one remedy for the invoked verb.

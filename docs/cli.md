@@ -52,7 +52,7 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 | `slipfork logs [-f] [-a] [-t] [--since <TIME>] [--until <TIME>] [--last <N>] [TARGETS]...` | Merged service logs; `-a` adds postgres, redis, and s3 resource pods; several targets merge in time order |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one recorded step run; bare `-r` replays the latest failed run, and `--runs` lists the whole catalog |
 | `slipfork shell <TARGET>` | Real PTY: `bash`/`sh`, `psql`, or `redis-cli` for one declared target |
-| `slipfork exec [-i\|--no-interactive] [TARGET] -- <CMD>...` | Run a command inside a pod; exit code forwarded, real PTY on a terminal |
+| `slipfork exec [-i\|--no-interactive] [TARGET] -- <CMD>...` | Run a command inside a running service, or in a fresh one-off pod for a service that is not running or an image id; exit code forwarded |
 | `slipfork env [COMPONENT] [--reveal] [-F FEATURES]` | Resolved runtime variables, secrets redacted; `--reveal` needs an interactive terminal |
 | `slipfork features [CHANGES]... [-F FEATURES]` | This world's features, or persisted edits: `+mail`, `-dev`, `enable <f>`, `disable <f>`, `reset` |
 | `slipfork secret list\|set\|unset` | Manage local offline secrets as `COMPONENT.KEY`; `set` reads one value from stdin |
@@ -74,9 +74,17 @@ component through the per-user daemon.
 
 The relay forwards the child's own escapes untouched; only Slipfork's own output obeys `NO_COLOR`.
 
+A service that is not running (failed, crashed, or stopped), or an image id, still runs the command.
+Slipfork starts a fresh one-off pod from the target's image, with the service's env, the dev mount,
+its workdir and the world's `/opt/slipfork/venv`. It prints one dim line first and stops the pod
+when the command exits; if it cannot remove the pod, a warning names `slipfork down`. The service's state never changes, so `slipfork ps` still shows
+`web failed` afterwards. `slipfork exec web` without `--` names `slipfork shell web`, and a world
+that is down names `slipfork up`.
+
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY
 $ echo piped | slipfork exec api -- cat    # piped stdin still streams
+$ slipfork exec web -- uv sync             # web crashed at start: one dim line, then a fresh pod
 ```
 
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (`~150–365ms`, asserted `< 500ms`)

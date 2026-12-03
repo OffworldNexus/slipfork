@@ -7,6 +7,7 @@
 use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -16,7 +17,15 @@ use slipfork_world::control::{FrameLines, InitFrame, StreamFrame};
 use super::super::frames::{FrameReader, write_frame};
 use super::super::{Daemon, Failure, wire};
 use super::pty::PtyLink;
-use super::stream::finish;
+use super::stream::{ExecLookup, ExecTarget, finish};
+use crate::world::oneoff;
+
+/// A one-off pod this `exec` started: the door that made it, its id, and the dim line it prints.
+struct OneOffPod {
+    pods_dir: PathBuf,
+    pod: String,
+    note: String,
+}
 
 impl Daemon {
     /// Relays one `shell`: a real PTY master for a terminal, or the `exec` pipe path otherwise.
@@ -42,10 +51,13 @@ impl Daemon {
             return self.handle_exec(&exec, reader, writer);
         }
         let link = self.core()?.open_pty(&request.params)?;
-        self.relay_world_pty(reader, writer, link)
+        self.relay_world_pty(reader, writer, link, None)
     }
 
     /// Relays one `exec`: a PTY master under `tty: true`, else world frames plus client input.
+    ///
+    /// A service that is not running, or an image id, first starts a fresh one-off pod. That pod is
+    /// discarded when the command ends, however it ends, so no pod outlives its `exec`.
     pub(in crate::daemon) fn handle_exec(
         &self,
         request: &wire::Request,
@@ -57,12 +69,72 @@ impl Daemon {
             .get("tty")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if tty {
-            let link = self.core()?.open_exec_pty(&request.params)?;
-            return self.relay_world_pty(reader, writer, link);
+        // The supervisor builds the one-off pod, so the core lock is released before it boots.
+        let lookup = self.core()?.resolve_exec(&request.params)?;
+        let (target, one_off) = match lookup {
+            ExecLookup::Running(target) => (target, None),
+            ExecLookup::OneOff(spec) => {
+                let note = spec.note();
+                let pods_dir = self.core()?.live_pods_dir(&spec.project)?;
+                let pod = oneoff::launch(&pods_dir, &spec.subject, &spec.image)
+                    .map_err(|error| Failure::new("oneoff-failed", error))?;
+                let target = ExecTarget {
+                    project: spec.project,
+                    pod: pod.clone(),
+                    argv: spec.argv,
+                };
+                (
+                    target,
+                    Some(OneOffPod {
+                        pods_dir,
+                        pod,
+                        note,
+                    }),
+                )
+            }
+        };
+        let note = one_off.as_ref().map(|one_off| one_off.note.as_str());
+        let outcome = if tty {
+            self.core()
+                .and_then(|mut core| core.open_exec_pty(&request.params, &target))
+                .and_then(|link| self.relay_world_pty(reader, writer, link, note))
+        } else {
+            self.relay_exec_frames(request, reader, writer, &target, note)
+        };
+        if let Some(one_off) = one_off
+            && let Err(error) = oneoff::discard(&one_off.pods_dir, &one_off.pod)
+        {
+            // The pod is still in the world: say so on the stream, before the final reply.
+            let line = format!(
+                "warning: could not remove one-off pod {}: {error}\nnext: slipfork down",
+                one_off.pod
+            );
+            let frame = wire::event(&request.id, json!({ "kind": "warning", "line": line }));
+            let _ = write_frame(writer, &frame);
         }
-        let (mut client, stdin) = self.core()?.open_exec(&request.params)?;
+        outcome
+    }
+
+    /// The pipe `exec`: the one dim note, then typed output frames out and client input in.
+    fn relay_exec_frames(
+        &self,
+        request: &wire::Request,
+        reader: &mut FrameReader,
+        writer: &mut UnixStream,
+        target: &ExecTarget,
+        note: Option<&str>,
+    ) -> Result<Value, Failure> {
+        let (mut client, stdin) = self.core()?.open_exec(&request.params, target)?;
         let id = request.id.clone();
+        if let Some(note) = note {
+            let frame = wire::event(&id, json!({ "kind": "note", "line": note }));
+            if write_frame(writer, &frame).is_err() {
+                return Err(Failure::new(
+                    "client-gone",
+                    "the client closed during `exec`",
+                ));
+            }
+        }
         let pump = if stdin {
             Some(
                 client
@@ -116,15 +188,24 @@ impl Daemon {
     }
 
     /// The one PTY relay: hand the master to the client, pump resizes, read the final `exit`.
+    ///
+    /// The descriptor's payload is `pty`, or `pty` + newline + the one-off note the CLI prints
+    /// before attaching: a note cannot travel as a frame, because the client reads the descriptor
+    /// first.
     fn relay_world_pty(
         &self,
         reader: &mut FrameReader,
         writer: &mut UnixStream,
         PtyLink { mut socket, master }: PtyLink,
+        note: Option<&str>,
     ) -> Result<Value, Failure> {
-        slipfork_world::fdpass::send_fd(writer, b"pty", Some(master.as_fd())).map_err(|error| {
-            Failure::new("client-gone", format!("send the PTY descriptor: {error}"))
-        })?;
+        let payload = match note {
+            Some(note) => format!("pty\n{note}").into_bytes(),
+            None => b"pty".to_vec(),
+        };
+        slipfork_world::fdpass::send_fd(writer, &payload, Some(master.as_fd())).map_err(
+            |error| Failure::new("client-gone", format!("send the PTY descriptor: {error}")),
+        )?;
         drop(master);
         let resizes = socket.try_clone().map_err(|error| {
             Failure::new(

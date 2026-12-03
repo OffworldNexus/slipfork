@@ -132,17 +132,21 @@ impl Session {
         params: Value,
         json: bool,
     ) -> ExitCode {
-        let (id, master) = match client.call_pty(method, params) {
+        let (id, master, note) = match client.call_pty(method, params) {
             Ok(received) => received,
             Err(error) => return self.exact_fail(&error, method, json),
         };
+        if let Some(note) = note {
+            let _ = self.renderer().write_note(0, &note, &mut std::io::stderr());
+        }
         if let Err(error) = pty::attach(client, &id, &master) {
             drop(master);
             let next = format!("retry `slipfork {method}` from a real terminal");
             return self.report("pty", &error.to_string(), &next, json);
         }
         drop(master);
-        match client.finish_pty(&id, method) {
+        let mut renderer = StreamRenderer::verbatim(self.renderer());
+        match client.finish_pty(&id, method, &mut |event| renderer.event(event)) {
             Ok(value) => match value.get("exit").and_then(Value::as_i64) {
                 Some(code) => exit_status(code),
                 None => self.report(

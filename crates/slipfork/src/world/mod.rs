@@ -12,6 +12,7 @@ mod heads;
 mod host;
 mod init;
 mod inputs;
+pub(crate) mod oneoff;
 mod runtime;
 mod supervise;
 mod target;

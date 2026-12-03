@@ -4834,3 +4834,47 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T00:11 [M3.232] (lead) status active -> done
 - 2026-12-03T01:14 [M3.231] (conductor) status active -> ready
 - 2026-12-03T01:14 [M3.231] (conductor) lead hit the usage limit mid-slice; unverified edits saved as git stash 'M3.231 partial'; not release-blocking (PR #9 green at 5019fcc)
+- 2026-12-03T01:19 [M3.233] (conductor) created (task) @uv: setup pod destroys the host .venv and links to a Python the service pod lacks
+- 2026-12-03T01:19 [M3.233] (conductor) status ready -> active
+- 2026-12-03T01:22 [M3.234] (conductor) created (task) exec can't reach a crashed service, and its remedy loops back to up
+- 2026-12-03T02:34 [M3.235] (conductor) created (task) Upgrade: a newer CLI should hand over from an older running daemon instead of asking for a manual kill
+- 2026-12-03T02:39 [M3.236] (unknown) created (task) M3.233 gate follow-ups: env concurrency, LOC splits, weak tests, stale-daemon UX, pnpm audit
+- 2026-12-03T02:57 [M3.233] (unknown) status active -> done
+- 2026-12-03T02:57 [M3.233] (lead) done: live gate at 66767c2 (uv_dev_live, world_env_live, owner flow a-h PASS)
+- 2026-12-03T02:57 [M3.234] (unknown) status ready -> active
+- 2026-12-03T03:07 [M3.234] (unknown) status active -> ready
+- 2026-12-03T03:07 [M3.233] (unknown) status done -> active
+- 2026-12-03T09:14 [M3.233] (unknown) status active -> done
+- 2026-12-03T09:14 [M3.234] (unknown) status ready -> active
+- 2026-12-03T10:52 [M3.234] (lead) attempt 1/3 started
+- 2026-12-03T10:52 [M3.234] (lead) base 575d61e00dbb31aec8e86864b9d6887f4db3b875
+- 2026-12-03T11:01 [M3.237] (lead) created (task) M3.234 Triad follow-ups: one-off door wire ownership, control-socket helper, one_off_for struct, one-off liveness flag
+- 2026-12-03T11:20 [M3.234] (lead) edited fields
+- 2026-12-03T11:20 [M3.234] (lead) scope: Makefile added to paths to register slipfork/critical_oneoff_live in LIVE_SUITES (the one-off journey was not in the live set on the first gate run)
+- 2026-12-03T11:20 [M3.234] (lead) live run 1 (before the suite was registered): make live-test 19/19 PASS on the droplet (cold store, /tmp/m3234-live.log); critical_oneoff_live was NOT in LIVE_S
+- 2026-12-03T11:20 [M3.234] (lead) correction: run 1 output path is /var/tmp/m3234-live.log (not /tmp)
+- 2026-12-03T11:20 [M3.231] (lead) edited fields
+- 2026-12-03T11:20 [M3.231] (lead) scope: added the live-suite drift check (tools/tests/test_live_suites.py) and Makefile to paths; acceptance extended below
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_status_live/: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_btrfs_live/: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.2
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): fork_flat_live/: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_oci_live/: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.63s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_dockerfile_live/: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished i
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_pod_runtime/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_snapshot_graph/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): pod_control_lab/: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): pod_run_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_world_journey/: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_heads_live/: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.5
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_fork_live/: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 136.
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_registry_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): logs_colour_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): logs_last_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.71s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): uv_dev_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.02s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): world_env_live/: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): image_rpc/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): dead_root_btrfs/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.61s
+- 2026-12-03T11:34 [M3.234] (lead) live gate (20/20, cold store, make live-test): critical_oneoff_live/: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.
+- 2026-12-03T11:34 [M3.234] (lead) live gate: make live-test 20/20 PASS on the droplet (LIVE_RESET=1, cold store; /var/tmp/m3234-live2.log). Driven through do_vm.py ssh because do_vm.py test cove
+- 2026-12-03T11:34 [M3.234] (lead) status active -> review
+- 2026-12-03T11:34 [M3.234] (lead) status review -> done

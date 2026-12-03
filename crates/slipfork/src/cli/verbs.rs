@@ -197,7 +197,9 @@ pub enum Command {
 
     /// Run a command inside a pod and forward its exit code.
     Exec {
-        /// Service or image id.
+        /// Service or image id. A service that is not running (failed, crashed, or stopped), or an
+        /// image id, runs the command in a fresh one-off pod of its image; the service's state is
+        /// never changed.
         target: Option<String>,
         /// Demand a real PTY; fails closed without an interactive terminal.
         #[arg(short = 'i', long, conflicts_with_all = ["no_interactive", "json"])]

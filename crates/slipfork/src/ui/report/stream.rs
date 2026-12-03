@@ -240,6 +240,10 @@ impl StreamRenderer {
             self.roster(event);
             return;
         }
+        // The one-off note is human-only: under `--json` it never becomes an NDJSON row.
+        if kind == "note" && self.json() {
+            return;
+        }
         if self.json() {
             let mut payload = json!({
                 "pod": pod,
@@ -274,6 +278,14 @@ impl StreamRenderer {
             }
             "divider" => {
                 self.write(&format!("{}\n", self.renderer.palette().meta(&line)));
+            }
+            // A one-off `exec`'s dim line: diagnostic prose on stderr, never the command's stdout.
+            "note" => {
+                let _ = self.renderer.write_note(0, &line, &mut std::io::stderr());
+            }
+            // A one-off pod that could not be removed: one plain warning line and its `next:`.
+            "warning" => {
+                let _ = self.renderer.emit_notice(StreamKind::Stderr, &line);
             }
             _ if self.layout == Layout::Replay => {
                 // The v3 replay row: 2-space indent, a dim clock in the gutter, then the glyph.

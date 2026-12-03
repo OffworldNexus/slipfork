@@ -28,6 +28,7 @@ mod helpers;
 mod identities;
 mod lifecycle;
 pub(crate) mod notes;
+mod oneoff;
 mod pods;
 mod ready;
 mod resources;
@@ -63,6 +64,8 @@ pub(super) struct WorldRuntime {
     services: Vec<ServiceNode>,
     resources: Vec<ResourceNode>,
     clones: Mutex<Vec<PathBuf>>,
+    /// Rootfs clones of the live one-off pods, keyed by pod id; `exec` reaps them on exit.
+    one_offs: Mutex<BTreeMap<String, PathBuf>>,
     live_world: AtomicBool,
     counter: AtomicUsize,
     total_steps: usize,
@@ -256,6 +259,7 @@ impl WorldRuntime {
             services: plan.services.clone(),
             resources: plan.resources.clone(),
             clones: Mutex::new(initial_clones),
+            one_offs: Mutex::new(BTreeMap::new()),
             live_world: AtomicBool::new(false),
             counter: AtomicUsize::new(0),
             total_steps: plan.steps.len(),
