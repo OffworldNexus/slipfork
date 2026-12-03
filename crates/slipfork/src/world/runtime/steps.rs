@@ -3,13 +3,48 @@
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
+use slipfork_forkfile::{PrequelTool, uv_interpreter_mismatch};
 use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream};
 
 use super::WorldRuntime;
 use super::exit_line;
-use super::helpers::{ServiceLaunch, dev_binds, merge_path, shell_command, upsert_env};
+use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
 use super::ready::{Ready, Staged};
 use crate::world::supervise::BootSink;
+
+/// The fix for a `requires-python` the image's own Python cannot satisfy; pods never download one.
+const UV_INTERPRETER_REMEDY: &str = "use a base image whose Python satisfies `requires-python` (e.g. `FROM python:3.14-slim`), or lower `requires-python` in pyproject.toml";
+
+#[cfg(test)]
+mod tests;
+
+/// uv's `hint:` advice under an error, plus its indented continuation rows. It is written for a
+/// terminal user, so the step gutter skips it while the run capture keeps every line.
+#[derive(Default)]
+struct UvHintBlock {
+    open: bool,
+}
+
+impl UvHintBlock {
+    /// Whether `line` belongs to a `hint:` block. Feed the transcript's lines in order.
+    fn hides(&mut self, line: &str) -> bool {
+        // uv colours its labels (`CLICOLOR_FORCE=1`), so match on the visible text only.
+        let plain: String = crate::ui::segments(line)
+            .filter(|(_, escape)| !escape)
+            .map(|(slice, _)| slice)
+            .collect();
+        let trimmed = plain.trim_start();
+        if trimmed.starts_with("hint:") {
+            self.open = true;
+            return true;
+        }
+        if self.open && plain.starts_with(char::is_whitespace) && !trimmed.is_empty() {
+            return true;
+        }
+        self.open = false;
+        false
+    }
+}
 
 impl WorldRuntime {
     pub(super) fn run_once(
@@ -43,6 +78,9 @@ impl WorldRuntime {
         let rootfs = self
             .clone_rootfs(&built.rootfs, &format!("boot{}", step.line), false)
             .map_err(BootFailure::new)?;
+        let binds = self
+            .pod_binds(step.image.as_deref(), dev.as_ref())
+            .map_err(BootFailure::new)?;
         let seq = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let mut env = self.pod_env_for(&step.subject, step.image.as_deref(), None);
         upsert_env(&mut env, env_refs);
@@ -59,16 +97,22 @@ impl WorldRuntime {
             ],
             inherited_env: built.inherited_env,
             env,
-            binds: dev_binds(&self.features, &self.project, dev.as_ref()),
+            binds,
             files: Vec::new(),
             identity: Some(identity),
         };
         // Setup and hook pods run to completion over `control.sock` with their pipes attached, so
         // independent nodes never stall behind a long `pre-deploy` seed.
+        let is_uv_install = PrequelTool::lookup("uv").is_some_and(|tool| tool.install == command);
+        let mut uv_hints = UvHintBlock::default();
         let mut tail: VecDeque<String> = VecDeque::new();
         let code = self
             .run_pod_once(&spec, &mut |stream, line| {
-                log.append_stream(stream, line);
+                if is_uv_install && uv_hints.hides(line) {
+                    log.append_captured(stream, line);
+                } else {
+                    log.append_stream(stream, line);
+                }
                 if tail.len() == 10 {
                     tail.pop_front();
                 }
@@ -82,6 +126,14 @@ impl WorldRuntime {
             // failed step is never reported against an empty `slipfork logs -r <id>`.
             let line = exit_line(&command, code);
             log.append_stream(Stream::Stdout, &line);
+            let tail: Vec<String> = tail.into();
+            // The image's Python cannot satisfy `requires-python`: name that one line and its fix,
+            // never uv's whole transcript.
+            if is_uv_install && let Some(cause) = uv_interpreter_mismatch(&tail) {
+                return Err(
+                    BootFailure::with_remedy(cause, UV_INTERPRETER_REMEDY).with_exit_code(code)
+                );
+            }
             let mut message = line;
             for line in tail {
                 message.push_str("\n  ");
@@ -121,6 +173,9 @@ impl WorldRuntime {
             .dev_mounts
             .dev_for(image, &built)
             .map_err(BootFailure::new)?;
+        let binds = self
+            .pod_binds(Some(image), dev.as_ref())
+            .map_err(BootFailure::new)?;
         let rootfs = self
             .clone_rootfs(&built.rootfs, &format!("svc-{sigma}"), true)
             .map_err(BootFailure::new)?;
@@ -143,14 +198,16 @@ impl WorldRuntime {
         let path = merge_path(&env, &built.inherited_env);
         let mut launch_env = Vec::new();
         let (argv, display) = if let (Some(label), Some((command, _))) = (&step.command, &bound) {
-            let launch = ServiceLaunch::resolve(
-                &self.project,
-                dev.as_ref()
+            let env_dir = self.env_dir(image);
+            let roots = LaunchRoots {
+                project: &self.project,
+                env: &env_dir,
+                workdir: dev
+                    .as_ref()
                     .map_or(built.workdir.as_str(), |mount| mount.workdir.as_str()),
-                &rootfs,
-                &path,
-                command,
-            );
+                rootfs: &rootfs,
+            };
+            let launch = ServiceLaunch::resolve(&roots, &path, command)?;
             launch_env = launch.env;
             (launch.argv, label.clone())
         } else if built.argv.is_empty() {
@@ -169,7 +226,7 @@ impl WorldRuntime {
             argv,
             inherited_env: built.inherited_env,
             env,
-            binds: dev_binds(&self.features, &self.project, dev.as_ref()),
+            binds,
             files: Vec::new(),
             identity: Some(identity),
         };

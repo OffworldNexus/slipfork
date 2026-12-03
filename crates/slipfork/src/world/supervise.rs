@@ -54,7 +54,8 @@ impl Session {
             Err(message) => {
                 let (message, embedded) = crate::ui::report::split_remedy(&message);
                 let next = embedded.unwrap_or_else(|| {
-                    "inspect `.slipfork/supervisor.log` for the boot cause".to_owned()
+                    "inspect the world's `host.boot.log` in the store logs for the boot cause"
+                        .to_owned()
                 });
                 let _ = self.renderer().emit(&Report::failure(Failure::new(
                     "supervise",
@@ -156,7 +157,9 @@ fn supervisor_main(
             )
             .is_some();
     // Paired world + PG stamps reuse trusted `@<tool>`/`pre-deploy` digests across warm `up` and `fork`.
-    let stamps = stamps_for(project, &stamp_store, trusted);
+    // A recorded `uv sync` digest never overrides disk: a missing or broken world venv re-syncs.
+    let stamps =
+        stamps_for(project, &stamp_store, trusted).distrust(runtime.env_stale_stamps(&plan.steps));
 
     let step_commands: Arc<Vec<Option<String>>> =
         Arc::new(plan.steps.iter().map(|step| step.command.clone()).collect());

@@ -28,7 +28,7 @@ use crate::daemon::rpc::{key_of, pid_alive, world_answers};
 use crate::world::features::WorldFeatures;
 
 pub(crate) use heal::settle;
-pub(crate) use plan::{Reconcile, reconcile};
+pub(crate) use plan::{Reconcile, reconcile, setup_envs_ready};
 
 /// What one `up` must do, decided under the daemon lock and executed outside it.
 pub(crate) enum UpAction {
@@ -109,9 +109,9 @@ pub(crate) fn require_env_refs(
 }
 
 /// Whether an `up` may stay Idle: never with `--no-cache`, and only on a matching head whose
-/// declared services already wrote their bundles.
-fn is_idle(no_cache: bool, head_matches: bool, bundled: bool) -> bool {
-    !no_cache && head_matches && bundled
+/// declared services already wrote their bundles and whose `uv` envs still exist on disk.
+fn is_idle(no_cache: bool, head_matches: bool, bundled: bool, envs_ready: bool) -> bool {
+    !no_cache && head_matches && bundled && envs_ready
 }
 
 /// The fail-closed notice for a fork whose ancestor checkout is genuinely missing.
@@ -139,6 +139,7 @@ impl Core {
         &mut self,
         params: &Value,
         desired: Option<&Head>,
+        envs_ready: bool,
     ) -> Result<UpAction, Failure> {
         let no_cache = params
             .get("no_cache")
@@ -160,6 +161,7 @@ impl Core {
             no_cache,
             self.head_matches(&row.checkout_path, &row.world_name, desired),
             plan::services_bundled(&row.checkout_path, &pods_dir),
+            envs_ready,
         ) {
             return Ok(UpAction::Idle(Box::new(Heal {
                 world: row.world_name.clone(),
@@ -385,11 +387,15 @@ impl Core {
             )
         })?;
         let pods_dir = RuntimePods::world_root(&self.host.runtime_dir, &world);
-        let log_dir = project.join(".slipfork");
+        // The boot log lives in the store's per-world capture dir, never the checkout: a write
+        // through the `/project` bind makes a dev server's reloader restart on every boot line.
+        let log_dir = boot_log_dir(&row.store_root, &world);
         fs::create_dir_all(&log_dir).map_err(|error| append::dir_refusal(&log_dir, &error))?;
-        // A read-only historical `supervisor.log` rotates instead of bricking `up`; the effective
+        // A checkout `supervisor.log` left by an older `up` is stale and Slipfork-owned; NotFound is normal.
+        let _ = fs::remove_file(project.join(".slipfork/supervisor.log"));
+        // A read-only historical host log rotates instead of bricking `up`; the effective
         // path is what failure tails read and what the user is told about, exactly once.
-        let log = append::AppendLog::open_or_rotate(&log_dir, "supervisor")?;
+        let log = append::AppendLog::open_or_rotate(&log_dir, HOST_BOOT_STEM)?;
         let (log_file, log_path, note) = log.into_parts();
         let mut command = Command::new(&self.host.exe);
         command.env_clear().envs(env);
@@ -452,6 +458,17 @@ impl Core {
     }
 }
 
+/// The host boot log's file stem: `host.boot.log` beside every service's `<id>.log`.
+///
+/// A Forkfile identifier is `[A-Za-z_][A-Za-z0-9_-]*` (`lexer/mod.rs`), so no service id contains
+/// the `.` that separates this stem from `.log`; a service `boot` writes `boot.log` instead.
+const HOST_BOOT_STEM: &str = "host.boot";
+
+/// A world's boot-log directory: the store's per-world capture dir, never the checkout.
+fn boot_log_dir(store_root: &std::path::Path, world: &WorldName) -> PathBuf {
+    slipfork_world::StoreLayout::at(store_root).world_logs(world)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -460,7 +477,58 @@ mod tests {
     use serde_json::json;
     use slipfork_world::WorldName;
 
-    use super::{invoking_env, is_idle, missing_checkout, unset_env_ref};
+    use super::{
+        HOST_BOOT_STEM, boot_log_dir, invoking_env, is_idle, missing_checkout, unset_env_ref,
+    };
+
+    /// `up` appends its host boot log under the store, so a checkout never gains `host.boot.log`
+    /// or `supervisor.log` while the lab boots (the live suite asserts this on a real boot).
+    #[test]
+    fn boot_log_never_lands_in_the_checkout() {
+        let root = tempfile::TempDir::new_in("/var/tmp").expect("disk-backed root");
+        let checkout = root.path().join("checkout");
+        let store = root.path().join("store");
+        std::fs::create_dir_all(checkout.join(".slipfork")).expect("checkout stamps dir");
+        let world = WorldName::parse("demo").expect("valid world");
+        let log_dir = boot_log_dir(&store, &world);
+        assert!(log_dir.starts_with(&store), "{}", log_dir.display());
+        std::fs::create_dir_all(&log_dir).expect("store logs dir");
+        let log = super::append::AppendLog::open_or_rotate(&log_dir, HOST_BOOT_STEM)
+            .expect("host boot log");
+        assert_eq!(log.path(), log_dir.join(format!("{HOST_BOOT_STEM}.log")));
+        assert!(!checkout.join(".slipfork/host.boot.log").exists());
+        assert!(!checkout.join(".slipfork/supervisor.log").exists());
+    }
+
+    /// A service id `boot` writes `<world_logs>/boot.log`; the host log must never share that path.
+    #[test]
+    fn service_boot_never_maps_to_the_host_boot_log() {
+        let store = std::path::Path::new("/nonexistent/store");
+        let world = WorldName::parse("demo").expect("valid world");
+        let host = boot_log_dir(store, &world).join(format!("{HOST_BOOT_STEM}.log"));
+        let service = slipfork_world::StoreLayout::at(store).pod_log(&world, "boot");
+        assert_eq!(service, boot_log_dir(store, &world).join("boot.log"));
+        assert_ne!(host, service);
+    }
+
+    /// The host stem is not a Forkfile identifier, while a plain `boot` service id still is.
+    #[test]
+    fn host_boot_stem_fails_the_service_id_grammar() {
+        let service = |id: &str| {
+            slipfork_forkfile::parse(&format!(
+                "# forkfile: 0.1\non mail {{\n  image mailpit from axllent/mailpit:latest {{\n    service {id} {{\n      port 8025\n    }}\n  }}\n}}\n"
+            ))
+        };
+        assert!(
+            service("boot").is_ok(),
+            "control: a plain `boot` id must parse: {:?}",
+            service("boot").err()
+        );
+        assert!(
+            service(HOST_BOOT_STEM).is_err(),
+            "`{HOST_BOOT_STEM}` must not parse as an id"
+        );
+    }
 
     /// `$env.KEY` resolves only from the request's own `env`: a key absent there is unset even
     /// when the daemon process happens to carry it, because the daemon never looks.
@@ -499,13 +567,26 @@ mod tests {
     /// A matching head is Idle only with a warm cache and every declared service bundled.
     #[test]
     fn no_cache_never_idles_even_with_a_matching_head() {
-        assert!(is_idle(false, true, true), "a warm matching world is Idle");
         assert!(
-            !is_idle(true, true, true),
+            is_idle(false, true, true, true),
+            "a warm matching world is Idle"
+        );
+        assert!(
+            !is_idle(false, true, true, false),
+            "a deleted uv env under a matching head re-syncs, never `up to date`"
+        );
+        assert!(
+            !is_idle(true, true, true, true),
             "`--no-cache` always re-plans and rebuilds"
         );
-        assert!(!is_idle(false, false, true), "a changed head reconciles");
-        assert!(!is_idle(false, true, false), "a missing bundle reconciles");
+        assert!(
+            !is_idle(false, false, true, true),
+            "a changed head reconciles"
+        );
+        assert!(
+            !is_idle(false, true, false, true),
+            "a missing bundle reconciles"
+        );
     }
 
     /// The fail-closed ancestor notice names the role, world, and path with exactly one remedy.

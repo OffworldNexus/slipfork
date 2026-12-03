@@ -81,10 +81,8 @@ impl Core {
             .fork(&project, &world, &fork)
             .map_err(|error| btrfs_failure(&error, &project))?;
         let snapshot_ms = elapsed_ms(snapshot_started);
-        // Keep `.slipfork/*.stamp` hashes intact while stripping the parent world's live
-        // supervisor log so the fork starts with its own clean boot log. The world handle lives in
-        // the ledger row, never in a checkout file.
-        let _ = std::fs::remove_file(paths.project.join(".slipfork/supervisor.log"));
+        // Keep `.slipfork/*.stamp` hashes intact. Boot logs live in the store, never the checkout,
+        // so no checkout file carries a parent world's boot output into its fork.
         emit(snapshot.finished("snapshot".to_owned(), "project + world data", snapshot_ms));
         let git_started = Instant::now();
         let git_name = format!("branch {name}");

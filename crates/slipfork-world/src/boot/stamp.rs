@@ -7,6 +7,7 @@ pub use epoch::{
     plan_epoch, step_digest, write_pg_checkpoint, write_pg_checkpoints,
 };
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -56,6 +57,9 @@ pub struct StampStore {
     root: PathBuf,
     trusted: bool,
     fork_stamp: Option<WorldStamp>,
+    /// Stamp keys whose recorded digest matches but whose on-disk outcome does not (an env that is
+    /// missing, empty, or broken inside its image). Disk always overrides the recorded digest.
+    stale: BTreeSet<String>,
 }
 
 impl StampStore {
@@ -66,7 +70,15 @@ impl StampStore {
             root: project.join(".slipfork"),
             trusted,
             fork_stamp: None,
+            stale: BTreeSet::new(),
         }
+    }
+
+    /// Refuses to skip the conditional steps named by `keys` on this boot, whatever their digest.
+    #[must_use]
+    pub fn distrust(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.stale.extend(keys);
+        self
     }
 
     /// Builds a store for a forked world: when `trusted` is true, `fork_stamp` also gates
@@ -77,13 +89,15 @@ impl StampStore {
             root: project.join(".slipfork"),
             trusted,
             fork_stamp: trusted.then_some(fork_stamp).flatten(),
+            stale: BTreeSet::new(),
         }
     }
 
-    /// Whether the recorded stamp equals the planned digest.
+    /// Whether the recorded stamp equals the planned digest and disk has not contradicted it.
     #[must_use]
     pub fn is_current(&self, stamp: &StepStamp) -> bool {
         self.trusted
+            && !self.stale.contains(&stamp.key)
             && fs::read_to_string(self.root.join(&stamp.key))
                 .is_ok_and(|text| text.trim() == stamp.digest)
     }

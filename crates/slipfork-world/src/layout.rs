@@ -26,6 +26,9 @@ pub const WORLDS_DIR: &str = "worlds";
 pub const PODS_DIR: &str = "pods";
 /// Persistent per-pod capture files live here, so `logs` survives `down`.
 pub const LOGS_DIR: &str = "logs";
+/// World-owned `uv` venv subvolumes live here as `envs/<world>/<image>`, outside `worlds/<world>`
+/// for the same reason as pod clones: a nested subvolume inside a world turns into a stub on fork.
+pub const ENVS_DIR: &str = "envs";
 /// Content-addressed sealed nodes live here (`specs/03` §6).
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 /// Project-relative directory holding project snapshots.
@@ -92,6 +95,25 @@ impl StoreLayout {
     #[must_use]
     pub fn world_pods(&self, world: &WorldName) -> PathBuf {
         self.pods_root().join(world.as_str())
+    }
+
+    /// `<mount>/.slipfork-store/envs/<world>`: one world's per-image venv subvolumes.
+    #[must_use]
+    pub fn world_envs(&self, world: &WorldName) -> PathBuf {
+        self.store_root.join(ENVS_DIR).join(world.as_str())
+    }
+
+    /// `<mount>/.slipfork-store/envs/<world>/<image>`: the venv every pod of `image` binds at
+    /// `/opt/slipfork/venv`. Never inside the checkout, so no pod ever reads a host `.venv`.
+    #[must_use]
+    pub fn world_env(&self, world: &WorldName, image: &str) -> PathBuf {
+        self.world_envs(world).join(image)
+    }
+
+    /// `<mount>/.slipfork-store/envs`: every world's venv subvolumes.
+    #[must_use]
+    pub fn envs_root(&self) -> PathBuf {
+        self.store_root.join(ENVS_DIR)
     }
 
     /// `<mount>/.slipfork-store/logs`: every persistent pod/image capture file.

@@ -116,7 +116,7 @@ fn run(project: &Path, env: &LabEnv, args: &[&str]) -> Output {
             let _ = child.kill();
             let _ = child.wait();
             panic!(
-                "`slipfork {args:?}` did not finish within {}s\nnext: inspect `.slipfork/supervisor.log`",
+                "`slipfork {args:?}` did not finish within {}s\nnext: inspect the world's `host.boot.log` in the store logs",
                 RUN_TIMEOUT.as_secs()
             );
         }

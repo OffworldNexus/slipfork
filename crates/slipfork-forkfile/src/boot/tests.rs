@@ -25,9 +25,14 @@ fn table_matches_the_declared_at_tools_and_installs() {
         PrequelTool::lookup("uv").and_then(|tool| tool.exec),
         Some(ToolExec {
             subcommand: "run",
-            bin_dir: ".venv/bin",
+            bin_dir: "/opt/slipfork/venv/bin",
         })
     );
+    assert_eq!(
+        PrequelTool::lookup("uv").map(|tool| tool.pod_env),
+        Some(UV_POD_ENV)
+    );
+    assert!(PrequelTool::lookup("pnpm").is_some_and(|tool| tool.pod_env.is_empty()));
     assert_eq!(
         PrequelTool::lookup("yarn").and_then(|tool| tool.exec),
         Some(ToolExec {
@@ -39,14 +44,49 @@ fn table_matches_the_declared_at_tools_and_installs() {
     assert!(PrequelTool::lookup("python").is_none());
 }
 
+/// Only uv's own interpreter-mismatch errors become the one-line cause; every other failure keeps
+/// its raw exit line.
+#[test]
+fn interpreter_mismatch_names_the_one_line_cause() {
+    let lines = |text: &str| -> Vec<String> { text.lines().map(str::to_owned).collect() };
+    assert_eq!(
+        uv_interpreter_mismatch(&lines(
+            "Using CPython 3.13.5 interpreter at: /usr/bin/python3.13\nerror: The requested interpreter resolved to Python 3.13.5, which is incompatible with the project's Python requirement: `>=3.14` (from `project.requires-python`)\n"
+        ))
+        .as_deref(),
+        Some(
+            "The requested interpreter resolved to Python 3.13.5, which is incompatible with the project's Python requirement: `>=3.14` (from `project.requires-python`)"
+        )
+    );
+    assert_eq!(
+        uv_interpreter_mismatch(&lines(
+            "error: No interpreter found for Python >=3.14 in search path\n"
+        ))
+        .as_deref(),
+        Some("No interpreter found for Python >=3.14 in search path")
+    );
+    assert_eq!(
+        uv_interpreter_mismatch(&lines("error: network unreachable\n")),
+        None
+    );
+    // The real pod transcript: `CLICOLOR_FORCE=1` makes uv colour its `error:` label.
+    assert_eq!(
+        uv_interpreter_mismatch(&lines(
+            "\u{1b}[1m\u{1b}[31merror\u{1b}[39m\u{1b}[0m: No interpreter found for Python 3.14 in search path\n"
+        ))
+        .as_deref(),
+        Some("No interpreter found for Python 3.14 in search path")
+    );
+}
+
 #[test]
 fn direct_bin_is_the_only_tokenizer_for_the_documented_grammar() {
     let uv = direct_bin("@uv run uvicorn app.main:app --reload").expect("uv run resolves");
     assert_eq!(uv.tool.name, "uv");
     assert_eq!(uv.bin, "uvicorn");
     assert_eq!(uv.rest, " app.main:app --reload");
-    assert_eq!(uv.program("/project"), "/project/.venv/bin/uvicorn");
-    assert_eq!(uv.bin_dir("/project/front"), "/project/front/.venv/bin");
+    assert_eq!(uv.program("/project"), "/opt/slipfork/venv/bin/uvicorn");
+    assert_eq!(uv.bin_dir("/project/front"), "/opt/slipfork/venv/bin");
 
     let pnpm = direct_bin("@pnpm exec vite dev").expect("pnpm exec resolves");
     assert_eq!(pnpm.bin, "vite");

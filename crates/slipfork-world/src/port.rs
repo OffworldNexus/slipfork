@@ -47,6 +47,10 @@ pub trait WorldEngine: Send + Sync {
     /// Creates the `worlds/<world>` data subvolume and returns its path.
     fn create_world(&self, world: &WorldName) -> Result<PathBuf>;
 
+    /// Creates the writable `envs/<world>/<image>` venv subvolume when missing and returns its path.
+    /// The venv every pod of `image` binds at `/opt/slipfork/venv`; setup sweeps never remove it.
+    fn ensure_env(&self, world: &WorldName, image: &str) -> Result<PathBuf>;
+
     /// CoW-clones the project and world data subvolumes in under 50ms.
     fn fork(&self, project: &Path, world: &WorldName, fork: &ForkName) -> Result<ForkPaths>;
 

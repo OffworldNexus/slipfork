@@ -1,6 +1,6 @@
 //! Append-only boot log: a read-only historical file rotates to `<stem>.<n>.log`.
 //!
-//! `chmod -R ga-w .` leaves `.slipfork/supervisor.log` readable but not appendable. An unwritable
+//! `chmod -R ga-w .` leaves a boot log readable but not appendable. An unwritable
 //! history must never brick `up`, so the daemon continues in the next free sibling; a directory
 //! that truly refuses creation fails with the file, the reason, and the one command that fixes it —
 //! never a bare `Permission denied (os error 13)`.
@@ -83,7 +83,7 @@ impl AppendLog {
     }
 }
 
-/// The one message for an existing `.slipfork/<stem>.log` that cannot be appended to.
+/// The one message for an existing `<dir>/<stem>.log` that cannot be appended to.
 pub(crate) fn refusal(dir: &Path, stem: &str, error: &io::Error) -> Failure {
     let path = dir.join(format!("{stem}.log"));
     Failure::new(

@@ -123,4 +123,18 @@ impl BootSink {
         let _ = writeln!(self.mirror, "{text}");
         self.log.append_stream(stream, text);
     }
+
+    /// Appends one child line to the mirror and this step's run capture only, never the gutter.
+    pub(in crate::world) fn append_captured(&mut self, stream: Stream, line: &str) {
+        let text = line.trim_end_matches('\r');
+        if text.trim().is_empty() {
+            return;
+        }
+        let _ = writeln!(self.mirror, "{text}");
+        if let Some(run) = &self.log.run
+            && let Ok(mut target) = run.lock()
+        {
+            target.append_stream(stream, text);
+        }
+    }
 }

@@ -41,7 +41,8 @@ mod visit;
 
 pub use ast::*;
 pub use boot::{
-    BootPlan, DirectBin, PrequelTool, SetupNode, ToolExec, boot_plan, boot_plan_with, direct_bin,
+    BootPlan, DirectBin, PrequelTool, SetupNode, ToolExec, UV_POD_ENV, UV_PROJECT_VENV, boot_plan,
+    boot_plan_with, direct_bin, uv_interpreter_mismatch,
 };
 pub use check::{CheckedForkfile, Symbol, SymbolKind, SymbolTable, check};
 pub use diag::{Diagnostic, Diagnostics};

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slipfork_forkfile::{FeatureSet, ast::Forkfile};
+use slipfork_forkfile::{FeatureSet, PrequelTool, ast::Forkfile};
 use slipfork_ospp::FileSecretVault;
 use slipfork_world::{
     BtrfsEngine, Dirtiness, PodHost, ResourceKind, ResourceNode, ServiceNode, StoreLayout,
@@ -18,6 +18,7 @@ use slipfork_world::{
 use super::HostEnv;
 use super::heads::{ImageHead, WorldHeads};
 use super::supervise::Emitter;
+pub(crate) use rootfs::uv_envs_ready;
 
 pub(crate) mod capture;
 mod dev;
@@ -47,6 +48,8 @@ pub(super) struct WorldRuntime {
     project: PathBuf,
     features: FeatureSet,
     resolved_env: BTreeMap<String, BTreeMap<String, (String, bool)>>,
+    /// Whether this world carries a `uv` prequel; only then every pod gets the owner's `uv` env.
+    uv_world: bool,
     /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
     host_env: BTreeMap<String, String>,
     supervisor: Mutex<WorldSupervisor>,
@@ -228,6 +231,18 @@ impl WorldRuntime {
             }
             resolved
         };
+        // A world is a `uv` world when it installs with `uv` or runs any `@uv` command: either way
+        // every pod of it binds the world venv and pins the owner's `uv` env.
+        let uv = PrequelTool::lookup("uv").map(|tool| tool.install);
+        let uv_world = plan
+            .steps
+            .iter()
+            .filter_map(|step| step.command.as_deref())
+            .any(|command| {
+                Some(command) == uv
+                    || slipfork_forkfile::direct_bin(command)
+                        .is_some_and(|direct| direct.tool.name == "uv")
+            });
         Ok(Self {
             host_env: env.env.clone(),
             engine,
@@ -236,6 +251,7 @@ impl WorldRuntime {
             project: project.to_path_buf(),
             features,
             resolved_env,
+            uv_world,
             supervisor: Mutex::new(supervisor),
             pods_dir,
             pod_host,

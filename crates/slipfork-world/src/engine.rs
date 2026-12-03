@@ -220,6 +220,36 @@ impl BtrfsEngine {
     }
 }
 
+impl BtrfsEngine {
+    /// Every `envs/<world>/<image>` entry of `owner`, subvolume or not, keyed by its image name.
+    fn env_entries(owner: &Path) -> Result<Vec<(String, PathBuf)>> {
+        if !owner.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(owner).map_err(|source| Error::io("read", owner, source))?;
+        let mut envs = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|source| Error::io("read", owner, source))?;
+            if let Some(image) = entry.file_name().to_str() {
+                envs.push((image.to_owned(), entry.path()));
+            }
+        }
+        Ok(envs)
+    }
+
+    /// Destroys every venv in one `envs/<owner>` directory, then the emptied directory itself.
+    fn drop_env_dir(owner: &Path) -> Result<()> {
+        for (_, path) in Self::env_entries(owner)? {
+            teardown::destroy_if_present(&path)?;
+        }
+        match fs::remove_dir(owner) {
+            Ok(()) => Ok(()),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(Error::io("remove", owner, source)),
+        }
+    }
+}
+
 impl WorldEngine for BtrfsEngine {
     fn ensure_store(&self) -> Result<()> {
         // The data-home fallback (`<data_home>/slipfork/store`) and a fresh project mount both
@@ -241,6 +271,27 @@ impl WorldEngine for BtrfsEngine {
         self.ensure_store()?;
         let path = self.layout.world(world);
         if !path.exists() {
+            Self::create_subvolume(&path)?;
+        }
+        Ok(path)
+    }
+
+    fn ensure_env(&self, world: &WorldName, image: &str) -> Result<PathBuf> {
+        // An image name is one path component; anything else could escape `envs/<world>`.
+        if image.is_empty() || image == "." || image == ".." || image.contains('/') {
+            return Err(Error::UnsupportedPath {
+                path: self.layout.world_env(world, image),
+            });
+        }
+        self.ensure_store()?;
+        let path = self.layout.world_env(world, image);
+        if path.exists() && !btrfs::is_subvolume_path(&path)? {
+            // A plain leftover (a crash mid-create) is never a venv; replace it with a subvolume.
+            teardown::destroy_if_present(&path)?;
+        }
+        if !path.exists() {
+            let dir = self.layout.world_envs(world);
+            fs::create_dir_all(&dir).map_err(|source| Error::io("create", &dir, source))?;
             Self::create_subvolume(&path)?;
         }
         Ok(path)
@@ -301,6 +352,19 @@ impl WorldEngine for BtrfsEngine {
                 let source_path = entry.path();
                 if reusable && btrfs::is_subvolume_path(&source_path).unwrap_or(false) {
                     jobs.push((source_path, fork_pods.join(file_name)));
+                }
+            }
+        }
+        // Every world-owned venv of the parent forks with it, in the same transaction: the fork's
+        // `uv` env is its own subvolume, so a host `uv add` or a fork's setup never reaches the parent.
+        let parent_envs = Self::env_entries(&self.layout.world_envs(world))?;
+        if !parent_envs.is_empty() {
+            let fork_envs = self.layout.world_envs(&forked);
+            fs::create_dir_all(&fork_envs)
+                .map_err(|source| Error::io("create", &fork_envs, source))?;
+            for (image, source_path) in parent_envs {
+                if btrfs::is_subvolume_path(&source_path).unwrap_or(false) {
+                    jobs.push((source_path, fork_envs.join(image)));
                 }
             }
         }
@@ -410,6 +474,7 @@ impl WorldEngine for BtrfsEngine {
         let family = layout::fork_family(project, world)?;
         let forked = StoreLayout::fork_world_name(&family.root_world, fork);
         teardown::sweep_pods_dir(&self.layout.world_pods(&forked))?;
+        Self::drop_env_dir(&self.layout.world_envs(&forked))?;
         let worlds = self.layout.worlds_root();
         if worlds.is_dir() {
             let entries =
@@ -441,6 +506,21 @@ impl WorldEngine for BtrfsEngine {
                     .is_some_and(|(_, parent)| &parent == world)
                 {
                     teardown::sweep_pods_dir(&entry.path())?;
+                }
+            }
+        }
+        // The venvs of this world and of every fork rooted in it, mirroring the pod sweep above.
+        let envs = self.layout.envs_root();
+        if envs.is_dir() {
+            let entries = fs::read_dir(&envs).map_err(|source| Error::io("read", &envs, source))?;
+            for entry in entries {
+                let entry = entry.map_err(|source| Error::io("read", &envs, source))?;
+                let name = entry.file_name();
+                let owned = name.to_str() == Some(world.as_str())
+                    || StoreLayout::parse_fork_world(&name)
+                        .is_some_and(|(_, parent)| &parent == world);
+                if owned {
+                    Self::drop_env_dir(&entry.path())?;
                 }
             }
         }

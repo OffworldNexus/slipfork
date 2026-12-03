@@ -34,6 +34,59 @@ pub struct PrequelTool {
     pub lockfile: &'static str,
     /// The direct-bin rewrite this tool supports, if `specs/03` documents one.
     pub exec: Option<ToolExec>,
+    /// Pod environment the owner pins on every pod of a world that uses this tool. Owner-set, so
+    /// a `Forkfile` `env` entry never overrides it.
+    pub pod_env: &'static [(&'static str, &'static str)],
+}
+
+/// The fixed in-pod path of the world-owned venv every pod of a `uv` world binds. Never the host's
+/// `.venv`: pods never read or write the checkout, and the venv lives in a world-owned Btrfs
+/// subvolume that forks snapshot with the world.
+pub const UV_PROJECT_VENV: &str = "/opt/slipfork/venv";
+
+/// The `uv` environment pinned on pods: the image's own interpreter only, never a managed CPython
+/// downloaded into a pod's `$HOME` (which the service pod would not have), and the container
+/// venv at [`UV_PROJECT_VENV`].
+pub const UV_POD_ENV: &[(&str, &str)] = &[
+    ("UV_PYTHON_DOWNLOADS", "never"),
+    ("UV_PYTHON_PREFERENCE", "only-system"),
+    ("UV_PROJECT_ENVIRONMENT", UV_PROJECT_VENV),
+];
+
+/// The `uv` error that means the image's Python cannot satisfy `requires-python`, as one line.
+///
+/// Both wordings uv uses for an unsatisfiable interpreter are matched; any other failure stays
+/// the raw exit line.
+#[must_use]
+pub fn uv_interpreter_mismatch(lines: &[String]) -> Option<String> {
+    lines.iter().find_map(|line| {
+        let plain = strip_ansi(line);
+        let text = plain.trim().strip_prefix("error:")?.trim();
+        (text.starts_with("No interpreter found for Python")
+            || text.contains("incompatible with the project's Python requirement"))
+        .then(|| text.to_owned())
+    })
+}
+
+/// Removes CSI colour and style sequences. Pods force `CLICOLOR_FORCE=1`, so uv colours its
+/// `error:` label even though the pod's stdout is a pipe.
+fn strip_ansi(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            // A CSI sequence ends at its first final byte, `@` through `~`.
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            plain.push(ch);
+        }
+    }
+    plain
 }
 
 /// The complete `@<tool>` table, in diagnostic order.
@@ -44,14 +97,16 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         lockfile: "uv.lock",
         exec: Some(ToolExec {
             subcommand: "run",
-            bin_dir: ".venv/bin",
+            bin_dir: "/opt/slipfork/venv/bin",
         }),
+        pod_env: UV_POD_ENV,
     },
     PrequelTool {
         name: "poetry",
         install: "poetry install",
         lockfile: "poetry.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "pnpm",
@@ -61,6 +116,7 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "npm",
@@ -70,6 +126,7 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "yarn",
@@ -79,36 +136,42 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "bun",
         install: "bun install",
         lockfile: "bun.lockb",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "composer",
         install: "composer install",
         lockfile: "composer.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "bundle",
         install: "bundle install",
         lockfile: "Gemfile.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "go",
         install: "go mod download",
         lockfile: "go.sum",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "cargo",
         install: "cargo fetch",
         lockfile: "Cargo.lock",
         exec: None,
+        pod_env: &[],
     },
 ];
 
@@ -137,13 +200,18 @@ impl DirectBin<'_> {
     /// The container path of the installed binary under `workdir`.
     #[must_use]
     pub fn program(&self, workdir: &str) -> String {
-        format!("{workdir}/{}/{}", self.exec.bin_dir, self.bin)
+        format!("{}/{}", self.bin_dir(workdir), self.bin)
     }
 
-    /// The container directory that holds the installed shims.
+    /// The container directory that holds the installed shims. An absolute `bin_dir` (the
+    /// world-owned `uv` venv) is container-fixed and never joins the workdir.
     #[must_use]
     pub fn bin_dir(&self, workdir: &str) -> String {
-        format!("{workdir}/{}", self.exec.bin_dir)
+        if self.exec.bin_dir.starts_with('/') {
+            self.exec.bin_dir.to_owned()
+        } else {
+            format!("{workdir}/{}", self.exec.bin_dir)
+        }
     }
 }
 

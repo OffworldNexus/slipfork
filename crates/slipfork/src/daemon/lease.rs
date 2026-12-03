@@ -100,7 +100,7 @@ pub(crate) fn prepare(
 }
 
 /// Compiles the checkout into its `Forkfile`, resolved features, and compiled world plan.
-fn compile(project: &Path) -> Result<(Forkfile, FeatureSet, WorldPlan), Failure> {
+pub(crate) fn compile(project: &Path) -> Result<(Forkfile, FeatureSet, WorldPlan), Failure> {
     let source = fs::read_to_string(project.join("Forkfile")).map_err(|error| {
         Failure::new(
             "forkfile",
@@ -155,6 +155,17 @@ fn spec_head(
     );
     for (image, digest) in &inputs {
         seed.push_str(&format!("image|{image}|{digest}\n"));
+    }
+    // A checkout's `uv.lock` / `pyproject.toml` are not image inputs, but a host `uv add` must
+    // still move the head: otherwise `up` takes the idle path and the pods never re-sync.
+    for node in &slipfork_forkfile::boot_plan_with(doc, project, features).nodes {
+        seed.push_str(&format!(
+            "setup|{}|{}|{}|{}\n",
+            node.image,
+            node.directory.display(),
+            node.command,
+            node.stamp
+        ));
     }
     let spec = hex::encode(Sha256::digest(seed.as_bytes()));
     Head {
@@ -341,6 +352,50 @@ mod tests {
             first,
             desired_for(root.path(), &world).expect("head after the git edit"),
             "only `.git` changed, so the head is stable"
+        );
+    }
+
+    /// A checkout `uv.lock` edit (a host `uv add`) moves the head, so `up` re-runs the pod setup;
+    /// the same lock again restores the original head.
+    #[test]
+    fn a_uv_lock_edit_moves_the_head_and_restoring_it_restores_the_head() {
+        let root = temp("slipfork-head-uvlock");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n",
+        )
+        .expect("write Forkfile");
+        fs::write(
+            root.path().join("Dockerfile"),
+            "FROM scratch\nCOPY seed.txt /seed.txt\n",
+        )
+        .expect("write Dockerfile");
+        fs::write(root.path().join("seed.txt"), "one").expect("write the copied context");
+        fs::write(
+            root.path().join("pyproject.toml"),
+            "[project]\nname = \"gs\"\n",
+        )
+        .expect("write pyproject");
+        fs::write(root.path().join("uv.lock"), "version = 1\n").expect("write uv.lock");
+        let world = WorldName::parse("demo").expect("valid world name");
+        let locked = desired_for(root.path(), &world).expect("head the locked project");
+        assert_eq!(
+            locked,
+            desired_for(root.path(), &world).expect("re-head the locked project"),
+            "an unchanged uv.lock keeps the head"
+        );
+        fs::write(
+            root.path().join("uv.lock"),
+            "version = 1\n[[package]]\nname = \"granian\"\n",
+        )
+        .expect("edit uv.lock");
+        let added = desired_for(root.path(), &world).expect("head after uv add");
+        assert_ne!(locked, added, "a host `uv add` must move the head");
+        fs::write(root.path().join("uv.lock"), "version = 1\n").expect("restore uv.lock");
+        assert_eq!(
+            locked,
+            desired_for(root.path(), &world).expect("head after restoring uv.lock"),
+            "restoring the lockfile restores the head"
         );
     }
 

@@ -997,24 +997,39 @@ fn sorted_listing(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The last 80 lines of a project's supervisor log, for a failing `up` panic message.
-fn supervisor_tail(project: &Path) -> String {
-    let log = project.join(".slipfork/supervisor.log");
-    let Ok(text) = fs::read_to_string(&log) else {
-        return format!("<no {}>", log.display());
-    };
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(80);
-    lines[start..].join("\n")
+/// The last 80 lines of every world's boot log under the store, for a failing `up` panic message.
+fn boot_log_tails(store_root: &Path) -> String {
+    let logs = StoreLayout::at(store_root).logs_root();
+    let mut boot_logs: Vec<PathBuf> = fs::read_dir(&logs)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join("host.boot.log"))
+        .collect();
+    boot_logs.sort();
+    let tails: Vec<String> = boot_logs
+        .iter()
+        .filter_map(|log| {
+            let text = fs::read_to_string(log).ok()?;
+            let lines: Vec<&str> = text.lines().collect();
+            let start = lines.len().saturating_sub(80);
+            Some(format!("{}:\n{}", log.display(), lines[start..].join("\n")))
+        })
+        .collect();
+    if tails.is_empty() {
+        format!("<no host.boot.log under {}>", logs.display())
+    } else {
+        tails.join("\n")
+    }
 }
 
-/// One failing-`up` message carrying stdout, stderr, and the supervisor log tail.
-fn up_failure(label: &str, project: &Path, output: &Output) -> String {
+/// One failing-`up` message carrying stdout, stderr, and every world's boot log tail.
+fn up_failure(store_root: &Path, label: &str, output: &Output) -> String {
     format!(
-        "{label}:\nstdout:\n{}\nstderr:\n{}\n--- .slipfork/supervisor.log (tail) ---\n{}",
+        "{label}:\nstdout:\n{}\nstderr:\n{}\n--- host.boot.log tails (store logs) ---\n{}",
         stdout(output),
         stderr(output),
-        supervisor_tail(project)
+        boot_log_tails(store_root)
     )
 }
 
@@ -1235,7 +1250,7 @@ fn world_up_restart_down_journey() {
     assert!(
         first.status.success(),
         "{}",
-        up_failure("first `up` failed", &good, &first)
+        up_failure(&journey.store_root, "first `up` failed", &first)
     );
 
     // `up` is read-only over its own checkout: identical inodes, an unchanged parent listing, no
@@ -1818,7 +1833,11 @@ fn world_up_restart_down_journey() {
     assert!(
         baked_up.status.success(),
         "{}",
-        up_failure("a baked entrypoint must boot", &baked, &baked_up)
+        up_failure(
+            &journey.store_root,
+            "a baked entrypoint must boot",
+            &baked_up
+        )
     );
     assert_eq!(
         fs::read_to_string(baked.join("entrypoint.txt")).unwrap_or_default(),
@@ -1835,7 +1854,11 @@ fn world_up_restart_down_journey() {
         failed.status.code(),
         Some(1),
         "{}",
-        up_failure("a failing service must fail `up`", &broken, &failed)
+        up_failure(
+            &journey.store_root,
+            "a failing service must fail `up`",
+            &failed
+        )
     );
     let failed_err = stderr(&failed);
     let failed_out = stdout(&failed);
@@ -1962,7 +1985,11 @@ fn world_up_restart_down_journey() {
     assert!(
         !heal_failed.status.success(),
         "heal of a permanently broken service must fail:\n{}",
-        up_failure("second `up` on broken succeeded", &broken, &heal_failed)
+        up_failure(
+            &journey.store_root,
+            "second `up` on broken succeeded",
+            &heal_failed
+        )
     );
     assert!(
         !stdout(&heal_failed).contains("✓ Ready")
@@ -2020,12 +2047,20 @@ fn world_up_restart_down_journey() {
         crashed.status.code(),
         Some(1),
         "{}",
-        up_failure("a crashing service must fail `up`", &crash, &crashed)
+        up_failure(
+            &journey.store_root,
+            "a crashing service must fail `up`",
+            &crashed
+        )
     );
     assert!(
         crash_elapsed < Duration::from_secs(10),
         "a crash during start must fail fast, not wait out the 10s readiness window (took {crash_elapsed:?}):\n{}",
-        up_failure("the crashing service was slow to fail", &crash, &crashed)
+        up_failure(
+            &journey.store_root,
+            "the crashing service was slow to fail",
+            &crashed
+        )
     );
     let crash_err = stderr(&crashed);
     assert!(
@@ -2162,8 +2197,8 @@ fn world_up_restart_down_journey() {
         Some(1),
         "{}",
         up_failure(
+            &journey.store_root,
             "a failing image RUN must fail `up`",
-            &buildfail,
             &failed_build
         )
     );
@@ -2458,7 +2493,11 @@ fn world_up_restart_down_journey() {
     assert!(
         rebuilt.status.success(),
         "{}",
-        up_failure("the fixed Dockerfile must boot", &buildfail, &rebuilt)
+        up_failure(
+            &journey.store_root,
+            "the fixed Dockerfile must boot",
+            &rebuilt
+        )
     );
     let runs_json = journey.slipfork(&buildfail, &["logs", "--runs", "--json"]);
     assert!(
@@ -2607,8 +2646,8 @@ fn world_up_restart_down_journey() {
         Some(1),
         "{}",
         up_failure(
+            &journey.store_root,
             "a missing `COPY --from` stage must fail `up`",
-            &stagefail,
             &stage_build
         )
     );
@@ -2753,8 +2792,8 @@ fn world_up_restart_down_journey() {
         Some(1),
         "{}",
         up_failure(
+            &journey.store_root,
             "an unpullable `FROM` must fail `up`",
-            &fromfail,
             &from_build
         )
     );
@@ -2850,8 +2889,8 @@ fn world_up_restart_down_journey() {
         Some(1),
         "{}",
         up_failure(
+            &journey.store_root,
             "an invalid `from:` reference must fail `up`",
-            &badfrom,
             &bad_build
         )
     );
@@ -2963,7 +3002,11 @@ fn world_up_restart_down_journey() {
         parse_build.status.code(),
         Some(1),
         "{}",
-        up_failure("a parse error must fail `up`", &parsefail, &parse_build)
+        up_failure(
+            &journey.store_root,
+            "a parse error must fail `up`",
+            &parse_build
+        )
     );
     let parse_block = format!("{}{}", stdout(&parse_build), stderr(&parse_build));
     assert_eq!(
@@ -3058,7 +3101,7 @@ fn world_up_restart_down_journey() {
     assert!(
         second.status.success(),
         "{}",
-        up_failure("second `up` failed", &good, &second)
+        up_failure(&journey.store_root, "second `up` failed", &second)
     );
     let stamp_line = second_out
         .lines()
@@ -3074,7 +3117,7 @@ fn world_up_restart_down_journey() {
     assert!(
         restart.status.success(),
         "{}",
-        up_failure("restart failed", &good, &restart)
+        up_failure(&journey.store_root, "restart failed", &restart)
     );
     assert!(
         stdout(&restart).lines().any(|line| line.starts_with('✓')
@@ -3097,7 +3140,7 @@ fn world_up_restart_down_journey() {
     assert!(
         json_boot.status.success(),
         "{}",
-        up_failure("`up --json` failed", &good, &json_boot)
+        up_failure(&journey.store_root, "`up --json` failed", &json_boot)
     );
     let boot_events: Vec<serde_json::Value> = stdout(&json_boot)
         .lines()
@@ -3281,7 +3324,7 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         first.status.success(),
         "{}",
-        up_failure("first `up` failed", &project, &first)
+        up_failure(&journey.store_root, "first `up` failed", &first)
     );
     let first_run = latest_image_run(&journey, &project);
 
@@ -3290,7 +3333,7 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         cached.status.success(),
         "{}",
-        up_failure("unchanged `up` failed", &project, &cached)
+        up_failure(&journey.store_root, "unchanged `up` failed", &cached)
     );
     assert!(
         !stdout(&cached).contains("built"),
@@ -3309,13 +3352,17 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         !failing.status.success(),
         "the edited failing RUN must fail the boot: {}",
-        up_failure("edited `up` unexpectedly succeeded", &project, &failing)
+        up_failure(
+            &journey.store_root,
+            "edited `up` unexpectedly succeeded",
+            &failing
+        )
     );
     let failed_output = format!(
         "{}{}{}",
         stdout(&failing),
         stderr(&failing),
-        supervisor_tail(&project)
+        boot_log_tails(&journey.store_root)
     );
     assert!(
         failed_output.contains("built-two"),
@@ -3356,7 +3403,11 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         rebuilt.status.success(),
         "{}",
-        up_failure("the repaired Dockerfile must boot", &project, &rebuilt)
+        up_failure(
+            &journey.store_root,
+            "the repaired Dockerfile must boot",
+            &rebuilt
+        )
     );
     assert!(
         stdout(&rebuilt).contains("built-three"),
@@ -3383,7 +3434,7 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         forced.status.success(),
         "{}",
-        up_failure("`up --no-cache` failed", &project, &forced)
+        up_failure(&journey.store_root, "`up --no-cache` failed", &forced)
     );
     let forced_text = stdout(&forced);
     let forced_frames: Vec<serde_json::Value> = forced_text
@@ -3434,8 +3485,8 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
         cached_after_force.status.success(),
         "{}",
         up_failure(
+            &journey.store_root,
             "`up` after `--no-cache` failed",
-            &project,
             &cached_after_force
         )
     );
@@ -3458,8 +3509,8 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
         context_edit.status.success(),
         "{}",
         up_failure(
+            &journey.store_root,
             "the context-edited build must boot",
-            &project,
             &context_edit
         )
     );
@@ -3499,7 +3550,11 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         lost_head.status.success(),
         "{}",
-        up_failure("the lost-head context edit must boot", &project, &lost_head)
+        up_failure(
+            &journey.store_root,
+            "the lost-head context edit must boot",
+            &lost_head
+        )
     );
     assert!(
         stdout(&lost_head).contains(&seed_three),
@@ -3526,8 +3581,8 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
         restarted.status.success(),
         "{}",
         up_failure(
+            &journey.store_root,
             "restart after the Forkfile edit failed",
-            &project,
             &restarted
         )
     );
@@ -3554,7 +3609,7 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     assert!(
         again.status.success(),
         "{}",
-        up_failure("unchanged restart failed", &project, &again)
+        up_failure(&journey.store_root, "unchanged restart failed", &again)
     );
     assert!(
         stdout(&again).contains("restarting"),
@@ -3635,7 +3690,7 @@ fn dev_mounts_follow_the_dockerfile_workdir_and_refuse_root() {
     assert!(
         up.status.success(),
         "{}",
-        up_failure("`WORKDIR /code` must boot", &code, &up)
+        up_failure(&journey.store_root, "`WORKDIR /code` must boot", &up)
     );
     let pwd = journey.slipfork(&code, &["exec", "web", "--", "pwd"]);
     assert_eq!(
@@ -3664,7 +3719,7 @@ fn dev_mounts_follow_the_dockerfile_workdir_and_refuse_root() {
     assert!(
         up.status.success(),
         "{}",
-        up_failure("`WORKDIR /project/api` must boot", &kept, &up)
+        up_failure(&journey.store_root, "`WORKDIR /project/api` must boot", &up)
     );
     let pwd = journey.slipfork(&kept, &["exec", "web", "--", "pwd"]);
     assert_eq!(stdout(&pwd).trim(), "/project/api");
@@ -3680,7 +3735,7 @@ fn dev_mounts_follow_the_dockerfile_workdir_and_refuse_root() {
     assert!(
         up.status.success(),
         "{}",
-        up_failure("`-F -dev` must boot", &baked, &up)
+        up_failure(&journey.store_root, "`-F -dev` must boot", &up)
     );
     fs::write(baked.join("hello.py"), "print('host only')\n").expect("edit the host file");
     let baked_read = journey.slipfork(&baked, &["exec", "web", "--", "cat", "hello.py"]);
@@ -3702,7 +3757,11 @@ fn dev_mounts_follow_the_dockerfile_workdir_and_refuse_root() {
     assert!(
         up.status.success(),
         "{}",
-        up_failure("`-F -dev` must boot a no-WORKDIR image", &baked_root, &up)
+        up_failure(
+            &journey.store_root,
+            "`-F -dev` must boot a no-WORKDIR image",
+            &up
+        )
     );
     let pwd = journey.slipfork(&baked_root, &["exec", "web", "--", "pwd"]);
     assert_eq!(stdout(&pwd).trim(), "/");
@@ -3748,8 +3807,8 @@ fn stale_world_record_loses_to_the_ledger_identity() {
         first.status.success(),
         "{}",
         up_failure(
+            &journey.store_root,
             "a stale record must not block a fresh `up`",
-            &legacy,
             &first
         )
     );
@@ -3834,7 +3893,11 @@ fn stale_world_record_loses_to_the_ledger_identity() {
     assert!(
         idle.status.success(),
         "{}",
-        up_failure("`up` after clearing the record failed", &legacy, &idle)
+        up_failure(
+            &journey.store_root,
+            "`up` after clearing the record failed",
+            &idle
+        )
     );
     assert!(
         !stdout(&idle).contains("built"),
@@ -3892,7 +3955,7 @@ fn env_refs_expand_in_hooks_and_run_and_fail_closed_when_unset() {
     assert!(
         up.status.success(),
         "{}",
-        up_failure("`up` with DOCS_ORIGIN set failed", &good, &up)
+        up_failure(&journey.store_root, "`up` with DOCS_ORIGIN set failed", &up)
     );
     assert_eq!(
         fs::read_to_string(good.join("hook.txt")).expect("the before-start hook wrote hook.txt"),

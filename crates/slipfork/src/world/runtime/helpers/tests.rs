@@ -2,8 +2,8 @@ use std::fs;
 
 use tempfile::TempDir;
 
-use super::{ServiceLaunch, project_binds};
-use slipfork_world::PodEnv;
+use super::{LaunchRoots, ServiceLaunch, env_bind, project_binds};
+use slipfork_world::{BindSource, PodEnv};
 
 /// `/project` is a dev-only bind: dropping `dev` leaves pods on the built rootfs alone.
 #[test]
@@ -60,10 +60,52 @@ fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
     assert_eq!(destinations, ["/project", "/app"]);
 }
 
+/// The world venv binds at the fixed pod path from its `envs/` subvolume, never the checkout.
+#[test]
+fn the_pod_venv_binds_the_world_subvolume_and_never_the_checkout() {
+    let env = std::path::Path::new("/var/tmp/store/envs/w/dev");
+    let bind = env_bind(env);
+    assert_eq!(bind.destination, "/opt/slipfork/venv");
+    assert!(!bind.read_only, "pods re-sync the venv in place");
+    let BindSource::Host(source) = &bind.source else {
+        panic!("the venv is a host subvolume, not a bundle file");
+    };
+    assert_eq!(source.as_path(), env);
+    assert!(
+        !source.starts_with("/var/tmp/demo")
+            && !source.components().any(|part| part.as_os_str() == ".venv"),
+        "a pod venv bind must never point at the checkout's `.venv`"
+    );
+}
+
 fn touch(root: &TempDir, relative: &str) {
     let path = root.path().join(relative);
     fs::create_dir_all(path.parent().expect("fixture parent")).expect("create fixture dirs");
     fs::write(path, b"#!/bin/sh\n").expect("write fixture binary");
+}
+
+/// A rootfs that ships `/bin/sh`, the interpreter every shebang-`sh` fixture needs to run.
+fn image_rootfs() -> TempDir {
+    let rootfs = TempDir::new().expect("rootfs");
+    touch(&rootfs, "bin/sh");
+    rootfs
+}
+
+fn resolve_launch(
+    project: &std::path::Path,
+    env: &std::path::Path,
+    container_workdir: &str,
+    rootfs: &std::path::Path,
+    path: &str,
+    command: &str,
+) -> ServiceLaunch {
+    let roots = LaunchRoots {
+        project,
+        env,
+        workdir: container_workdir,
+        rootfs,
+    };
+    ServiceLaunch::resolve(&roots, path, command).expect("resolve the launch")
 }
 
 fn path_of(launch: &ServiceLaunch) -> String {
@@ -93,12 +135,14 @@ fn merge_path_prefers_a_declared_forkfile_path_then_the_image_path() {
 }
 
 #[test]
-fn uv_run_resolves_to_the_project_venv_binary_without_the_wrapper() {
+fn uv_run_resolves_to_the_world_venv_binary_without_the_wrapper() {
     let project = TempDir::new().expect("project");
-    let rootfs = TempDir::new().expect("rootfs");
-    touch(&project, ".venv/bin/uvicorn");
-    let launch = ServiceLaunch::resolve(
+    let env = TempDir::new().expect("world venv");
+    let rootfs = image_rootfs();
+    touch(&env, "bin/uvicorn");
+    let launch = resolve_launch(
         project.path(),
+        env.path(),
         "/project",
         rootfs.path(),
         super::DEFAULT_PATH,
@@ -107,7 +151,7 @@ fn uv_run_resolves_to_the_project_venv_binary_without_the_wrapper() {
     assert_eq!(
         launch.argv,
         [
-            "/project/.venv/bin/uvicorn",
+            "/opt/slipfork/venv/bin/uvicorn",
             "app.main:app",
             "--reload",
             "--host",
@@ -116,23 +160,88 @@ fn uv_run_resolves_to_the_project_venv_binary_without_the_wrapper() {
             "8000"
         ]
     );
-    assert!(path_of(&launch).starts_with("/project/.venv/bin:"));
+    assert!(path_of(&launch).starts_with("/opt/slipfork/venv/bin:"));
     assert!(path_of(&launch).ends_with(super::DEFAULT_PATH));
     assert!(
         launch
             .env
             .iter()
-            .any(|entry| entry.key == "VIRTUAL_ENV" && entry.value == "/project/.venv")
+            .any(|entry| entry.key == "VIRTUAL_ENV" && entry.value == "/opt/slipfork/venv")
+    );
+}
+
+/// A venv shebang resolves on the host through its symlinks: the `python3 -> python -> /usr/...`
+/// chain is judged inside the image, so a shebang whose interpreter the image lacks is named.
+fn write_venv_script(env: &TempDir, bin: &str) {
+    let venv = env.path().join("bin");
+    fs::create_dir_all(&venv).expect("create the venv bin");
+    fs::write(
+        venv.join(bin),
+        format!("#!/opt/slipfork/venv/bin/python3\nprint('{bin}')\n"),
+    )
+    .expect("write the console script");
+    std::os::unix::fs::symlink("python", venv.join("python3")).expect("python3 link");
+    std::os::unix::fs::symlink("/usr/local/bin/python3.14", venv.join("python"))
+        .expect("python link");
+}
+
+#[test]
+fn a_shebang_interpreter_the_image_lacks_is_named_not_left_to_the_kernel() {
+    let project = TempDir::new().expect("project");
+    let env = TempDir::new().expect("world venv");
+    write_venv_script(&env, "granian");
+    let rootfs = image_rootfs();
+    let roots = LaunchRoots {
+        project: project.path(),
+        env: env.path(),
+        workdir: "/project",
+        rootfs: rootfs.path(),
+    };
+    let error = ServiceLaunch::resolve(
+        &roots,
+        super::DEFAULT_PATH,
+        "@uv run granian --interface wsgi app:app",
+    )
+    .err()
+    .expect("a missing interpreter must refuse the launch");
+    assert_eq!(
+        error.message,
+        "`/opt/slipfork/venv/bin/granian` runs `/opt/slipfork/venv/bin/python3`, which the image does not provide"
+    );
+    assert!(
+        error
+            .remedy
+            .as_deref()
+            .is_some_and(|remedy| remedy.contains("python:3.14-slim")),
+        "{error:?}"
+    );
+
+    let image = image_rootfs();
+    fs::create_dir_all(image.path().join("usr/local/bin")).expect("image bin");
+    fs::write(image.path().join("usr/local/bin/python3.14"), b"#!elf\n").expect("image python");
+    let launch = resolve_launch(
+        project.path(),
+        env.path(),
+        "/project",
+        image.path(),
+        super::DEFAULT_PATH,
+        "@uv run granian --interface wsgi app:app",
+    );
+    assert_eq!(
+        launch.argv[0], "/opt/slipfork/venv/bin/granian",
+        "an image that ships the interpreter execs the venv binary"
     );
 }
 
 #[test]
 fn pnpm_exec_resolves_to_the_workspace_shim_in_a_subdirectory() {
     let project = TempDir::new().expect("project");
-    let rootfs = TempDir::new().expect("rootfs");
+    let env = TempDir::new().expect("world venv");
+    let rootfs = image_rootfs();
     touch(&project, "front/node_modules/.bin/vite");
-    let launch = ServiceLaunch::resolve(
+    let launch = resolve_launch(
         project.path(),
+        env.path(),
         "/project/front",
         rootfs.path(),
         "/image/bin",
@@ -162,9 +271,11 @@ fn pnpm_exec_resolves_to_the_workspace_shim_in_a_subdirectory() {
 #[test]
 fn a_missing_shim_keeps_the_original_wrapper() {
     let project = TempDir::new().expect("project");
-    let rootfs = TempDir::new().expect("rootfs");
-    let launch = ServiceLaunch::resolve(
+    let env = TempDir::new().expect("world venv");
+    let rootfs = image_rootfs();
+    let launch = resolve_launch(
         project.path(),
+        env.path(),
         "/project",
         rootfs.path(),
         super::DEFAULT_PATH,
@@ -177,21 +288,27 @@ fn a_missing_shim_keeps_the_original_wrapper() {
     assert!(launch.env.is_empty());
 }
 
+/// A flag-first `uv run` never matches the direct-bin grammar. The world venv is image-global, so
+/// a documented `uv run <bin>` resolves to it from any workdir, never reading the checkout.
 #[test]
-fn a_flag_first_command_and_a_foreign_workdir_both_fall_back() {
+fn a_flag_first_command_falls_back_and_the_venv_is_workdir_independent() {
     let project = TempDir::new().expect("project");
-    let rootfs = TempDir::new().expect("rootfs");
+    let env = TempDir::new().expect("world venv");
+    let rootfs = image_rootfs();
+    touch(&env, "bin/uvicorn");
     touch(&project, ".venv/bin/uvicorn");
-    let flag_first = ServiceLaunch::resolve(
+    let flag_first = resolve_launch(
         project.path(),
+        env.path(),
         "/project",
         rootfs.path(),
         super::DEFAULT_PATH,
         "@uv run -m uvicorn",
     );
     assert_eq!(flag_first.argv, ["/bin/sh", "-c", "uv run -m uvicorn"]);
-    let foreign = ServiceLaunch::resolve(
+    let foreign = resolve_launch(
         project.path(),
+        env.path(),
         "/opt/app",
         rootfs.path(),
         super::DEFAULT_PATH,
@@ -199,6 +316,28 @@ fn a_flag_first_command_and_a_foreign_workdir_both_fall_back() {
     );
     assert_eq!(
         foreign.argv,
-        ["/bin/sh", "-c", "uv run uvicorn app.main:app"]
+        ["/opt/slipfork/venv/bin/uvicorn", "app.main:app"]
+    );
+}
+
+/// The checkout's own `.venv` is never a launch source for `uv`, even when it holds the binary.
+#[test]
+fn a_host_venv_binary_is_never_launched_for_uv() {
+    let project = TempDir::new().expect("project");
+    let env = TempDir::new().expect("world venv");
+    let rootfs = image_rootfs();
+    touch(&project, ".venv/bin/uvicorn");
+    let launch = resolve_launch(
+        project.path(),
+        env.path(),
+        "/project",
+        rootfs.path(),
+        super::DEFAULT_PATH,
+        "@uv run uvicorn app.main:app",
+    );
+    assert_eq!(
+        launch.argv,
+        ["/bin/sh", "-c", "uv run uvicorn app.main:app"],
+        "an empty world venv must fall back to the wrapper, not the checkout's `.venv`"
     );
 }

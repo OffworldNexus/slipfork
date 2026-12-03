@@ -337,7 +337,10 @@ impl Daemon {
         let desired = crate::daemon::lease::prepare(&host, &project, &world, origin.as_ref())
             .ok()
             .map(|(head, _)| head);
-        let action = self.core()?.up_plan(params, desired.as_ref())?;
+        // Disk decides the idle gate too: a deleted `uv` env re-syncs even on a matching head.
+        let envs_ready =
+            desired.is_some() && lifecycle::up::setup_envs_ready(&host, &project, &world);
+        let action = self.core()?.up_plan(params, desired.as_ref(), envs_ready)?;
         match action {
             lifecycle::up::UpAction::Idle(plan) => {
                 let reply = lifecycle::up::settle(*plan, emit)?;

@@ -8,10 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
 
+use slipfork_forkfile::PrequelTool;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
+use slipfork_world::{StoreLayout, WorldName};
 
+use crate::daemon::lease;
 use crate::daemon::rpc::{pid_alive, world_call_within};
 use crate::world::features::WorldFeatures;
+use crate::world::{HostEnv, WorldHeads, uv_envs_ready};
 
 /// Longest a single reconcile control call may block (`List`, `Stop`, `Shutdown`).
 const RECONCILE_CALL: Duration = Duration::from_secs(10);
@@ -69,6 +73,28 @@ pub(crate) fn reconcile(plan: Reconcile) {
         plan.child,
         RECONCILE_EXIT,
     );
+}
+
+/// Whether every `uv` env this checkout's setup binds still exists and runs inside its image.
+///
+/// The idle gate asks disk, not the recorded `uv sync` digest: a deleted `envs/<world>/<image>`
+/// must re-sync even when the head and bundles match. Any unreadable input answers `false`, so the
+/// `up` reconciles and reports the real error from the boot.
+pub(crate) fn setup_envs_ready(host: &HostEnv, project: &Path, world: &WorldName) -> bool {
+    let Ok((_, _, plan)) = lease::compile(project) else {
+        return false;
+    };
+    let Ok(heads) = WorldHeads::load(&WorldHeads::path(&host.runtime_dir, world)) else {
+        return false;
+    };
+    let install = PrequelTool::lookup("uv").map(|tool| tool.install);
+    let uv_images = plan
+        .steps
+        .iter()
+        .filter(|step| install.is_some() && step.command.as_deref() == install)
+        .filter_map(|step| step.image.as_deref());
+    let layout = StoreLayout::at(host.store_root_for(project));
+    uv_envs_ready(&layout, world, uv_images, &heads.images)
 }
 
 /// Whether every service the current `Forkfile` declares already wrote its pod bundle.

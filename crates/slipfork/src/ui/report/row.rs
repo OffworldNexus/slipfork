@@ -437,22 +437,31 @@ impl FailureFacts {
                 .as_i64()
                 .and_then(|code| i32::try_from(code).ok()),
             run_id: event["run_id"].as_str().map(str::to_owned),
+            // A failure that carries its own remedy names its cause as its message's first line.
             reason: event["reason"]
                 .as_str()
                 .filter(|text| !text.is_empty())
-                .unwrap_or_default()
-                .to_owned(),
+                .map(str::to_owned)
+                .or_else(|| {
+                    event["remedy"]
+                        .as_str()
+                        .and_then(|_| event["message"].as_str())
+                        .and_then(|message| message.lines().next())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default(),
             runtime_ms: event["runtime_ms"]
                 .as_u64()
                 .or_else(|| event["elapsed_ms"].as_u64()),
+            // The owner's remedy beats the generic replay: `next:` names the one real fix.
             next: event["next"]
                 .as_str()
                 .map(str::to_owned)
+                .or_else(|| event["remedy"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| {
                     event["run_id"]
                         .as_str()
                         .map(|id| format!("slipfork logs -r {id}"))
-                        .or_else(|| event["remedy"].as_str().map(str::to_owned))
                         .unwrap_or_else(|| "run `slipfork logs` for the failing step".to_owned())
                 }),
         }

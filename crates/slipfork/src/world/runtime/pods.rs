@@ -4,13 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use slipfork_forkfile::EnvRefs;
+use slipfork_forkfile::{EnvRefs, PrequelTool};
 use slipfork_world::{
-    BootFailure, Dirtiness, PodEnv, PodSpec, Stream, WorldEngine, control, write_bundle,
+    Bind, BootFailure, BootStep, Dirtiness, PodEnv, PodSpec, Stream, WorldEngine, control,
+    write_bundle,
 };
 
 use super::WorldRuntime;
-use super::helpers::merge_env;
+use super::dev::DevMount;
+use super::helpers::{dev_binds, env_bind, merge_env, upsert_env};
+use super::rootfs::venv_python_ready;
 use crate::world::heads::ImageHead;
 use crate::world::supervise::BootSink;
 
@@ -91,14 +94,71 @@ impl WorldRuntime {
         })
     }
 
-    /// Merges image-level and subject-level runtime `env`, plus the declared `PORT`.
+    /// Merges image-level and subject-level runtime `env`, plus the declared `PORT`. A world with a
+    /// `uv` prequel pins the owner's `uv` env last, so no `Forkfile` `env` entry can point a pod's
+    /// `uv` back at the host's `.venv` or at a downloaded interpreter.
     pub(super) fn pod_env_for(
         &self,
         subject: &str,
         image: Option<&str>,
         port: Option<u16>,
     ) -> Vec<PodEnv> {
-        merge_env(&self.resolved_env, subject, image, port)
+        let mut env = merge_env(&self.resolved_env, subject, image, port);
+        if self.uv_world {
+            let pinned = slipfork_forkfile::UV_POD_ENV
+                .iter()
+                .map(|(key, value)| PodEnv::new(key, value))
+                .collect();
+            upsert_env(&mut env, pinned);
+        }
+        env
+    }
+
+    /// The host subvolume of `image`'s world-owned venv: `envs/<world>/<image>`, never the checkout.
+    pub(super) fn env_dir(&self, image: &str) -> PathBuf {
+        self.layout.world_env(&self.world, image)
+    }
+
+    /// The binds one pod of `image` gets: the dev checkout, plus the world-owned venv in a `uv`
+    /// world. The venv subvolume is created here, so every pod that binds it finds it on disk.
+    pub(super) fn pod_binds(
+        &self,
+        image: Option<&str>,
+        dev: Option<&DevMount>,
+    ) -> Result<Vec<Bind>, String> {
+        let mut binds = dev_binds(&self.features, &self.project, dev);
+        if let Some(image) = image.filter(|_| self.uv_world) {
+            let env = self
+                .engine
+                .ensure_env(&self.world, image)
+                .map_err(|error| error.to_string())?;
+            binds.push(env_bind(&env));
+        }
+        Ok(binds)
+    }
+
+    /// The conditional `uv sync` stamps this boot may not skip. A recorded digest is trusted only
+    /// when disk agrees: an env that is missing, empty, or broken inside its image re-syncs.
+    pub(in crate::world) fn env_stale_stamps(&self, steps: &[BootStep]) -> Vec<String> {
+        let Some(install) = PrequelTool::lookup("uv").map(|tool| tool.install) else {
+            return Vec::new();
+        };
+        if !self.uv_world {
+            return Vec::new();
+        }
+        steps
+            .iter()
+            .filter(|step| step.command.as_deref() == Some(install))
+            .filter_map(|step| {
+                let stamp = step.stamp.as_ref()?;
+                let image = step.image.as_deref()?;
+                let ready = self
+                    .heads
+                    .get(image)
+                    .is_some_and(|head| venv_python_ready(&self.env_dir(image), &head.rootfs));
+                (!ready).then(|| stamp.key.clone())
+            })
+            .collect()
     }
 
     /// Lowers a command's `$env.KEY` sites onto pod env entries read from the host environment.

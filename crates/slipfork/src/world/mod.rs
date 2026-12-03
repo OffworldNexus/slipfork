@@ -23,6 +23,7 @@ pub(crate) use inputs::{INGRESS_SCHEME, build_args, image_inputs};
 pub(crate) use runtime::capture::RunTarget;
 pub(crate) use runtime::frames::{ADOPTION_NOTE, StepPin, log_frame, note_frame, step_frame};
 pub(crate) use runtime::notes::RunNotes;
+pub(crate) use runtime::uv_envs_ready;
 pub(crate) use target::{TargetError, Targets};
 
 use std::fs;

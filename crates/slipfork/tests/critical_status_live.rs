@@ -249,7 +249,7 @@ fn wait_bounded(child: &mut std::process::Child, args: &[&str]) -> std::process:
             let _ = child.kill();
             let _ = child.wait();
             panic!(
-                "`slipfork {args:?}` did not finish within {}s\nnext: inspect `.slipfork/supervisor.log` and daemon.log",
+                "`slipfork {args:?}` did not finish within {}s\nnext: inspect the world's `host.boot.log` in the store logs and daemon.log",
                 RUN_TIMEOUT.as_secs()
             );
         }
@@ -753,15 +753,25 @@ fn live_boots_once_paints_the_panel_reconciles_orphans_and_replays_logs() {
     //    substitute invariants are "zero cursor addressing", "only `\r\x1b[2K` owns a line", and
     //    "every completed row is newline-terminated", all asserted by `assert_append_only`.
     let boot = run_pty(&project, &env, &["up"], &[], None);
+    let boot_log = StoreLayout::at(&guard.store_root)
+        .world_logs(&WorldName::parse(&guard.world).expect("world name"))
+        .join("host.boot.log");
     if !boot.status.success() {
         guard.keep = true;
-        let supervisor = fs::read_to_string(project.join(".slipfork/supervisor.log"))
-            .unwrap_or_else(|error| format!("<no supervisor.log: {error}>"));
+        let supervisor = fs::read_to_string(&boot_log)
+            .unwrap_or_else(|error| format!("<no host.boot.log: {error}>"));
         panic!(
-            "PTY `slipfork up` failed\nstdout: {:?}\nstderr: {:?}\nsupervisor.log:\n{supervisor}",
+            "PTY `slipfork up` failed\nstdout: {:?}\nstderr: {:?}\nhost.boot.log:\n{supervisor}",
             boot.output, boot.output
         );
     }
+    // The boot log lives in the store: a checkout that gains one reloads a dev server per line.
+    assert!(
+        !project.join(".slipfork/host.boot.log").exists()
+            && !project.join(".slipfork/supervisor.log").exists(),
+        "`up` wrote a boot log into the checkout {}",
+        project.display()
+    );
     assert_append_only(&boot.output, "colour-PTY `up`");
     assert!(
         boot.output.matches("\r\u{1b}[2K").count() > 1,

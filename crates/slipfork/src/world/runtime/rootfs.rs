@@ -7,9 +7,10 @@
 //! target. Walking components against `rootfs` keeps every `/` and `..` clamped inside the image
 //! while leaving `argv[0]` at the symlink path so Python `PEP 405` `pyvenv.cfg` discovery works.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 /// Kernel `MAXSYMLINKS` bound (`include/linux/namei.h`), preventing cyclic link loops.
@@ -42,8 +43,8 @@ fn host_path(rootfs: &Path, stack: &[OsString]) -> PathBuf {
     out
 }
 
-/// Returns `true` when `container_path` resolves to a regular file with `/` anchored at `rootfs`.
-pub(super) fn is_file_in_rootfs(rootfs: &Path, container_path: &str) -> bool {
+/// The host path of the regular file `container_path` resolves to, with `/` anchored at `rootfs`.
+pub(super) fn resolve_file_in_rootfs(rootfs: &Path, container_path: &str) -> Option<PathBuf> {
     let mut stack: Vec<OsString> = Vec::new();
     let mut pending: VecDeque<Segment> = segments(Path::new(container_path)).into();
     let mut hops = 0usize;
@@ -59,70 +60,101 @@ pub(super) fn is_file_in_rootfs(rootfs: &Path, container_path: &str) -> bool {
                 let mut candidate = host_path(rootfs, &stack);
                 candidate.push(&name);
                 let Ok(meta) = fs::symlink_metadata(&candidate) else {
-                    return false;
+                    return None;
                 };
                 if meta.file_type().is_symlink() {
                     hops += 1;
                     if hops > MAX_SYMLINKS {
-                        return false;
+                        return None;
                     }
                     let Ok(target) = fs::read_link(&candidate) else {
-                        return false;
+                        return None;
                     };
                     for next in segments(&target).into_iter().rev() {
                         pending.push_front(next);
                     }
                 } else if pending.is_empty() {
-                    return meta.is_file();
+                    return meta.is_file().then_some(candidate);
                 } else if meta.is_dir() {
                     stack.push(name);
                 } else {
-                    return false;
+                    return None;
                 }
             }
         }
     }
 
-    fs::symlink_metadata(host_path(rootfs, &stack)).is_ok_and(|meta| meta.is_file())
+    let file = host_path(rootfs, &stack);
+    fs::symlink_metadata(&file)
+        .is_ok_and(|meta| meta.is_file())
+        .then_some(file)
+}
+
+/// Returns `true` when `container_path` resolves to a regular file with `/` anchored at `rootfs`.
+pub(super) fn is_file_in_rootfs(rootfs: &Path, container_path: &str) -> bool {
+    resolve_file_in_rootfs(rootfs, container_path).is_some()
+}
+
+/// The host path of the regular file `shim` resolves to. Absolute link targets are judged inside
+/// `rootfs` (`uv`'s `bin/python -> /usr/local/bin/python3.13`); relative links stay on the host
+/// beside the shim, which is where a venv keeps them.
+pub(super) fn resolve_shim(shim: &Path, rootfs: &Path) -> Option<PathBuf> {
+    let mut current = shim.to_path_buf();
+    for _ in 0..=MAX_SYMLINKS {
+        let meta = fs::symlink_metadata(&current).ok()?;
+        if !meta.file_type().is_symlink() {
+            return meta.is_file().then_some(current);
+        }
+        let target = fs::read_link(&current).ok()?;
+        if target.is_absolute() {
+            return resolve_file_in_rootfs(rootfs, target.to_str()?);
+        }
+        let parent = current.parent()?;
+        current = parent.join(target);
+    }
+    None
 }
 
 /// Returns `true` when a `/project`-bound shim exists as a file, resolving container-absolute
 /// symlink targets (such as `uv`'s `.venv/bin/python -> /usr/local/bin/python3.13`) inside `rootfs`.
 pub(super) fn shim_exists(shim: &Path, rootfs: &Path) -> bool {
-    let mut current = shim.to_path_buf();
-    for _ in 0..=MAX_SYMLINKS {
-        let Ok(meta) = fs::symlink_metadata(&current) else {
-            return false;
-        };
-        if !meta.file_type().is_symlink() {
-            return meta.is_file();
-        }
-        let Ok(target) = fs::read_link(&current) else {
-            return false;
-        };
-        if target.is_absolute() {
-            let Some(text) = target.to_str() else {
-                return false;
-            };
-            return is_file_in_rootfs(rootfs, text);
-        }
-        let Some(parent) = current.parent() else {
-            return false;
-        };
-        current = parent.join(target);
-    }
-    false
+    resolve_shim(shim, rootfs).is_some()
+}
+
+/// Whether a world-owned venv's `bin/python` runs inside the image: the link resolves through the
+/// image to an executable file. A missing, empty, dangling, or non-executable venv is stale, so its
+/// setup must run again instead of being skipped on a recorded digest.
+pub(super) fn venv_python_ready(env: &Path, rootfs: &Path) -> bool {
+    resolve_shim(&env.join("bin/python"), rootfs)
+        .and_then(|file| fs::metadata(file).ok())
+        .is_some_and(|meta| meta.permissions().mode() & 0o111 != 0)
+}
+
+/// The idle gate's disk check: every image in `uv_images` binds a usable world-owned venv at
+/// `envs/<world>/<image>`. Disk decides: a deleted, empty, or broken env is stale even when the
+/// world's head, bundles, and recorded `uv sync` digest all still match.
+pub(crate) fn uv_envs_ready<'a>(
+    layout: &slipfork_world::StoreLayout,
+    world: &slipfork_world::WorldName,
+    uv_images: impl IntoIterator<Item = &'a str>,
+    images: &BTreeMap<String, crate::world::ImageHead>,
+) -> bool {
+    uv_images.into_iter().all(|image| {
+        images
+            .get(image)
+            .is_some_and(|head| venv_python_ready(&layout.world_env(world, image), &head.rootfs))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use tempfile::TempDir;
 
-    use super::super::helpers::ServiceLaunch;
-    use super::is_file_in_rootfs;
+    use super::super::helpers::{LaunchRoots, ServiceLaunch};
+    use super::{is_file_in_rootfs, uv_envs_ready, venv_python_ready};
 
     fn disk_temp(prefix: &str) -> TempDir {
         tempfile::Builder::new()
@@ -135,6 +167,21 @@ mod tests {
         let path = root.path().join(relative);
         fs::create_dir_all(path.parent().expect("fixture parent")).expect("create fixture dirs");
         fs::write(path, b"#!/bin/sh\n").expect("write fixture binary");
+    }
+
+    /// Launch roots for a fixture whose venv is not exercised (the image answers everything).
+    fn roots<'a>(
+        project: &'a std::path::Path,
+        env: &'a std::path::Path,
+        workdir: &'a str,
+        rootfs: &'a std::path::Path,
+    ) -> LaunchRoots<'a> {
+        LaunchRoots {
+            project,
+            env,
+            workdir,
+            rootfs,
+        }
     }
 
     #[test]
@@ -166,12 +213,11 @@ mod tests {
 
         let path = "/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
         let launch = ServiceLaunch::resolve(
-            project.path(),
-            "/app",
-            rootfs.path(),
+            &roots(project.path(), project.path(), "/app", rootfs.path()),
             path,
             "python -m app.worker",
-        );
+        )
+        .expect("resolve the launch");
         assert_eq!(
             launch.argv,
             ["/app/.venv/bin/python", "-m", "app.worker"],
@@ -179,12 +225,11 @@ mod tests {
         );
 
         let explicit = ServiceLaunch::resolve(
-            project.path(),
-            "/app",
-            rootfs.path(),
+            &roots(project.path(), project.path(), "/app", rootfs.path()),
             path,
             "/app/.venv/bin/python3 -m app.worker",
-        );
+        )
+        .expect("resolve the launch");
         assert_eq!(
             explicit.argv,
             ["/app/.venv/bin/python3", "-m", "app.worker"]
@@ -212,30 +257,120 @@ mod tests {
     }
 
     #[test]
-    fn project_venv_symlink_to_container_interpreter_unwraps_uv_run() {
+    fn world_venv_symlink_to_container_interpreter_unwraps_uv_run() {
         let project = disk_temp("slipfork-uv-proj-");
+        let env = disk_temp("slipfork-uv-env-");
         let rootfs = disk_temp("slipfork-uv-rootfs-");
         write_exec(
             &rootfs,
             "usr/local/bin/slipfork-nonexistent-host-python3.13",
         );
-        fs::create_dir_all(project.path().join(".venv/bin")).expect("create project venv");
+        fs::create_dir_all(env.path().join("bin")).expect("create world venv");
         symlink(
             "/usr/local/bin/slipfork-nonexistent-host-python3.13",
-            project.path().join(".venv/bin/python"),
+            env.path().join("bin/python"),
         )
         .expect("uv venv python symlink into container base image");
 
         let launch = ServiceLaunch::resolve(
-            project.path(),
-            "/project",
-            rootfs.path(),
+            &roots(project.path(), env.path(), "/project", rootfs.path()),
             "/usr/local/bin:/usr/bin:/bin",
             "@uv run python -m app.worker",
-        );
+        )
+        .expect("resolve the launch");
         assert_eq!(
             launch.argv,
-            ["/project/.venv/bin/python", "-m", "app.worker"]
+            ["/opt/slipfork/venv/bin/python", "-m", "app.worker"]
         );
+    }
+
+    /// A venv is ready only when its `bin/python` resolves through the image to an executable
+    /// file: an empty, dangling, or non-executable env is stale and must be re-synced.
+    #[test]
+    fn venv_python_is_ready_only_when_the_image_executes_it() {
+        let env = disk_temp("slipfork-ready-env-");
+        let rootfs = disk_temp("slipfork-ready-rootfs-");
+        assert!(
+            !venv_python_ready(env.path(), rootfs.path()),
+            "an empty env is stale"
+        );
+
+        fs::create_dir_all(env.path().join("bin")).expect("create venv bin");
+        symlink("/usr/local/bin/python3.14", env.path().join("bin/python"))
+            .expect("venv python link");
+        assert!(
+            !venv_python_ready(env.path(), rootfs.path()),
+            "a link the image cannot resolve is stale"
+        );
+
+        write_exec(&rootfs, "usr/local/bin/python3.14");
+        fs::set_permissions(
+            rootfs.path().join("usr/local/bin/python3.14"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .expect("clear the execute bit");
+        assert!(
+            !venv_python_ready(env.path(), rootfs.path()),
+            "a non-executable interpreter is stale"
+        );
+
+        fs::set_permissions(
+            rootfs.path().join("usr/local/bin/python3.14"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("set the execute bit");
+        assert!(venv_python_ready(env.path(), rootfs.path()));
+
+        fs::remove_file(env.path().join("bin/python")).expect("remove the venv link");
+        assert!(
+            !venv_python_ready(env.path(), rootfs.path()),
+            "a deleted interpreter link is stale"
+        );
+    }
+
+    /// The idle gate reads disk: an env subvolume deleted under a matching head (or re-created
+    /// empty) must re-sync, so `up` never prints `up to date` over a service with no packages.
+    #[test]
+    fn uv_envs_are_ready_only_while_disk_still_holds_them() {
+        let store = disk_temp("slipfork-uv-store-");
+        let rootfs = disk_temp("slipfork-uv-rootfs-");
+        let layout = slipfork_world::StoreLayout::at(store.path());
+        let world = slipfork_world::WorldName::parse("uvlab").expect("valid world name");
+        let images = std::collections::BTreeMap::from([(
+            "app".to_owned(),
+            crate::world::ImageHead {
+                key: slipfork_world::NodeKey::from_digest([9; 32]),
+                rootfs: rootfs.path().to_path_buf(),
+                inherited_env: Vec::new(),
+                argv: Vec::new(),
+                workdir: "/".to_owned(),
+                state: "built".to_owned(),
+            },
+        )]);
+        let env = layout.world_env(&world, "app");
+        let uv = || uv_envs_ready(&layout, &world, ["app"], &images);
+        assert!(!uv(), "a missing env is stale");
+
+        fs::create_dir_all(env.join("bin")).expect("recreate the env subvolume");
+        assert!(!uv(), "an empty env is stale");
+
+        write_exec(&rootfs, "usr/local/bin/python3.14");
+        fs::set_permissions(
+            rootfs.path().join("usr/local/bin/python3.14"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .expect("set the execute bit");
+        symlink("/usr/local/bin/python3.14", env.join("bin/python")).expect("venv python link");
+        assert!(
+            uv(),
+            "a venv whose interpreter runs inside the image is ready"
+        );
+        assert!(
+            uv_envs_ready(&layout, &world, std::iter::empty::<&str>(), &images),
+            "a world without a uv image has nothing to re-sync"
+        );
+
+        fs::remove_dir_all(&env).expect("delete the env subvolume");
+        assert!(!uv(), "a deleted env under a matching head is stale");
     }
 }
