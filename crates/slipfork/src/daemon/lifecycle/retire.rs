@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use slipfork_world::{
-    BtrfsEngine, Error as WorldError, RuntimePods, StoreLayout, WorldEngine, WorldName, WorldRow,
-    WorldState, is_btrfs_path,
+    BtrfsEngine, Error as WorldError, ForkRow, RuntimePods, StoreLayout, WorldEngine, WorldName,
+    WorldRow, WorldState, is_btrfs_path,
 };
 
 use super::core::{Core, ledger_failure};
@@ -90,6 +90,14 @@ pub(crate) fn probe_store(store: &Path, world: &str) -> Result<StoreKind, Failur
     }
 }
 
+/// The name a user types for a fork row: its edge's `name`, never the `<fork>--<root>` world id.
+fn fork_label<'a>(forks: &'a [ForkRow], row: &'a WorldRow) -> &'a str {
+    forks
+        .iter()
+        .find(|edge| edge.world_id == row.id)
+        .map_or(row.world_name.as_str(), |edge| edge.name.as_str())
+}
+
 fn unreadable(store: &Path, world: &str, cause: &str) -> Failure {
     let shown = store.display();
     Failure::new(
@@ -157,16 +165,29 @@ impl Core {
                 && !matches!(row.state, WorldState::Stopped | WorldState::Broken)
         });
         if let Some(fork) = active {
-            // The user types the fork's own name, not its `<fork>--<root>` world name.
-            let name = rows
-                .forks
-                .iter()
-                .find(|edge| edge.world_id == fork.id)
-                .map_or(fork.world_name.as_str(), |edge| edge.name.as_str());
+            let name = fork_label(&rows.forks, fork);
             return Err(Failure::new(
                 "world-running",
                 format!(
                     "fork `{name}` of `{}` is still active\nnext: run `slipfork down {name}` first",
+                    root.world_name
+                ),
+            ));
+        }
+        // A fork whose checkout is still a directory holds work the store never sees, wherever its
+        // row says it lives: refuse before any data moves, as `drop` refuses a dirty fork.
+        if let Some(fork) = rows
+            .worlds
+            .iter()
+            .find(|row| forks.contains(&row.id) && row.checkout_path.is_dir())
+        {
+            let name = fork_label(&rows.forks, fork);
+            return Err(Failure::new(
+                "fork-checkout",
+                format!(
+                    "fork `{name}` of `{}` still has its checkout at `{}`\nnext: move or drop that fork first, then retry `slipfork drop {}`",
+                    root.world_name,
+                    fork.checkout_path.display(),
                     root.world_name
                 ),
             ));

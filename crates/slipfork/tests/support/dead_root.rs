@@ -4,12 +4,13 @@
 
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use slipfork_world::ledger::{ForkLedger, RootRequest, StatePaths};
@@ -270,4 +271,61 @@ pub fn status_world(root: &Path, name: &str) -> Value {
         .and_then(|worlds| worlds.iter().find(|world| world["world"] == name))
         .cloned()
         .unwrap_or_else(|| panic!("`{name}` is listed: {json}"))
+}
+
+/// Stops the daemon `run()` left on `scratch`, then waits (bounded, 20s) until its process has
+/// exited and released the state lock. A daemon that will not exit fails the test; no retry.
+fn stop_daemon(scratch: &Scratch) {
+    let Ok(mut stream) = UnixStream::connect(runtime_of(scratch.root()).join("daemon.sock")) else {
+        return;
+    };
+    stream
+        .write_all(b"{\"v\":1,\"id\":\"pid\",\"method\":\"ping\"}\n")
+        .expect("ping the daemon");
+    let mut line = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut line)
+        .expect("read the ping reply");
+    let pid = serde_json::from_str::<Value>(&line).expect("the ping reply is JSON")["ok"]["pid"]
+        .as_u64()
+        .expect("the daemon reports its pid");
+    shutdown(scratch.root());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // A zombie has exited and released its locks, so only a running state counts as alive.
+    while fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        !matches!(
+            stat.rsplit(')')
+                .next()
+                .and_then(|rest| rest.trim_start().chars().next()),
+            Some('Z' | 'X')
+        )
+    }) {
+        assert!(
+            Instant::now() < deadline,
+            "daemon {pid} of `{}` did not exit 20s after shutdown",
+            scratch.root().display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The ledger writer for `scratch`, opened only after the daemon `run()` started has exited.
+pub fn ledger(scratch: &Scratch) -> ForkLedger {
+    stop_daemon(scratch);
+    writer(&scratch.state())
+}
+
+/// `register` on `scratch`, after the same daemon stop as [`ledger`].
+pub fn register_root_at(scratch: &Scratch, name: &str, checkout: &Path, store: &Path) {
+    stop_daemon(scratch);
+    register(&scratch.state(), name, checkout, store);
+}
+
+/// One lab test at a time: a `writer()` must never race a child another test thread forks, since
+/// that child holds a copy of the `daemon.lock` descriptor until it execs.
+static LAB: Mutex<()> = Mutex::new(());
+
+/// Holds the lab for one test; a lock poisoned by an earlier failure is still usable.
+pub fn lab() -> MutexGuard<'static, ()> {
+    LAB.lock().unwrap_or_else(PoisonError::into_inner)
 }

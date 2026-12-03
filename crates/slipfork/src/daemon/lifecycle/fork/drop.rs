@@ -1,5 +1,6 @@
 //! `drop`: stop a live fork, then delete both of its CoW snapshots and its single ledger row.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -17,6 +18,12 @@ use super::{param_name, project_param};
 use crate::daemon::Failure;
 use crate::daemon::rpc::key_of;
 use crate::world::elapsed_ms;
+
+/// The family root a checkout belongs to: a fork's `<root>/.forks/<name>` maps to `<root>`, and any
+/// other path is its own root.
+fn family_root_path(checkout: &Path) -> PathBuf {
+    slipfork_world::fork_checkout(checkout).map_or_else(|| checkout.to_path_buf(), |(root, _)| root)
+}
 
 impl Core {
     /// Deletes every trace of a fork that never published, so a retry is never blocked.
@@ -60,6 +67,59 @@ impl Core {
         );
     }
 
+    /// Resolves `fork` to one row for `drop`, or `None` for the artifact-only ghost path.
+    ///
+    /// The order is the safety rule:
+    /// 1. the caller's own family, the scoped rule every verb shares;
+    /// 2. the caller's ghost artifact `<root>/.forks/<name>` on disk, which no row names, so another
+    ///    family's row can never shadow it;
+    /// 3. every family by name: a unique root row drops through `drop_root` and its refusals; a fork
+    ///    of another project fails closed, because only its own project may drop it.
+    fn resolve_name(
+        &self,
+        project: &Path,
+        root: &Path,
+        fork: &ForkName,
+    ) -> Result<Option<Resolved>, Failure> {
+        let name = fork.as_str();
+        // The scoped rule can hand back another family's fork for an unregistered project, so a
+        // fork is accepted here only when its checkout sits under this project's family root.
+        match self
+            .ledger
+            .resolve(&slipfork_world::ProjectScope::resolve(project), name)
+        {
+            Ok(Some(resolved))
+                if resolved.fork.is_none()
+                    || family_root_path(&resolved.world.checkout_path) == root =>
+            {
+                return Ok(Some(resolved));
+            }
+            Ok(_) | Err(LedgerError::UnknownTarget { .. }) => {}
+            Err(error) => return Err(crate::daemon::lifecycle::core::ledger_failure(error)),
+        }
+        if StoreLayout::project_fork(root, fork).is_dir() {
+            return Ok(None);
+        }
+        match self
+            .ledger
+            .resolve(&slipfork_world::ProjectScope::None, name)
+        {
+            Ok(Some(resolved)) if resolved.fork.is_none() => Ok(Some(resolved)),
+            Ok(Some(resolved)) => {
+                let owner = family_root_path(&resolved.world.checkout_path);
+                Err(Failure::new(
+                    "fork-elsewhere",
+                    format!(
+                        "fork `{name}` belongs to `{}`, not this project\nnext: run `slipfork drop {name}` from that project's directory",
+                        owner.display()
+                    ),
+                ))
+            }
+            Ok(None) | Err(LedgerError::UnknownTarget { .. }) => Ok(None),
+            Err(error) => Err(crate::daemon::lifecycle::core::ledger_failure(error)),
+        }
+    }
+
     /// Stops the fork when live, then removes every fork artifact and its single ledger row.
     pub(in crate::daemon) fn drop_fork(
         &mut self,
@@ -83,14 +143,7 @@ impl Core {
             .ledger
             .list()
             .map_err(crate::daemon::lifecycle::core::ledger_failure)?;
-        // One resolver owns every target rule: the family root refuses, a fork row names its own
-        // checkout, and a vanished row falls through to the artifact-only ghost path.
-        let scope = slipfork_world::ProjectScope::resolve(&project);
-        let resolved = match self.ledger.resolve(&scope, name) {
-            Ok(resolved) => resolved,
-            Err(LedgerError::UnknownTarget { .. }) => None,
-            Err(error) => return Err(crate::daemon::lifecycle::core::ledger_failure(error)),
-        };
+        let resolved = self.resolve_name(&project, &root, &fork)?;
         let (checkout, fork_row, root_checkout, root_world) = match resolved {
             // A row without a `forks` edge is a root: `drop` never deletes a root world.
             // A root is dropped only once its checkout is gone: then `drop` is the one verb that
