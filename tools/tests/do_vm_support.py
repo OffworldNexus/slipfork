@@ -19,7 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest import mock
 
-from bin_scripts import SCRIPT_DOCTL, SCRIPT_SSH, OWNER_KEY, PUBLIC_KEY, _write_executable
+from bin_scripts import (
+    SCRIPT_DOCTL,
+    SCRIPT_SSH,
+    OWNER_KEY,
+    PUBLIC_KEY,
+    _write_executable,
+)
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -298,6 +304,8 @@ def _demo_config(tmp_path: Path, **overrides: str) -> object:
         "remote_demo": str(tmp_path / "demo"),
         "remote_home": str(home),
         "remote_user": getpass.getuser(),
+        # Scratch runtime root: a rendered product install never touches the host's /run/user.
+        "user_runtime_root": str(tmp_path / "run-user"),
     }
     values.update(overrides)
     return ProvisionConfig(**values)

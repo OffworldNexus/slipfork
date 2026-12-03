@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import json
 
-from do_vm_support import HarnessCase, _demo_config, _droplet_state, _lines, _product_binaries_tree, _run_step
+from do_vm_support import (
+    HarnessCase,
+    _demo_config,
+    _droplet_state,
+    _lines,
+    _product_binaries_tree,
+    _run_step,
+)
 from bin_scripts import (
     SCRIPT_SLIPFORK,
     SCRIPT_SLIPFORK_DAEMON_FAILS,
@@ -84,9 +91,7 @@ class ProductTests(HarnessCase):
         ):
             with self.assertRaisesRegex(HarnessError, message):
                 parse_product_binaries(broken)
-        with self.assertRaisesRegex(
-            HarnessError, "unsupported product build profile"
-        ):
+        with self.assertRaisesRegex(HarnessError, "unsupported product build profile"):
             product_build_command(binaries, "bench")
 
     def test_sync_fails_closed_when_cargo_metadata_disagrees(self):
@@ -121,7 +126,10 @@ class ProductTests(HarnessCase):
         _write_executable(sources / "slipfork", SCRIPT_SLIPFORK)
         bin_dir = script_bin(tmp_path)
 
-        first = _run_step(render_product_install(config), bin_dir, tmp_path)
+        rendered = render_product_install(config)
+        assert f"{tmp_path / 'run-user'}/" in rendered
+        assert "/run/user" not in rendered
+        first = _run_step(rendered, bin_dir, tmp_path)
         assert first.returncode == 0, first.stderr
         commands = _lines(tmp_path / "commands.log")
         installs = [entry for entry in commands if entry.startswith("install ")]

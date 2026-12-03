@@ -100,10 +100,11 @@ def render_product_install(config: ProvisionConfig = PROVISION) -> str:
     exe = f"{sh_quote(config.install_bin_dir)}/slipfork"
     user = sh_quote(config.remote_user)
     user_home = sh_quote(config.remote_home)
+    runtime_root = config.user_runtime_root
     as_user = (
         f"runuser -u {user} -- env HOME={user_home} "
-        'XDG_RUNTIME_DIR="/run/user/$_slipfork_uid" '
-        'DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$_slipfork_uid/bus" '
+        f'XDG_RUNTIME_DIR="{runtime_root}/$_slipfork_uid" '
+        f'DBUS_SESSION_BUS_ADDRESS="unix:path={runtime_root}/$_slipfork_uid/bus" '
     )
     return f"""\
 set -euo pipefail
@@ -116,7 +117,7 @@ if {exe} daemon install --help >/dev/null 2>&1; then
   # A linger-enabled user manager owns `slipfork.service`; `--ingress` names the same account
   # through SUDO_UID so the template unit's `User=` is the suite user, never root.
   loginctl enable-linger {user}
-  install -d -o {user} -g {user} -m 700 "/run/user/$_slipfork_uid"
+  install -d -o {user} -g {user} -m 700 "{runtime_root}/$_slipfork_uid"
   {as_user}{exe} daemon install
   {as_user}systemctl --user daemon-reload
   {as_user}systemctl --user enable --now slipfork

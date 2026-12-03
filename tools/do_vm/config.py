@@ -60,6 +60,10 @@ CACHE_TARGET = f"{STATE_DIR}/home/.cache"
 # exactly this path as `--state-dir`/`--runtime-dir`.
 INSTALL_BIN_DIR = "/usr/local/bin"
 
+# systemd's per-user runtime root (`/run/user/<uid>`): the product install creates the suite user's
+# runtime dir here. A field of `ProvisionConfig` so the unit tests render against a scratch root.
+USER_RUNTIME_ROOT = "/run/user"
+
 # The workspace packages whose binary targets are the shipped product.
 PRODUCT_BUILD_PACKAGES = ("slipfork", "slipfork-world")
 
@@ -248,6 +252,7 @@ class ProvisionConfig:
     cache_target: str = CACHE_TARGET
     login_banner: str = LOGIN_BANNER
     install_bin_dir: str = INSTALL_BIN_DIR
+    user_runtime_root: str = USER_RUNTIME_ROOT
     binaries: tuple[str, ...] = PRODUCT_BINARIES
     build_profile: str = BUILD_PROFILE
     bin_profiles: tuple[str, ...] = PROFILE_BIN_PROFILES
