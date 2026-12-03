@@ -150,8 +150,8 @@ fn stamps_are_pure_and_track_every_byte() {
 /// while the same workspace with only `uv.lock` stays current (a missing manifest hashes as absent).
 #[test]
 fn a_pyproject_edit_stales_the_uv_install_stamp() {
-    let root = std::path::PathBuf::from("/var/tmp")
-        .join(format!("slipfork-stamp-manifest-{}", std::process::id()));
+    let root =
+        crate::scratch_base().join(format!("slipfork-stamp-manifest-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("disk-backed workspace");
     std::fs::write(root.join("uv.lock"), "version = 1\n").expect("write uv.lock");
     let doc = crate::parse(

@@ -57,7 +57,7 @@ mod tests {
     fn a_node_stamp_covers_the_manifest_beside_the_lockfile() {
         let dir = tempfile::Builder::new()
             .prefix("slipfork-node-stamp-")
-            .tempdir_in("/var/tmp")
+            .tempdir_in(crate::scratch_base())
             .expect("disk-backed root");
         let root = dir.path();
         let front = Path::new("front");
@@ -94,7 +94,7 @@ mod tests {
     fn an_edit_to_a_file_the_node_install_reads_stales_its_recorded_stamp() {
         let dir = tempfile::Builder::new()
             .prefix("slipfork-node-stale-")
-            .tempdir_in("/var/tmp")
+            .tempdir_in(crate::scratch_base())
             .expect("disk-backed root");
         let root = dir.path();
         let front = Path::new("front");

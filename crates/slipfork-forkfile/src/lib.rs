@@ -87,5 +87,19 @@ pub fn format_check(source: &str) -> Result<FormatCheck, Diagnostics> {
     Ok(FormatCheck { formatted, diff })
 }
 
+/// The disk-backed base for a unit test's scratch tree. `/var/tmp` on unix keeps heavy state off the
+/// RAM-backed `/tmp`; elsewhere (Windows has no `/var/tmp`) it is the platform temp directory.
+#[cfg(test)]
+pub(crate) fn scratch_base() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        std::path::PathBuf::from("/var/tmp")
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir()
+    }
+}
+
 #[cfg(test)]
 mod tests;
