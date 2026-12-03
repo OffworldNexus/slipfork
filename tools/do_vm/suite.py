@@ -23,6 +23,7 @@ from do_vm.identity import load_identity
 from do_vm.proc import process_detail, run_process
 from do_vm.product import build_product, install_product, parse_cargo_version
 from do_vm.render_lab import render_daemon_reap, render_store_reset
+from do_vm.render_toolchain import render_toolchain_install
 from do_vm.ssh import (
     known_hosts_for,
     ssh_argv,
@@ -135,6 +136,24 @@ def suite_test_path(root: Path, package: str, test: str) -> str:
     )
 
 
+def toolchain_noop(droplet: Droplet, known_hosts: Path, identity: Identity) -> None:
+    """A provisioned VM's pinned toolchain is a no-op: a rerun finds both pins and downloads nothing.
+
+    Provisioning installed Node.js and pnpm. This reruns the same rendered step on the VM and
+    requires its gate to answer `already installed`. The unit lab never fetches the tarball, so
+    this live check owns the no-op property.
+    """
+    result = run_remote_script(
+        droplet, known_hosts, identity, "toolchain-noop", render_toolchain_install()
+    )
+    step_failed("toolchain no-op", result, droplet, known_hosts)
+    if "already installed" not in (result.stdout or ""):
+        raise HarnessError(
+            "the pinned toolchain step did not answer `already installed` on the VM; "
+            "next: check the node and pnpm pins, then re-run `tools/do_vm.py up`"
+        )
+
+
 def cmd_test(args: argparse.Namespace) -> int:
     raw_identity = args.identity[0] if args.identity else None
     root = args.root
@@ -197,6 +216,7 @@ def cmd_test(args: argparse.Namespace) -> int:
             f"docker is installed on {droplet.ip}; the lab VM must prove the Docker-free path"
         )
 
+    toolchain_noop(droplet, known_hosts, identity)
     build_product(droplet, known_hosts, identity)
     install_product(droplet, known_hosts, identity)
     step_failed(

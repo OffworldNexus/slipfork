@@ -100,6 +100,21 @@ class TestCommandTests(HarnessCase):
         assert "older than 1.94.0" in result.stderr
         assert not (harness.state / "suites.log").exists()
 
+    def test_test_fails_closed_when_the_toolchain_is_not_a_noop_on_the_vm(self):
+        harness = self.harness
+        harness.suite_files()
+        harness.write_state("droplet.json", _droplet_state())
+        harness.materialize_identity()
+        result = harness.run(
+            "test",
+            env={
+                "SCRIPT_TOOLCHAIN_NOOP_STDOUT": "toolchain: installed node v22.20.0 and pnpm 12.25.1",
+            },
+        )
+        assert result.code == 2
+        assert "already installed" in result.stderr
+        assert not (harness.state / "suites.log").exists()
+
     def test_test_builds_and_installs_before_the_suites(self):
         harness = self.harness
         harness.suite_files()
@@ -115,7 +130,11 @@ class TestCommandTests(HarnessCase):
             )
         )
         install = calls.index(_only(calls, "bash -s product-install"))
-        assert build < install
+        toolchain = calls.index(_only(calls, "bash -s toolchain-noop"))
+        assert toolchain < build < install
+        assert (harness.state / "toolchain-noop.sh").read_text(encoding="utf-8").count(
+            "slipfork_toolchain_current() {"
+        ) == 1
         assert "runuser -u slipfork" in calls[build]
         assert "HOME=/var/lib/slipfork/home" in calls[build]
         assert len(_lines(harness.state / "suites.log")) == len(

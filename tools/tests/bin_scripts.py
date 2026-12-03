@@ -181,6 +181,11 @@ if remote.startswith("bash -s ") and remote != "bash -s":
     label = remote.split(" ", 2)[2]
     (state / f"{label}.sh").write_text(sys.stdin.read(), encoding="utf-8")
     env_label = label.upper().replace("-", "_")
+    # A present pin answers `already installed`; a test overrides the stdout to a non-noop answer.
+    stdout = "toolchain: node v22.20.0 and pnpm 12.25.1 already installed" if label == "toolchain-noop" else ""
+    stdout = env(f"SCRIPT_{env_label}_STDOUT", stdout)
+    if stdout:
+        print(stdout)
     if env(f"SCRIPT_{env_label}_STDERR"):
         print(env(f"SCRIPT_{env_label}_STDERR"), file=sys.stderr)
     sys.exit(env_int(f"SCRIPT_{env_label}_EXIT"))

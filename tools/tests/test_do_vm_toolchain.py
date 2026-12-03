@@ -1,17 +1,18 @@
 """The pinned toolchain step: one set of pins, a digest gate before any unpack, and a no-op rerun.
 
-Real `bash`, real `curl` (a `file://` URL) and the host's real `node` and `pnpm` stand in for the
-droplet. Nothing is mocked: the digest test proves the fail-closed path on real bytes, and the
-no-op test proves a second run changes nothing when both pins are already on disk.
+Real `bash` and real `curl` (a `file://` URL) run the rendered step; nothing is downloaded and no
+host toolchain is read. The digest test proves the fail-closed path on real bytes. The no-op test
+runs the gate against stand-in `node` and `pnpm` executables that answer with the pins. The
+no-op on the VM itself (a rerun over SSH that downloads nothing) is the droplet's `toolchain-noop`
+step in `tools/do_vm/suite.py`: the 30 MB download does not belong in a unit test.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
-from pathlib import Path
 
+from bin_scripts import _write_executable
 from do_vm_support import HarnessCase, run_bash
 from do_vm.config import (
     NODE_LINUX_X64_SHA256,
@@ -24,19 +25,6 @@ from do_vm.config import (
 )
 from do_vm.render_host import render_provision_script
 from do_vm.render_toolchain import render_toolchain_install
-
-
-def _host_tool(name: str) -> tuple[str, str]:
-    """The real binary `name` resolves to on PATH, and its `--version` line."""
-    path = shutil.which(name)
-    if path is None:
-        raise AssertionError(
-            f"`{name}` is not on PATH.\nnext: install {name} and re-run"
-        )
-    version = subprocess.run(
-        [path, "--version"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return os.path.realpath(path), version
 
 
 class ToolchainPinTests(HarnessCase):
@@ -82,6 +70,10 @@ class ToolchainPinTests(HarnessCase):
         assert gate < script.index("curl "), (
             "a present toolchain must skip the download"
         )
+        assert script.index("if slipfork_toolchain_current; then") < script.index(
+            "curl "
+        )
+        assert script.index("already installed") < script.index("curl ")
         assert script.index("curl ") < script.index("tar -xJf")
         assert script.index("sha256sum") < script.index("tar -xJf"), (
             "the digest is verified before anything is unpacked"
@@ -113,28 +105,24 @@ class ToolchainRunTests(HarnessCase):
         assert not (prefix / "bin" / "node").exists(), "nothing may be unpacked"
 
     def test_a_present_pin_is_a_noop_that_downloads_nothing(self):
-        node_path, node_version = _host_tool("node")
-        pnpm_path, pnpm_version = _host_tool("pnpm")
+        # Stand-in executables answer with the exact pins, so the gate's own code decides. The
+        # download URL does not exist and its digest is wrong: a rerun that reached either would
+        # fail, so a zero exit proves the gate answered `already installed` first.
         prefix = self.tmp_path / "prefix"
-        (prefix / "bin").mkdir(parents=True)
-        (prefix / "bin" / "node").symlink_to(node_path)
-        (prefix / "bin" / "pnpm").symlink_to(pnpm_path)
+        bin_dir = prefix / "bin"
+        bin_dir.mkdir(parents=True)
+        _write_executable(bin_dir / "node", f"#!/bin/sh\necho v{NODE_VERSION}\n")
+        _write_executable(bin_dir / "pnpm", f"#!/bin/sh\necho {PNPM_VERSION}\n")
         # A user that cannot exist keeps the suite-user parity block out of this test, so the
         # outcome depends only on the two pins, never on the host's accounts.
         config = ProvisionConfig(
-            node_version=node_version.removeprefix("v"),
-            pnpm_version=pnpm_version,
             node_url=(self.tmp_path / "absent.tar.xz").as_uri(),
             node_sha256="0" * 64,
             toolchain_prefix=str(prefix),
             remote_user=f"nouser-{os.getpid()}",
         )
-        # The download URL does not exist and its digest is wrong: a rerun that touched either
-        # would fail, so a zero exit proves the gate answered `already installed` first.
         result = run_bash(render_toolchain_install(config), self.tmp_path / "bin")
         assert result.returncode == 0, result.stderr
         assert "already installed" in result.stdout, result.stdout
         assert "digest" not in result.stderr and "download" not in result.stderr
-        assert (prefix / "bin" / "node").is_symlink()
-        assert (prefix / "bin" / "pnpm").is_symlink()
-        assert sorted(p.name for p in (prefix / "bin").iterdir()) == ["node", "pnpm"]
+        assert sorted(p.name for p in bin_dir.iterdir()) == ["node", "pnpm"]
