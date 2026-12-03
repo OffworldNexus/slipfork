@@ -31,13 +31,6 @@ pub fn plain_base() -> PathBuf {
     }
 }
 
-/// The Btrfs scratch base: `SLIPFORK_TEST_ROOT`, else `/var/tmp`; `None` when it is not Btrfs.
-pub fn btrfs_base() -> Option<PathBuf> {
-    let base = std::env::var_os("SLIPFORK_TEST_ROOT")
-        .map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
-    is_btrfs(&base).then_some(base)
-}
-
 /// Owns one scratch root and everything under it: stops its daemon, deletes the Btrfs subvolumes
 /// below it, and removes its folders, even when an assertion fails first.
 pub struct Scratch {

@@ -117,17 +117,18 @@ fn destroy_data(world: &WorldName, store: &Path, root: &str) -> Result<(), Failu
     }
 }
 
+/// Parses a row's world name; the cause line is kept and the one `next:` is this function's own.
 fn world_of(row: &WorldRow) -> Result<WorldName, Failure> {
-    WorldName::parse(&row.world_name)
-        .map_err(|error| {
-            Failure::new(
-                "invalid-world",
-                format!(
-                    "{error}\nnext: rename the checkout, or run `slipfork drop {}` to delete its ledger row",
-                    row.world_name
-                ),
-            )
-        })
+    WorldName::parse(&row.world_name).map_err(|error| {
+        Failure::new(
+            "invalid-world",
+            format!(
+                "{}\nnext: rename the checkout, or run `slipfork drop {}` to delete its ledger row",
+                error.to_string().lines().next().unwrap_or_default(),
+                row.world_name
+            ),
+        )
+    })
 }
 
 impl Core {
@@ -271,5 +272,54 @@ impl Core {
             "root": true,
             "elapsed_ms": elapsed_ms(started),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    #[test]
+    fn an_invalid_world_name_prints_one_cause_and_exactly_one_next() {
+        let row = WorldRow {
+            id: 7,
+            checkout_path: PathBuf::from("/var/tmp/Bad Name"),
+            world_name: "Bad Name".to_owned(),
+            store_root: PathBuf::from("/var/tmp/.slipfork-store"),
+            state: WorldState::Broken,
+            supervisor_pid: None,
+            pods_dir: None,
+            started_at_ms: None,
+            problem: None,
+            updated_at_ms: 0,
+        };
+        let failure = world_of(&row).expect_err("`Bad Name` is not a world name");
+        assert_eq!(failure.code, "invalid-world");
+        let lines: Vec<&str> = failure.message.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "one cause line and one next line: {lines:?}"
+        );
+        assert!(
+            lines[0].starts_with("invalid "),
+            "the cause leads: {lines:?}"
+        );
+        assert!(
+            !lines[0].contains("next:"),
+            "the cause has no next: {lines:?}"
+        );
+        assert_eq!(
+            failure.message.matches("next:").count(),
+            1,
+            "exactly one next: {}",
+            failure.message
+        );
+        assert!(
+            lines[1].starts_with("next: rename the checkout, or run `slipfork drop Bad Name`"),
+            "{lines:?}"
+        );
     }
 }

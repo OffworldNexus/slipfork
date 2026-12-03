@@ -12,7 +12,7 @@ use slipfork_world::{LedgerError, PodStatus, RuntimePods, WorldName, WorldRow, W
 
 use super::core::{Core, World, ledger_failure};
 use super::plan;
-use super::retire::Family;
+use super::retire::{Family, StoreKind, probe_store};
 use crate::daemon::Failure;
 use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
@@ -284,8 +284,17 @@ impl Core {
             "event": "started", "kind": "stopping", "name": row.world_name,
             "step": 1, "total": 1,
         }));
+        // `down` never destroys a fork's data: only the drop path deletes a fork's subvolume and
+        // row. A fork whose store is wholly absent holds no data, so its row is removed; any other
+        // fork stays stopped with its data and the one `drop` remedy. The store is probed before any
+        // side effect, so a refusal keeps the lease and the row.
+        let fork = self.fork_name(row.id);
+        let keeps_data =
+            fork.is_some() && probe_store(&row.store_root, &row.world_name)? != StoreKind::Absent;
+        // `removed` is true exactly when the row leaves the ledger, so the frame and the reply say so.
+        let removed = fork.is_some() && !keeps_data;
         self.remove_lease(&row.checkout_path, &row.world_name);
-        if self.is_fork_row(row.id) {
+        if removed {
             self.ledger
                 .delete_world_row(row.id)
                 .map_err(ledger_failure)?;
@@ -295,18 +304,19 @@ impl Core {
                 .map_err(ledger_failure)?;
         }
         self.ingress = None;
-        emit(stopped_frame(
-            &row.world_name,
-            millis(started),
-            false,
-            false,
-        ));
+        let mut frame = stopped_frame(&row.world_name, millis(started), removed, false);
+        if let Some(name) = fork.as_deref().filter(|_| keeps_data) {
+            frame["next"] = json!(format!(
+                "run `slipfork drop {name}` to delete it and its data"
+            ));
+        }
+        emit(frame);
         Ok(json!({
             "stopped": true,
             "world": row.world_name,
             "sweep_ms": 0,
             "swept": false,
-            "removed": false,
+            "removed": removed,
         }))
     }
 

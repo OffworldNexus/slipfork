@@ -4920,3 +4920,34 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T13:35 [M3.231] (lead) gate-5: sync exit 0, unit active after sync (3502658); do_vm.py test exit 0, unit active after test (3505484). Logs: /var/tmp/m3231-gate2.out, /var/tmp/m3231-te
 - 2026-12-03T13:35 [M3.231] (lead) status active -> review
 - 2026-12-03T13:35 [M3.231] (lead) status review -> done
+- 2026-12-03T13:50 [M3.229] (lead) first live gate (do_vm.py test, TEST_EXIT=101, /var/tmp/m3229-test.log): dead_root_btrfs a_gone_fork_keeps_its_subvolume_through_down_and_drop_destroys_it (:198
+- 2026-12-03T14:06 [M3.229] (lead) edited fields
+- 2026-12-03T14:06 [M3.229] (lead) gate run 2 (TEST_EXIT=101): the 19 suites before critical_oneoff_live were green (20 result lines incl. dead_root_btrfs ok); critical_oneoff_live failed to COMP
+- 2026-12-03T14:06 [M3.229] (lead) edited fields
+- 2026-12-03T14:06 [M3.229] (lead) scope: Makefile added to paths so make check compiles the live-gated targets (compile-only, no droplet); logs_colour_live.rs added for the pre-existing live cli
+- 2026-12-03T14:27 [M3.229] (lead) edited fields
+- 2026-12-03T14:27 [M3.229] (lead) gate run 3: make check exit 2 on a flaky pipelined test in slipfork-ingress (critical_ingress keep_alive_serves_two_requests..., read helper drops bytes under l
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_status_live.rs test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filte
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_btrfs_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filter
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/fork_flat_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_oci_live.rs test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_dockerfile_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 f
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_pod_runtime.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filte
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_snapshot_graph.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 fi
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/pod_control_lab.rs test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered 
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/pod_run_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_world_journey.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 fil
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_heads_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filter
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_fork_live.rs test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtere
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_registry_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 fil
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): child_colour_reaches_a_real_terminal_and_every_other_viewer_is_escape_free test result: ok. 1 pas
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/logs_last_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/uv_dev_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; 
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/world_env_live.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/image_rpc/main.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/dead_root_btrfs.rs test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered o
+- 2026-12-03T14:27 [M3.229] (lead) live gate (do_vm.py test, 20 suites, /var/tmp/m3229-test.log): tests/critical_oneoff_live.rs test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filte
+- 2026-12-03T14:27 [M3.229] (lead) live gate run 3: sync 0; do_vm.py test 0 (20 suites, cold store); unit active after test. Logs: /var/tmp/m3229-gate3.out, /var/tmp/m3229-test.log.
+- 2026-12-03T14:30 [M3.229] (lead) make check rc 0 after the critical_ingress fix (749 workspace tests, 0 failed; the helper now carries leftover bytes). Triad: arch pass with minors (spec 03 lin
+- 2026-12-03T14:30 [M3.229] (lead) status active -> review
+- 2026-12-03T14:30 [M3.229] (lead) status review -> done

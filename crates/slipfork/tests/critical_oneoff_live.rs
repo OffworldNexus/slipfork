@@ -16,7 +16,7 @@ mod dead_root;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dead_root::{Scratch, btrfs_base, run, runtime_of, text};
+use dead_root::{Scratch, is_btrfs, run, runtime_of, text};
 
 const DOCKERFILE: &str = "FROM python:3.13-slim\nWORKDIR /project\n";
 
@@ -42,9 +42,13 @@ const DEV_MARKER: &str = "dev-mount-42";
 
 #[test]
 fn exec_enters_a_crashed_service_in_a_fresh_pod_and_leaves_it_failed() {
-    let base = btrfs_base().expect(
+    // The scratch base is read here, in the test; `support/` never reads the environment.
+    let base = std::env::var_os("SLIPFORK_TEST_ROOT")
+        .map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
+    assert!(
+        is_btrfs(&base),
         "the one-off journey fails closed: set SLIPFORK_TEST_ROOT to a Btrfs scratch root \
-         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)",
+         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)"
     );
     let scratch = Scratch::new(&base);
     let root = scratch.root().to_path_buf();

@@ -259,7 +259,7 @@ impl Lab {
                 run_id.to_owned(),
             ));
         }
-        candidates.sort_by(|left, right| right.0.cmp(&left.0));
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
         let store = LogStore::at(self.store.clone(), self.world.clone());
         let mut seen = Vec::new();
         for (_, run_id) in candidates {

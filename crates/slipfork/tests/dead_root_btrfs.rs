@@ -11,18 +11,37 @@
 mod dead_root;
 
 use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use dead_root::{
-    Scratch, btrfs_base, checkout, git_checkout, named_rows, register, run, status_world, text,
+    Scratch, checkout, git_checkout, is_btrfs, named_rows, register, run, status_world, text,
 };
 use serde_json::Value;
-use slipfork_world::is_subvolume_path;
+use slipfork_world::{Error as WorldError, ForkName, StoreLayout, WorldName, is_subvolume_path};
+
+/// The Btrfs scratch base: `SLIPFORK_TEST_ROOT`, else `/var/tmp`. Read here, once per test file.
+fn scratch_base() -> PathBuf {
+    std::env::var_os("SLIPFORK_TEST_ROOT").map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from)
+}
+
+/// Whether `path` is a live subvolume. A path that is gone (`NotFound`) is destroyed, so `false`;
+/// any other probe error is a failed probe and panics, never counted as destroyed.
+fn exists_as_subvolume(path: &Path) -> bool {
+    match is_subvolume_path(path) {
+        Ok(present) => present,
+        Err(WorldError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => panic!("probe {}: {error}", path.display()),
+    }
+}
 
 #[test]
 fn btrfs_journey_adopts_refuses_keeps_then_drops() {
-    let base = btrfs_base().expect(
+    let base = scratch_base();
+    assert!(
+        is_btrfs(&base),
         "the Btrfs journey fails closed: set SLIPFORK_TEST_ROOT to a Btrfs scratch root \
-         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)",
+         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)"
     );
     let scratch = Scratch::new(&base);
     let root = scratch.root().to_path_buf();
@@ -53,10 +72,7 @@ fn btrfs_journey_adopts_refuses_keeps_then_drops() {
     let owned = named_rows(&state, &name);
     assert_eq!(owned.len(), 1, "one ledger row: {owned:?}");
     assert_eq!(owned[0].1, store, "the adopted row keeps its private store");
-    assert!(
-        is_subvolume_path(&data).unwrap_or(false),
-        "the world has data"
-    );
+    assert!(exists_as_subvolume(&data), "the world has data");
 
     // A live fork: the checkout vanishes with the serving root and its fork.
     let fork = run(&root, &new, &["fork", "bonjour"]);
@@ -78,10 +94,7 @@ fn btrfs_journey_adopts_refuses_keeps_then_drops() {
         out.contains("next: run `slipfork down bonjour` first"),
         "{out}"
     );
-    assert!(
-        is_subvolume_path(&data).unwrap_or(false),
-        "a refusal keeps the data"
-    );
+    assert!(exists_as_subvolume(&data), "a refusal keeps the data");
 
     // Stop the fork and drop its leftovers, then `down` the root: stopped, data kept, one remedy.
     let stop_fork = run(&root, &root, &["down", "bonjour"]);
@@ -98,10 +111,7 @@ fn btrfs_journey_adopts_refuses_keeps_then_drops() {
         )),
         "{out}"
     );
-    assert!(
-        is_subvolume_path(&data).unwrap_or(false),
-        "`down` keeps the data"
-    );
+    assert!(exists_as_subvolume(&data), "`down` keeps the data");
     assert_eq!(named_rows(&state, &name).len(), 1, "`down` keeps the row");
 
     // `drop` deletes the data and every row of the family.
@@ -114,9 +124,78 @@ fn btrfs_journey_adopts_refuses_keeps_then_drops() {
         )),
         "{out}"
     );
-    assert!(
-        !is_subvolume_path(&data).unwrap_or(false),
-        "drop destroys the data"
-    );
+    assert!(!exists_as_subvolume(&data), "drop destroys the data");
     assert!(named_rows(&state, &name).is_empty(), "drop removes the row");
+}
+
+/// A fork whose checkout vanished: `down` settles its row and keeps its Btrfs subvolume, and only
+/// the fork drop path (`drop`) destroys the subvolume and the row.
+#[test]
+fn a_gone_fork_keeps_its_subvolume_through_down_and_drop_destroys_it() {
+    let base = scratch_base();
+    assert!(
+        is_btrfs(&base),
+        "the gone-fork journey fails closed: set SLIPFORK_TEST_ROOT to a Btrfs scratch root \
+         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)"
+    );
+    let scratch = Scratch::new(&base);
+    let root = scratch.root().to_path_buf();
+    let state = scratch.state();
+    let name = scratch.world_name();
+    let store = root.join("store");
+    fs::create_dir_all(&store).expect("the private store folder");
+    let root_world = WorldName::parse(&name).expect("a valid root name");
+    let fork_name = ForkName::parse("bonjour").expect("a valid fork name");
+    let fork_world = StoreLayout::fork_world_name(&root_world, &fork_name);
+    let fork_data = StoreLayout::at(&store).fork_world(&root_world, &fork_name);
+
+    // The root serves from a moved checkout, then forks `bonjour`, which `down` stops.
+    let old = root.join("a").join(&name);
+    checkout(&old);
+    register(&state, &name, &old, &store);
+    fs::remove_dir_all(&old).expect("the old checkout vanishes");
+    let new = root.join("b").join(&name);
+    git_checkout(&new);
+    let up = run(&root, &new, &["up"]);
+    assert_eq!(up.status.code(), Some(0), "{}", text(&up));
+    let fork = run(&root, &new, &["fork", "bonjour"]);
+    assert_eq!(fork.status.code(), Some(0), "{}", text(&fork));
+    let stop = run(&root, &root, &["down", "bonjour"]);
+    assert_eq!(stop.status.code(), Some(0), "{}", text(&stop));
+
+    // The fork's checkout vanishes while its row and subvolume remain: a gone fork.
+    let fork_row = named_rows(&state, &fork_world.to_string());
+    assert_eq!(fork_row.len(), 1, "one fork row: {fork_row:?}");
+    fs::remove_dir_all(&fork_row[0].0).expect("the fork checkout vanishes");
+    assert!(exists_as_subvolume(&fork_data), "the fork has data");
+
+    // `down` settles the gone fork without destroying its subvolume, and names the drop remedy.
+    let down = run(&root, &root, &["down", "bonjour"]);
+    let out = text(&down);
+    assert_eq!(down.status.code(), Some(0), "{out}");
+    assert!(
+        out.contains("next: run `slipfork drop bonjour` to delete it and its data"),
+        "{out}"
+    );
+    assert!(
+        exists_as_subvolume(&fork_data),
+        "`down` never destroys a fork's data"
+    );
+    assert_eq!(
+        named_rows(&state, &fork_world.to_string()).len(),
+        1,
+        "`down` keeps the fork row: {out}"
+    );
+
+    // `drop` runs the fork drop path: the subvolume and the row are both destroyed.
+    let drop = run(&root, &root, &["drop", "bonjour"]);
+    assert_eq!(drop.status.code(), Some(0), "{}", text(&drop));
+    assert!(
+        !exists_as_subvolume(&fork_data),
+        "the drop path destroys the fork's subvolume"
+    );
+    assert!(
+        named_rows(&state, &fork_world.to_string()).is_empty(),
+        "the drop path removes the fork row"
+    );
 }

@@ -72,7 +72,9 @@ coverage:
 check:
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) clippy -p slipfork -p slipfork-world -p slipfork-image --all-targets --features slipfork/live,slipfork-world/live,slipfork-image/live -- -D warnings
 	$(CARGO) test --workspace
+	$(CARGO) test -p slipfork -p slipfork-world -p slipfork-image --features slipfork/live,slipfork-world/live,slipfork-image/live --no-run
 	bash editors/zed/check.sh
 	$(MAKE) packages-check
 
