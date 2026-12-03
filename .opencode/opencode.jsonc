@@ -135,6 +135,8 @@
     { "action": "edit", "resource": "/etc/*", "effect": "deny" },
     { "action": "edit", "resource": "/run/*", "effect": "deny" },
     { "action": "edit", "resource": "/var/*", "effect": "deny" },
+    { "action": "edit", "resource": "/var/tmp/*", "effect": "allow" },
+    { "action": "edit", "resource": "/var/tmp/**", "effect": "allow" },
 
     // 6. Keep unrelated global MCPs/skills/subagents out of cheap agent loops.
     { "action": "execute", "resource": "*", "effect": "deny" },
