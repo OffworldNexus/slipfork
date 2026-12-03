@@ -31,6 +31,8 @@ LIVE_SUITES := \
 	slipfork/critical_registry_live \
 	slipfork/logs_colour_live \
 	slipfork/logs_last_live \
+	slipfork/uv_dev_live \
+	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs
 

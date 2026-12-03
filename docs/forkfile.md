@@ -271,7 +271,9 @@ skips, and the stamps travel into every fork.
 An `@`-prefixed tool (`@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`,
 `@go`, `@cargo`) installs its lockfile dependencies once per image before the service starts.
 Keep those tool lines under `on dev`: a `dev` world may sync, while a non-`dev` command writes
-`uv run --no-sync …` itself.
+`uv run --no-sync …` itself. A plain `uv run …` in a `run:`, a hook, or `slipfork exec` is also
+safe: in a `dev` world it writes the world's env, never the checkout `.venv`, and a non-`dev` world
+binds no checkout at all.
 
 ```mermaid
 flowchart LR

@@ -14,6 +14,18 @@ impl WorldName {
         validate_name(NameKind::World, raw).map(Self)
     }
 
+    /// Parses `raw` as a root world name. `--` is the fork separator (`<fork>--<root>`), so a root
+    /// may not carry it: `feat--main` is always fork `feat` of root `main`, never a root of its own.
+    pub fn parse_root(raw: &str) -> Result<Self> {
+        if raw.contains("--") {
+            return Err(Error::InvalidName {
+                kind: NameKind::World,
+                name: raw.to_owned(),
+            });
+        }
+        Self::parse(raw)
+    }
+
     /// Wraps an already-validated world id composed inside this crate.
     pub(crate) fn new(raw: String) -> Self {
         Self(raw)
@@ -88,4 +100,39 @@ fn validate(kind: NameKind, raw: &str, allow_separator: bool) -> Result<String> 
         });
     }
     Ok(raw.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::{ForkName, WorldName};
+    use crate::StoreLayout;
+
+    /// `drop_world("main")` only sweeps `envs/feat--main` as fork `feat` of `main`, because a root
+    /// named `feat--main` cannot exist: the root constructor rejects the fork separator.
+    #[test]
+    fn a_root_world_may_not_carry_the_fork_separator() {
+        let error = WorldName::parse_root("feat--main").expect_err("`feat--main` is a fork");
+        assert!(
+            error.to_string().contains("`feat--main`"),
+            "the error names the rejected root: {error}"
+        );
+        assert!(WorldName::parse_root("feat-main").is_ok());
+        assert!(
+            WorldName::parse("feat--main").is_ok(),
+            "a fork world id keeps `--`"
+        );
+    }
+
+    #[test]
+    fn a_fork_world_id_still_splits_into_its_fork_and_root() {
+        assert_eq!(
+            StoreLayout::parse_fork_world(OsStr::new("feat--main")),
+            Some((
+                ForkName::parse("feat").expect("fork"),
+                WorldName::parse("main").expect("root")
+            ))
+        );
+    }
 }

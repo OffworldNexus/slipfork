@@ -125,6 +125,10 @@ Your checkout's `.venv` stays the host's: pods sync their own environment in Sli
 that install an explicit, stamp-gated step, so a new dependency needs only a
 restart, no image rebuild.
 
+A plain `uv run …` in a `run:`, a hook, or `slipfork exec` is also safe: it writes
+the world's env, never the checkout `.venv`. `@uv` is the form that skips uv's
+startup sync on every boot; it is not the only safe one.
+
 ```console
 $ slipfork up
 ✓ Ready -> http://hello.localhost

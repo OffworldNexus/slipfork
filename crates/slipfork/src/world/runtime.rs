@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use slipfork_forkfile::{FeatureSet, PrequelTool, ast::Forkfile};
+use slipfork_forkfile::{FeatureSet, ast::Forkfile};
 use slipfork_ospp::FileSecretVault;
 use slipfork_world::{
     BtrfsEngine, Dirtiness, PodHost, ResourceKind, ResourceNode, ServiceNode, StoreLayout,
@@ -48,7 +48,8 @@ pub(super) struct WorldRuntime {
     project: PathBuf,
     features: FeatureSet,
     resolved_env: BTreeMap<String, BTreeMap<String, (String, bool)>>,
-    /// Whether this world carries a `uv` prequel; only then every pod gets the owner's `uv` env.
+    /// Whether this world binds the live checkout at `/project` (a `dev` world); only then every pod
+    /// gets the world-owned venv and the owner's `uv` env.
     uv_world: bool,
     /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
     host_env: BTreeMap<String, String>,
@@ -231,18 +232,11 @@ impl WorldRuntime {
             }
             resolved
         };
-        // A world is a `uv` world when it installs with `uv` or runs any `@uv` command: either way
-        // every pod of it binds the world venv and pins the owner's `uv` env.
-        let uv = PrequelTool::lookup("uv").map(|tool| tool.install);
-        let uv_world = plan
-            .steps
-            .iter()
-            .filter_map(|step| step.command.as_deref())
-            .any(|command| {
-                Some(command) == uv
-                    || slipfork_forkfile::direct_bin(command)
-                        .is_some_and(|direct| direct.tool.name == "uv")
-            });
+        // A dev world is the only world with a host bind (the checkout at `/project`), so it is the
+        // only one a verbatim `uv run` can reach the host's `.venv` from, in any subdirectory such
+        // as `front/`. Every pod of it binds the world venv and pins the owner's `uv` env. A
+        // non-dev world has no host bind and cannot touch the checkout, so it needs neither.
+        let uv_world = features.contains("dev");
         Ok(Self {
             host_env: env.env.clone(),
             engine,

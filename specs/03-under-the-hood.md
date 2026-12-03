@@ -40,7 +40,7 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
         └── feat-auth--demo.pg.pg/                # Crash-consistent CoW snapshot of live PGDATA + PG stamp
 ```
 
-The pod environment is world-owned: every pod of an image binds `<store>/envs/<world>/<image>` read-write at `/opt/slipfork/venv`, with `UV_PROJECT_ENVIRONMENT` pinned there, so no pod reads or writes your checkout's `.venv`. Forks CoW-clone `envs/` with their world, and setup re-runs whenever that env is missing, empty, or broken. The host boot log for `up` lives at `<store>/logs/<world>/host.boot.log`, never in the checkout.
+The pod environment is world-owned: every pod of an image binds `<store>/envs/<world>/<image>` read-write at `/opt/slipfork/venv`, with `UV_PROJECT_ENVIRONMENT` pinned there, so no pod ever writes your checkout's `.venv`. A dev world (`features` contains `dev`) binds the checkout and always gets this env, so a plain `uv run` in a dev world writes the env, not the checkout; a non-dev world binds no checkout at all, so no pod there can reach one. Forks CoW-clone `envs/` with their world, and setup re-runs whenever that env is missing, empty, or broken. The host boot log for `up` lives at `<store>/logs/<world>/host.boot.log`, never in the checkout.
 
 A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, `≤50ms` ceiling) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
 
@@ -89,7 +89,7 @@ Slipfork pulls zero external S3 images and runs zero distributed daemons. Detach
   - Dev flags `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c autovacuum=off -c shared_buffers=32MB -c dynamic_shared_memory_type=posix` replay any tail WAL in `< 5ms` while readiness polls `.sock/.s.PGSQL.5432` every **`2ms`**.
   - Before `fork`, `PostgresLauncher` sends `CHECKPOINT;` as a PostgreSQL v3 Simple Query over `Request::Dial { port: 5432 }` (`SCM_RIGHTS`, no `crun exec`/`psql` spawn) and then one `syncfs(2)` commits the flushed `shared_buffers`/`wal_buffers` page-cache writes into the Btrfs tree, so `INSERT`s committed immediately before `fork` survive.
 - **Redis 7 (`~5–15ms` start, direct `redis-server` exec):** `RedisLauncher` `exec`s `redis-server` directly by absolute path (never `docker-entrypoint.sh`) with `--bind 127.0.0.1 --dir /data --save "" --appendonly yes --appendfsync no` on `<world>/redis/<id>`, polling `:6379` every **`2ms`**.
-- **Leased image heads & verbatim Python commands:** On `fork` with a matching `world_epoch`, the forked world boots straight from the image heads recorded in the snapshotted `<world>/.slipfork-lease.json` (`cached`, `~1ms`, zero reconcile; §6). Runtime Python commands exec `/opt/slipfork/venv/bin/<prog>` directly or run the `Forkfile`-authored command verbatim; Slipfork never injects `uv` flags, so a non-`dev` world writes `uv run --no-sync …` itself.
+- **Leased image heads & verbatim Python commands:** On `fork` with a matching `world_epoch`, the forked world boots straight from the image heads recorded in the snapshotted `<world>/.slipfork-lease.json` (`cached`, `~1ms`, zero reconcile; §6). `@uv run <bin>` execs `/opt/slipfork/venv/bin/<bin>` directly; other `run:` commands run verbatim with uv pointed at the env. Slipfork never injects `uv` flags, so a non-`dev` world writes `uv run --no-sync …` itself.
 - **Direct-bin service launch (`@uv run <bin>` / `@pnpm exec <bin>`):** Once the setup node installed dependencies, the launcher resolves `@uv run <bin>` straight to `/opt/slipfork/venv/bin/<bin>` (never `<workdir>/.venv/bin/<bin>`) and `@pnpm exec <bin>` to `<workdir>/node_modules/.bin/<bin>`, then `exec`s it, skipping `uv`/corepack wrapper startup on every pod boot. A shim whose shebang interpreter the image does not provide is refused by name, never reported as a missing dynamic library.
 
 ```mermaid
@@ -196,7 +196,7 @@ flowchart LR
 | Supplementary groups | None. |
 | Subordinate uids / idmapped mounts | Not shipped: every build-store path is single-uid (invoking-uid) owned; a per-file ownership model is a later design. |
 
-Both build steps and runtime pods pin `process.umask` to `0o022` as OCI process state installed before `execve`, never as an environment entry, so containers create `0755` directories and `0644` files even when the daemon inherited a desktop `0002`; generated trees such as wheels and `node_modules` are therefore not group-writable. Pods never write a checkout `.venv`: their venv is the world-owned `envs/` subvolume (§1).
+Both build steps and runtime pods pin `process.umask` to `0o022` as OCI process state installed before `execve`, never as an environment entry, so containers create `0755` directories and `0644` files even when the daemon inherited a desktop `0002`; generated trees such as wheels and `node_modules` are therefore not group-writable. Pods never write a checkout `.venv`: their venv is the world-owned `envs/` subvolume (§1), and a dev world's plain `uv run` writes that env too (the dev-world rule in the pod-environment paragraph above); a non-dev world binds no checkout.
 
 ---
 

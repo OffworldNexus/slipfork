@@ -168,12 +168,12 @@ pub fn fork_family(project: &Path, world: &WorldName) -> Result<ForkFamily> {
         expected: canonical.clone(),
     };
     let root_world = if world.as_str() == canonical {
-        WorldName::parse(basename).map_err(|_| foreign())?
+        WorldName::parse_root(basename).map_err(|_| foreign())?
     } else if let Some(rest) = world.as_str().strip_prefix(&format!("{checkout}--")) {
         if rest.contains("--") {
             return Err(foreign());
         }
-        WorldName::parse(rest).map_err(|_| foreign())?
+        WorldName::parse_root(rest).map_err(|_| foreign())?
     } else {
         return Err(foreign());
     };
