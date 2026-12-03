@@ -4832,3 +4832,5 @@ Append-only one-line event log managed by `tools/plan.py`.
 - 2026-12-03T00:07 [M3.232] (conductor) created (task) Packages: opensuse/tumbleweed leg can't refresh repo-oss, crun missing
 - 2026-12-03T00:07 [M3.232] (conductor) status ready -> active
 - 2026-12-03T00:11 [M3.232] (lead) status active -> done
+- 2026-12-03T01:14 [M3.231] (conductor) status active -> ready
+- 2026-12-03T01:14 [M3.231] (conductor) lead hit the usage limit mid-slice; unverified edits saved as git stash 'M3.231 partial'; not release-blocking (PR #9 green at 5019fcc)

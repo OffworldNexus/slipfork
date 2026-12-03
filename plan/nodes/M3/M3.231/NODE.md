@@ -2,7 +2,7 @@
 id: M3.231
 title: "Live harness: target the lab's own daemon and reap leaked lab daemons"
 kind: task
-status: active
+status: ready
 owner: implementer
 priority: 3
 depends_on: []
@@ -11,7 +11,7 @@ attempts: 0
 max_attempts: 3
 escalation: none
 created: "2026-12-03T00:05"
-updated: "2026-12-03T00:05"
+updated: "2026-12-03T01:14"
 ---
 
 # Problem
