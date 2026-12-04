@@ -22,12 +22,12 @@ Slipfork's philosophy is to remove, fast and pragmatically, whatever slows devel
 
 | Hurdle | Slipfork | Docker Compose | OrbStack | Bare-metal local dev | Remote shared dev environment |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Files belong to you, not root | ✅ | ❌ root by default; set `user:` per service | ❔ not stated in the docs | ✅ | ✅ |
-| Database and bucket boot with the app | ✅ | ✅ DB; S3 via MinIO | ⚠️ Compose runs Postgres; buckets not stated | ❌ install by hand | ❌ provisioned separately |
+| Files belong to you, not root | ✅ | ❌ root by default; set `user:` per service | — | ✅ | ✅ |
+| Database and bucket boot with the app | ✅ | ✅ DB; S3 via MinIO | ⚠️ Compose runs Postgres; no built-in bucket | ❌ install by hand | ❌ provisioned separately |
 | A fork of the whole stack, with data | ✅ | ❌ copy volumes by hand | ⚠️ volume clones are copy-on-write; no whole-stack fork | ❌ copy by hand | ❌ a shared copy unless re-provisioned |
-| Two projects run at once, no port fights | ✅ | ❌ remap ports by hand | ⚠️ `.orb.local` domains per project; host ports not addressed | ❌ same ports collide by default | ❌ shared ports |
+| Two projects run at once, no port fights | ✅ | ❌ remap ports by hand | ⚠️ `.orb.local` domains per container | ❌ same ports collide by default | ❌ shared ports |
 | No Docker daemon to run | ✅ | ❌ needs Docker | ❌ runs a Docker engine in its VM | ✅ | ✅ none on laptop |
-| Runs on a macOS or Windows laptop | ❌ Linux only | ✅ Docker Desktop | ❌ macOS 14+ only | ✅ | ✅ from any laptop |
+| Runs on a macOS or Windows laptop | ❌ Linux only | ✅ Docker Desktop | ✅ macOS 14+; no Windows | ✅ | ✅ from any laptop |
 
 The Slipfork CLI is Linux-only; only its editor language server runs on macOS and Windows.
 
