@@ -88,7 +88,7 @@ fn collect_bindings(
             TopItem::Features(_)
             | TopItem::Domain(_)
             | TopItem::Postgres(_)
-            | TopItem::Redis(_)
+            | TopItem::Valkey(_)
             | TopItem::S3(_) => {}
         }
     }
@@ -243,7 +243,7 @@ impl Checker {
             TopItem::Postgres(postgres) => {
                 self.check_postgres_items(&postgres.body.items, features);
             }
-            TopItem::Redis(redis) => self.check_redis_items(&redis.body.items, features),
+            TopItem::Valkey(valkey) => self.check_valkey_items(&valkey.body.items, features),
             TopItem::S3(s3) => policy::check_s3(s3, features, &mut self.diags),
             TopItem::Env(env) => {
                 for item in &env.entries.items {
@@ -263,11 +263,11 @@ impl Checker {
     ) {
         match item {
             ImageItem::Arg(arg) => {
-                expr::check_value(&arg.value, expr::ValueMode::Build, symbols, &mut self.diags);
+                expr::check_arg(arg, symbols, &mut self.diags);
             }
             ImageItem::ArgBlock(block) => {
                 for arg in &block.args.items {
-                    expr::check_value(&arg.value, expr::ValueMode::Build, symbols, &mut self.diags);
+                    expr::check_arg(arg, symbols, &mut self.diags);
                 }
             }
             ImageItem::Env(env) => {
@@ -430,15 +430,15 @@ impl Checker {
         }
     }
 
-    fn check_redis_items(&mut self, items: &[RedisItem], features: &BTreeSet<String>) {
+    fn check_valkey_items(&mut self, items: &[ValkeyItem], features: &BTreeSet<String>) {
         for item in items {
-            if let RedisItem::On(on) = item {
+            if let ValkeyItem::On(on) = item {
                 expr::check_condition(&on.cond, features, &mut self.diags);
                 on.for_each_branch(&mut |body| match body {
                     OnBody::Inline(inner) => {
-                        self.check_redis_items(std::slice::from_ref(inner.as_ref()), features);
+                        self.check_valkey_items(std::slice::from_ref(inner.as_ref()), features);
                     }
-                    OnBody::Block(block) => self.check_redis_items(&block.items, features),
+                    OnBody::Block(block) => self.check_valkey_items(&block.items, features),
                 });
             }
         }

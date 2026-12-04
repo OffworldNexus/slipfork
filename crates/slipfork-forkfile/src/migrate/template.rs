@@ -10,7 +10,7 @@ use crate::span::Span;
 
 pub(crate) struct Template<'a> {
     pub pg_databases: &'a BTreeSet<String>,
-    pub redis: &'a BTreeSet<String>,
+    pub valkey: &'a BTreeSet<String>,
     pub buckets: &'a BTreeSet<String>,
     pub domains: &'a BTreeSet<String>,
     pub components: &'a BTreeSet<String>,
@@ -164,7 +164,7 @@ fn resources(
     }
     let (known, kind) = match family {
         "pg_databases" => (context.pg_databases, SymbolKind::Database),
-        "redis_clusters" => (context.redis, SymbolKind::Redis),
+        "redis_clusters" => (context.valkey, SymbolKind::Valkey),
         "s3_buckets" => (context.buckets, SymbolKind::S3),
         other => {
             return Err(Diagnostic::new(
@@ -297,14 +297,14 @@ mod tests {
 
     fn context<'a>(
         pg: &'a BTreeSet<String>,
-        redis: &'a BTreeSet<String>,
+        valkey: &'a BTreeSet<String>,
         buckets: &'a BTreeSet<String>,
         domains: &'a BTreeSet<String>,
         components: &'a BTreeSet<String>,
     ) -> Template<'a> {
         Template {
             pg_databases: pg,
-            redis,
+            valkey,
             buckets,
             domains,
             components,

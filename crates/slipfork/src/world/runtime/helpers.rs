@@ -1,11 +1,16 @@
 //! Pure path/env/resource helpers for the world boot runtime.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::rootfs::{is_file_in_rootfs, shim_exists};
-use slipfork_forkfile::{FeatureSet, direct_bin};
-use slipfork_world::{Bind, BindSource, PodEnv};
+use slipfork_forkfile::{DirectBin, FeatureSet, UV_PROJECT_VENV, direct_bin};
+use slipfork_world::{Bind, BindSource, BootFailure, PodEnv};
+
+use super::dev::DevMount;
+use super::nodes::{NodeMount, overmount_backing, overmount_bin_backing};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -23,6 +28,37 @@ pub(super) fn project_binds(features: &FeatureSet, project: &Path) -> Vec<Bind> 
         vec![project_bind(project)]
     } else {
         Vec::new()
+    }
+}
+
+/// The binds a `dev` pod gets: the checkout at `/project` plus every Dockerfile destination the
+/// stage's live context must overlay (`WORKDIR`, whole-context `COPY` destination). `/` is never
+/// a bind target.
+pub(super) fn dev_binds(
+    features: &FeatureSet,
+    project: &Path,
+    mount: Option<&DevMount>,
+) -> Vec<Bind> {
+    let mut binds = project_binds(features, project);
+    if let Some(mount) = mount {
+        for destination in mount.overlays.iter().filter(|dest| dest.as_str() != "/") {
+            binds.push(Bind {
+                source: BindSource::Host(mount.context.clone()),
+                destination: destination.clone(),
+                read_only: false,
+            });
+        }
+    }
+    binds
+}
+
+/// The bind of one world-owned `uv` venv subvolume at [`UV_PROJECT_VENV`]. Read-write, and only
+/// ever the `envs/<world>/<image>` subvolume: a pod never reaches the checkout's `.venv`.
+pub(super) fn env_bind(env: &Path) -> Bind {
+    Bind {
+        source: BindSource::Host(env.to_path_buf()),
+        destination: UV_PROJECT_VENV.to_owned(),
+        read_only: false,
     }
 }
 
@@ -76,10 +112,24 @@ pub(super) fn upsert_env(env: &mut Vec<PodEnv>, entries: Vec<PodEnv>) {
     }
 }
 
+/// The host and container roots one launch resolves against.
+pub(super) struct LaunchRoots<'a> {
+    /// The host checkout the `/project` bind exposes.
+    pub(super) project: &'a Path,
+    /// The host venv subvolume of this image, bound at [`UV_PROJECT_VENV`] inside the pod.
+    pub(super) env: &'a Path,
+    /// The container workdir the command runs in.
+    pub(super) workdir: &'a str,
+    /// The image rootfs every in-image symlink target is judged against.
+    pub(super) rootfs: &'a Path,
+    /// The node overmounts this image's pods get: each in-pod `node_modules` and its host subvolume.
+    pub(super) nodes: &'a [NodeMount],
+}
+
 /// A resolved service launch: the exact argv to exec plus any additive env entries that point
 /// package managers at the project's own shims.
 pub(super) struct ServiceLaunch {
-    /// Executable argv handed to the pod (`/project/.venv/bin/uvicorn …` when resolvable).
+    /// Executable argv handed to the pod (`/opt/slipfork/venv/bin/uvicorn …` when resolvable).
     pub(super) argv: Vec<String>,
     /// Additive `PATH`/`VIRTUAL_ENV` entries, empty when the wrapper could not be removed.
     pub(super) env: Vec<PodEnv>,
@@ -87,7 +137,7 @@ pub(super) struct ServiceLaunch {
 
 /// One `@tool exec` prefix already rewritten away from its `corepack`/`uv` wrapper.
 struct ResolvedPrefix {
-    /// Container-absolute path of the real binary, e.g. `/project/.venv/bin/uvicorn`.
+    /// Container-absolute path of the real binary, e.g. `/opt/slipfork/venv/bin/uvicorn`.
     program: String,
     /// Verbatim remainder after the binary token, including its leading separator.
     rest: String,
@@ -98,34 +148,83 @@ struct ResolvedPrefix {
 }
 
 impl ServiceLaunch {
-    /// Resolves a service `run:` command directly to the project's installed binary, removing the
-    /// `@uv run`/`@pnpm exec` startup cost only when the host-side shim really exists.
+    /// Resolves a service `run:` command directly to the installed binary, removing the
+    /// `@uv run`/`@pnpm exec` startup cost only when the shim really exists.
     ///
     /// Commands that still carry shell metacharacters run through `/bin/sh -c` — now without the
     /// wrapper when the shim resolved — so `$port` substitutions and quoting stay byte-for-byte.
     pub(super) fn resolve(
-        project: &Path,
-        container_workdir: &str,
-        rootfs: &Path,
+        roots: &LaunchRoots<'_>,
         path: &str,
         command: &str,
-    ) -> Self {
-        let (text, trusted_absolute, env) =
-            match resolve_wrapper(project, container_workdir, rootfs, command) {
-                Some(prefix) => {
-                    let env = prefix_env(&prefix, path);
-                    (format!("{}{}", prefix.program, prefix.rest), true, env)
-                }
-                None => (shell_command(command), false, Vec::new()),
-            };
-        Self {
-            argv: exec_argv(rootfs, path, &text, trusted_absolute),
+    ) -> Result<Self, BootFailure> {
+        let (text, trusted_absolute, env) = match resolve_wrapper(roots, command)? {
+            Some(prefix) => {
+                let env = prefix_env(&prefix, path);
+                (format!("{}{}", prefix.program, prefix.rest), true, env)
+            }
+            None => (shell_command(command), false, Vec::new()),
+        };
+        Ok(Self {
+            argv: exec_argv(roots.rootfs, path, &text, trusted_absolute),
             env,
-        }
+        })
     }
 }
 
-/// Maps `built.workdir` back to the host project directory that the `/project` bind exposes.
+/// The host path that backs `container_path` in this launch: the venv subvolume for everything
+/// under [`UV_PROJECT_VENV`], the checkout for the workdir. Any other path is the image's own.
+fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf> {
+    if let Some(host) = overmount_backing(roots.nodes, container_path) {
+        return Some(host);
+    }
+    if let Some(rest) = strip_dir(container_path, UV_PROJECT_VENV) {
+        return Some(roots.env.join(rest));
+    }
+    let rest = strip_dir(container_path, roots.workdir)?;
+    host_workdir(roots.project, roots.workdir).map(|dir| dir.join(rest))
+}
+
+/// `path` under `dir`, as a relative remainder (`""` for `dir` itself); `None` for a sibling.
+fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let rest = path.strip_prefix(dir)?;
+    if rest.is_empty() {
+        Some("")
+    } else {
+        rest.strip_prefix('/')
+    }
+}
+
+/// The shebang interpreter of `shim` when the image cannot run it, so a missing interpreter is
+/// named as such instead of surfacing as the kernel's `No such file or directory`.
+///
+/// Only a direct absolute `#!/path` line is checked; `#!/usr/bin/env` and binaries have nothing
+/// to check. A venv or workdir path resolves on the host through its symlinks, and the image
+/// judges every absolute target it reaches, so `bin/python -> /usr/bin/python3` is checked inside
+/// the image.
+fn missing_shebang_interpreter(roots: &LaunchRoots<'_>, shim: &Path) -> Option<String> {
+    let mut head = [0u8; 256];
+    let read = File::open(shim)
+        .and_then(|mut file| file.read(&mut head))
+        .ok()?;
+    let text = String::from_utf8_lossy(&head[..read]).into_owned();
+    let interpreter = text
+        .strip_prefix("#!")?
+        .lines()
+        .next()?
+        .split_whitespace()
+        .next()?;
+    if !interpreter.starts_with('/') || interpreter == "/usr/bin/env" {
+        return None;
+    }
+    let present = match host_backing(roots, interpreter) {
+        Some(host) => shim_exists(&host, roots.rootfs),
+        None => is_file_in_rootfs(roots.rootfs, interpreter),
+    };
+    (!present).then(|| interpreter.to_owned())
+}
+
+/// Maps `workdir` back to the host project directory that the `/project` bind exposes.
 fn host_workdir(project: &Path, container_workdir: &str) -> Option<PathBuf> {
     match container_workdir.strip_prefix("/project/") {
         Some(rest) if !rest.is_empty() => Some(project.join(rest)),
@@ -134,24 +233,50 @@ fn host_workdir(project: &Path, container_workdir: &str) -> Option<PathBuf> {
     }
 }
 
-/// Rewrites `@uv run <bin> …` / `@pnpm exec <bin> …` to the in-project binary when it exists.
-fn resolve_wrapper(
-    project: &Path,
-    container_workdir: &str,
-    rootfs: &Path,
-    command: &str,
-) -> Option<ResolvedPrefix> {
-    let host_dir = host_workdir(project, container_workdir)?;
-    let direct = direct_bin(command)?;
-    if !shim_exists(&host_dir.join(direct.exec.bin_dir).join(direct.bin), rootfs) {
-        return None;
+/// The host directory that holds `direct`'s shims. A `uv` run reads only the image's venv
+/// subvolume, never the checkout's `.venv`; other tools read their directory under the workdir.
+fn host_bin_dir(roots: &LaunchRoots<'_>, direct: &DirectBin<'_>) -> Option<PathBuf> {
+    if direct.tool.name == "uv" {
+        return Some(roots.env.join("bin"));
     }
-    Some(ResolvedPrefix {
-        program: direct.program(container_workdir),
+    if let Some(host) = overmount_bin_backing(roots.nodes, &direct.bin_dir(roots.workdir)) {
+        return Some(host);
+    }
+    host_workdir(roots.project, roots.workdir).map(|dir| dir.join(direct.exec.bin_dir))
+}
+
+/// Rewrites `@uv run <bin> …` / `@pnpm exec <bin> …` to the installed binary when it exists.
+///
+/// A shim whose shebang interpreter the image lacks is refused by name, never launched.
+fn resolve_wrapper(
+    roots: &LaunchRoots<'_>,
+    command: &str,
+) -> Result<Option<ResolvedPrefix>, BootFailure> {
+    let Some(direct) = direct_bin(command) else {
+        return Ok(None);
+    };
+    let Some(bin_dir) = host_bin_dir(roots, &direct) else {
+        return Ok(None);
+    };
+    let shim = bin_dir.join(direct.bin);
+    if !shim_exists(&shim, roots.rootfs) {
+        return Ok(None);
+    }
+    if let Some(interpreter) = missing_shebang_interpreter(roots, &shim) {
+        return Err(BootFailure::with_remedy(
+            format!(
+                "`{}` runs `{interpreter}`, which the image does not provide",
+                direct.program(roots.workdir)
+            ),
+            "build the setup and the service from one image that ships that interpreter (the image whose `FROM` built the venv)",
+        ));
+    }
+    Ok(Some(ResolvedPrefix {
+        program: direct.program(roots.workdir),
         rest: direct.rest.to_owned(),
-        bin_dir: direct.bin_dir(container_workdir),
-        venv: (direct.tool.name == "uv").then(|| format!("{container_workdir}/.venv")),
-    })
+        bin_dir: direct.bin_dir(roots.workdir),
+        venv: (direct.tool.name == "uv").then(|| UV_PROJECT_VENV.to_owned()),
+    }))
 }
 
 /// Prepends the shim directory to the pod's effective `PATH` and, for `uv`, exports `VIRTUAL_ENV`.
@@ -238,176 +363,4 @@ fn resolve_in_rootfs(rootfs: &Path, path: &str, program: &str) -> Option<String>
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use tempfile::TempDir;
-
-    use super::{ServiceLaunch, project_binds};
-    use slipfork_world::PodEnv;
-
-    /// `/project` is a dev-only bind: dropping `dev` leaves pods on the built rootfs alone.
-    #[test]
-    fn only_a_dev_world_binds_the_live_project() {
-        let source = "# forkfile: 0.1\n\nimage base from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n";
-        let checked = slipfork_forkfile::compile(source).expect("compile the fixture");
-        let dev = checked.document.default_features();
-        assert!(dev.contains("dev"));
-        let binds = project_binds(&dev, std::path::Path::new("/var/tmp/demo"));
-        assert_eq!(binds.len(), 1);
-        assert_eq!(binds[0].destination, "/project");
-
-        let bare = checked
-            .document
-            .resolve_features(true, &[])
-            .expect("resolve an empty base");
-        assert!(!bare.contains("dev"));
-        assert!(
-            project_binds(&bare, std::path::Path::new("/var/tmp/demo")).is_empty(),
-            "a non-dev world must not see the live checkout"
-        );
-    }
-
-    fn touch(root: &TempDir, relative: &str) {
-        let path = root.path().join(relative);
-        fs::create_dir_all(path.parent().expect("fixture parent")).expect("create fixture dirs");
-        fs::write(path, b"#!/bin/sh\n").expect("write fixture binary");
-    }
-
-    fn path_of(launch: &ServiceLaunch) -> String {
-        launch
-            .env
-            .iter()
-            .find(|entry| entry.key == "PATH")
-            .map(|entry| entry.value.clone())
-            .expect("resolved launch carries PATH")
-    }
-
-    #[test]
-    fn merge_path_prefers_a_declared_forkfile_path_then_the_image_path() {
-        let declared = vec![PodEnv::new("PATH", "/declared/bin")];
-        let image = vec!["PATH=/image/bin".to_owned()];
-        assert_eq!(super::merge_path(&declared, &image), "/declared/bin");
-        assert_eq!(super::merge_path(&[], &image), "/image/bin");
-        assert_eq!(super::merge_path(&[], &[]), super::DEFAULT_PATH);
-
-        let mut env = vec![
-            PodEnv::new("PATH", "/declared/bin"),
-            PodEnv::new("HOME", "/root"),
-        ];
-        super::upsert_env(&mut env, vec![PodEnv::new("PATH", "/shim:/declared/bin")]);
-        assert_eq!(env.iter().filter(|entry| entry.key == "PATH").count(), 1);
-        assert_eq!(env[1].value, "/shim:/declared/bin");
-    }
-
-    #[test]
-    fn uv_run_resolves_to_the_project_venv_binary_without_the_wrapper() {
-        let project = TempDir::new().expect("project");
-        let rootfs = TempDir::new().expect("rootfs");
-        touch(&project, ".venv/bin/uvicorn");
-        let launch = ServiceLaunch::resolve(
-            project.path(),
-            "/project",
-            rootfs.path(),
-            super::DEFAULT_PATH,
-            "@uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000",
-        );
-        assert_eq!(
-            launch.argv,
-            [
-                "/project/.venv/bin/uvicorn",
-                "app.main:app",
-                "--reload",
-                "--host",
-                "0.0.0.0",
-                "--port",
-                "8000"
-            ]
-        );
-        assert!(path_of(&launch).starts_with("/project/.venv/bin:"));
-        assert!(path_of(&launch).ends_with(super::DEFAULT_PATH));
-        assert!(
-            launch
-                .env
-                .iter()
-                .any(|entry| entry.key == "VIRTUAL_ENV" && entry.value == "/project/.venv")
-        );
-    }
-
-    #[test]
-    fn pnpm_exec_resolves_to_the_workspace_shim_in_a_subdirectory() {
-        let project = TempDir::new().expect("project");
-        let rootfs = TempDir::new().expect("rootfs");
-        touch(&project, "front/node_modules/.bin/vite");
-        let launch = ServiceLaunch::resolve(
-            project.path(),
-            "/project/front",
-            rootfs.path(),
-            "/image/bin",
-            "@pnpm exec vite dev --host 0.0.0.0 --port 5173",
-        );
-        assert_eq!(
-            launch.argv,
-            [
-                "/project/front/node_modules/.bin/vite",
-                "dev",
-                "--host",
-                "0.0.0.0",
-                "--port",
-                "5173"
-            ]
-        );
-        assert_eq!(
-            path_of(&launch),
-            "/project/front/node_modules/.bin:/image/bin"
-        );
-        assert!(
-            !launch.env.iter().any(|entry| entry.key == "VIRTUAL_ENV"),
-            "a node wrapper must not export a Python venv"
-        );
-    }
-
-    #[test]
-    fn a_missing_shim_keeps_the_original_wrapper() {
-        let project = TempDir::new().expect("project");
-        let rootfs = TempDir::new().expect("rootfs");
-        let launch = ServiceLaunch::resolve(
-            project.path(),
-            "/project",
-            rootfs.path(),
-            super::DEFAULT_PATH,
-            "@uv run python -m app.worker",
-        );
-        assert_eq!(
-            launch.argv,
-            ["/bin/sh", "-c", "uv run python -m app.worker"]
-        );
-        assert!(launch.env.is_empty());
-    }
-
-    #[test]
-    fn a_flag_first_command_and_a_foreign_workdir_both_fall_back() {
-        let project = TempDir::new().expect("project");
-        let rootfs = TempDir::new().expect("rootfs");
-        touch(&project, ".venv/bin/uvicorn");
-        let flag_first = ServiceLaunch::resolve(
-            project.path(),
-            "/project",
-            rootfs.path(),
-            super::DEFAULT_PATH,
-            "@uv run -m uvicorn",
-        );
-        assert_eq!(flag_first.argv, ["/bin/sh", "-c", "uv run -m uvicorn"]);
-        let foreign = ServiceLaunch::resolve(
-            project.path(),
-            "/opt/app",
-            rootfs.path(),
-            super::DEFAULT_PATH,
-            "@uv run uvicorn app.main:app",
-        );
-        assert_eq!(
-            foreign.argv,
-            ["/bin/sh", "-c", "uv run uvicorn app.main:app"]
-        );
-    }
-}
+mod tests;

@@ -14,8 +14,8 @@ use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,23 @@ pub const COLS: u16 = 120;
 pub const ROWS: u16 = 40;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(240);
+/// How long a gated resize waits for its milestone before the run fails with the missing marker.
+const RESIZE_DEADLINE: Duration = Duration::from_secs(120);
+/// How often the parent re-reads the transcript while it waits for a resize milestone.
+const RESIZE_POLL: Duration = Duration::from_millis(25);
+
+/// A window resize (`SIGWINCH`) that fires only once the child's transcript satisfies `ready`, so
+/// the resize lands after a real boot milestone instead of a guessed delay.
+pub struct ResizeWhen<'a> {
+    /// Names the milestone in the timeout message, e.g. "the hook's first streamed row".
+    pub what: &'a str,
+    /// Tested against the raw transcript, escapes included, on every poll.
+    pub ready: &'a dyn Fn(&str) -> bool,
+    /// The new terminal height.
+    pub rows: u16,
+    /// The new terminal width.
+    pub cols: u16,
+}
 
 /// Everything one PTY run observed: raw bytes, exit status, and the final parsed screen.
 pub struct PtyRun {
@@ -39,11 +56,12 @@ pub struct PtyRun {
 /// Runs `command` under a fresh 120×40 `openpty`, optionally seeding a shell prompt line.
 ///
 /// `seed` is `(0-based row, text)`; the prompt is placed before the child starts, and a `DSR`
-/// response reports the emulator's real cursor so the pane sees the prompt's row.
+/// response reports the emulator's real cursor so the pane sees the prompt's row. `resize`, when
+/// given, sends `SIGWINCH` once its milestone is on screen and fails the run if it never appears.
 pub fn run(
     mut command: Command,
     seed: Option<(usize, &'static str)>,
-    resize: Option<(Duration, u16, u16)>,
+    resize: Option<ResizeWhen<'_>>,
 ) -> PtyRun {
     let mut master = 0;
     let mut slave = 0;
@@ -89,11 +107,13 @@ pub fn run(
     // `Command` still owns the parent's three slave descriptors; until it is dropped the master
     // never sees EOF, so closing them here is what lets the reader finish.
     drop(command);
+    // The reader appends every chunk here so the parent can gate a resize on the live transcript.
+    let transcript = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let sink = Arc::clone(&transcript);
     let finished = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&finished);
     let reader = thread::spawn(move || {
         let mut master = master;
-        let mut out = Vec::new();
         let mut screen = Screen::new(usize::from(ROWS), usize::from(COLS));
         if let Some((row, prompt)) = seed {
             screen.place(row, 0, prompt);
@@ -127,7 +147,9 @@ pub fn run(
             match master.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(read) => {
-                    out.extend_from_slice(&chunk[..read]);
+                    sink.lock()
+                        .expect("transcript lock")
+                        .extend_from_slice(&chunk[..read]);
                     screen.feed(&chunk[..read]);
                     let pending = screen.dsr_requests() - answered;
                     if pending > 0 {
@@ -150,13 +172,13 @@ pub fn run(
                 Err(_) => break,
             }
         }
-        (out, screen)
+        screen
     });
-    if let Some((delay, rows, cols)) = resize {
-        thread::sleep(delay);
+    if let Some(resize) = resize {
+        await_milestone(&mut child, &transcript, &resize);
         let size = libc::winsize {
-            ws_row: rows,
-            ws_col: cols,
+            ws_row: resize.rows,
+            ws_col: resize.cols,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
@@ -165,11 +187,51 @@ pub fn run(
     }
     let status = wait_bounded(&mut child);
     finished.store(true, Ordering::Relaxed);
-    let (bytes, screen) = reader.join().expect("join the PTY reader");
+    let screen = reader.join().expect("join the PTY reader");
+    let bytes = std::mem::take(&mut *transcript.lock().expect("transcript lock"));
     PtyRun {
         output: String::from_utf8_lossy(&bytes).into_owned(),
         status,
         screen,
+    }
+}
+
+/// Polls the live transcript until `resize.ready` holds. On timeout it kills the child and panics
+/// naming the missing milestone and the last status frame, so a stalled boot fails loudly.
+fn await_milestone(
+    child: &mut std::process::Child,
+    transcript: &Mutex<Vec<u8>>,
+    resize: &ResizeWhen<'_>,
+) {
+    let deadline = Instant::now() + RESIZE_DEADLINE;
+    loop {
+        let text = {
+            let bytes = transcript.lock().expect("transcript lock");
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        if (resize.ready)(&text) {
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let last_frame: String = text
+                .rsplit("\r\u{1b}[2K")
+                .next()
+                .unwrap_or_default()
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(400)
+                .collect();
+            panic!(
+                "timed out after {}s waiting for {} before the resize; last status frame: {last_frame:?}",
+                RESIZE_DEADLINE.as_secs(),
+                resize.what
+            );
+        }
+        thread::sleep(RESIZE_POLL);
     }
 }
 

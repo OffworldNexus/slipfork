@@ -15,7 +15,7 @@ pub(crate) type EnvEntries = Vec<(String, Expr)>;
 pub(crate) struct Model {
     pub features: Vec<String>,
     pub postgres: Vec<PgOut>,
-    pub redis: Vec<RedisOut>,
+    pub valkey: Vec<ValkeyOut>,
     pub s3: Vec<String>,
     pub domains: Vec<String>,
     pub envs: Vec<(String, EnvEntries)>,
@@ -29,7 +29,7 @@ pub(crate) struct PgOut {
     pub databases: Vec<String>,
 }
 
-pub(crate) struct RedisOut {
+pub(crate) struct ValkeyOut {
     pub id: String,
     pub version: Option<String>,
 }
@@ -72,7 +72,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) source: &'a str,
     pub(crate) diags: Diagnostics,
     pub(crate) pg_databases: BTreeSet<String>,
-    pub(crate) redis: BTreeSet<String>,
+    pub(crate) valkey: BTreeSet<String>,
     pub(crate) buckets: BTreeSet<String>,
     pub(crate) domains: BTreeSet<String>,
     pub(crate) components: BTreeSet<String>,
@@ -86,7 +86,7 @@ impl<'a> Builder<'a> {
             source,
             diags: Diagnostics::new(),
             pg_databases: BTreeSet::new(),
-            redis: BTreeSet::new(),
+            valkey: BTreeSet::new(),
             buckets: BTreeSet::new(),
             domains: BTreeSet::new(),
             components: BTreeSet::new(),
@@ -98,7 +98,7 @@ impl<'a> Builder<'a> {
     fn template(&self) -> template::Template<'_> {
         template::Template {
             pg_databases: &self.pg_databases,
-            redis: &self.redis,
+            valkey: &self.valkey,
             buckets: &self.buckets,
             domains: &self.domains,
             components: &self.components,
@@ -234,11 +234,11 @@ impl<'a> Builder<'a> {
                     .collect(),
             })
             .collect();
-        let redis = snow
+        let valkey = snow
             .resources
             .redis_clusters
             .iter()
-            .map(|cluster| RedisOut {
+            .map(|cluster| ValkeyOut {
                 id: cluster.id.clone(),
                 version: cluster.version.as_ref().map(Version::text),
             })
@@ -326,7 +326,7 @@ impl<'a> Builder<'a> {
         Model {
             features,
             postgres,
-            redis,
+            valkey,
             s3,
             domains,
             envs,

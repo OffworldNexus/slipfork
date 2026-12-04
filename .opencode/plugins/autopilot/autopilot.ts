@@ -1,21 +1,28 @@
 /**
- * Keep-alive for the top-level `conductor` session.
+ * Keep-alive for the top-level `conductor` session (see index.ts for wiring).
  *
- * Re-prompts `conductor` when it goes idle while `plan/AUTOPILOT` is "on".
- * Never after a user interrupt (Esc); turns itself off after MAX_IDLE_WITHOUT_PROGRESS
- * idle nudges without any change to `plan/JOURNAL.md`; backs off after failed executions.
+ * Re-prompts the conductor when it goes idle while `.opencode/state/AUTOPILOT` is "on" (gitignored
+ * local state). Never after a user interrupt (Esc). Only the owner turns it off (`/pause`).
+ *
+ * Progress = a new commit on any local branch (leads commit in worktrees, which share refs) or newer
+ * GitHub issue/PR activity. Without progress the nudges back off (IDLE_BACKOFF_MS) instead of
+ * stopping: a lead grinding through a live Btrfs gate makes no commits for a while, and an owner
+ * answer left on a `kind:human` issue must still be picked up hours later.
  */
-import { appendFile, readFile, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
+const run = promisify(execFile);
 const AGENT = "conductor";
-const MAX_IDLE_WITHOUT_PROGRESS = 3;
-const NUDGE_DELAY_MS = 5_000;
+/** Delay before the next nudge, indexed by consecutive nudges without progress (last repeats). */
+const IDLE_BACKOFF_MS = [5_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
 const FAILURE_BACKOFF_MS = 60_000;
 
 interface Tracker {
   idleWithoutProgress: number;
-  lastJournalSize: number;
+  lastMarker: string;
   failures: number;
 }
 
@@ -24,12 +31,6 @@ export interface AutopilotCtx {
     get(i: { sessionID: string }): Promise<unknown>;
     prompt(i: { sessionID: string; text: string }): Promise<unknown>;
   };
-}
-
-function stamp(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export class Autopilot {
@@ -41,24 +42,40 @@ export class Autopilot {
     private readonly root: string,
   ) {}
 
-  private get planDir(): string {
-    return join(this.root, "plan");
+  private get stateDir(): string {
+    return join(this.root, ".opencode", "state");
   }
 
   private async flag(): Promise<string> {
     try {
-      return (await readFile(join(this.planDir, "AUTOPILOT"), "utf8")).trim();
+      return (await readFile(join(this.stateDir, "AUTOPILOT"), "utf8")).trim();
     } catch {
       return "off";
     }
   }
 
-  private async journalSize(): Promise<number> {
-    try {
-      return (await stat(join(this.planDir, "JOURNAL.md"))).size;
-    } catch {
-      return 0;
-    }
+  private async output(cmd: string, args: string[]): Promise<string> {
+    return run(cmd, args, { cwd: this.root })
+      .then((r) => r.stdout.trim())
+      .catch((error: unknown) => {
+        console.error(`[slipfork-autopilot] ${cmd} ${args[0]} failed`, error);
+        return `${cmd}-unavailable`;
+      });
+  }
+
+  private async progressMarker(): Promise<string> {
+    const newest = ["--state", "all", "--limit", "1", "--search", "sort:updated-desc", "--json", "updatedAt", "--jq", ".[0].updatedAt"];
+    const [commit, issue, pr] = await Promise.all([
+      this.output("git", ["for-each-ref", "refs/heads", "--sort=-committerdate", "--count=1", "--format=%(objectname)"]),
+      this.output("gh", ["issue", "list", ...newest]),
+      this.output("gh", ["pr", "list", ...newest]),
+    ]);
+    return `${commit}|${issue}|${pr}`;
+  }
+
+  private async log(line: string): Promise<void> {
+    await mkdir(this.stateDir, { recursive: true });
+    await appendFile(join(this.stateDir, "autopilot.log"), `- ${new Date().toISOString()} ${line}\n`, "utf8");
   }
 
   async onIdle(sessionID: string): Promise<void> {
@@ -72,32 +89,32 @@ export class Autopilot {
     const dir = info.location?.directory;
     if (dir && !String(dir).startsWith(this.root)) return;
     if ((await this.flag()) !== "on") return;
+    // Exactly one conductor owns the loop: the session `/start` registered. Any other conductor
+    // session (an older loop, a forked chat) is never woken, so two hierarchies cannot run at once.
+    const owner = await readFile(join(this.stateDir, "conductor-session"), "utf8").then((s) => s.trim(), () => "");
+    if (owner && owner !== sessionID) return;
 
-    const t = this.trackers.get(sessionID) ?? { idleWithoutProgress: 0, lastJournalSize: -1, failures: 0 };
-    const size = await this.journalSize();
-    t.idleWithoutProgress = size === t.lastJournalSize ? t.idleWithoutProgress + 1 : 0;
-    t.lastJournalSize = size;
+    const t = this.trackers.get(sessionID) ?? { idleWithoutProgress: 0, lastMarker: "", failures: 0 };
+    const marker = await this.progressMarker();
+    t.idleWithoutProgress = marker === t.lastMarker ? t.idleWithoutProgress + 1 : 0;
+    t.lastMarker = marker;
     t.failures = info.outcome === "failed" ? t.failures + 1 : 0;
     this.trackers.set(sessionID, t);
 
-    if (t.idleWithoutProgress >= MAX_IDLE_WITHOUT_PROGRESS) {
-      await writeFile(join(this.planDir, "AUTOPILOT"), "off\n", "utf8");
-      await appendFile(
-        join(this.planDir, "JOURNAL.md"),
-        `- ${stamp()} AUTOPILOT off by plugin: ${MAX_IDLE_WITHOUT_PROGRESS} idle nudges without plan progress\n`,
-        "utf8",
-      );
-      return;
+    const idleDelay = IDLE_BACKOFF_MS[Math.min(t.idleWithoutProgress, IDLE_BACKOFF_MS.length - 1)];
+    const delay = t.failures > 0 ? FAILURE_BACKOFF_MS * Math.min(t.failures, 10) : idleDelay;
+    if (t.idleWithoutProgress > 0) {
+      await this.log(`no progress for ${t.idleWithoutProgress} nudge(s); next nudge in ${Math.round(delay / 1000)}s`);
     }
-
-    const delay = t.failures > 0 ? FAILURE_BACKOFF_MS * Math.min(t.failures, 10) : NUDGE_DELAY_MS;
     const text = [
-      `AUTOPILOT nudge (idle-without-progress ${t.idleWithoutProgress}/${MAX_IDLE_WITHOUT_PROGRESS}` +
+      `AUTOPILOT nudge (nudges without progress: ${t.idleWithoutProgress}` +
         (t.failures ? `, after ${t.failures} failed execution(s)` : "") +
         ").",
-      "plan/AUTOPILOT is on, so do not stop. Reload skills dx-first, engineering-laws, plan-system, dispatch, and git-workflow if not in context,",
-      "then resume the conductor loop at Boot step 2 (`uv run --no-project tools/plan.py validate` and `state`).",
-      'If every actionable item is blocked on the human (missing input or direction challenge), run `uv run --no-project tools/plan.py --agent conductor autopilot off --reason "blocked on human"` and ask once.',
+      "Autopilot is on: keep the loop going. Reload skills dx-first, engineering-laws, issue-tracker, dispatch and git-workflow if they are not in context.",
+      "If subagents you launched are still running, do not re-dispatch their issues: end your turn, their reports wake you.",
+      "Otherwise resume at Boot step 3 (merge green PRs, merged worktrees, owner answers, triage, curator) and continue the Main loop.",
+      "If everything left waits on the owner, make sure each question is an open kind:human issue, then end your turn quietly:",
+      "this nudge comes back later. Never turn autopilot off yourself and never use the question tool.",
     ].join("\n");
     const timer = setTimeout(() => {
       this.timers.delete(timer);

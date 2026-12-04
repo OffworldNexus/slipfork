@@ -26,10 +26,14 @@ impl Dirtiness {
 /// Both snapshots created by a fork.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForkPaths {
-    /// `<project>/.forks/<fork>` project snapshot.
+    /// `<family_root>/.forks/<fork>` project snapshot.
     pub project: PathBuf,
-    /// `<mount>/.slipfork-store/worlds/<fork>--<world>` world data snapshot.
+    /// `<mount>/.slipfork-store/worlds/<fork>--<root_world>` world data snapshot.
     pub world: PathBuf,
+    /// Immediate parent world id: `<fork>--<root>` when forking a fork, else the root world.
+    pub parent: WorldName,
+    /// The family root world id every fork world id is suffixed with.
+    pub root: WorldName,
 }
 
 /// Canonical Btrfs port (`specs/03-under-the-hood.md` §5).
@@ -42,6 +46,10 @@ pub trait WorldEngine: Send + Sync {
 
     /// Creates the `worlds/<world>` data subvolume and returns its path.
     fn create_world(&self, world: &WorldName) -> Result<PathBuf>;
+
+    /// Creates the writable `envs/<world>/<image>` venv subvolume when missing and returns its path.
+    /// The venv every pod of `image` binds at `/opt/slipfork/venv`; setup sweeps never remove it.
+    fn ensure_env(&self, world: &WorldName, image: &str) -> Result<PathBuf>;
 
     /// CoW-clones the project and world data subvolumes in under 50ms.
     fn fork(&self, project: &Path, world: &WorldName, fork: &ForkName) -> Result<ForkPaths>;

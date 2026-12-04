@@ -1,6 +1,6 @@
 [package]
 name = "slipfork-ospp"
-description = "Slipfork-owned OSPP v1 client: closed frames, P-256 machine auth, hpke-p256 secrets, sealed dump streaming, pairing state, and the 0600 offline vault"
+description = "OSPP v1 client: encrypted secrets, streamed dumps, pairing and an offline vault"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
