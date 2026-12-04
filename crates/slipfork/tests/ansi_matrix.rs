@@ -100,7 +100,7 @@ fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
         "shell" => vec!["shell", "--json"],
         "exec" => vec!["exec", "--json", "api", "--", "true"],
         "db" => vec!["db", "--json"],
-        "redis" => vec!["redis", "--json"],
+        "valkey" => vec!["valkey", "--json"],
         "env" => vec!["env", "--json"],
         "features" => vec!["features", "--json"],
         "secret" => vec!["secret", "list", "--json"],

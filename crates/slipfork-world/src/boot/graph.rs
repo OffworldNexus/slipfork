@@ -108,7 +108,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
     for service in &parts.services {
         // `specs/03` §3 rule 2: a service waits for its image and its own hook edges only.
         // Resources stay readiness barriers for `:80` swap, `✓ Ready`, and `post-deploy`, never
-        // for the pod spawn itself, so services boot in parallel with `pg`/`redis`.
+        // for the pod spawn itself, so services boot in parallel with `pg`/`valkey`.
         let mut deps = image_of(&parts.images, &image_steps, &service.image)
             .into_iter()
             .collect::<Vec<_>>();

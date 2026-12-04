@@ -29,7 +29,7 @@ impl DaemonClient {
     /// Sends one request and pumps the injected stdin as base64 `input` frames.
     ///
     /// `input_fd` is polled alongside the daemon socket, so no reader thread and no ambient
-    /// `std::io::stdin()` live in this client. Used by `shell`, `exec`, `db`, and `redis`.
+    /// `std::io::stdin()` live in this client. Used by `shell`, `exec`, `db`, and `valkey`.
     pub fn call_duplex(
         &mut self,
         method: &str,

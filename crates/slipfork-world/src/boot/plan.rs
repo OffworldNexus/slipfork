@@ -91,7 +91,7 @@ impl PlanBuilder<'_> {
             }
             TopItem::Valkey(valkey) => self.resources.push(ResourceNode {
                 id: valkey.id.clone(),
-                resource: ResourceKind::Redis,
+                resource: ResourceKind::Valkey,
                 databases: Vec::new(),
                 buckets: Vec::new(),
                 line: valkey.span.line(),

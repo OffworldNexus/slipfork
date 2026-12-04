@@ -3,7 +3,7 @@
 //! The daemon sends `{"kind","pod","stream","line"}` events plus one `roster` event that fixes the
 //! gutter width. [`StreamRenderer`] owns dividers, instruction rows, `--json`, and the final
 //! `{"exit":n}`. A terminal `shell` receives the world's real `/dev/pts/N` master and relays
-//! raw bytes untouched; a pipe relays stdin as base64 input frames, so `psql`, `redis-cli`, and
+//! raw bytes untouched; a pipe relays stdin as base64 input frames, so `psql`, `valkey-cli`, and
 //! `sh` work over a plain pipe.
 
 use std::process::ExitCode;

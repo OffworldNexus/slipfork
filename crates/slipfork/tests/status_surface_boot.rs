@@ -116,7 +116,7 @@ fn every_boot_row_keeps_one_start_per_role_and_carries_its_plan_counter() {
         ),
         Row::settled(
             Some(Counter { index: 5, total: 9 }),
-            "redis",
+            "valkey",
             "cache",
             Outcome::Ok(Done::Running),
             Some(45),

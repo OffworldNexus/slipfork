@@ -74,7 +74,7 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
     assert_object(&lab.get("demo.localhost", "/"), "Slipfork demo");
     let status = lab.get("demo.localhost", "/api/status");
     assert!(
-        status.contains("\"health\":{\"postgres\":true,\"redis\":true,\"s3\":true}"),
+        status.contains("\"health\":{\"postgres\":true,\"valkey\":true,\"s3\":true}"),
         "the status endpoint must report every backing service healthy: {status}"
     );
     assert!(
@@ -124,7 +124,7 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         lab.exec(
             &lab.project,
             "cache",
-            &["redis-cli", "SET", "cache:key", "parent-value"]
+            &["valkey-cli", "SET", "cache:key", "parent-value"]
         ),
         "OK"
     );
@@ -298,7 +298,7 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         .expect("read the fork branch");
     assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "feat-auth");
 
-    // Live PG rows, Redis keys, and S3 objects survive the CoW snapshot.
+    // Live PG rows, Valkey keys, and S3 objects survive the CoW snapshot.
     assert_eq!(
         lab.exec(
             &fork_project,
@@ -317,7 +317,7 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         "the seeded PG rows must exist inside the fork"
     );
     assert_eq!(
-        lab.exec(&fork_project, "cache", &["redis-cli", "GET", "cache:key"]),
+        lab.exec(&fork_project, "cache", &["valkey-cli", "GET", "cache:key"]),
         "parent-value"
     );
     assert_object(

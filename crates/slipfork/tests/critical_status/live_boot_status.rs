@@ -32,7 +32,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
     let human = String::from_utf8(human.stdout).expect("status is UTF-8");
     assert!(human.contains(&format!("● {world_id}")), "{human}");
     assert!(human.contains("postgres 18"), "{human}");
-    assert!(human.contains("redis 7"), "{human}");
+    assert!(human.contains("valkey 9"), "{human}");
     assert!(human.contains("s3 (public-read)"), "{human}");
     assert!(!human.contains('\u{1b}'), "{human}");
 

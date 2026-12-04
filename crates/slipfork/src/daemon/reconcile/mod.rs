@@ -141,7 +141,7 @@ impl WorldBuild<'_> {
                 Err(failure) => return Err(attempt.fail(failure, elapsed)),
             }
         }
-        // Resource images (`postgres:18`, `redis:7`) are pulled by the daemon too: the supervisor
+        // Resource images (`postgres:18`, `valkey/valkey:9`) are pulled by the daemon too: the supervisor
         // boots every pod from a head and never constructs a puller. Collect first so the loop can
         // insert into `images` while it iterates the plan's immutable resource list.
         let missing: Vec<String> = plan

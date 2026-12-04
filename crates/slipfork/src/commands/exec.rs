@@ -19,7 +19,7 @@ use crate::ui::report::StreamRenderer;
 /// Parsed `shell` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetArgs {
-    /// Required service, image, postgres, database, or redis id.
+    /// Required service, image, postgres, database, or valkey id.
     pub target: String,
     /// Emit events and a final `{"exit":n}` instead of human output.
     pub json: bool,

@@ -113,7 +113,7 @@ pub(crate) fn exec_targets(project: &Path) -> Vec<ExecDecl> {
 fn resource_kind(kind: &ResourceKind) -> PsKind {
     match kind {
         ResourceKind::Postgres => PsKind::Postgres,
-        ResourceKind::Redis => PsKind::Redis,
+        ResourceKind::Valkey => PsKind::Valkey,
         ResourceKind::S3 => PsKind::S3,
     }
 }

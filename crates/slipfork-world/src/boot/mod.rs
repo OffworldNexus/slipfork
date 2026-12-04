@@ -30,7 +30,7 @@ use crate::resources::{ResourceKind, S3Bucket};
 pub enum BootKind {
     /// Build or pull one `image`.
     Image,
-    /// Start one backing resource pod (`postgres`, `redis`, `s3`).
+    /// Start one backing resource pod (`postgres`, `valkey`, `s3`).
     Resource,
     /// One deduplicated `@<tool>` / `when changed(...)` / `before-start` step.
     Setup,
@@ -223,7 +223,7 @@ pub struct WorldPlan {
     pub services: Vec<ServiceNode>,
     /// Upstream edges a node awaits **only** while its stamp is stale.
     ///
-    /// `specs/03-under-the-hood.md` §3 rule 2: `pre-deploy` gates on `pg`/`redis`/`s3` only when
+    /// `specs/03-under-the-hood.md` §3 rule 2: `pre-deploy` gates on `pg`/`valkey`/`s3` only when
     /// its `world_epoch`/digest is stale; a current stamp releases it (and every service after it)
     /// without waiting for the resources. Keeping the edges here — instead of silently dropping
     /// them — lets [`BootGraph`] still validate cycles over the full conditional DAG.

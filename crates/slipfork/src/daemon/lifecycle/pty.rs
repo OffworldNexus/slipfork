@@ -157,11 +157,11 @@ impl Core {
                         argv: psql_argv(tty, None),
                     })
                 }
-                PsKind::Redis => {
+                PsKind::Valkey => {
                     ensure_running(service.running, target)?;
                     Ok(ShellPlan {
                         pod: service.id.clone(),
-                        argv: vec!["redis-cli".to_owned()],
+                        argv: vec!["valkey-cli".to_owned()],
                     })
                 }
                 PsKind::Service | PsKind::Image => {

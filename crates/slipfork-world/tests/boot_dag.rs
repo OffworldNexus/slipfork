@@ -736,6 +736,6 @@ fn stale_epoch_gates_the_pre_deploy_on_every_resource() {
     ));
     scheduler
         .run(&plan)
-        .expect("a stale epoch awaits pg/redis/s3 before `pre-deploy`");
+        .expect("a stale epoch awaits pg/valkey/s3 before `pre-deploy`");
     let _ = fs::remove_dir_all(&dir);
 }

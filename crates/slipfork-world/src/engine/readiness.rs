@@ -60,7 +60,7 @@ mod tests {
         let started = Instant::now();
         let error = wait_until(
             &mut down,
-            "redis",
+            "valkey",
             ":6379",
             Duration::from_millis(1),
             Duration::from_millis(5),

@@ -12,15 +12,15 @@ use std::time::{Duration, Instant};
 
 use slipfork_forkfile::SecretValue;
 use slipfork_world::{
-    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, PostgresTemplate, RedisLauncher,
-    ResourceKind, ResourceNode, S3BucketSpec, S3Credentials, S3WorldConfig, control,
+    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, PostgresTemplate, ResourceKind,
+    ResourceNode, S3BucketSpec, S3Credentials, S3WorldConfig, ValkeyLauncher, control,
 };
 
 use super::WorldRuntime;
 use super::ready::{Ready, Staged};
 use crate::world::supervise::BootSink;
 
-/// Starts one backing resource: native S3, or a launched postgres/redis pod.
+/// Starts one backing resource: native S3, or a launched postgres/valkey pod.
 pub(super) fn start_resource(
     runtime: &WorldRuntime,
     id: &str,
@@ -91,7 +91,7 @@ pub(super) fn start_resource(
     };
     let ready = match node.resource {
         ResourceKind::Postgres => stage_postgres(runtime, &node, &rootfs, &facts, log)?,
-        ResourceKind::Redis => stage_redis(runtime, &node, &rootfs, &facts)?,
+        ResourceKind::Valkey => stage_valkey(runtime, &node, &rootfs, &facts)?,
         ResourceKind::S3 => unreachable!("the native S3 server has no pod"),
     };
     Ok(Staged {
@@ -176,13 +176,13 @@ fn stage_postgres(
     })
 }
 
-fn stage_redis(
+fn stage_valkey(
     runtime: &WorldRuntime,
     node: &ResourceNode,
     rootfs: &Path,
     facts: &ImageFacts,
 ) -> Result<Ready, String> {
-    let launcher = RedisLauncher::new(runtime.layout.clone(), runtime.world.clone());
+    let launcher = ValkeyLauncher::new(runtime.layout.clone(), runtime.world.clone());
     launcher
         .prepare(&node.id)
         .map_err(|error| error.to_string())?;
@@ -193,7 +193,7 @@ fn stage_redis(
     Ok(Ready::Service {
         pods_dir: runtime.pods_dir().to_path_buf(),
         port: 6379,
-        label: format!("redis {}", node.id),
+        label: format!("valkey {}", node.id),
         service: node.id.clone(),
     })
 }

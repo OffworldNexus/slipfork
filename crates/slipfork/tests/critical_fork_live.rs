@@ -1,13 +1,13 @@
 //! Protected live journey for `slipfork fork` and `slipfork drop`.
 //!
 //! A real Btrfs scratch project (`SLIPFORK_TEST_ROOT`), a real daemon, and a real `crun` world
-//! running the shipped eight-component demo (`support/demo`): PostgreSQL, Redis, two S3 buckets
+//! running the shipped eight-component demo (`support/demo`): PostgreSQL, Valkey, two S3 buckets
 //! behind one native server, the `backend` image (FastAPI under `uvicorn --reload` for `api` plus
 //! the `worker`), the SvelteKit `frontend` image (`vite dev` behind `arg VITE_CDN_URL`), and the
 //! OCI `mailpit` service. A fork must reuse every sealed parent `image` subvolume (`cached`, no
 //! Dockerfile re-evaluation), re-sync nothing (`uv sync`/`pnpm install`/`*:pre-deploy` stay
 //! `up to date`), snapshot every resource clone after one `<5ms` direct-TCP pre-fork `CHECKPOINT`,
-//! survive live PG/Redis/S3 writes, and keep Slipfork's own CoW snapshot `< 500ms` while the full
+//! survive live PG/Valkey/S3 writes, and keep Slipfork's own CoW snapshot `< 500ms` while the full
 //! 8-pod spawn-to-first-`200` median stays `< 8.0s` (measured `~5.5s` on the 4-vCPU droplet)
 //! giving 2-vCPU GitHub Actions loop-Btrfs headroom (one discarded warm-up + three samples).
 //! Every missing host capability FAILS CLOSED.

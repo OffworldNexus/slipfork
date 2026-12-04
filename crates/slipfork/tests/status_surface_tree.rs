@@ -64,7 +64,7 @@ fn the_tree_contract_holds_for_every_row_shape() {
         ("  └─ support", ""),
         ("     ├─ service      worker", "running"),
         ("     ├─ postgres 18  pg", "running"),
-        ("     └─ redis 7      cache", "running"),
+        ("     └─ valkey 7     cache", "running"),
     ] {
         let line = text
             .lines()

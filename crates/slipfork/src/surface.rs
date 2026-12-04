@@ -63,7 +63,7 @@ pub const VERBS: &[VerbSpec] = &[
     },
     VerbSpec {
         name: "shell",
-        summary: "Attach a real PTY: bash/sh, psql, or redis-cli for one target.",
+        summary: "Attach a real PTY: bash/sh, psql, or valkey-cli for one target.",
         flags: &["--json"],
     },
     VerbSpec {

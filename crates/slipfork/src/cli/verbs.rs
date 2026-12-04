@@ -158,7 +158,7 @@ pub enum Command {
         /// Stay attached across restarts (Ctrl-C exits 0).
         #[arg(short = 'f', long)]
         follow: bool,
-        /// Include postgres, redis, and s3 resource pods.
+        /// Include postgres, valkey, and s3 resource pods.
         #[arg(short = 'a', long)]
         all: bool,
         /// Only lines at or after this time (30s|5m|2h|1d or RFC 3339).
@@ -188,9 +188,9 @@ pub enum Command {
         runs: bool,
     },
 
-    /// Attach a real PTY: bash/sh, psql, or redis-cli for one declared target.
+    /// Attach a real PTY: bash/sh, psql, or valkey-cli for one declared target.
     Shell {
-        /// Service, image, postgres, database, or redis id.
+        /// Service, image, postgres, database, or valkey id.
         #[arg(value_name = "TARGET")]
         target: String,
     },

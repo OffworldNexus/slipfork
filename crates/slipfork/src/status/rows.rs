@@ -33,7 +33,7 @@ pub struct RoutedRow {
 /// One unrouted service, resource, or orphaned pod.
 #[derive(Debug, Clone)]
 pub struct SupportRow {
-    /// Step keyword: `service`, `postgres 18`, or `redis 7`.
+    /// Step keyword: `service`, `postgres 18`, or `valkey 7`.
     pub keyword: String,
     /// Service or resource id.
     pub target: String,
@@ -129,7 +129,7 @@ fn state(service: &PsService, booting: bool) -> Outcome {
 fn descriptor(service: &PsService) -> String {
     match service.kind {
         PsKind::Postgres => format!("postgres {}", service.version.as_deref().unwrap_or("18")),
-        PsKind::Redis => format!("redis {}", service.version.as_deref().unwrap_or("7")),
+        PsKind::Valkey => format!("valkey {}", service.version.as_deref().unwrap_or("9")),
         PsKind::S3 if service.policy == Some(PsBucketPolicy::PublicRead) => {
             "s3 (public-read)".to_owned()
         }

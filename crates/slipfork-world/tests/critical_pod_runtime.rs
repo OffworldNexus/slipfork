@@ -3,8 +3,8 @@
 //! Everything runs on real Btrfs subvolumes, a real tmpfs runtime directory, real `unshare`, and
 //! real `crun` pods. On a host without Btrfs, `crun`, unprivileged user namespaces, or a tmpfs
 //! `$XDG_RUNTIME_DIR` this suite FAILS CLOSED with one remedy line instead of skipping. When
-//! `SLIPFORK_TEST_{TOOLBOX,PG,REDIS}_ROOTFS` are unset it pulls and seals `python:3.13-slim`,
-//! `postgres:18`, and `redis:7` into the test store itself.
+//! `SLIPFORK_TEST_{TOOLBOX,PG,VALKEY}_ROOTFS` are unset it pulls and seals `python:3.13-slim`,
+//! `postgres:18`, and `valkey/valkey:9` into the test store itself.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use slipfork_image::{Architecture, ImageLayout, ImageReference, OciPuller, RegistryCredentials};
 use slipfork_world::{
     Bind, BindSource, BtrfsEngine, Dirtiness, ImageFacts, OutputKind, PodEnv, PodHost, PodSpec,
-    PostgresLauncher, PostgresTemplate, RedisLauncher, ResourceKind, StoreLayout, Stream,
-    TemplateState, WorldEngine, WorldHost, WorldName, WorldSupervisor, WorldTools, is_btrfs_path,
+    PostgresLauncher, PostgresTemplate, ResourceKind, StoreLayout, Stream, TemplateState,
+    ValkeyLauncher, WorldEngine, WorldHost, WorldName, WorldSupervisor, WorldTools, is_btrfs_path,
     is_subvolume_path, write_bundle,
 };
 
@@ -94,7 +94,7 @@ if role == 'a':
     deadline = time.time() + 90
     while time.time() < deadline and not connect(6379):
         time.sleep(0.5)
-    out['redis'] = connect(6379)
+    out['valkey'] = connect(6379)
 
 expected_path = pathlib.Path('/project/probe/expected_secret')
 expected = expected_path.read_text().strip() if expected_path.is_file() else None
@@ -210,10 +210,10 @@ fn require_userns(unshare: &Path) {
 struct Images {
     toolbox: PathBuf,
     pg: PathBuf,
-    redis: PathBuf,
+    valkey: PathBuf,
     toolbox_facts: ImageFacts,
     pg_facts: ImageFacts,
-    redis_facts: ImageFacts,
+    valkey_facts: ImageFacts,
     /// Writable per-pod CoW clones made for this run; destroyed before the leak proof.
     clones: Vec<PathBuf>,
 }
@@ -256,20 +256,20 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
             .map(PathBuf::from)
             .filter(|path| path.is_dir())
     };
-    if let (Some(toolbox), Some(pg), Some(redis)) = (
+    if let (Some(toolbox), Some(pg), Some(valkey)) = (
         from_env("SLIPFORK_TEST_TOOLBOX_ROOTFS"),
         from_env("SLIPFORK_TEST_PG_ROOTFS"),
-        from_env("SLIPFORK_TEST_REDIS_ROOTFS"),
+        from_env("SLIPFORK_TEST_VALKEY_ROOTFS"),
     ) {
         require_python(&toolbox);
         return Images {
             toolbox,
             pg,
-            redis,
+            valkey,
             // Exported rootfs carry no config document; the pod still gets the default PATH.
             toolbox_facts: ImageFacts::default(),
             pg_facts: ImageFacts::default(),
-            redis_facts: ImageFacts::default(),
+            valkey_facts: ImageFacts::default(),
             clones: Vec::new(),
         };
     }
@@ -292,7 +292,7 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
         });
         puller.pull(&reference).unwrap_or_else(|error| {
             fail_closed(&format!(
-                "could not pull `{raw}`: {error}\nnext: this suite needs docker.io egress; connect the host and re-run, or export SLIPFORK_TEST_{{TOOLBOX,PG,REDIS}}_ROOTFS"
+                "could not pull `{raw}`: {error}\nnext: this suite needs docker.io egress; connect the host and re-run, or export SLIPFORK_TEST_{{TOOLBOX,PG,VALKEY}}_ROOTFS"
             ))
         })
     };
@@ -303,14 +303,18 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
                 .image()
                 .expect("postgres:18 has an image"),
         ),
-        pull(ResourceKind::Redis.image().expect("redis:7 has an image")),
+        pull(
+            ResourceKind::Valkey
+                .image()
+                .expect("valkey/valkey:9 has an image"),
+        ),
     ];
     let facts = |image: &slipfork_image::PulledImage| image.facts.clone();
-    let [toolbox_sealed, pg_sealed, redis_sealed] = sealed;
-    let [toolbox_facts, pg_facts, redis_facts] = [
+    let [toolbox_sealed, pg_sealed, valkey_sealed] = sealed;
+    let [toolbox_facts, pg_facts, valkey_facts] = [
         facts(&toolbox_sealed),
         facts(&pg_sealed),
-        facts(&redis_sealed),
+        facts(&valkey_sealed),
     ];
     let clone_root = run.join(".slipfork-store/pods/probe-images");
     fs::create_dir_all(&clone_root).expect("create image clone root");
@@ -318,7 +322,7 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
     let images = Images {
         toolbox_facts,
         pg_facts,
-        redis_facts,
+        valkey_facts,
         toolbox: clone_image(
             engine,
             &toolbox_sealed.rootfs,
@@ -331,10 +335,10 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
             &clone_root.join("pg"),
             &mut clones,
         ),
-        redis: clone_image(
+        valkey: clone_image(
             engine,
-            &redis_sealed.rootfs,
-            &clone_root.join("redis"),
+            &valkey_sealed.rootfs,
+            &clone_root.join("valkey"),
             &mut clones,
         ),
         clones,
@@ -356,9 +360,9 @@ struct ProbeWorld {
 fn prepare_world(engine: &BtrfsEngine, run: &Path, name: &str) -> ProbeWorld {
     let world = WorldName::parse(name).expect("valid world name");
     let data = engine.create_world(&world).expect("create world subvolume");
-    // `redis/` is a plain directory: a nested subvolume would snapshot as an empty `ino == 2`
+    // `valkey/` is a plain directory: a nested subvolume would snapshot as an empty `ino == 2`
     // stub, and the AOF must travel with the world on `fork`. `PGDATA` lives flat beside the world.
-    fs::create_dir_all(data.join("redis")).expect("create the redis parent directory");
+    fs::create_dir_all(data.join("valkey")).expect("create the valkey parent directory");
     let project = run.join(format!("project-{name}"));
     engine
         .create_subvolume(&project)
@@ -1010,32 +1014,32 @@ fn world_pod_lifecycle() {
         "readiness must poll every 2ms, never a fixed sleep"
     );
 
-    // 1g. Redis: AOF on `<world>/redis/<id>` (a plain directory inside the world subvolume) so
+    // 1g. Valkey: AOF on `<world>/valkey/<id>` (a plain directory inside the world subvolume) so
     // live keys survive `fork`, and `--save "" --appendfsync no` so a dev world never stalls.
-    let cache_a = RedisLauncher::new(layout.clone(), world_a.name.clone());
-    let cache_b = RedisLauncher::new(layout.clone(), world_b.name.clone());
+    let cache_a = ValkeyLauncher::new(layout.clone(), world_a.name.clone());
+    let cache_b = ValkeyLauncher::new(layout.clone(), world_b.name.clone());
     let aof_a = cache_a
         .prepare("m339cache")
         .expect("create world a's AOF directory");
     assert_eq!(
         aof_a,
-        world_a.data.join("redis/m339cache"),
+        world_a.data.join("valkey/m339cache"),
         "AOF files must live inside the world so a fork carries them"
     );
     assert!(
         !is_subvolume_path(&aof_a).expect("probe the AOF directory"),
         "a nested subvolume would snapshot as an empty stub"
     );
-    let redis_spec = cache_a
-        .spec("m339cache", &images.redis, &images.redis_facts)
-        .expect("render the redis pod");
+    let valkey_spec = cache_a
+        .spec("m339cache", &images.valkey, &images.valkey_facts)
+        .expect("render the valkey pod");
     assert!(
-        redis_spec.argv[0].ends_with("/redis-server"),
-        "the launcher must exec redis-server itself: {:?}",
-        redis_spec.argv[0]
+        valkey_spec.argv[0].ends_with("/valkey-server"),
+        "the launcher must exec valkey-server itself: {:?}",
+        valkey_spec.argv[0]
     );
     assert_eq!(
-        redis_spec.argv[1..],
+        valkey_spec.argv[1..],
         [
             "--bind",
             "127.0.0.1",
@@ -1048,64 +1052,64 @@ fn world_pod_lifecycle() {
             "--appendfsync",
             "no",
         ],
-        "redis must never save an RDB or fsync in a dev world"
+        "valkey must never save an RDB or fsync in a dev world"
     );
-    assert_eq!(redis_spec.binds[0].source, BindSource::Host(aof_a.clone()));
-    let redis_cli = Path::new(&redis_spec.argv[0])
+    assert_eq!(valkey_spec.binds[0].source, BindSource::Host(aof_a.clone()));
+    let valkey_cli = Path::new(&valkey_spec.argv[0])
         .parent()
-        .expect("redis-server has a directory")
-        .join("redis-cli")
+        .expect("valkey-server has a directory")
+        .join("valkey-cli")
         .to_string_lossy()
         .into_owned();
     supervisor_a
-        .launch(&redis_spec)
-        .expect("launch redis in world a");
+        .launch(&valkey_spec)
+        .expect("launch valkey in world a");
     cache_a
         .await_ready(&mut || {
             supervisor_a
                 .exec(
                     "m339cache",
-                    &[redis_cli.clone(), "PING".to_owned()],
+                    &[valkey_cli.clone(), "PING".to_owned()],
                     &mut |_| {},
                 )
                 .is_ok_and(|code| code == 0)
         })
-        .expect("redis-cli PING must succeed inside world a");
+        .expect("valkey-cli PING must succeed inside world a");
     let aof_b = cache_b
         .prepare("m339cache")
         .expect("create world b's AOF directory");
     assert_ne!(aof_a, aof_b, "each world stamps its own AOF directory");
-    let redis_b = cache_b
-        .spec("m339cache", &images.redis, &images.redis_facts)
-        .expect("render world b's redis pod");
+    let valkey_b = cache_b
+        .spec("m339cache", &images.valkey, &images.valkey_facts)
+        .expect("render world b's valkey pod");
     supervisor_b
-        .launch(&redis_b)
-        .expect("launch redis in world b");
+        .launch(&valkey_b)
+        .expect("launch valkey in world b");
     cache_b
         .await_ready(&mut || {
             supervisor_b
                 .exec(
                     "m339cache",
-                    &[redis_cli.clone(), "PING".to_owned()],
+                    &[valkey_cli.clone(), "PING".to_owned()],
                     &mut |_| {},
                 )
                 .is_ok_and(|code| code == 0)
         })
-        .expect("redis-cli PING must succeed inside world b");
+        .expect("valkey-cli PING must succeed inside world b");
     let mut ignore = |_: slipfork_world::control::OutputEvent| {};
     let set = supervisor_a
         .exec(
             "m339cache",
             &[
-                "redis-cli".to_owned(),
+                "valkey-cli".to_owned(),
                 "SET".to_owned(),
                 "fork-key".to_owned(),
                 "world-a".to_owned(),
             ],
             &mut ignore,
         )
-        .expect("write a live key through world a's redis");
-    assert_eq!(set, 0, "redis-cli SET must succeed");
+        .expect("write a live key through world a's valkey");
+    assert_eq!(set, 0, "valkey-cli SET must succeed");
     let mut seen = Vec::new();
     let mut capture = |event: slipfork_world::control::OutputEvent| {
         if event.kind == OutputKind::Line {
@@ -1116,14 +1120,14 @@ fn world_pod_lifecycle() {
         .exec(
             "m339cache",
             &[
-                "redis-cli".to_owned(),
+                "valkey-cli".to_owned(),
                 "GET".to_owned(),
                 "fork-key".to_owned(),
             ],
             &mut capture,
         )
-        .expect("read through world b's redis");
-    assert_eq!(get, 0, "redis-cli GET must succeed in world b");
+        .expect("read through world b's valkey");
+    assert_eq!(get, 0, "valkey-cli GET must succeed in world b");
     assert!(
         !seen.iter().any(|line| line.contains("world-a")),
         "world b must never see world a's live keys: {seen:?}"
@@ -1135,7 +1139,7 @@ fn world_pod_lifecycle() {
     }
     assert!(
         appendonly.is_dir(),
-        "redis must append its AOF under `<world>/redis/<id>`, never under /tmp"
+        "valkey must append its AOF under `<world>/valkey/<id>`, never under /tmp"
     );
 
     // 3. Identity + loopback + cross-world isolation + System V IPC isolation.
@@ -1191,7 +1195,11 @@ fn world_pod_lifecycle() {
 
     // 4. Real resources answer on the shared world loopback.
     assert_eq!(a["pg"].as_bool(), Some(true), "postgres must accept :5432");
-    assert_eq!(a["redis"].as_bool(), Some(true), "redis must accept :6379");
+    assert_eq!(
+        a["valkey"].as_bool(),
+        Some(true),
+        "valkey must accept :6379"
+    );
 
     // 5. The OCI env carried the secret while both clients stayed alive; argv never carries it.
     assert_eq!(
@@ -1246,7 +1254,7 @@ fn world_pod_lifecycle() {
     for needle in [
         b"slipfork-world-init".as_slice(),
         b"postgres".as_slice(),
-        b"redis-server".as_slice(),
+        b"valkey-server".as_slice(),
     ] {
         let survivors = processes_mentioning(needle, &run, &world_pid_namespaces);
         assert!(

@@ -24,7 +24,7 @@ const ALL_LOGS: &[PsKind] = &[
     PsKind::Service,
     PsKind::Image,
     PsKind::Postgres,
-    PsKind::Redis,
+    PsKind::Valkey,
 ];
 
 /// One `logs <target>` decision, shared by the live and stopped-world resolvers.

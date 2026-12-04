@@ -1,7 +1,7 @@
 //! Readiness probes for one staged boot node: service ports, PostgreSQL unix sockets, and
 //! short-lived liveness checks for portless background workers.
 //!
-//! Every probe runs in [`Staged::await_ready`] with zero runtime locks held, so PG, Redis, and
+//! Every probe runs in [`Staged::await_ready`] with zero runtime locks held, so PG, Valkey, and
 //! independent services boot in parallel.
 
 use std::net::Shutdown;

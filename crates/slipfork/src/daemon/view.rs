@@ -55,7 +55,7 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
         };
         let (kind, backend) = match resource.kind {
             ResourceDeclKind::Postgres => (PsKind::Postgres, ResourceKind::Postgres),
-            ResourceDeclKind::Valkey => (PsKind::Redis, ResourceKind::Redis),
+            ResourceDeclKind::Valkey => (PsKind::Valkey, ResourceKind::Valkey),
             ResourceDeclKind::S3 => (PsKind::S3, ResourceKind::S3),
         };
         out.push(PsService {

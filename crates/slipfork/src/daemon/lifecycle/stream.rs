@@ -25,19 +25,19 @@ const ANY: &[PsKind] = &[
     PsKind::Service,
     PsKind::Image,
     PsKind::Postgres,
-    PsKind::Redis,
+    PsKind::Valkey,
 ];
 /// Kinds a `shell` may attach to interactively.
 pub(super) const SHELLABLE: &[PsKind] = &[
     PsKind::Service,
     PsKind::Image,
     PsKind::Postgres,
-    PsKind::Redis,
+    PsKind::Valkey,
 ];
 /// Kinds `slipfork exec --select postgres` may target.
 const DATABASES: &[PsKind] = &[PsKind::Postgres];
-/// Kinds `slipfork exec --select redis` may target.
-const CACHES: &[PsKind] = &[PsKind::Redis];
+/// Kinds `slipfork exec --select valkey` may target.
+const CACHES: &[PsKind] = &[PsKind::Valkey];
 
 /// One validated `exec` destination inside a live pod: the owning project, pod id, and argv.
 pub(super) struct ExecTarget {
@@ -87,7 +87,7 @@ impl Core {
             .unwrap_or("any");
         let kinds = match select {
             "postgres" => DATABASES,
-            "redis" => CACHES,
+            "valkey" => CACHES,
             _ => ANY,
         };
         let target = params.get("target").and_then(Value::as_str);
@@ -305,7 +305,7 @@ fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, 
 fn noun(select: &str) -> &'static str {
     match select {
         "postgres" => "postgres",
-        "redis" => "redis",
+        "valkey" => "valkey",
         _ => "service",
     }
 }

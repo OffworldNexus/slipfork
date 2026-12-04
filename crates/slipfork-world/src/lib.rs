@@ -100,8 +100,8 @@ pub use port::{Dirtiness, ForkPaths, WorldEngine};
 pub use reap::{kill_group, reap_world_tree};
 pub use resources::{
     DatabaseBootstrap, DatabaseFault, DatabaseName, ImageFacts, PgSeed, PostgresClone,
-    PostgresLauncher, PostgresTemplate, RedisLauncher, ResourceKind, S3Bucket, S3Credentials,
-    S3Server, SeedSpec, TemplateState,
+    PostgresLauncher, PostgresTemplate, ResourceKind, S3Bucket, S3Credentials, S3Server, SeedSpec,
+    TemplateState, ValkeyLauncher,
 };
 pub use runtime_dir::RuntimePods;
 pub use snapshot::{

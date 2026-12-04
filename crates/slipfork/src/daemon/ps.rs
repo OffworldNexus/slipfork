@@ -280,8 +280,8 @@ pub enum PsKind {
     Image,
     /// A `postgres` resource.
     Postgres,
-    /// A `redis` resource.
-    Redis,
+    /// A `valkey` resource.
+    Valkey,
     /// An `s3` bucket.
     S3,
     /// A CDN authority.

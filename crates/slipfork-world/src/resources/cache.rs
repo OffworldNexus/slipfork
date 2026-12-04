@@ -1,4 +1,4 @@
-//! World-local Redis AOF pods: live keys survive `fork` because `/data` lives in the world.
+//! World-local Valkey AOF pods: live keys survive `fork` because `/data` lives in the world.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use super::{ImageFacts, binary_in};
 
 /// The exact server argv: loopback only, AOF on, no RDB save, no fsync stalls.
 const ARGV: [&str; 11] = [
-    "redis-server",
+    "valkey-server",
     "--bind",
     "127.0.0.1",
     "--dir",
@@ -25,26 +25,26 @@ const ARGV: [&str; 11] = [
     "--appendfsync",
     "no",
 ];
-/// Rootfs-relative `redis-server` locations of the official image and distro builds.
-const REDIS_CANDIDATES: [&str; 3] = [
-    "usr/local/bin/redis-server",
-    "usr/bin/redis-server",
-    "bin/redis-server",
+/// Rootfs-relative `valkey-server` locations of the official image and distro builds.
+const VALKEY_CANDIDATES: [&str; 3] = [
+    "usr/local/bin/valkey-server",
+    "usr/bin/valkey-server",
+    "bin/valkey-server",
 ];
 /// In-container AOF directory.
 const DATA: &str = "/data";
 
-/// Runs `redis-server` on `<world>/redis/<id>`, a plain directory inside the world subvolume.
+/// Runs `valkey-server` on `<world>/valkey/<id>`, a plain directory inside the world subvolume.
 #[derive(Debug, Clone)]
-pub struct RedisLauncher {
+pub struct ValkeyLauncher {
     layout: StoreLayout,
     world: WorldName,
 }
 
-impl RedisLauncher {
+impl ValkeyLauncher {
     /// Readiness probes fire every `2ms`; the spec's promise, never a fixed sleep.
     pub const READINESS_INTERVAL: Duration = readiness::POLL_INTERVAL;
-    /// A redis pod must answer inside this window or the boot fails closed.
+    /// A valkey pod must answer inside this window or the boot fails closed.
     pub const READINESS_BUDGET: Duration = readiness::READINESS_BUDGET;
     /// The world-loopback port the launcher probes.
     pub const PORT: u16 = 6379;
@@ -55,10 +55,10 @@ impl RedisLauncher {
         Self { layout, world }
     }
 
-    /// `<store>/worlds/<world>/redis/<id>`: AOF files travel with the world on `fork`.
+    /// `<store>/worlds/<world>/valkey/<id>`: AOF files travel with the world on `fork`.
     #[must_use]
     pub fn data_dir(&self, id: &str) -> PathBuf {
-        self.layout.world(&self.world).join("redis").join(id)
+        self.layout.world(&self.world).join("valkey").join(id)
     }
 
     /// Creates the AOF directory when missing; a plain directory, never a nested subvolume.
@@ -68,14 +68,14 @@ impl RedisLauncher {
         Ok(dir)
     }
 
-    /// Renders the pod: `redis-server --bind 127.0.0.1 --dir /data --save "" …` directly.
+    /// Renders the pod: `valkey-server --bind 127.0.0.1 --dir /data --save "" …` directly.
     ///
     /// The binary is resolved inside the rootfs and exec'd by absolute path, so the pod never
-    /// depends on the image's `PATH`; a missing `redis-server` fails closed.
+    /// depends on the image's `PATH`; a missing `valkey-server` fails closed.
     pub fn spec(&self, id: &str, rootfs: &Path, facts: &ImageFacts) -> Result<PodSpec> {
-        let binary = binary_in(rootfs, &REDIS_CANDIDATES).ok_or_else(|| Error::MissingTool {
-            tool: "redis-server",
-            path: rootfs.join(REDIS_CANDIDATES[0]),
+        let binary = binary_in(rootfs, &VALKEY_CANDIDATES).ok_or_else(|| Error::MissingTool {
+            tool: "valkey-server",
+            path: rootfs.join(VALKEY_CANDIDATES[0]),
         })?;
         let mut argv = vec![binary];
         argv.extend(ARGV.iter().skip(1).map(|arg| (*arg).to_owned()));
@@ -102,7 +102,7 @@ impl RedisLauncher {
     pub fn await_ready(&self, probe: &mut dyn FnMut() -> bool) -> Result<Duration> {
         readiness::wait_until(
             probe,
-            "redis",
+            "valkey",
             ":6379",
             Self::READINESS_INTERVAL,
             Self::READINESS_BUDGET,

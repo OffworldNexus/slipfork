@@ -325,7 +325,7 @@ impl BootScheduler {
                 if *cancel.borrow() {
                     return;
                 }
-                // Stamp-gated edges (`pre-deploy` -> `pg`/`redis`/`s3`) are awaited only while the
+                // Stamp-gated edges (`pre-deploy` -> `pg`/`valkey`/`s3`) are awaited only while the
                 // node's own stamp is stale (`specs/03` §3 rule 2). On a current epoch the node is
                 // released — and every service behind it — in 0ms without touching the resources.
                 if !scheduler.stamps.is_step_current(&steps, index) {

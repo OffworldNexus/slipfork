@@ -21,8 +21,9 @@ use slipfork_world::uapi::{
 use slipfork_world::{
     Bind, BindSource, BootGraph, BootKind, BootStep, Error, ForkName, FrameLines, ImageFacts,
     LogKind, LogLine, LogReader, LogSink, NamespaceIdentity, NamespaceTable, PROTOCOL_VERSION,
-    PodEnv, PodFile, PodHost, PodSpec, PostgresLauncher, RedisLauncher, Request, RuntimePods,
-    S3Bucket, S3Credentials, StoreLayout, Stream, WorldName, WorldPlan, control, decode_request,
+    PodEnv, PodFile, PodHost, PodSpec, PostgresLauncher, Request, RuntimePods, S3Bucket,
+    S3Credentials, StoreLayout, Stream, ValkeyLauncher, WorldName, WorldPlan, control,
+    decode_request,
     pod_log::{
         INDEX_BYTES, INDEX_ENTRY_BYTES, INDEX_LINES, LogMerge, index_path, load_index, read_range,
     },
@@ -168,7 +169,7 @@ fn a_pod_bundle_keeps_the_world_network_and_never_leaks_secrets() {
 }
 
 /// Backing resources: bucket identities validate, policies gate anonymous reads, and the native
-/// S3 endpoint is container-free while postgres/redis still render real pods.
+/// S3 endpoint is container-free while postgres/valkey still render real pods.
 #[test]
 fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     let buckets = [
@@ -204,7 +205,7 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     fs::create_dir_all(rootfs.join("usr/lib/postgresql/18/bin")).expect("rootfs bin dir");
     fs::write(rootfs.join("usr/lib/postgresql/18/bin/postgres"), b"ELF").expect("seed postgres");
     fs::create_dir_all(rootfs.join("usr/local/bin")).expect("rootfs bin dir");
-    fs::write(rootfs.join("usr/local/bin/redis-server"), b"ELF").expect("seed redis-server");
+    fs::write(rootfs.join("usr/local/bin/valkey-server"), b"ELF").expect("seed valkey-server");
     let store = StoreLayout::at(lab("resources-store"));
     let world = WorldName::parse("demo").expect("valid world");
     let facts = ImageFacts {
@@ -231,9 +232,9 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
         BindSource::Host(store.world_clone(&world, slipfork_world::ResourceKind::Postgres, "pg"))
     );
     assert!(pg.validate().is_ok());
-    let cache = RedisLauncher::new(store.clone(), world.clone())
+    let cache = ValkeyLauncher::new(store.clone(), world.clone())
         .spec("cache", &rootfs, &facts)
-        .expect("render the redis pod");
+        .expect("render the valkey pod");
     assert!(cache.argv.iter().any(|arg| arg == "127.0.0.1"));
     assert_eq!(cache.binds[0].destination, "/data");
     assert!(cache.validate().is_ok());

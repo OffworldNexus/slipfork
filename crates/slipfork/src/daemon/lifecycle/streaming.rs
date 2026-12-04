@@ -2,7 +2,7 @@
 //!
 //! Both tty verbs converge on [`Daemon::relay_world_pty`], so descriptor passing, resize pumping,
 //! and the final `{"exit":n}` exist once. `exec` with `tty: true` reuses `shell`'s machinery but
-//! keeps the caller's argv, while `shell` still builds bash/`psql`/`redis-cli` argv in [`super::pty`].
+//! keeps the caller's argv, while `shell` still builds bash/`psql`/`valkey-cli` argv in [`super::pty`].
 
 use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd};

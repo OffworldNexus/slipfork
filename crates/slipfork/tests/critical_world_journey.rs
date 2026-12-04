@@ -1130,7 +1130,7 @@ fn scoped_leaks(run: &Path) -> Vec<(String, u32)> {
     for needle in [
         b"slipfork-world-init".as_slice(),
         b"postgres".as_slice(),
-        b"redis-server".as_slice(),
+        b"valkey-server".as_slice(),
         b"uv".as_slice(),
         b"python".as_slice(),
     ] {
@@ -1689,7 +1689,7 @@ fn world_up_restart_down_journey() {
     );
     assert!(
         stdout(&cache).contains("PONG"),
-        "piped redis-cli must answer PING: {}",
+        "piped valkey-cli must answer PING: {}",
         stdout(&cache)
     );
 
@@ -1759,12 +1759,12 @@ fn world_up_restart_down_journey() {
     let (code, seen) = pg.finish();
     assert_eq!(code, 0, "`shell pg` must exit 0:\n{seen}");
 
-    let mut redis = journey.pty(&good, &["shell", "cache"], 120, 40);
-    redis.expect("6379>", Duration::from_secs(20));
-    redis.send("ping\n");
-    redis.expect("PONG", Duration::from_secs(10));
-    redis.send("quit\n");
-    let (code, seen) = redis.finish();
+    let mut valkey = journey.pty(&good, &["shell", "cache"], 120, 40);
+    valkey.expect("6379>", Duration::from_secs(20));
+    valkey.send("ping\n");
+    valkey.expect("PONG", Duration::from_secs(10));
+    valkey.send("quit\n");
+    let (code, seen) = valkey.finish();
     assert_eq!(code, 0, "`shell cache` must exit 0:\n{seen}");
 
     // `exec` auto-attaches a real kernel PTY on a terminal, while `--no-interactive` keeps the
