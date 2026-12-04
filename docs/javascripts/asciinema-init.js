@@ -84,11 +84,11 @@
     el.dataset[MOUNTED] = "1";
     var cols = parseInt(el.getAttribute("data-cols"), 10);
     var rows = parseInt(el.getAttribute("data-rows"), 10);
-    // fit "none": the player does not scale itself to its box. The size is the CSS pin in
-    // asciinema-cast.css (one sizing rule); scaling to the box would shrink 100 columns on a phone.
+    // fit "width": the terminal scales to its box, so on desktop the 100 columns sit inside the
+    // 40rem cap; on a phone the box scrolls sideways (asciinema-cast.css).
     var options = {
       idleTimeLimit: 1,
-      fit: "none",
+      fit: "width",
       preload: true,
       speed: 1.5,
       theme: "asciinema",

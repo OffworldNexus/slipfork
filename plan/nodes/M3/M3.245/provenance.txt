@@ -1,7 +1,61 @@
 Slipfork home-page demo: provenance
 ===================================
 
-Take 9 (2026-12-04): shipped
+Take 11 (2026-12-04, M3.260, FastAPI, text main.py): shipped
+  cast:         docs/casts/hello.cast
+  cast sha256:  14a3fc01e6cc0cdfa9a43884e37291d6cd6677f2915732ab1f24223a982e16f9
+  cast size:    91905 bytes
+  format:       asciicast v2, 100x30, idle-time-limit 1.0
+  recorded:     as the slipfork user, in a fresh hello world on the Btrfs droplet (the old world moved aside),
+                typing the walkthrough (M3.260 walkthrough) key by key through a real PTY. The prompt is "$ ".
+                The take ends on the curl output; no exit is typed.
+  edit order:   Forkfile, then main.py, then Dockerfile, then `slipfork up`, then `curl`.
+  main.py:      # main.py
+                from fastapi import FastAPI
+                from fastapi.responses import PlainTextResponse
+
+                app = FastAPI()
+
+                @app.get("/")
+                def index():
+                    return PlainTextResponse("hello from hello\n")
+  Forkfile run: @uv run uvicorn main:app --host 0.0.0.0 --port $port
+  commands:     uv init hello && cd hello; uv add fastapi uvicorn; slipfork up; curl http://hello.localhost
+  binary:       slipfork 0.2.0 (release/0.2.0 at 5fd6eac), sha256 7e4afe25400aea1e52c0c8f1f61a9c02e9ac68998ec05e8e4d7d0d5bbc1e3da4
+  GIF:          .github/brand/demo.gif
+  GIF sha256:   26010566168a6ddeff2a3326847e5c2050bb957c978ff806a1302cf78f73ea63
+  GIF size:     1101979 bytes, 388 frames, 860x608
+  renderer:     agg 1.9.0, binary sha256 f111e315cd71056b116302342553dd765b7297579ed511f111d0cedb442aeda6
+  command:      agg --cols 100 --rows 30 --fps-cap 15 --idle-time-limit 1 --font-size 14 docs/casts/hello.cast .github/brand/demo.gif
+  date:         2026-12-04
+  up/curl:      the `slipfork up` block (34 rows) and the `curl` block (`hello from hello`, 17 bytes with the newline)
+                are take 11's output, ANSI stripped and unedited.
+  player:       fit "width" (the terminal scales to the 40rem cap); on a phone the 40rem pin scrolls sideways inside the box.
+
+Take 10 (2026-12-04, M3.260, FastAPI): superseded by take 11
+  cast:         docs/casts/hello.cast
+  cast sha256:  cd5895e49eea6d1d3c5eca37bfc37af50c951b0d173c2c587e0c0fd3469db061
+  cast size:    88354 bytes
+  format:       asciicast v2, 100x30, idle-time-limit 1.0
+  recorded:     as the slipfork user, in a fresh hello world on the Btrfs droplet (the old world moved aside),
+                typing the walkthrough (docs/index.md, Getting started; M3.260 walkthrough) key by key through a
+                real PTY. The prompt is "$ ". The take ends on the curl output; no exit is typed.
+  edit order:   Forkfile, then main.py, then Dockerfile, then `slipfork up`, then `curl`.
+  main.py:      FastAPI app, `@app.get("/")` returns {"message": "hello from hello"}.
+  Forkfile run: @uv run uvicorn main:app --host 0.0.0.0 --port $port
+  commands:     uv init hello && cd hello; uv add fastapi uvicorn; slipfork up; curl http://hello.localhost
+  binary:       slipfork 0.2.0 (release/0.2.0 at 5fd6eac), sha256 7e4afe25400aea1e52c0c8f1f61a9c02e9ac68998ec05e8e4d7d0d5bbc1e3da4
+  GIF:          .github/brand/demo.gif
+  GIF sha256:   1cd56eef9e3504d65372140f9ae514095437d09f317f036df6fbad0d03caac3b
+  GIF size:     996699 bytes, 368 frames, 860x608
+  renderer:     agg 1.9.0, binary sha256 f111e315cd71056b116302342553dd765b7297579ed511f111d0cedb442aeda6
+  command:      agg --cols 100 --rows 30 --fps-cap 15 --idle-time-limit 1 --font-size 14 docs/casts/hello.cast .github/brand/demo.gif
+  date:         2026-12-04
+  up/curl:      the `slipfork up` block (34 rows) and the `curl` block are take 10's output, ANSI stripped and unedited.
+  open:         the `curl` output has no trailing newline, so the prompt sits after the JSON; the 926px terminal
+                is wider than the 40rem (800px) cap on desktop.
+
+Take 9 (2026-12-04): superseded by take 10 (M3.260, FastAPI)
   cast:         docs/casts/hello.cast
   cast sha256:  3ecab91e08809b4871b0c5e91685971e4865540b7b4aa39a82bad672e74d6490
   cast size:    78497 bytes

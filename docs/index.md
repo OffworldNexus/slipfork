@@ -58,16 +58,21 @@ $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
 
 ```console
 $ uv init hello && cd hello
-$ uv add granian
+$ uv add fastapi uvicorn
 ```
 
-Replace the placeholder `main.py` that `uv init` wrote with this app. The WSGI server needs a callable, and `main:app` in the Forkfile names it.
+Replace the placeholder `main.py` that `uv init` wrote with this app. uvicorn serves an ASGI app, and `main:app` in the Forkfile names it.
 
 ```python
 # main.py
-def app(environ, start_response):
-    start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
-    return [b"hello from hello\n"]
+from fastapi import FastAPI
+from fastapi.responses import PlainTextResponse
+
+app = FastAPI()
+
+@app.get("/")
+def index():
+    return PlainTextResponse("hello from hello\n")
 ```
 
 The `Dockerfile` exists because Slipfork builds the runtime from it: it names the Python and puts `uv` in the image.
@@ -89,7 +94,7 @@ image hello . {
         port 8000
         route /
 
-        run: @uv run granian --interface wsgi main:app --host 0.0.0.0 --port $port
+        run: @uv run uvicorn main:app --host 0.0.0.0 --port $port
     }
 }
 ```
@@ -101,32 +106,39 @@ $ slipfork up
 ```
 
 ```console
-✓ [1/3] image  hello    cached  16ms
+✓ [1/3] image  hello    cached  17ms
 → [2/3] setup  uv sync  running
   ┃ Using CPython 3.14.10 interpreter at: /usr/local/bin/python3.14
   ┃ Creating virtual environment at: /opt/slipfork/venv
-  ┃ Resolved 3 packages in 4ms
+  ┃ Resolved 15 packages in 3ms
   ┃    Building hello @ file:///project
   ┃       Built hello @ file:///project
-  ┃ Downloading granian (5.0MiB)
-  ┃  Downloaded granian
-  ┃ Prepared 3 packages in 289ms
-  ┃ Installed 3 packages in 66ms
+  ┃ Downloading pydantic-core (2.2MiB)
+  ┃  Downloaded pydantic-core
+  ┃ Prepared 15 packages in 225ms
+  ┃ Installed 15 packages in 73ms
+  ┃  + annotated-doc==0.0.7
+  ┃  + annotated-types==0.8.0
+  ┃  + anyio==4.16.0
   ┃  + click==8.5.1
-  ┃  + granian==2.8.10
+  ┃  + fastapi==0.165.1
+  ┃  + h11==0.16.0
   ┃  + hello==0.1.0 (from file:///project)
-✓ [2/3] setup  uv sync  ready  3.2s
-→ [3/3] start  web      running  @uv run granian --interface wsgi main:app --host 0.0.0.0 --port 80…
-  │ [WARNING] Configuration allows spawning up to 512 Python threads, which seems quite high
-  │ compared to the number of CPU cores available. Consider reviewing your configuration and using
-  │ `backpressure` to limit the concurrency on the Python interpreter. If this configuration is
-  │ intentional, you can safely ignore this message.
-  │ [INFO] Websockets are not supported on WSGI, ignoring
-  │ [INFO] Starting granian (main PID: 1)
-  │ [INFO] Listening at: http://0.0.0.0:8000
-  │ [INFO] Spawning worker-1 with PID: 3
-  │ [INFO] Started worker-1
-✓ [3/3] start  web      ready  @uv run granian --interface wsgi main:app --host 0.0.0.0 --por…  2.5s
+  ┃  + idna==3.21
+  ┃  + opentelemetry-api==1.45.3
+  ┃  + pydantic==2.14.4
+  ┃  + pydantic-core==2.50.5
+  ┃  + starlette==1.10.0
+  ┃  + typing-extensions==4.16.0
+  ┃  + typing-inspection==0.4.5
+  ┃  + uvicorn==0.55.0
+✓ [2/3] setup  uv sync  ready  2.7s
+→ [3/3] start  web      running  @uv run uvicorn main:app --host 0.0.0.0 --port 8000
+  ┃ INFO:     Started server process [1]
+  ┃ INFO:     Waiting for application startup.
+  ┃ INFO:     Application startup complete.
+  ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+✓ [3/3] start  web      ready  @uv run uvicorn main:app --host 0.0.0.0 --port 8000  4.7s
 ✓ Ready -> http://hello.localhost
 ```
 
