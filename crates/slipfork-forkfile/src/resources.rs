@@ -1,10 +1,12 @@
-//! Backing resource declarations: `domain`, `postgres`, `redis`, and `s3`.
+//! Backing resource declarations: `domain`, `postgres`, `valkey`, and `s3`.
 
 use std::collections::BTreeSet;
 
 use crate::ast::{ActiveBody, Block, On, OnBody};
 use crate::check::SymbolKind;
+use crate::eval::FeatureSet;
 use crate::expr::{Expr, ExprKind};
+use crate::gate::each_enabled;
 use crate::span::Span;
 
 /// `domain <id>`
@@ -118,25 +120,41 @@ pub enum PostgresItem {
     On(On<PostgresItem>),
 }
 
-/// `redis <id>`
+/// `valkey <id>`
 #[derive(Debug, Clone)]
-pub struct Redis {
+pub struct Valkey {
     pub id: String,
-    /// Where the redis id token was declared.
+    /// Where the valkey id token was declared.
     pub id_span: Span,
-    pub body: Block<RedisItem>,
+    pub body: Block<ValkeyItem>,
     pub span: Span,
 }
 
-ast_eq!(Redis { id, body });
+ast_eq!(Valkey { id, body });
 
-/// A declaration inside a `redis` block.
+impl Valkey {
+    /// The `version <n>` in effect for `features`, resolving through `on` branches.
+    #[must_use]
+    pub fn version_at(&self, features: &FeatureSet) -> Option<&str> {
+        let mut version = None;
+        each_enabled(&self.body.items, features, &mut |item| {
+            if let ValkeyItem::Version(found) = item {
+                version = Some(found.as_str());
+            }
+        });
+        version
+    }
+}
+
+/// A declaration inside a `valkey` block.
+// A parsed AST is built once per document; the guarded body is not worth boxing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
-pub enum RedisItem {
+pub enum ValkeyItem {
     /// `version <n>`
     Version(String),
     /// `on <expr> ...`
-    On(On<RedisItem>),
+    On(On<ValkeyItem>),
 }
 
 /// `s3 <bucket>`

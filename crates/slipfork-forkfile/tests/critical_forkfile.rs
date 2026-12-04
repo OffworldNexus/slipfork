@@ -49,7 +49,7 @@ domains:
 envs:
   common:
     DATABASE_URL: "postgres://${{ resources::pg_databases.app_db.url }}"
-    REDIS_URL: "${{ resources::redis_clusters.cache.url }}"
+    VALKEY_URL: "${{ resources::redis_clusters.cache.url }}"
     PUBLIC_URL: "${{ domains::main }}"
     SECRET_KEY: "${{ secrets::SECRET_KEY ?? random_hex(32) }}"
     COMMIT: "${{ deployment::domain }}"
@@ -93,7 +93,7 @@ postgres pg {
     database app_db
 }
 
-redis cache
+valkey cache
 
 s3 uploads
 
@@ -105,8 +105,8 @@ env common {
     COMMIT = self.domain
     DATABASE_URL = \"postgres://\" + app_db.url
     PUBLIC_URL = main.name
-    REDIS_URL = cache.url
     SECRET_KEY = secret(SECRET_KEY, random_hex(32))
+    VALKEY_URL = cache.url
 }
 
 on dev {
@@ -172,12 +172,12 @@ fn build_time_arg_rejects_secret_native_taint() {
 
 #[test]
 fn flat_namespace_duplicates_name_both_kinds_and_spans() {
-    let source = "# forkfile: 0.1\n\ndomain cache\nredis cache\n";
+    let source = "# forkfile: 0.1\n\ndomain cache\nvalkey cache\n";
     let (_, diags) = check(&parse(source).expect("parses")).expect_err("duplicate symbols");
     let first = diags.first().expect("one diagnostic");
     assert!(first.message.contains("duplicate symbol `cache`"));
     assert!(first.message.contains("`domain`"));
-    assert!(first.message.contains("`redis`"));
+    assert!(first.message.contains("`valkey`"));
     assert!(first.message.contains("Forkfile:3:8"), "{}", first.message);
 }
 
@@ -248,7 +248,8 @@ fn policy_parses_formats_canonically_and_round_trips() {
     let source = "# forkfile: 0.1\n\ns3 assets {\n  cdn static-cdn\n  policy public-read\n}\n";
     let document = parse(source).expect("parses");
     let formatted = slipfork_forkfile::format(&document);
-    let expected = "# forkfile: 0.1\ns3 assets {\n    policy public-read\n    cdn static-cdn\n}\n";
+    let expected =
+        "# forkfile: 0.1\n\ns3 assets {\n    policy public-read\n    cdn static-cdn\n}\n";
     assert_eq!(formatted, expected);
     let reparsed = parse(&formatted).expect("reparses");
     assert_eq!(slipfork_forkfile::format(&reparsed), formatted);

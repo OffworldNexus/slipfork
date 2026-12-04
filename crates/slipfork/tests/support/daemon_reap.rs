@@ -1,64 +1,50 @@
-//! Reaps the per-scratch daemon a lifecycle verb may have started.
+//! Reaps the daemon a lifecycle verb may have started for one scratch root, and everything it owns.
 //!
 //! `DaemonClient::connect` spawns a real `__daemon` for every lifecycle verb, so a lab that only
-//! removes its scratch root leaves a live process holding deleted sockets. These helpers send the
-//! canonical typed `shutdown`, wait for the socket to disappear, then SIGKILL any survivor whose
-//! environment still carries the scratch root.
+//! removes its scratch root leaves a live process holding deleted sockets. `reap` stops the worlds
+//! through the CLI first, sends the typed `shutdown`, then ends every survivor whose environment
+//! names the runtime directory: SIGTERM, then SIGKILL after a grace period. Both return what is
+//! still alive; callers assert that is nothing.
 
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// Sends the typed shutdown, waits for the socket to vanish, then kills any survivor.
-pub fn reap(root: &Path) {
-    shutdown(root);
-    kill_daemons(root);
+use crate::lab_daemons::{end_survivors, lab_argv, processes_where, stop_lab_worlds};
+
+/// Stops the worlds, then the daemon and everything that names `runtime`. Returns the survivors.
+pub fn reap(runtime: &Path, state: &Path, data: &Path) -> Vec<u32> {
+    stop_lab_worlds(runtime, state, data);
+    reap_scope(runtime)
 }
 
-/// Sends the daemon owned by this scratch runtime a typed shutdown and waits for its socket.
-pub fn shutdown(root: &Path) {
-    let socket = root.join("run/daemon.sock");
-    if let Ok(mut stream) = UnixStream::connect(&socket) {
+/// Sends the typed shutdown to the daemon on `runtime`, then ends every process that names it.
+/// Used where the lab's state home is not known; returns the survivors.
+pub fn reap_scope(runtime: &Path) -> Vec<u32> {
+    if let Ok(mut stream) = UnixStream::connect(runtime.join("daemon.sock")) {
         let _ = stream.write_all(b"{\"v\":1,\"id\":\"reap-bye\",\"method\":\"shutdown\"}\n");
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut reply = [0_u8; 128];
         let _ = stream.read(&mut reply);
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while socket.exists() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    end_survivors(|| scoped(runtime));
+    scoped(runtime)
 }
 
-/// Kills any `__daemon` still carrying this lab's runtime directory, so no survivor leaks.
-pub fn kill_daemons(root: &Path) {
-    let scope = root.as_os_str().as_bytes();
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
-            continue;
-        };
-        if !cmdline.windows(b"__daemon".len()).any(|w| w == b"__daemon") {
-            continue;
-        }
-        let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
-            continue;
-        };
-        if environ.windows(scope.len()).any(|window| window == scope)
-            && let Ok(pid) = i32::try_from(pid)
-        {
-            // SAFETY: `kill(2)` never dereferences memory.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-            }
-        }
-    }
+/// Every lab daemon, supervisor, world init or old-style test daemon whose environment names
+/// `runtime` as a substring: the scratch-root rule these suites use for their private roots.
+fn scoped(runtime: &Path) -> Vec<u32> {
+    let scope = runtime.as_os_str().as_bytes().to_vec();
+    processes_where(
+        |cmdline| lab_argv(cmdline) || contains(cmdline, b"old_style_daemon_server"),
+        |environ| contains(environ, &scope),
+    )
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }

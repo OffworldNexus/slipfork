@@ -3,10 +3,11 @@
 mod epoch;
 
 pub use epoch::{
-    EpochState, ImageStamp, PG_STAMP_FILE, WORLD_STAMP_FILE, WorldStamp, WorldStampStore,
-    epoch_for, plan_epoch, step_digest, write_pg_checkpoint, write_pg_checkpoints,
+    EpochState, PG_STAMP_FILE, WORLD_STAMP_FILE, WorldStamp, WorldStampStore, epoch_for,
+    plan_epoch, step_digest, write_pg_checkpoint, write_pg_checkpoints,
 };
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,7 @@ use slipfork_forkfile::boot::{SetupNode, stamp_of};
 
 use crate::boot::{BootStep, HookPhase};
 use crate::error::{Error, Result};
+use crate::layout::PROJECT_STATE_DIR;
 
 /// The stamp a conditional setup step must match to be skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +58,9 @@ pub struct StampStore {
     root: PathBuf,
     trusted: bool,
     fork_stamp: Option<WorldStamp>,
+    /// Stamp keys whose recorded digest matches but whose on-disk outcome does not (an env that is
+    /// missing, empty, or broken inside its image). Disk always overrides the recorded digest.
+    stale: BTreeSet<String>,
 }
 
 impl StampStore {
@@ -63,10 +68,18 @@ impl StampStore {
     #[must_use]
     pub fn gated(project: &Path, trusted: bool) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: None,
+            stale: BTreeSet::new(),
         }
+    }
+
+    /// Refuses to skip the conditional steps named by `keys` on this boot, whatever their digest.
+    #[must_use]
+    pub fn distrust(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.stale.extend(keys);
+        self
     }
 
     /// Builds a store for a forked world: when `trusted` is true, `fork_stamp` also gates
@@ -74,16 +87,18 @@ impl StampStore {
     #[must_use]
     pub fn for_fork(project: &Path, trusted: bool, fork_stamp: Option<WorldStamp>) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: trusted.then_some(fork_stamp).flatten(),
+            stale: BTreeSet::new(),
         }
     }
 
-    /// Whether the recorded stamp equals the planned digest.
+    /// Whether the recorded stamp equals the planned digest and disk has not contradicted it.
     #[must_use]
     pub fn is_current(&self, stamp: &StepStamp) -> bool {
         self.trusted
+            && !self.stale.contains(&stamp.key)
             && fs::read_to_string(self.root.join(&stamp.key))
                 .is_ok_and(|text| text.trim() == stamp.digest)
     }
@@ -117,5 +132,39 @@ impl StampStore {
         fs::write(&temporary, format!("{}\n", stamp.digest).as_bytes())
             .map_err(|source| Error::io("write", &temporary, source))?;
         fs::rename(&temporary, &target).map_err(|source| Error::io("rename", &target, source))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StampStore, StepStamp};
+
+    /// A uv stamp whose digest matches on disk is still refused once the env it guards is found
+    /// broken: `distrust` overrides the recorded digest, so the setup step re-runs.
+    #[test]
+    fn a_matching_stamp_over_a_broken_env_is_not_trusted() {
+        let project = tempfile::TempDir::new_in("/var/tmp").expect("disk-backed project");
+        let stamp = StepStamp {
+            key: "setup-deadbeef.stamp".to_owned(),
+            digest: "0123456789abcdef".to_owned(),
+        };
+        StampStore::gated(project.path(), true)
+            .record(&stamp)
+            .expect("record the stamp");
+
+        let trusted = StampStore::gated(project.path(), true);
+        assert!(
+            trusted.is_current(&stamp),
+            "a matching stamp over a healthy env is trusted"
+        );
+
+        let broken = StampStore::gated(project.path(), true).distrust([stamp.key.clone()]);
+        assert!(
+            !broken.is_current(&stamp),
+            "a matching stamp must stop being trusted once its env is broken"
+        );
+
+        let untrusted_boot = StampStore::gated(project.path(), false);
+        assert!(!untrusted_boot.is_current(&stamp));
     }
 }

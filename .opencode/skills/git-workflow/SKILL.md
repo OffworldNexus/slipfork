@@ -1,28 +1,50 @@
 ---
-name: Git & Release PR Workflow
-description: Rules for explicit file staging, fast per-slice pre-commit checks vs epic-gate workspace check, release/<version> branch hygiene, and human-merged Release PRs into develop.
+name: Git & PR Workflow
+description: One branch, one worktree and one PR into develop per epic (or standalone task/bug), named after its issue; explicit file staging; per-slice checks vs the epic-gate workspace check; the conductor merges green PRs through .opencode/bin/merge-pr; release/<version> PRs carry only the version bump and are merged and tagged by the owner.
 ---
 
-# Git & Release PR Workflow
+# Git & PR Workflow
 
-1. **Who Commits:** Only `lead` and `conductor` run `git add` and `git commit`. Workers (`implementer`, `writer`, `researcher`, `architect`, `expert`) never commit and never write `RESULT.md` essays.
-2. **Explicit Staging Only (Never Broad Globs):**
-   - Inspect `git status --short` first.
-   - Stage **only** the exact files belonging to the completed node (`git add -- crates/slipfork-forkfile/src/lib.rs plan/...`), never `git add .`, `git add -A`, or broad directory globs.
-3. **Two-Speed Verification Gates:**
-   - **Per-Slice Commit Gate (`lead`):**
-     ```bash
-     uv run --no-project tools/plan.py validate
-     uv run --no-project tools/guard.py
-     uv run --no-project tools/critical_guard.py --base <base_sha> --node <ID>
-     cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
-     cargo test -p <touched-crate(s)>   # + tools/check_docs_honesty.py when docs change
-     ```
-   - **Epic Gate & Milestone/Release Gate (`lead` / `strategist` / `conductor`):**
-     Run the full workspace check (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`), plus `plan.py validate` and `guard.py`, which must exit `0`.
-4. **Commit Message Format:**
-   - Plan node completion: `[<ID>] <concise imperative summary>` (verified against `git diff --cached --stat`).
-   - Plan-only state sync: `[conductor] <summary>`.
-5. **Branch & Release Discipline:**
-   - Work on `release/<version>` branches cut from `develop` (e.g. `release/0.1.0`).
-   - Never push directly to `develop`, never force-push, never create git tags, and never run `gh pr merge`. When a milestone/release gate passes, `conductor` pushes `release/<version>`, opens a PR into `develop`, files a `release-gate` item in `plan/HUMAN.md`, turns `autopilot` `off`, and pauses for human merge.
+```mermaid
+flowchart LR
+  E["epic #42 status:ready"] -->|lead| W["worktree .worktrees/42-fork-gc<br/>branch 42-fork-gc from origin/develop"]
+  W -->|one commit per task| P["PR into develop: Closes #42"]
+  P -->|epic gate: workspace check| R["PR ready, #42 status:review"]
+  R -->|CI green: conductor runs merge-pr| D[develop]
+  D -->|milestone gate RELEASE_READY| V["release/0.3.0 PR: version + dated CHANGELOG"]
+  V -->|owner merges, tags v0.3.0| PUB["packages.yml publishes"]
+```
+
+1. **Places:** the owner's checkout belongs to the owner: agents never commit, switch branches or
+   leave files there. One worktree per branch at `.worktrees/<branch>` (gitignored, on disk). Cargo
+   builds use `CARGO_TARGET_DIR=/var/tmp/<branch>-target`, removed after the epic gate or merge.
+2. **Branches and PRs:** `<issue>-<slug>` (e.g. `42-fork-gc`), from `origin/develop`, one PR per
+   epic into `develop`, title = the epic's title, body starting `Closes #<epic>` and listing the
+   tasks. A draft while tasks remain (a standalone task or bug opens ready); ready after the epic
+   gate. If `develop` moved: `git -C <worktree> merge origin/develop`, never a rebase.
+3. **Merging:** the `conductor` merges feature PRs with `.opencode/bin/merge-pr <n>` (one at a time)
+   as soon as CI is green; the script refuses drafts, red or pending checks, conflicts, a "changes
+   requested" review and `release/*` heads. PRs never wait for a human review to merge.
+4. **Releases:** `release/<version>` PRs contain only the version bump (`Cargo.toml`, `Cargo.lock`)
+   and the dated `CHANGELOG.md` heading renaming `## Unreleased`. The owner merges them and creates
+   the annotated `v<version>` tag; `packages.yml` publishes on the tag. Feature PRs never change the
+   version; they add user-visible lines under `## Unreleased`.
+5. **Who commits and pushes:** `lead` (its epic branch), `architect`/`strategist`/`curator` (their
+   own branch), `conductor` (release PRs, or a push a lead was denied). Workers never run
+   `git add`, `git commit`, `git push` or PR mutations (denied in their agent files).
+6. **Explicit staging:** `git -C <worktree> status --short` first, then
+   `git -C <worktree> add -- <explicit files>`; never `git add .`, `-A` or broad globs.
+7. **Two-speed checks:**
+   - per task (`lead`): `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`,
+     `cargo test -p <touched crates>`, `uv run --no-project tools/guard.py`,
+     `uv run --no-project tools/critical_guard.py --base <base> --issue <task>`,
+     `tools/check_docs_honesty.py` when docs change;
+   - per epic, milestone and release: the full workspace check
+     (`... && cargo test --workspace`) plus `guard.py`, once.
+8. **Commits:** message written to a file, `git -C <worktree> commit -F <file>`:
+   `<title> (#<task>)`, 2–4 lines of what and why, `Reviewed-by:` naming only reviews that ran on
+   that diff. Push as its own call: `git -C <worktree> push -u origin <branch>` (a bare `git push`
+   is denied: it targets whatever branch is checked out).
+9. **Never:** push to `develop`, force-push, delete remote branches (except the conductor's `ci/*`
+   probes), create tags, run `gh pr merge` directly, or rewrite history (`reset --hard`, `rebase`,
+   `commit --amend`, `checkout --`, `clean`, `stash`).

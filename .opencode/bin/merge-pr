@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Merge one feature PR into develop, only when it is safe to do so unattended.
+#
+# The conductor may not run `gh pr merge` directly (denied in .opencode/opencode.jsonc); it runs
+# this script instead, so the merge conditions live in code, not in a prompt:
+#   - open, not a draft, base `develop`, head not `release/*` (release PRs: the owner merges and tags)
+#   - GitHub reports it MERGEABLE (no conflicts)
+#   - at least one check ran, none failed, none still pending
+#   - no "changes requested" review
+# Prints one line saying why it merged or refused; exit 0 merged, 1 refused, 2 usage error.
+set -euo pipefail
+
+repo="OffworldNexus/slipfork"
+pr="${1:-}"
+if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
+  echo "usage: .opencode/bin/merge-pr <pr-number>" >&2
+  exit 2
+fi
+
+refuse() {
+  echo "merge-pr #$pr: refused: $*"
+  exit 1
+}
+
+fields='state,isDraft,baseRefName,headRefName,mergeable,reviewDecision'
+# Right after develop moves GitHub reports mergeable=UNKNOWN while it recomputes: wait for it.
+for attempt in 1 2 3 4 5 6; do
+  info=$(gh pr view "$pr" -R "$repo" 2>/dev/null --json "$fields" \
+    --jq '[.state, .isDraft, .baseRefName, .headRefName, .mergeable, (if (.reviewDecision // "") == "" then "NONE" else .reviewDecision end)] | @tsv') \
+    || refuse "gh pr view failed"
+  IFS=$'\t' read -r state draft base head mergeable review <<<"$info"
+  [[ "$mergeable" == "UNKNOWN" ]] || break
+  sleep 5
+done
+
+[[ "$state" == "OPEN" ]] || refuse "state is $state"
+[[ "$draft" == "false" ]] || refuse "draft (the lead marks it ready at its gate)"
+[[ "$base" == "develop" ]] || refuse "base is $base, not develop"
+[[ "$head" != release/* ]] || refuse "release PR: the owner merges it and tags the release"
+[[ "$mergeable" == "MERGEABLE" ]] || refuse "mergeable=$mergeable (conflicts or not computed yet: merge origin/develop into the branch)"
+[[ "$review" != "CHANGES_REQUESTED" ]] || refuse "the owner requested changes"
+
+# One line per check: its bucket (pass, fail, pending, skipping, cancel).
+buckets=$(gh pr checks "$pr" -R "$repo" --json bucket --jq '.[].bucket' 2>/dev/null || true)
+[[ -n "$buckets" ]] || refuse "no CI checks reported yet"
+failed=$(grep -c -E '^(fail|cancel)$' <<<"$buckets" || true)
+pending=$(grep -c -E '^pending$' <<<"$buckets" || true)
+passed=$(grep -c -E '^pass$' <<<"$buckets" || true)
+[[ "$failed" -eq 0 ]] || refuse "$failed failing check(s): gh pr checks $pr -R $repo"
+[[ "$pending" -eq 0 ]] || refuse "$pending check(s) still running"
+[[ "$passed" -gt 0 ]] || refuse "no check passed"
+
+# GitHub rejects a merge that races another one ("Base branch was modified"): retry that only.
+for attempt in 1 2 3 4; do
+  if out=$(gh pr merge "$pr" -R "$repo" --merge 2>&1); then
+    echo "merge-pr #$pr: merged $head into develop ($passed checks green)"
+    exit 0
+  fi
+  grep -q "Base branch was modified" <<<"$out" || break
+  sleep $((attempt * 5))
+done
+refuse "gh pr merge failed: $(tail -n 1 <<<"$out")"

@@ -1,11 +1,10 @@
 # Maintainer: Offworld Nexus <hello@offworld.nexus>
 # AUR `slipfork-bin`: installs the released Arch package; it never rebuilds from
-# source and never references a `payload/` staging tree. Release automation
-# substitutes the sha256 of each architecture's published `.pkg.tar.zst`.
+# source and never references a `payload/` staging tree.
 pkgname=slipfork-bin
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Copy-on-write Btrfs development environments, Docker-free"
+pkgdesc="Compose without Docker: your stack, database and S3 bucket, forkable for agents"
 arch=('x86_64' 'aarch64')
 url="https://github.com/OffworldNexus/slipfork"
 license=('custom')

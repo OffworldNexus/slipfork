@@ -1,19 +1,23 @@
 //! Streaming verbs: `exec` target resolution and the `shell` → `exec` pipe hand-off.
 //!
-//! The daemon never re-renders output: it forwards typed `line`/`divider`/`eof` events and lets
-//! the CLI own gutters and colour. Targets resolve against the typed `ps` projection, never by
-//! re-compiling the `Forkfile` in the CLI; the real-PTY links live in [`super::pty`].
+//! The daemon never re-renders output: it forwards typed `line`/`divider`/`note`/`eof` events and
+//! lets the CLI own gutters and colour. Targets resolve against the world plan the daemon boots from
+//! and the pods its live world runs, never against the `ps` view or a `Forkfile` re-parse; the
+//! real-PTY links live in [`super::pty`]. A service that
+//! is not running, or an image id, resolves to a [`OneOffSpec`]: the supervisor starts a fresh pod
+//! for it, and the daemon discards that pod when the command ends.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use slipfork_forkfile::Forkfile;
-use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient, list_pods};
 
 use super::super::Failure;
 use super::super::rpc::key_of;
 use super::core::{Core, World};
+use super::plan;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
 /// Kinds a plain `exec` may target.
@@ -21,52 +25,61 @@ const ANY: &[PsKind] = &[
     PsKind::Service,
     PsKind::Image,
     PsKind::Postgres,
-    PsKind::Redis,
+    PsKind::Valkey,
 ];
 /// Kinds a `shell` may attach to interactively.
 pub(super) const SHELLABLE: &[PsKind] = &[
     PsKind::Service,
     PsKind::Image,
     PsKind::Postgres,
-    PsKind::Redis,
+    PsKind::Valkey,
 ];
 /// Kinds `slipfork exec --select postgres` may target.
 const DATABASES: &[PsKind] = &[PsKind::Postgres];
-/// Kinds `slipfork exec --select redis` may target.
-const CACHES: &[PsKind] = &[PsKind::Redis];
+/// Kinds `slipfork exec --select valkey` may target.
+const CACHES: &[PsKind] = &[PsKind::Valkey];
 
-/// One validated `exec` destination: the owning project, pod id, and argv.
+/// One validated `exec` destination inside a live pod: the owning project, pod id, and argv.
 pub(super) struct ExecTarget {
     pub(super) project: PathBuf,
     pub(super) pod: String,
     pub(super) argv: Vec<String>,
 }
 
-impl Core {
-    /// Resolves one `exec` target and opens its world stream; the caller pumps stdin.
-    pub(crate) fn open_exec(&mut self, params: &Value) -> Result<(StreamClient, bool), Failure> {
-        let ExecTarget { project, pod, argv } = self.resolve_exec(params)?;
-        let stdin = params
-            .get("stdin")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let pods_dir = self.live_pods_dir(&project)?;
-        let mut client = StreamClient::open(&pods_dir)
-            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
-        client
-            .send(&Request::Exec {
-                v: PROTOCOL_VERSION,
-                id: "daemon-exec".to_owned(),
-                pod,
-                argv,
-                stdin,
-            })
-            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
-        Ok((client, stdin))
-    }
+/// A one-off `exec`: a fresh pod from `image`, with `subject`'s env, started for one command.
+pub(super) struct OneOffSpec {
+    pub(super) project: PathBuf,
+    /// The service id, or the image id when the target was an image.
+    pub(super) subject: String,
+    pub(super) image: String,
+    /// Whether the target was a declared service that is not running (as opposed to an image id).
+    pub(super) service: bool,
+    pub(super) argv: Vec<String>,
+}
 
+impl OneOffSpec {
+    /// The one dim line `exec` prints before the command starts in its fresh pod.
+    pub(super) fn note(&self) -> String {
+        if self.service {
+            format!(
+                "{} isn't running; running in a fresh pod of image {}",
+                self.subject, self.image
+            )
+        } else {
+            format!("running in a fresh pod of image {}", self.image)
+        }
+    }
+}
+
+/// How one `exec` target resolved: a live pod to enter, or a one-off pod to start first.
+pub(super) enum ExecLookup {
+    Running(ExecTarget),
+    OneOff(OneOffSpec),
+}
+
+impl Core {
     /// Resolves one `exec` `target`/`argv` pair against the live roster; the one validation path.
-    pub(super) fn resolve_exec(&mut self, params: &Value) -> Result<ExecTarget, Failure> {
+    pub(super) fn resolve_exec(&mut self, params: &Value) -> Result<ExecLookup, Failure> {
         let project = project_param(params)?;
         let select = params
             .get("select")
@@ -74,7 +87,7 @@ impl Core {
             .unwrap_or("any");
         let kinds = match select {
             "postgres" => DATABASES,
-            "redis" => CACHES,
+            "valkey" => CACHES,
             _ => ANY,
         };
         let target = params.get("target").and_then(Value::as_str);
@@ -95,17 +108,65 @@ impl Core {
                 "`argv` must be a non-empty array",
             ));
         }
-        let reply = self.ps()?;
-        let mut ids = Vec::new();
-        for world in world_rows(&reply, &project) {
-            for service in &world.services {
-                if kinds.contains(&service.kind) && service.running && !ids.contains(&service.id) {
-                    ids.push(service.id.clone());
-                }
-            }
+        let key = key_of(&project);
+        if !self.worlds.contains_key(&key) && self.row_for_project(&project).is_none() {
+            return Err(Failure::new(
+                "no-world",
+                "no world is running in this directory",
+            ));
+        }
+        let resolve = ExecResolve {
+            declared: plan::exec_targets(&project),
+            running: self.running_pods(&project)?,
+            project,
+            kinds,
+        };
+        let ids = resolve.running_ids();
+        if let Some(target) = target
+            && resolve.is_orphan(target)
+        {
+            return Err(Failure::new(
+                "orphan-pod",
+                format!("`{target}` is running but the Forkfile no longer declares it"),
+            ));
+        }
+        if let Some(target) = target
+            && !ids.iter().any(|id| id == target)
+            && let Some(spec) = resolve.one_off(target, &argv)
+        {
+            return Ok(ExecLookup::OneOff(spec));
         }
         let pod = choose(target, &ids, select)?;
-        Ok(ExecTarget { project, pod, argv })
+        Ok(ExecLookup::Running(ExecTarget {
+            project: resolve.project,
+            pod,
+            argv,
+        }))
+    }
+
+    /// Opens the world stream for one resolved live `exec` target; the caller pumps stdin.
+    pub(super) fn open_exec(
+        &mut self,
+        params: &Value,
+        target: &ExecTarget,
+    ) -> Result<(StreamClient, bool), Failure> {
+        let stdin = params
+            .get("stdin")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let pods_dir = self.live_pods_dir(&target.project)?;
+        let mut client = StreamClient::open(&pods_dir)
+            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
+        client
+            .send(&Request::Exec {
+                v: PROTOCOL_VERSION,
+                id: "daemon-exec".to_owned(),
+                pod: target.pod.clone(),
+                argv: target.argv.clone(),
+                stdin,
+            })
+            .map_err(|error| Failure::new("world-unavailable", error.to_string()))?;
+        Ok((client, stdin))
     }
 
     /// Resolves one `shell` target into the `exec` payload the daemon relays for a piped stdio.
@@ -123,6 +184,24 @@ impl Core {
         }))
     }
 
+    /// The ids of the pods the live world's control socket reports running. A booting or absent
+    /// world is refused by [`Self::live_pods_dir`]; a live world whose socket does not answer is
+    /// refused here, so an unreachable world is never read as "nothing is running".
+    fn running_pods(&self, project: &Path) -> Result<Vec<String>, Failure> {
+        let pods_dir = self.live_pods_dir(project)?;
+        let pods = list_pods(&pods_dir).map_err(|error| {
+            Failure::new(
+                "world-refused",
+                format!("the live world did not list its pods: {error}"),
+            )
+        })?;
+        Ok(pods
+            .into_iter()
+            .filter(|pod| pod.running)
+            .map(|pod| pod.id)
+            .collect())
+    }
+
     /// The live world's pod root.
     pub(super) fn live_pods_dir(&self, project: &Path) -> Result<PathBuf, Failure> {
         let entity = self
@@ -130,12 +209,73 @@ impl Core {
             .get(&key_of(project))
             .ok_or_else(|| Failure::new("no-world", "no world is running in this directory"))?;
         match entity {
-            World::Booting { world, .. } => Err(Failure::new(
+            World::Booting { row, .. } => Err(Failure::new(
                 "world-booting",
-                format!("world `{world}` is still starting"),
+                format!("world `{}` is still starting", row.world_name),
             )),
-            World::Live { entry, .. } => Ok(entry.pods_dir.clone()),
+            World::Live { row, .. } => row
+                .pods_dir
+                .clone()
+                .ok_or_else(|| Failure::new("no-world", "no world is running in this directory")),
         }
+    }
+}
+
+/// One `exec` lookup: the project, the kinds the verb may target, the world plan's declared
+/// targets, and the pod ids the live world reports running. Every question about the target is
+/// answered from these; no `ps` projection is consulted.
+struct ExecResolve {
+    project: PathBuf,
+    kinds: &'static [PsKind],
+    declared: Vec<plan::ExecDecl>,
+    running: Vec<String>,
+}
+
+impl ExecResolve {
+    /// The declared targets of the verb's kinds, in plan order.
+    fn targetable(&self) -> impl Iterator<Item = &plan::ExecDecl> {
+        self.declared
+            .iter()
+            .filter(|decl| self.kinds.contains(&decl.kind))
+    }
+
+    /// The running ids of the targetable kinds, in first-seen order. An image has no pod of its
+    /// own, so it never counts as running.
+    fn running_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for decl in self.targetable() {
+            if decl.kind != PsKind::Image
+                && self.running.contains(&decl.id)
+                && !ids.contains(&decl.id)
+            {
+                ids.push(decl.id.clone());
+            }
+        }
+        ids
+    }
+
+    /// A running pod whose id no declared target answers to: the Forkfile dropped its service.
+    fn is_orphan(&self, target: &str) -> bool {
+        self.running.iter().any(|id| id == target)
+            && !self.declared.iter().any(|decl| decl.id == target)
+    }
+
+    /// A declared service or image that is not running, which a one-off pod can start from.
+    fn one_off(&self, target: &str, argv: &[String]) -> Option<OneOffSpec> {
+        let decl = self.targetable().find(|decl| {
+            decl.id == target && matches!(decl.kind, PsKind::Service | PsKind::Image)
+        })?;
+        let (image, service) = match decl.kind {
+            PsKind::Image => (decl.id.clone(), false),
+            _ => (decl.image.clone()?, true),
+        };
+        Some(OneOffSpec {
+            project: self.project.clone(),
+            subject: decl.id.clone(),
+            image,
+            service,
+            argv: argv.to_vec(),
+        })
     }
 }
 
@@ -165,7 +305,7 @@ fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, 
 fn noun(select: &str) -> &'static str {
     match select {
         "postgres" => "postgres",
-        "redis" => "redis",
+        "valkey" => "valkey",
         _ => "service",
     }
 }
@@ -214,5 +354,33 @@ pub(crate) fn finish(
         (Some(error), _) => Err(Failure::new("world-refused", error.message)),
         (None, Some(value)) => Ok(value),
         (None, None) => Err(Failure::new("world-refused", "the world sent no reply")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{ANY, ExecResolve, plan};
+    use crate::ps::PsKind;
+
+    /// A live pod the Forkfile no longer declares is an orphan, never a target; a declared running
+    /// service is a target, and an id nothing runs is neither.
+    #[test]
+    fn a_running_pod_the_forkfile_dropped_is_an_orphan_not_a_target() {
+        let resolve = ExecResolve {
+            project: PathBuf::from("/var/tmp/app"),
+            kinds: ANY,
+            declared: vec![plan::ExecDecl {
+                kind: PsKind::Service,
+                id: "web".to_owned(),
+                image: Some("app".to_owned()),
+            }],
+            running: vec!["web".to_owned(), "old".to_owned()],
+        };
+        assert!(resolve.is_orphan("old"));
+        assert!(!resolve.is_orphan("web"));
+        assert!(!resolve.is_orphan("gone"));
+        assert_eq!(resolve.running_ids(), vec!["web".to_owned()]);
     }
 }

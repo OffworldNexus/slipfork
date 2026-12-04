@@ -1,6 +1,6 @@
 ---
 name: Dispatch & Triad Review Gate
-description: How Slipfork agents spawn subagents, run the parallel Triad Review Gate (review-arch + review-tests + review-ux), filter cosmetic nits into at most 1 consolidated fix pass, and escalate cleanly without RESULT.md bloat.
+description: How Slipfork agents spawn subagents, run the parallel Triad Review Gate (review-arch + review-tests + review-ux), filter cosmetic nits into at most 1 consolidated fix pass, turn worker blockers into kind:human issues that block only their dependents, and escalate cleanly without RESULT.md bloat.
 ---
 
 # Dispatch Protocol & Triad Review Gate
@@ -9,39 +9,49 @@ description: How Slipfork agents spawn subagents, run the parallel Triad Review 
 
 | Agent | Tier / Model | Responsibility | Can spawn |
 |---|---|---|---|
-| `conductor` | cheap (`deepseek-v4.1-flash#high`) | Top-level loop across `plan/ROADMAP.md` on `release/<version>` branches; halts on open `direction-challenge`/`missing-input` blockers; opens Release PRs into `develop`. Never edits code/docs. | `lead`, `planner`, `strategist`, `architect`, `expert`, `researcher`, `review-arch`, `review-tests`, `review-ux` |
-| `lead` | cheap (`deepseek-v4.1-flash#high`) | Orchestrates one subtree (`ROOT=<id>`). Runs `execute -> Triad Review Gate -> explicit-path commit`, caps nit churn to <=1 consolidated fix pass, runs targeted crate tests per slice and the full workspace check at epic gate. | `lead`, `implementer`, `writer`, `review-arch`, `review-tests`, `review-ux`, `planner`, `researcher`, `architect`, `expert`, `strategist` |
-| `planner` | cheap (`deepseek-v4.1-flash#high`) | Decomposes epics into 2–6 coarse vertical slices with pre-baked `file:line` findings and serialized `--depends` on shared files in <=4 calls. | `researcher`, `explore` |
-| `implementer` | cheap (`deepseek-v4.1-flash#high`) | Implements one vertical code/UX slice + consolidated real lab E2E tests in 4–7 batched calls. Blocks on missing specs; splits if >=4 subsystems. | `explore`, `researcher` |
-| `writer` | cheap (`deepseek-v4.1-flash#high`) | Authors upstream-grounded `specs/*.md` and visual `README.md` pages (`plan.py` `owner: doc-writer` / `designer` routes here) in 3–5 calls. | `explore`, `researcher` |
-| `researcher` | cheap (`deepseek-v4.1-flash`) | Investigates Btrfs ioctls, Linux namespaces/process groups, OSPP/runner specs -> `.opencode/LESSONS.md` & `specs/`. | `explore` |
-| `review-arch` | cheap (`deepseek-v4.1-flash`) | **Triad Reviewer #1:** Full-repo Constructor IoC/DI, single Composition Root, cohesive structs `<=500` LOC, canonical module ownership, zero single-impl mock traits. | — |
-| `review-tests` | cheap (`deepseek-v4.1-flash`) | **Triad Reviewer #2:** Full-repo + coverage lens; zero mocks (except OSPP ref server), consolidated lab E2E boots, algorithm-only unit tests, 0%-covered fallback deletion. | — |
-| `review-ux` | cheap (`deepseek-v4.1-flash`) | **Triad Reviewer #3:** ANSI hierarchy + `NO_COLOR`/`--json` purity, live spinners/progress on `>200ms` ops, dynamic column widths, visual Mermaid/admonition docs, zero vaporware. | — |
-| `architect` | **expensive** (`gemini-4-carbon#medium`) | Core DX surfaces, Upward Constructor DI architecture, ADRs, and `DIRECTION_CHALLENGE` escalations. | `researcher`, `review-arch`, `review-ux`, `explore` |
-| `strategist` | **expensive** (`gemini-4-carbon#medium`) | Owns `plan/ROADMAP.md`, milestone gates (full workspace check + Triad sign-off), and scorched-earth subtree replans. | `planner`, `researcher`, `review-arch`, `review-tests`, `review-ux`, `explore` |
-| `expert` | **expensive** (`gemini-4-carbon#high`) | Last-resort solver for hard Linux namespace, `-pgid` reaping, Btrfs CoW, or Rust concurrency bugs. | `explore`, `researcher` |
+| `conductor` | `claude-agent/sonnet#high` | Top-level loop over the GitHub milestones: one `lead` per ready epic, merges green PRs, triage, async owner questions, release PRs. Never edits code/docs. | `lead`, `planner`, `strategist`, `architect`, `expert`, `researcher`, `writer`, `implementer`, the 3 reviewers, `curator` |
+| `lead` | `claude-agent/sonnet#high` | Owns one epic (`EPIC=#<n>`): worktree, branch, tasks, PR. `execute -> Triad Review Gate -> explicit-path commit`, <= 1 fix pass, slice checks per task, full workspace check at the epic gate. | `lead`, `implementer`, `writer`, the 3 reviewers, `planner`, `researcher`, `architect`, `expert`, `strategist` |
+| `planner` | `claude-agent/haiku#high` | Slices epics into 2–6 coarse vertical sub-issues with `file:line` context and blocked-by edges on shared wiring; triages. | `researcher`, `explore` |
+| `implementer` | `claude-agent/haiku#high` | One vertical code/UX slice + consolidated real lab E2E tests in 4–7 batched calls. Blocks on missing specs; splits if >= 4 subsystems. Never commits. | `explore`, `researcher` |
+| `writer` | `claude-agent/haiku#high` | Upstream-grounded `specs/*.md` and visual `README.md`/`docs/` pages (`owner:writer`). Never commits. | `explore`, `researcher` |
+| `researcher` | `claude-agent/haiku` | Btrfs ioctls, namespaces/process groups, OSPP/runner specs -> `.opencode/LESSONS.md` & `specs/`. | `explore` |
+| `review-arch` | `claude-agent/haiku` | **Triad #1:** Constructor IoC/DI, single composition root, cohesive structs `<= 500` LOC, canonical module ownership, zero single-impl mock traits. | — |
+| `review-tests` | `claude-agent/haiku` | **Triad #2:** zero mocks (except the OSPP loopback ref server), consolidated lab E2E boots, algorithm-only unit tests, 0%-covered fallback deletion. | — |
+| `review-ux` | `claude-agent/haiku` | **Triad #3:** ANSI hierarchy + `NO_COLOR`/`--json` purity, live progress on `> 200ms` ops, dynamic column widths, visual docs, zero vaporware. | — |
+| `architect` | **expensive** (`claude-agent/opus#medium`) | DX surfaces, upward Constructor DI architecture inline in `specs/`, `direction-challenge` resolution proposals. | `researcher`, `review-arch`, `review-ux`, `explore` |
+| `strategist` | **expensive** (`claude-agent/opus#medium`) | Milestones + charters + `specs/`, milestone gates, scorched-earth replans. | `planner`, `researcher`, `writer`, the 3 reviewers, `explore` |
+| `expert` | **expensive** (`claude-agent/opus#high`) | Last resort for hard namespace, `-pgid` reaping, Btrfs CoW or Rust concurrency bugs. | `explore`, `researcher` |
+| `curator` | **expensive** (`claude-agent/opus#high`) | Scheduled pass: coverage-proven dead code, owner-intent check, factorisation, debt and flake hunt. | `implementer`, `researcher`, the 3 reviewers, `explore` |
 
-## Parallel Triad Review Gate (`review <task>`)
+## Parallel Triad Review Gate (per task)
 
-For every slice in `review` status, `lead` runs targeted slice checks (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings` + targeted `cargo test -p <crates>` or `uv run --no-project tools/guard.py`, `guard.py`, `critical_guard.py`) and spawns **all 3 Triad reviewers in parallel**:
-1. `review-arch`
-2. `review-tests`
-3. `review-ux`
+`lead` runs the slice checks (skill `git-workflow`) and spawns **all 3 reviewers in parallel**
+against `<base>`: `review-arch`, `review-tests`, `review-ux`.
 
-- **`SPEC_BLIND_SPOT` or `MISSING_INPUT`:** Halt immediately (`set <id> blocked` + `plan.py human add --kind direction-challenge | missing-input` or escalate to `architect`) — never retry cheap workers to invent workarounds!
-- **Anti-Churn Triage (`<= 1` Fix Pass):** `lead` filters out cosmetic/contradictory nits (casing bike-shedding, unrequested type renames, `RESULT.md` demands) and dispatches **at most 1** consolidated `<= 40`-line fix brief for real `BLOCKER`/`MAJOR` bugs. If a hard systems defect persists, escalate to `expert`.
-- **Full workspace check runs ONCE at `gate <epic>`** (and milestone/release gates), keeping per-slice feedback fast.
+- **`SPEC_BLIND_SPOT` or `MISSING_INPUT`:** stop that task: open a `kind:human` issue
+  (`human:decision` or `human:input`) with options and a recommendation, add the blocked-by edge,
+  label the task `status:blocked`, and continue the epic's other tasks — or comment
+  `Escalated to architect:` when it is a design crossroads the specs can settle. Never retry cheap
+  workers to invent a workaround, and never stop the whole loop for one question.
+- **Anti-churn triage (`<= 1` fix pass):** discard cosmetic or contradictory nits (casing
+  bike-shedding, unrequested renames, `RESULT.md` demands); dispatch **at most 1** consolidated
+  `<= 40`-line fix brief for real `BLOCKER`/`MAJOR` defects. A hard systems defect that survives it
+  goes to `expert`.
+- **The full workspace check runs once** at the epic gate (and milestone/release gates).
 
 ## Brief Template (Parent -> Worker)
 
 ```text
-ROLE: you are <implementer|writer|...> for Slipfork node <ID>.
-NODE: plan/nodes/.../<ID>/NODE.md  (pre-baked context + # Acceptance)
-ATTEMPT: <n>/<max>. <If n>1: consolidated <=40-line surgical fix list>
-SCOPE: touch ONLY <paths from NODE.md>. Write NO RESULT.md!
-LAWS: True Constructor IoC/DI (zero globals, zero single-impl mock traits), extend canonical module, zero mocks except OSPP loopback ref server, rich ANSI/spinner/dynamic-width UX, block immediately on missing external specs.
-REPORT: reply ONLY with a <= 20-line report block.
+ROLE: you are <implementer|writer|...> for Slipfork issue #<n> "<title>".
+WORKTREE: <absolute path>; CARGO_TARGET_DIR=/var/tmp/<branch>-target. Work only there.
+GOAL / CONTEXT / PATHS / ACCEPTANCE: <pasted from the issue; workers never run gh>
+ATTEMPT: <n>. <If a fix pass: the consolidated <= 40-line list of genuine defects only>
+SCOPE: touch ONLY the Paths. Write NO RESULT.md.
+LAWS: True Constructor IoC/DI (zero globals, zero single-impl mock traits), extend the canonical
+module, zero mocks except the OSPP loopback ref server, rich ANSI/spinner/dynamic-width UX, block
+immediately on missing external specs.
+DO NOT: git add/commit/push, gh, read .env.
+REPORT: reply ONLY with the report block below.
 ```
 
 ## Report Template (Worker -> Parent)
@@ -49,10 +59,24 @@ REPORT: reply ONLY with a <= 20-line report block.
 ```text
 STATUS: done | needs_split | blocked | failed
 BLOCK_KIND: none | missing-input | direction-challenge | compat-question
-NODE: <ID>
+ISSUE: #<n>
 SUMMARY: <2-4 lines>
 EVIDENCE: <commands run + exit status / test counts>
 FILES: <changed paths, comma-separated>
-BLOCKER: <if blocked/failed: exact missing input or DI conflict + options>
+FOLLOWUPS: <out-of-scope findings, one line each, or none>
+BLOCKER: <if blocked/failed: exact missing input or DI conflict + options + recommendation>
 SPLIT: <if needs_split: 2-4 crate-DAG-ordered vertical slices>
+RELEASE_READY: <optional: version, from a milestone gate>
 ```
+
+## Escalation ladder
+
+| Trigger | Action |
+|---|---|
+| Genuine `BLOCKER`/`MAJOR` after triage | One consolidated fix pass to the cheap owner. |
+| The fix pass fails, or the same defect repeats | `Escalated to expert: <reason>.`, dispatch `expert`. |
+| `expert` fails | Task `status:blocked` with the cause; conductor asks `strategist` to replan the epic. |
+| `needs_split` | `planner` adds 2–4 sub-issues under the task. |
+| Design crossroads (`owner:architect`) | `architect`, then `strategist` acceptance. |
+| Owner question (`BLOCK_KIND` != none) | `kind:human` issue blocking only the dependent issue. |
+| Milestone gate | `strategist`, always. |

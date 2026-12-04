@@ -6,7 +6,8 @@ Architecture: @ARCH@
 Depends: @DEPENDS@
 Maintainer: Offworld Nexus <hello@offworld.nexus>
 Homepage: https://github.com/OffworldNexus/slipfork
-Description: Copy-on-write Btrfs development environments, Docker-free
- Slipfork builds and runs a project's images, databases, caches, and workers
- from one Forkfile on native Btrfs subvolumes and crun, behind one .localhost
- domain. Forks clone code, dependencies, and live data in milliseconds.
+Description: Compose without Docker: your stack, database and S3 bucket, forkable for agents
+ Slipfork is like Compose, without Docker and with opinions. It sets up your full
+ project from scratch in a handful of seconds, with the database and the S3 bucket
+ included, behind a .localhost URL. Fork the running environment as often as you
+ need, one copy per parallel agent.

@@ -93,9 +93,9 @@ fn top(item: &TopItem, text: &TextDocument, out: &mut Collected) {
                 postgres_item(item, text, out);
             }
         }
-        TopItem::Redis(redis) => {
-            for item in &redis.body.items {
-                redis_item(item, text, out);
+        TopItem::Valkey(valkey) => {
+            for item in &valkey.body.items {
+                valkey_item(item, text, out);
             }
         }
         TopItem::S3(s3) => {
@@ -163,10 +163,10 @@ fn postgres_item(item: &PostgresItem, text: &TextDocument, out: &mut Collected) 
     }
 }
 
-fn redis_item(item: &RedisItem, text: &TextDocument, out: &mut Collected) {
+fn valkey_item(item: &ValkeyItem, text: &TextDocument, out: &mut Collected) {
     match item {
-        RedisItem::Version(_) => {}
-        RedisItem::On(on_item) => walk_on(&on_item.cond, &on_item.body, redis_item, text, out),
+        ValkeyItem::Version(_) => {}
+        ValkeyItem::On(on_item) => walk_on(&on_item.cond, &on_item.body, valkey_item, text, out),
     }
 }
 

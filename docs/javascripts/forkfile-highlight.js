@@ -30,12 +30,19 @@
 
   // Block openers take an identifier: `image api`, `service web`, `s3 uploads`.
   var BLOCK = lookup([
-    "features", "domain", "image", "service", "env", "postgres", "redis",
+    "features", "domain", "image", "service", "env", "postgres", "valkey",
     "s3", "cdn", "database"
   ]);
   var NAMED_BLOCK = lookup([
-    "domain", "image", "service", "env", "postgres", "redis", "s3", "cdn",
+    "domain", "image", "service", "env", "postgres", "valkey", "s3", "cdn",
     "database"
+  ]);
+  // A fence may open on any block word, plus the top-level `on`/`else` scopes.
+  // `on` and `else` stay out of BLOCK on purpose: inside a body they are `kd`
+  // directives, and moving them here would recolour every use as a keyword.
+  var OPENER = lookup([
+    "features", "domain", "image", "service", "env", "postgres", "valkey",
+    "s3", "cdn", "database", "on", "else"
   ]);
   // Directives and property words inside a block.
   var DIRECTIVE = lookup([
@@ -72,8 +79,9 @@
   ];
 
   // --- Is this fence a Forkfile at all? -----------------------------------
-  // The first significant line must open with a block word. A grammar arrow or
-  // an `a::=b` production is refused, so prose stays plain even next to code.
+  // The first significant line must open with a block word, or the top-level
+  // `on`/`else` scope. A grammar arrow or an `a::=b` production is refused, so
+  // prose stays plain even next to code.
   function classify(text) {
     var lines = String(text).split("\n");
     for (var i = 0; i < lines.length; i++) {
@@ -85,7 +93,7 @@
         return false;
       }
       var word = /^[A-Za-z_][A-Za-z0-9_-]*/.exec(line);
-      return !!word && BLOCK[word[0]] === true;
+      return !!word && OPENER[word[0]] === true;
     }
     return false;
   }
@@ -114,8 +122,10 @@
   }
 
   // A quoted string, with `\"` kept as its own escape token so it never ends
-  // the run early. Line breaks inside a string are tolerated.
+  // the run early. Line breaks inside a string are tolerated. The delimiter is
+  // read from the source: `quoteClass` is a token class (`s1`/`s2`), not a char.
   function stringTokens(text, start, quoteClass) {
+    var quote = text.charAt(start);
     var out = [];
     var i = start;
     var run = "";
@@ -132,7 +142,7 @@
         i += 2;
         continue;
       }
-      if (ch === quoteClass.charAt(0)) {
+      if (ch === quote) {
         break;
       }
       run += ch;
@@ -376,6 +386,14 @@
     highlightCode: highlightCode,
     highlight: highlight,
     TOKEN_CLASSES: TOKEN_CLASSES,
+    // Word tables, exposed so the docs check can compare them with the
+    // compiler's `KEYWORDS` and fail on grammar drift.
+    KEYWORDS: {
+      block: BLOCK,
+      namedBlock: NAMED_BLOCK,
+      directive: DIRECTIVE,
+      opener: OPENER
+    },
     MARK: MARK
   };
 

@@ -415,3 +415,24 @@ fn conflicting_route_modifiers_report_the_second_modifier() {
     );
     assert_eq!(first.span.line(), 6);
 }
+
+#[test]
+fn redis_block_is_a_compile_error_that_names_the_valkey_fix() {
+    let rendered = expect_render("# forkfile: 0.1\n\nredis cache\n");
+    assert!(rendered.contains("Forkfile:3:1"), "{rendered}");
+    assert!(
+        rendered.contains("`redis` is not a Forkfile keyword"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("next: rename it to valkey"), "{rendered}");
+}
+
+#[test]
+fn valkey_block_parses_as_the_cache_resource() {
+    let forkfile =
+        parse("# forkfile: 0.1\n\nvalkey cache {\n  version 8\n}\n").expect("valkey parses");
+    assert!(
+        matches!(&forkfile.items.items[0], TopItem::Valkey(valkey) if valkey.id == "cache"),
+        "expected a valkey cache block"
+    );
+}
