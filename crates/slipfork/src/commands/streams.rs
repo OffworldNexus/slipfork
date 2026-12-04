@@ -275,6 +275,16 @@ pub(crate) fn refusal_next(error: &DaemonError, verb: &str) -> String {
         "no-run" => "slipfork up".to_owned(),
         "unknown-run" => "slipfork logs --runs".to_owned(),
         "world-booting" => "wait for the world to finish starting, then retry".to_owned(),
+        // `up` after a Forkfile edit reconciles the head and stops undeclared pods; `down` stops all.
+        "orphan-pod" => {
+            "run `slipfork up` to stop the undeclared pod, or `slipfork down` to stop the world"
+                .to_owned()
+        }
+        // A world whose control socket does not answer is re-booted by `up` (`up_plan` boots it).
+        "world-refused" => {
+            "run `slipfork status` to inspect the world, then `slipfork up` to boot it again"
+                .to_owned()
+        }
         "oneoff-failed" => {
             "run `slipfork doctor` to check the host, then retry `slipfork exec`".to_owned()
         }
@@ -284,7 +294,31 @@ pub(crate) fn refusal_next(error: &DaemonError, verb: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{empty_runs_notice, parse_last, skipped_notice};
+    use super::{empty_runs_notice, parse_last, refusal_next, skipped_notice};
+    use crate::daemon::DaemonError;
+
+    /// An orphan pod's remedy names the two verbs that actually stop it: `up` and `down`.
+    #[test]
+    fn orphan_pod_next_names_up_then_down() {
+        let error = DaemonError::new(
+            "orphan-pod",
+            "`web` is running but the Forkfile no longer declares it",
+        );
+        assert_eq!(
+            refusal_next(&error, "exec"),
+            "run `slipfork up` to stop the undeclared pod, or `slipfork down` to stop the world"
+        );
+    }
+
+    /// A world that refuses its control socket is inspected with `status`, then booted by `up`.
+    #[test]
+    fn world_refused_next_names_status_then_up() {
+        let error = DaemonError::new("world-refused", "the live world did not list its pods");
+        assert_eq!(
+            refusal_next(&error, "exec"),
+            "run `slipfork status` to inspect the world, then `slipfork up` to boot it again"
+        );
+    }
 
     /// `--last` is digits only and at least one; `+5`, ` 5`, and `0` are our refusal.
     #[test]
