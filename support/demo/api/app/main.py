@@ -42,8 +42,9 @@ def git_branch() -> str:
     return raw[:12]
 
 
-def redis_client() -> redis.Redis:
-    return redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+def valkey_client() -> redis.Redis:
+    """RESP client for the Valkey cache; `redis` is the third-party protocol library."""
+    return redis.Redis.from_url(os.environ["VALKEY_URL"], decode_responses=True)
 
 
 class ItemCreate(BaseModel):
@@ -57,7 +58,7 @@ def healthz() -> dict[str, bool]:
 
 @app.get("/api/status")
 def status() -> dict[str, object]:
-    health = {"postgres": False, "redis": False, "s3": False}
+    health = {"postgres": False, "valkey": False, "s3": False}
     items = 0
     events = 0
     activity = 0
@@ -68,10 +69,10 @@ def status() -> dict[str, object]:
     except Exception:
         pass
     try:
-        client = redis_client()
+        client = valkey_client()
         activity = int(client.get("activity") or 0)
         client.ping()
-        health["redis"] = True
+        health["valkey"] = True
     except Exception:
         pass
     try:
@@ -87,7 +88,7 @@ def status() -> dict[str, object]:
         "mail_url": mail_url(),
         "health": health,
         "counts": {"items": items, "events": events},
-        "redis": {"activity": activity},
+        "valkey": {"activity": activity},
     }
 
 

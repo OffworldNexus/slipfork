@@ -37,19 +37,22 @@ flowchart LR
 
 ## Pure Btrfs, no hybrid layers
 
-Your checkout is itself a Btrfs subvolume, and a fork is a snapshot of it. Images, build steps and
-world data live beside it in one store on the same Btrfs mount; a project off Btrfs is refused.
+A Btrfs checkout is a subvolume, and a fork of it is a copy-on-write snapshot. A plain directory on the same mount is copied instead. Images, build steps and world data share one store on that mount, and a project off Btrfs is refused.
 
 ```text
 <btrfs mount>/
-├── home/you/projects/acme-shop/        # project subvolume: code, .venv, node_modules, .slipfork/
+├── home/you/projects/acme-shop/        # project: code, node_modules, .slipfork/
 │   └── .forks/
 │       └── billing-api/                # fork checkout, a CoW snapshot
 └── .slipfork-store/
-    ├── images/                         # read-only OCI layers + cached Dockerfile steps
+    ├── snapshots/                      # sealed base and build-step subvolumes
+    ├── images/                         # OCI blobs and image tag digests
+    ├── logs/<world>/                   # pod logs and one log per run
+    ├── pods/<world>/                   # writable pod rootfs clones, deleted on down
     └── worlds/
-        ├── acme-shop/                  # pg, redis, s3 data subvolumes
-        └── billing-api--acme-shop/     # fork data snapshot
+        ├── acme-shop/                  # s3 and valkey data, lease and stamps
+        ├── acme-shop.pg.pg/            # PostgreSQL data (PGDATA)
+        └── billing-api--acme-shop/     # fork world data, a CoW snapshot
 ```
 
 ## A fork is two snapshots and one URL
@@ -61,25 +64,23 @@ subvolumes, then boots the fork through the ordinary `up` path.
 flowchart LR
   Proj["project subvolume"] ==>|"CoW snapshot"| ForkProj[".forks/billing-api"]
   Data["worlds/acme-shop"] ==>|"CoW snapshot"| ForkData["worlds/billing-api--acme-shop"]
-  Img["images"] -.->|"writable rootfs"| ForkData
-  ForkProj --> Up["boot DAG"]
+  Img["snapshots + images"] -.->|"CoW rootfs per pod"| Up["boot DAG"]
+  ForkProj --> Up
   ForkData --> Up
   Up --> URL["http://billing-api--acme-shop.localhost"]
 ```
 
-A fork inherits the same Btrfs pages for `.venv`, `node_modules` and the live PostgreSQL, Redis and
-bucket data, plus the `.slipfork/` stamps that keep `when changed` steps up to date. Both snapshots
-land in `~150–365ms` (asserted under `500ms`); the fork then boots the ordinary `up` path, so a real 8-component `uvicorn --reload` +
-`vite dev` stack reaches its first `200 OK` at a `~5.5s` median (asserted `< 8.0s`).
+A fork inherits the world's pod venv under `envs/`, `node_modules`, the live PostgreSQL, Valkey and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
 
-`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout unless you pass
-`-f`, then deletes both snapshots.
+On the 4-vCPU reference VM, the snapshot step targets `~150–365ms` with a `< 500ms` ceiling.
+
+A real 8-component `uvicorn --reload` + `vite dev` stack reaches all components ready and `200 OK` at a `~5.5s` median (ceiling `< 8.0s`), because the app's own first requests dominate that time.
+
+`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout unless you pass `-f`, then deletes both snapshots.
 
 ## Native image engine
 
-Upstream images are pulled straight from an OCI registry over HTTPS and unpacked once into
-read-only Btrfs subvolumes. A `Dockerfile` is evaluated natively; every `RUN` becomes a cached
-step subvolume, so a rebuild is a snapshot instead of a replay.
+Upstream images are pulled straight from an OCI registry over HTTPS and unpacked once into read-only Btrfs subvolumes. A `Dockerfile` is evaluated natively; every `RUN` becomes a cached step subvolume, so a rebuild is a snapshot instead of a replay.
 
 | Instruction | Native behaviour |
 | :--- | :--- |
@@ -89,13 +90,11 @@ step subvolume, so a rebuild is a snapshot instead of a replay.
 | `COPY` / `ADD` | Copy from the build context or another stage, honour `.dockerignore` |
 | `CMD` / `ENTRYPOINT` | Recorded in the pod spec, not baked as a shell string |
 
-Secrets never enter an image layer or a build step. Runtime `env` and OCI bundles live on a
-mode-`0700` tmpfs under `$XDG_RUNTIME_DIR/slipfork/pods/<world>`.
+Secrets never enter an image layer or a build step. Pod bundles, including their runtime env, live on a tmpfs under `$XDG_RUNTIME_DIR/slipfork/pods/<world>`, so a reboot clears them.
 
 ## The boot DAG
 
-`@uv`, `@pnpm` and friends synthesize a `before-start when changed(<lockfile>)` node keyed by
-`(image, directory)`, so two services that need the same install share one node.
+`@uv`, `@pnpm` and friends synthesize one deduplicated install node per `(image, lockfile directory)`, so two services that need the same install share it. In a dev world each node install writes a world-owned `node_modules` that every pod of its image overmounts over the checkout's, so the host and the pods never share one tree.
 
 ```mermaid
 flowchart LR
@@ -112,13 +111,11 @@ flowchart LR
   Web --> Ready
 ```
 
-An unchanged stamp skips its step in under a millisecond and prints `(up to date)`. A changed
-lockfile re-runs only that install node, then its dependants.
+An unchanged stamp skips its step in under a millisecond and prints `(up to date)`. A changed lockfile re-runs only that install node, then its dependants.
 
 ## The `:80` edge
 
-The privileged part is one systemd socket. Each accepted connection is handed to your unprivileged
-daemon, which makes every routing decision from the evaluated `Forkfile`.
+The privileged part is one systemd socket. Each accepted connection is handed to your unprivileged daemon, which makes every routing decision from the evaluated `Forkfile`.
 
 ```mermaid
 sequenceDiagram
@@ -131,17 +128,15 @@ sequenceDiagram
   S->>D: ingress.accept with accepted fd over SCM_RIGHTS
   D->>D: match authority, then longest path prefix
   D->>P: 127.0.0.1:8000
-  P-->>B: response streamed through a 64 KiB buffer
+  P-->>B: response streamed back to the browser
 ```
 
-Request and response heads are capped at 16 KiB; bodies and WebSocket bytes stream through a fixed
-64 KiB buffer. The ingress is stateless: it forwards one descriptor and holds no route table.
+The ingress holds no route table: it forwards one descriptor, and the daemon matches the authority and the longest path prefix.
 
 !!! warning "Nothing listens on `:80` until you install the socket"
 
-    The per-user unit alone serves no `.localhost` URL. The package enables
-    `slipfork-ingress.socket`, its template unit and the AppArmor profile for the installing user;
-    no URL answers until that socket is active.
+    On systemd distros, the package enables `slipfork-ingress.socket` for the user who ran `sudo`.
+    Until that socket is active, no `.localhost` URL answers, even with the user daemon running.
 
 ## Who owns what
 
@@ -155,17 +150,9 @@ Request and response heads are capped at 16 KiB; bodies and WebSocket bytes stre
 | `slipfork-ospp` | OSPP v1 frames, device keys, HPKE, sealed dumps |
 | `slipfork-vcs` | worktrees, branch topology, dirty snapshots |
 
-## Where next
-
-* [OSPP v1](ospp.md) — pairing, encrypted secrets and sealed dumps.
-* [Agents & OpenCode](agents-and-opencode.md) — one fork per agent session.
-* [Troubleshooting](troubleshooting.md) — the real message behind every failed boot.
-
 ## One PTY, one log file
 
-`slipfork shell <target>` never nests a shell wrapper. The daemon asks `crun exec` for a console
-socket, receives the PTY master over `SCM_RIGHTS`, and a `crossterm` raw-mode guard restores your
-terminal on exit. Resizes are forwarded as `TIOCSWINSZ` on `SIGWINCH`.
+`slipfork shell <target>` never nests a shell wrapper. The daemon asks `crun exec` for a console socket and receives the PTY master over `SCM_RIGHTS`; a raw-mode guard restores your terminal on exit. Resizes are forwarded as `TIOCSWINSZ` on `SIGWINCH`.
 
 ```mermaid
 sequenceDiagram
@@ -183,16 +170,14 @@ sequenceDiagram
   D->>P: ioctl(TIOCSWINSZ)
 ```
 
-Service and image targets open `bash` when the rootfs has it (prompt `(<world>:<target>) \w$ `) and
-`sh` otherwise; postgres targets open `psql`, redis targets `redis-cli`. A bucket is refused with one
-`next:` line.
+Service and image targets open `bash` when the rootfs has it (prompt `(<world>:<target>) \w$ `) and `sh` otherwise; postgres targets open `psql`, and valkey targets open `valkey-cli`.
 
-Every build, setup, hook and pod byte lands in `<store>/logs/<world>/<id>.log`, never the terminal.
-The boot bar keeps exactly one row per task, which is why `slipfork logs <image>` can still read a
-build log after a failed cold `up`.
+Pod output lands in `<store>/logs/<world>/<id>.log`, never the terminal. Each build, setup, hook or service start also gets its own `runs/<run_id>.log`, and the boot bar keeps exactly one row per task.
+
+`slipfork logs -r` replays the failed run after a cold `up`, and `slipfork logs --runs` lists every recorded run.
 
 ## Where next
 
-* [OSPP v1](ospp.md) — pairing, encrypted secrets and sealed dumps.
+* [OSPP v1](ospp.md) — the wire contract behind encrypted secrets and sealed dumps; pairing returns in a later release.
 * [Agents & OpenCode](agents-and-opencode.md) — one fork per agent session.
 * [Troubleshooting](troubleshooting.md) — the real message behind every failed boot.

@@ -193,6 +193,83 @@ impl PartialEq for Tool {
 
 impl Eq for Tool {}
 
+/// Shell variable prefix that carries one `$env.KEY` value into a service or hook pod.
+pub const ENV_REF_PREFIX: &str = "SLIPFORK_ENV_";
+
+/// The shell quoting context a `$env.KEY` site sits in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShellQuote {
+    Bare,
+    Single,
+    Double,
+}
+
+impl ShellQuote {
+    /// Advances the context past one verbatim character; backslash escapes are not modelled.
+    fn step(self, ch: char) -> Self {
+        match (self, ch) {
+            (Self::Bare, '\'') => Self::Single,
+            (Self::Bare, '"') => Self::Double,
+            (Self::Single, '\'') | (Self::Double, '"') => Self::Bare,
+            (state, _) => state,
+        }
+    }
+}
+
+/// A rendered command whose `$env.KEY` sites became quoted pod-environment references.
+///
+/// The value never appears in argv: the caller binds each key as a pod env entry named
+/// [`EnvRefs::pod_name`], and the shell expands `"${SLIPFORK_ENV_KEY}"` as one word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvRefs {
+    /// The command with every `$env.KEY` site replaced by `"${SLIPFORK_ENV_KEY}"`.
+    pub text: String,
+    /// Each referenced key once, in first-use order.
+    pub keys: Vec<String>,
+}
+
+impl EnvRefs {
+    /// Lowers the `$env.KEY` sites of a rendered command; text without sites is returned as is.
+    #[must_use]
+    pub fn lower(text: &str) -> Self {
+        let mut out = String::new();
+        let mut keys: Vec<String> = Vec::new();
+        let mut quote = ShellQuote::Bare;
+        for part in crate::lexer::command_parts(text, Position::new(1, 1, 0)) {
+            match part {
+                CommandPart::Text(verbatim) => {
+                    for ch in verbatim.chars() {
+                        quote = quote.step(ch);
+                        out.push(ch);
+                    }
+                }
+                CommandPart::Port => out.push_str("$port"),
+                CommandPart::Env { key, .. } => {
+                    let reference = format!("${{{}}}", Self::pod_name(&key));
+                    // One shell word in every context: bare gets its own quotes, inside `"…"` the
+                    // reference is already quoted, and inside `'…'` the quotes are closed and
+                    // reopened around it.
+                    out.push_str(&match quote {
+                        ShellQuote::Bare => format!("\"{reference}\""),
+                        ShellQuote::Double => reference,
+                        ShellQuote::Single => format!("'\"{reference}\"'"),
+                    });
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
+                }
+            }
+        }
+        Self { text: out, keys }
+    }
+
+    /// The pod environment name that carries `key`'s host value into the command.
+    #[must_use]
+    pub fn pod_name(key: &str) -> String {
+        format!("{ENV_REF_PREFIX}{key}")
+    }
+}
+
 /// A shell command with `$port` / `$env.KEY` interpolation already parsed.
 #[derive(Debug, Clone)]
 pub struct Command {
@@ -207,14 +284,6 @@ pub struct Command {
 ast_eq!(Command { tool, parts });
 
 impl Command {
-    /// Whether any part interpolates a `$env.<key>` site.
-    #[must_use]
-    pub fn uses_env(&self) -> bool {
-        self.parts
-            .iter()
-            .any(|part| matches!(part, CommandPart::Env { .. }))
-    }
-
     /// Renders the command back to `Forkfile` source text.
     #[must_use]
     pub fn text(&self) -> String {

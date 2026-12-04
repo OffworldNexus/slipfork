@@ -131,10 +131,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(crate) fn parse_redis(&mut self, span: Span) -> Result<Redis, Diagnostic> {
-        let (id, id_span) = self.expect_ident_spanned("a redis id", "write `redis <id>`")?;
-        let body = self.parse_optional_block(|parser| parser.parse_redis_item())?;
-        Ok(Redis {
+    pub(crate) fn parse_valkey(&mut self, span: Span) -> Result<Valkey, Diagnostic> {
+        let (id, id_span) = self.expect_ident_spanned("a valkey id", "write `valkey <id>`")?;
+        let body = self.parse_optional_block(|parser| parser.parse_valkey_item())?;
+        Ok(Valkey {
             id,
             id_span,
             body,
@@ -142,28 +142,28 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_redis_item(&mut self) -> Result<RedisItem, Diagnostic> {
+    fn parse_valkey_item(&mut self) -> Result<ValkeyItem, Diagnostic> {
         let token = self.bump()?;
         let name = match token.kind {
             TokenKind::Ident(name) => name,
             other => {
                 return Err(Diagnostic::new(
                     token.span,
-                    format!("expected a redis property, found {}", other.describe()),
+                    format!("expected a valkey property, found {}", other.describe()),
                     "use `version <n>` or `on <expr>`",
                 ));
             }
         };
         match name.as_str() {
-            "version" => self.parse_version().map(RedisItem::Version),
+            "version" => self.parse_version().map(ValkeyItem::Version),
             "on" => self
                 .parse_on_after_keyword(token.span, &mut |parser: &mut Self| {
-                    parser.parse_redis_item()
+                    parser.parse_valkey_item()
                 })
-                .map(RedisItem::On),
+                .map(ValkeyItem::On),
             other => Err(Diagnostic::new(
                 token.span,
-                format!("unknown redis property `{other}`"),
+                format!("unknown valkey property `{other}`"),
                 "use `version <n>` or `on <expr>`",
             )),
         }

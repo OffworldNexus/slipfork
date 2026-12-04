@@ -14,10 +14,13 @@ plugin). Root `TESTING_PLAN.md` is the only testing contract, and `.opencode/LES
 hard-won host/kernel facts. Multi-distro Linux packaging (`.deb`, `.rpm`, pacman, APK + systemd)
 is part of release scope, at parity with the sibling `tpmd` packaging.
 
-When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical slices
-(`implementer`, `writer`, `planner`, `lead`) and runs the parallel **Triad Review Gate**
-(`review-arch` + `review-tests` + `review-ux`); `gemini-4-carbon` (`architect`, `strategist`,
-`expert`) handles upward architecture crossroads, milestone gates, and hard kernel rescues.
+Work is tracked in GitHub issues on `OffworldNexus/slipfork` (skill `issue-tracker`). When
+`.opencode/state/AUTOPILOT` is `on`, the hierarchy runs unattended: `claude-agent/sonnet`
+orchestrates (`conductor`, `lead`), `claude-agent/haiku` executes coarse vertical slices
+(`implementer`, `writer`, `planner`, `researcher`) and runs the parallel **Triad Review Gate**
+(`review-arch` + `review-tests` + `review-ux`), and `claude-agent/opus` (`architect`, `strategist`,
+`expert`, `curator`) handles upward architecture crossroads, milestone gates, hard kernel rescues
+and the recurring dead-code / owner-intent curation pass.
 
 ---
 
@@ -43,6 +46,7 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
      inside the owner module — never re-scan `$` tokens, headers, or argv downstream.
    - **Think Upwards:** If a cross-backend DI conflict prevents a clean non-leaky tree, **STOP** and
      escalate `STATUS: blocked` (`BLOCK_KIND: direction-challenge`) rather than hacking around it.
+     The lead turns it into a `kind:human` issue that blocks only that slice; other work continues.
 
 2. **Lab-First E2E Testing & Coverage Economy — Zero Mocks (`review-tests`):**
    - Test with real disk directories (`~/.cache/slipfork`, `.slipfork/`, `/var/tmp`, or disk
@@ -67,8 +71,8 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
      or `pull -q`: `spawn()` and stream live lines with `[step/total]` phase headers, spinners, and
      elapsed time. Pin `GIT_AUTHOR_*`/`GIT_COMMITTER_*` on internal git plumbing, format errors as
      `1 line + next:` remedy, lead `doctor` with `✓ Ready` / `✗ N issue(s)`, omit `:80` on port-80
-     URLs, warn on stderr when ephemeral (`slipfork daemon install` for the user unit;
-     `sudo slipfork daemon install --ingress` for the system `:80` socket + AppArmor), and gate
+     URLs, warn on stderr when ephemeral (the package enables the user service and the system
+     `:80` socket for `SUDO_USER`; headless installs run `docs/install.sh`), and gate
      `[resources]` jargon behind `-v`.
    - Docs & specs: lead with user value + a working copy-pasteable snippet in the first 25 lines,
      use Mermaid diagrams + Zensical `!!!` admonitions + `<= 2`-sentence paragraphs, and ban
@@ -90,7 +94,7 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
      `git log`), write complete warning-free files in 1 `write` per file over micro-`edit` loops,
      and write **zero `RESULT.md` essays**.
    - **Coarse Vertical Slices & Triad Gate:** Plan 2–6 cohesive vertical slices per epic (1 writer
-     per worktree; serialize shared `cli.rs`/`main.rs`/`Cargo.toml` edits via `--depends`; return
+     per worktree; serialize shared `cli.rs`/`main.rs`/`Cargo.toml` edits with native blocked-by edges; return
      `STATUS: needs_split` if a leaf explodes across `>= 4` subsystems). `lead` runs the parallel
      **Triad Review Gate**, filters cosmetic nits into at most 1 consolidated fix pass, runs
      targeted crate tests per slice, and runs the full workspace check once at the epic gate.
@@ -99,11 +103,25 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
 
 ## Repository Safety & Workflow Rules
 
-- **Plan & Path Locks:** Mutate `plan/` **exclusively** via `uv run --no-project tools/plan.py ...`
-  (skill `plan-system`). Touch only globs in your node's `paths`.
+- **Issues & Scope (skill `issue-tracker`):** All work lives in GitHub issues: milestones +
+  `kind:milestone` charters, epics and tasks as native sub-issues, native blocked-by edges,
+  `status:*`/`kind:*`/`owner:*`/`area:*` labels. Only `conductor`, `lead`, `planner`, `strategist`
+  and `curator` write to issues; workers report to their parent. Touch only the globs in your
+  issue's `## Paths` (`tools/critical_guard.py --issue <n>` enforces it for protected tests).
+  Out-of-scope findings become `FOLLOWUPS` (new `status:triage` issues), never silent fixes.
+- **Autonomy (never stop the loop):** Nobody uses the blocking `question` tool or waits on the
+  owner. A `missing-input`, `direction-challenge` or `compat-question` becomes one `kind:human`
+  issue (`human:input` / `human:decision`) with options and a recommendation, blocking only the
+  issues that depend on it, while everything else continues. Never guess the owner's answer and
+  never build around it (Law 4); implementation details inside an accepted spec are yours.
 - **Disk, Never `/tmp` `tmpfs`, for Heavy State:** `/tmp` on Linux runners is RAM-backed `tmpfs`.
   Keep worktrees under `.worktrees/`, CoW snapshots/volumes under `~/.cache/slipfork`,
   `.slipfork/`, or `/var/tmp`, and use `/tmp/opencode/` only for tiny short-lived files.
+  Build caches are scratch: point one `CARGO_TARGET_DIR` outside the repo/`.worktrees` (e.g.
+  `/var/tmp/<branch>-target`), reuse it across verification runs, and `rm -rf` it plus any temporary
+  worktree the moment the slice is committed. Never leave a `target/debug` or `target/release`
+  inside a worktree or the repo root — `tools/coverage_report.py`'s fixed `target/cov` is the one
+  exception, deleted after the run — and keep per-agent scratch under ~5 GB.
 - **Python & Rust Execution:** Bare `python`, `python3`, and `pip` are denied. Use
   `uv run --no-project` for `tools/*.py`, `uvx --offline` for linters, and `cargo` for the
   workspace. Coverage runs through `uv run --no-project tools/coverage_report.py` into
@@ -111,9 +129,23 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
 - **Confidentiality:** Never mention proprietary client or sibling private repository names in
   code, docs, tests, comments, or commit messages (`Forkfile` and Kerfufoo's public Snow/OSPP
   reference are public specs).
-- **Git & Release PR Workflow:** Work on `release/<version>` branches; only `lead` and `conductor`
-  commit using explicit paths (`git add -- <explicit files>`). Never push directly to `develop`,
-  force-push, tag, or `gh pr merge`.
+- **Git & PR Workflow (skill `git-workflow`):** One epic (or standalone task/bug) = one
+  `<issue>-<slug>` branch in its own `.worktrees/<branch>` worktree from `origin/develop` = one PR
+  into `develop` (`Closes #<epic>`), a draft while tasks remain and ready after the epic gate. The
+  owner's checkout is never touched. Branch owners commit and push with explicit paths
+  (`git add -- <explicit files>`): `lead`, `architect`/`strategist`/`curator` on their own branch,
+  `conductor` for release PRs or a push a lead was denied. The `conductor` merges green PRs through
+  `.opencode/bin/merge-pr` (it refuses drafts, red or pending CI, conflicts and `release/*`).
+  `release/<version>` PRs carry only the version bump and dated `CHANGELOG.md`; the owner merges
+  them and tags `v<version>` (publishing is tag-driven). Never push to `develop`, force-push, tag,
+  or run `gh pr merge` directly.
+- **Shell Discipline (permissions are checked per command):** A `Permission denied: shell` error
+  names one denied subcommand, never "the shell": split the call and retry the parts separately,
+  then report the exact denied command. Run each `git commit`, `git push`, `gh pr ...` and
+  `merge-pr` as its own call; write commit messages and PR/issue bodies to a file (or a heredoc)
+  and pass `-F <file>` / `--body-file`; use literal paths in `rm`, `git -C` and `cd`. Never work
+  around a denied command by another route (API calls, other tools): report it. After any
+  permission edit, `uv run --no-project .opencode/bin/check-permissions.py` must pass.
 
 ## Where Things Are
 
@@ -122,13 +154,13 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
 | `specs/` | Clean-sheet specification suite: `01-forkfile.md`, `02-cli-ux.md`, `03-under-the-hood.md`, and the testing/packaging specs. |
 | `TESTING_PLAN.md` | Root user-story E2E testing contract (fail-closed boundaries, lab journeys, coverage economy). |
 | `.opencode/LESSONS.md` | Concise host, Rust, Linux namespace/process-group, Btrfs subvolume, AppArmor, and OpenCode facts. |
-| `plan/` | Autonomous plan tree: `ROADMAP.md`, `STATE.md`, `HUMAN.md`, `ESCALATIONS.md`, `JOURNAL.md`, `BUDGET.json`, `AUTOPILOT`, `nodes/`. |
+| `.opencode/` | Agent harness: `agents/`, `skills/`, `commands/`, the autopilot plugin, `bin/merge-pr` and `bin/check-permissions.py`; local state in gitignored `.opencode/state/`. Work items live in GitHub issues (the old `plan/` tree is in git history only). |
 | `crates/` | Rust workspace: `slipfork` CLI/daemon, `Forkfile` compiler, world/Btrfs engine, native image engine, ingress, OSPP, and VCS crates. |
 | `@slipfork/opencode` | OpenCode V2 plugin (`ctx.worktree.transform` + `ctx.shell.hook` + `ctx.session.hook`). |
 | `scripts/` | Release scripts: `build-bundle`, `build-deb`, `build-rpm`, `build-arch`, `build-apk`, `build-lsp`, `build-standalone`, `check-bundle-layout.sh`, `check-install.sh`, `check-portable-elf.sh`, `release_stamp.py`. |
 | `docs/install.sh` | Universal installer entry point (`curl … | sh`) for every distro. |
 | `packaging/` | Distro recipes, systemd units and `stage-dist.py` (validates the `offworld-dist` bundle) consumed by `scripts/`; never a second installer implementation. |
-| `tools/` | Stdlib-only harness: `plan.py`, `guard.py`, `critical_guard.py`, `check_docs_honesty.py`, `coverage_report.py`, `do_vm.py`. |
+| `tools/` | Stdlib-only harness: `guard.py`, `critical_guard.py`, `check_docs_honesty.py`, `coverage_report.py`, `do_vm.py`. |
 
 ## Skills Index (load with `skill`)
 
@@ -136,8 +168,8 @@ When `plan/AUTOPILOT` is `on`, `deepseek-v4.1-flash` executes coarse vertical sl
 |---|---|
 | `dx-first` | Designing CLI/`Forkfile` UX, writing `specs/**`, `README.md`, or running `review-ux` |
 | `engineering-laws` | Designing, coding, planning, or reviewing anything (Five Non-Negotiable Laws & Triad Gate) |
-| `plan-system` | Reading or mutating `plan/` via `tools/plan.py` |
+| `issue-tracker` | Reading or changing any GitHub issue, label, milestone or owner question (`gh`) |
 | `dispatch` | Spawning subagents, running the Triad Review Gate, triaging findings, or escalating |
 | `rust-standards` | Writing or reviewing Rust crates (`crates/*`) |
 | `testing` | Writing consolidated lab E2E / protected critical tests or running `review-tests` |
-| `git-workflow` | Staging explicit files, running slice vs epic-gate checks, committing, or opening Release PRs |
+| `git-workflow` | Branches/worktrees per epic, staging explicit files, slice vs epic-gate checks, committing, PRs and release PRs |

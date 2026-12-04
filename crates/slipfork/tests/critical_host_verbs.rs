@@ -12,6 +12,13 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
 use serde_json::Value;
 
 const FORKFILE: &str = "# forkfile: 0.1\n\nenv app {\n    LOG_LEVEL = \"info\"\n    SECRET_KEY = secret(SECRET_KEY)\n}\n";
@@ -91,8 +98,17 @@ impl Lab {
 
 impl Drop for Lab {
     fn drop(&mut self) {
-        shutdown(&self.root);
-        kill_daemons(&self.root);
+        let left = daemon_reap::reap(
+            &self.root.join("run"),
+            &self.root.join("state"),
+            &self.root.join("data"),
+        );
+        if !thread::panicking() {
+            assert!(
+                left.is_empty(),
+                "the lab's daemon or worlds {left:?} survived teardown"
+            );
+        }
     }
 }
 
@@ -107,38 +123,6 @@ fn shutdown(root: &Path) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while socket.exists() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-/// Kills any `__daemon` still carrying this lab's runtime directory, so no survivor leaks.
-fn kill_daemons(root: &Path) {
-    use std::os::unix::ffi::OsStrExt;
-    let scope = root.as_os_str().as_bytes();
-    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
-            continue;
-        };
-        if !cmdline.windows(b"__daemon".len()).any(|w| w == b"__daemon") {
-            continue;
-        }
-        let Ok(environ) = fs::read(format!("/proc/{pid}/environ")) else {
-            continue;
-        };
-        if environ.windows(scope.len()).any(|window| window == scope) {
-            if let Ok(pid) = i32::try_from(pid) {
-                // SAFETY: `kill(2)` never dereferences memory.
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                }
-            }
         }
     }
 }
