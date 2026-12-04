@@ -3,7 +3,7 @@ name = "slipfork"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Copy-on-write Btrfs environments for polyglot apps and AI coding agents"
+description = "Compose without Docker: your stack, database and S3 bucket, forkable for agents"
 
 [[bin]]
 name = "slipfork"

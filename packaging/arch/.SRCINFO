@@ -1,5 +1,5 @@
 pkgbase = slipfork-bin
-	pkgdesc = Copy-on-write Btrfs development environments, Docker-free
+	pkgdesc = Compose without Docker: your stack, database and S3 bucket, forkable for agents
 	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/OffworldNexus/slipfork

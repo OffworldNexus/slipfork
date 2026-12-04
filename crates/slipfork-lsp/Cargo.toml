@@ -3,7 +3,7 @@ name = "slipfork-lsp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Forkfile language server (standalone, editor-agnostic)"
+description = "Forkfile language server: diagnostics, completion, hover and formatting in any LSP editor"
 
 [[bin]]
 name = "slipfork-lsp"

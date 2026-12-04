@@ -8,7 +8,7 @@
 Name:           slipfork
 Version:        %{_slipfork_version}
 Release:        %{_slipfork_release}
-Summary:        Copy-on-write Btrfs development environments, Docker-free
+Summary:        Compose without Docker: your stack, database and S3 bucket, forkable for agents
 License:        custom
 URL:            https://github.com/OffworldNexus/slipfork
 BuildArch:      %{_slipfork_arch}
@@ -21,9 +21,10 @@ Recommends:     btrfs-progs
 Source0:        payload.tar.gz
 
 %description
-Slipfork builds and runs a project's images, databases, caches, and workers from
-one Forkfile on native Btrfs subvolumes and crun, behind one .localhost domain.
-Forks clone code, dependencies, and live data in milliseconds.
+Slipfork is like Compose, without Docker and with opinions. It sets up your full
+project from scratch in a handful of seconds, with the database and the S3 bucket
+included, behind a .localhost URL. Fork the running environment as often as you
+need, one copy per parallel agent.
 
 %prep
 %setup -q -c -T

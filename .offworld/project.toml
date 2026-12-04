@@ -1,8 +1,8 @@
 schema = 1
 slug = "slipfork"
 name = "slipfork"
-tagline = "Small bird. Whole flock."
-description = "Slipfork turns one Forkfile into your whole stack — container images, PostgreSQL, Redis, S3 buckets and background workers — behind one .localhost URL. It runs natively on Btrfs with crun, so there is no Docker daemon and no shared staging box."
+tagline = "Compose without Docker: your stack, database and S3 bucket, forkable for agents"
+description = "Slipfork is like Compose, without Docker and with opinions. It sets up your full project from scratch in a handful of seconds, with the database and the S3 bucket included, behind a .localhost URL. Fork the running environment as often as you need, one copy per parallel agent."
 category = "Developer tools"
 status = "experimental"
 order = 20
@@ -21,10 +21,10 @@ background_dark = "#141320"
 
 [[packages]]
 name = "slipfork"
-summary = "The CLI, daemon and ingress, with the world-init helper, systemd units and shell completions."
+summary = "The CLI, the daemon, shell completions and systemd units."
 formats = ["deb", "rpm", "apk", "arch", "tarball"]
 
 [[packages]]
 name = "slipfork-lsp"
-summary = "The standalone Forkfile language server, shipped for Linux, macOS and Windows and wired into editors."
+summary = "Forkfile language server: diagnostics, completion, hover and formatting in any LSP editor. Shipped standalone for Linux, macOS and Windows and wired into editors."
 formats = ["tarball", "macos", "windows", "homebrew", "scoop"]
