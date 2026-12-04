@@ -80,9 +80,9 @@ pub(super) fn start_resource(
     }
     let reference = node
         .resource
-        .image()
+        .image_for(node.version.as_deref())
         .ok_or_else(|| format!("resource `{id}` has no OCI image"))?;
-    let head = runtime.head_for(reference)?;
+    let head = runtime.head_for(&reference)?;
     let rootfs = runtime.clone_rootfs(&head.rootfs, &format!("res-{id}"), true)?;
     let facts = ImageFacts {
         env: head.inherited_env.clone(),
@@ -192,7 +192,7 @@ fn stage_valkey(
     runtime.launch_pod(&spec)?;
     Ok(Ready::Service {
         pods_dir: runtime.pods_dir().to_path_buf(),
-        port: 6379,
+        port: ResourceKind::Valkey.port(),
         label: format!("valkey {}", node.id),
         service: node.id.clone(),
     })

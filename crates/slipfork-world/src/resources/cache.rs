@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 use crate::layout::{StoreLayout, WorldName};
 use crate::pod::{Bind, BindSource, PodSpec};
 
-use super::{ImageFacts, binary_in};
+use super::{ImageFacts, ResourceKind, binary_in};
 
 /// The exact server argv: loopback only, AOF on, no RDB save, no fsync stalls.
 const ARGV: [&str; 11] = [
@@ -47,7 +47,7 @@ impl ValkeyLauncher {
     /// A valkey pod must answer inside this window or the boot fails closed.
     pub const READINESS_BUDGET: Duration = readiness::READINESS_BUDGET;
     /// The world-loopback port the launcher probes.
-    pub const PORT: u16 = 6379;
+    pub const PORT: u16 = ResourceKind::Valkey.port();
 
     /// Binds the launcher to one store and one world.
     #[must_use]
@@ -96,14 +96,15 @@ impl ValkeyLauncher {
         })
     }
 
-    /// Polls `:6379` every [`Self::READINESS_INTERVAL`] until `probe` accepts, and reports the wait.
+    /// Polls the world-loopback port every [`Self::READINESS_INTERVAL`] until `probe` accepts.
     ///
     /// The probe is injected because only the composition root can reach the world loopback.
     pub fn await_ready(&self, probe: &mut dyn FnMut() -> bool) -> Result<Duration> {
+        let target = format!(":{}", Self::PORT);
         readiness::wait_until(
             probe,
             "valkey",
-            ":6379",
+            &target,
             Self::READINESS_INTERVAL,
             Self::READINESS_BUDGET,
         )

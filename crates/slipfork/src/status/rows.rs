@@ -7,6 +7,7 @@
 use crate::ps::{PsBucketPolicy, PsKind, PsService, PsWorld};
 use crate::ui::report::{Done, Outcome};
 use slipfork_ingress::{route_authorities, route_host};
+use slipfork_world::ResourceKind;
 
 /// One domain authority and the sub-paths mapped onto it.
 #[derive(Debug, Clone)]
@@ -126,10 +127,22 @@ fn state(service: &PsService, booting: bool) -> Outcome {
     }
 }
 
+/// The version a resource row shows: the declared one, else the owner's pinned default.
+fn resource_version(service: &PsService, kind: ResourceKind) -> &str {
+    service
+        .version
+        .as_deref()
+        .or(kind.default_version())
+        .unwrap_or_default()
+}
+
 fn descriptor(service: &PsService) -> String {
     match service.kind {
-        PsKind::Postgres => format!("postgres {}", service.version.as_deref().unwrap_or("18")),
-        PsKind::Valkey => format!("valkey {}", service.version.as_deref().unwrap_or("9")),
+        PsKind::Postgres => format!(
+            "postgres {}",
+            resource_version(service, ResourceKind::Postgres)
+        ),
+        PsKind::Valkey => format!("valkey {}", resource_version(service, ResourceKind::Valkey)),
         PsKind::S3 if service.policy == Some(PsBucketPolicy::PublicRead) => {
             "s3 (public-read)".to_owned()
         }

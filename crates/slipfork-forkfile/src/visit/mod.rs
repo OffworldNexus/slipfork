@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 
 use crate::ast::{
     EnvItem, Forkfile, ImageItem, PostgresItem, Route, S3Item, Service, ServiceItem, TopItem,
-    ValkeyItem,
 };
 use crate::eval::FeatureSet;
 use crate::gate::each_enabled;
@@ -115,7 +114,7 @@ impl Forkfile {
             TopItem::Valkey(valkey) => resources.push(ResourceDecl {
                 id: &valkey.id,
                 kind: ResourceDeclKind::Valkey,
-                version: valkey_version(&valkey.body.items, features),
+                version: valkey.version_at(features),
                 cdn: None,
                 databases: Vec::new(),
             }),
@@ -250,16 +249,6 @@ fn postgres_databases<'a>(items: &'a [PostgresItem], features: &FeatureSet) -> V
         }
     });
     databases
-}
-
-fn valkey_version<'a>(items: &'a [ValkeyItem], features: &FeatureSet) -> Option<&'a str> {
-    let mut version = None;
-    each_enabled(items, features, &mut |item| {
-        if let ValkeyItem::Version(found) = item {
-            version = Some(found.as_str());
-        }
-    });
-    version
 }
 
 fn s3_domains<'a>(items: &'a [S3Item], features: &FeatureSet, domains: &mut Vec<&'a str>) {

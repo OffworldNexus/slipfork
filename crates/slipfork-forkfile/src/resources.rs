@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use crate::ast::{ActiveBody, Block, On, OnBody};
 use crate::check::SymbolKind;
+use crate::eval::FeatureSet;
 use crate::expr::{Expr, ExprKind};
+use crate::gate::each_enabled;
 use crate::span::Span;
 
 /// `domain <id>`
@@ -129,6 +131,20 @@ pub struct Valkey {
 }
 
 ast_eq!(Valkey { id, body });
+
+impl Valkey {
+    /// The `version <n>` in effect for `features`, resolving through `on` branches.
+    #[must_use]
+    pub fn version_at(&self, features: &FeatureSet) -> Option<&str> {
+        let mut version = None;
+        each_enabled(&self.body.items, features, &mut |item| {
+            if let ValkeyItem::Version(found) = item {
+                version = Some(found.as_str());
+            }
+        });
+        version
+    }
+}
 
 /// A declaration inside a `valkey` block.
 // A parsed AST is built once per document; the guarded body is not worth boxing.

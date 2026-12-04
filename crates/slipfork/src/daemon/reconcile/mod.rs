@@ -141,15 +141,14 @@ impl WorldBuild<'_> {
                 Err(failure) => return Err(attempt.fail(failure, elapsed)),
             }
         }
-        // Resource images (`postgres:18`, `valkey/valkey:9`) are pulled by the daemon too: the supervisor
+        // Resource images (the declared or pinned tag) are pulled by the daemon too: the supervisor
         // boots every pod from a head and never constructs a puller. Collect first so the loop can
         // insert into `images` while it iterates the plan's immutable resource list.
         let missing: Vec<String> = plan
             .resources
             .iter()
-            .filter_map(|resource| resource.resource.image())
-            .filter(|reference| !images.contains_key(*reference))
-            .map(str::to_owned)
+            .filter_map(|resource| resource.resource.image_for(resource.version.as_deref()))
+            .filter(|reference| !images.contains_key(reference.as_str()))
             .collect();
         for reference in missing {
             let pulled = pull_reference(&puller, &reference).map_err(|message| {

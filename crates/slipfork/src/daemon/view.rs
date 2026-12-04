@@ -66,7 +66,7 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
             version: resource
                 .version
                 .map(str::to_owned)
-                .or_else(|| backend.image().map(resource_version)),
+                .or_else(|| backend.default_version().map(str::to_owned)),
             cdn: resource.cdn.map(str::to_owned),
             policy,
             pid: None,
@@ -104,10 +104,4 @@ fn domain(filter: &DomainFilter) -> String {
     match filter {
         DomainFilter::Domain { name, .. } => name.clone(),
     }
-}
-
-fn resource_version(image: &str) -> String {
-    image
-        .rsplit_once(':')
-        .map_or_else(|| image.to_owned(), |(_, version)| version.to_owned())
 }

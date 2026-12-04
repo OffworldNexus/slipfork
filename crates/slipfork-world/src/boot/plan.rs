@@ -84,6 +84,7 @@ impl PlanBuilder<'_> {
                 self.resources.push(ResourceNode {
                     id: postgres.id.clone(),
                     resource: ResourceKind::Postgres,
+                    version: None,
                     databases,
                     buckets: Vec::new(),
                     line: postgres.span.line(),
@@ -92,6 +93,7 @@ impl PlanBuilder<'_> {
             TopItem::Valkey(valkey) => self.resources.push(ResourceNode {
                 id: valkey.id.clone(),
                 resource: ResourceKind::Valkey,
+                version: valkey.version_at(self.features).map(str::to_owned),
                 databases: Vec::new(),
                 buckets: Vec::new(),
                 line: valkey.span.line(),
@@ -110,6 +112,7 @@ impl PlanBuilder<'_> {
                 self.resources.push(ResourceNode {
                     id: s3.bucket.clone(),
                     resource: ResourceKind::S3,
+                    version: None,
                     databases: Vec::new(),
                     buckets: vec![bucket],
                     line: s3.span.line(),

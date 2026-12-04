@@ -129,6 +129,8 @@ pub struct ResourceNode {
     pub id: String,
     /// Which real backend to start.
     pub resource: ResourceKind,
+    /// Declared `version <n>` the image is pinned to; `None` runs the owner's default.
+    pub version: Option<String>,
     /// Declared PostgreSQL child databases.
     pub databases: Vec<String>,
     /// Coalesced S3 buckets with private vs `public-read` policies.
