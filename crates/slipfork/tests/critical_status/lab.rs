@@ -209,7 +209,7 @@ pub(super) fn run_pty(
     env: &LabEnv,
     args: &[&str],
     envs: &[(&str, &str)],
-    resize: Option<(Duration, u16, u16)>,
+    resize: Option<pty::ResizeWhen<'_>>,
 ) -> PtyRun {
     run_pty_seeded(project, env, args, envs, resize, None)
 }
@@ -221,7 +221,7 @@ pub(super) fn run_pty_seeded(
     env: &LabEnv,
     args: &[&str],
     envs: &[(&str, &str)],
-    resize: Option<(Duration, u16, u16)>,
+    resize: Option<pty::ResizeWhen<'_>>,
     seed: Option<(usize, &'static str)>,
 ) -> PtyRun {
     let mut command = Command::new(binary());
