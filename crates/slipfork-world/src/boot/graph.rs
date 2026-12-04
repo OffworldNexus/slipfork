@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use slipfork_forkfile::ast::Forkfile;
-use slipfork_forkfile::boot::boot_plan_with;
+use slipfork_forkfile::boot::{boot_plan_with, node_tool};
 
 use super::plan::{Parts, image_of, lookup};
 use super::stamp::{StepStamp, stamp_key};
@@ -23,8 +23,8 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Image {}", image.id),
             command: None,
             stamp: None,
-            uses_env: false,
             line: image.line,
+            setup_dir: None,
             deps: Vec::new(),
         });
         image_steps.push(parts.steps.len() - 1);
@@ -50,8 +50,8 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Resource {}", resource.id),
             command: None,
             stamp: None,
-            uses_env: false,
             line: resource.line,
+            setup_dir: None,
             deps,
         });
         resource_steps.push(parts.steps.len() - 1);
@@ -93,8 +93,12 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
                 key: stamp_key(&node),
                 digest: node.stamp.clone(),
             }),
-            uses_env: node.uses_env,
             line,
+            setup_dir: node
+                .tool
+                .as_deref()
+                .filter(|tool| node_tool(tool).is_some())
+                .map(|_| node.directory.to_string_lossy().into_owned()),
             deps: image_idx.into_iter().collect(),
         });
     }
@@ -104,7 +108,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
     for service in &parts.services {
         // `specs/03` §3 rule 2: a service waits for its image and its own hook edges only.
         // Resources stay readiness barriers for `:80` swap, `✓ Ready`, and `post-deploy`, never
-        // for the pod spawn itself, so services boot in parallel with `pg`/`redis`.
+        // for the pod spawn itself, so services boot in parallel with `pg`/`valkey`.
         let mut deps = image_of(&parts.images, &image_steps, &service.image)
             .into_iter()
             .collect::<Vec<_>>();
@@ -133,8 +137,8 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             label: format!("Service {}", service.id),
             command: service.command.clone(),
             stamp: None,
-            uses_env: false,
             line: service.line,
+            setup_dir: None,
             deps,
         });
         service_steps.push(parts.steps.len() - 1);

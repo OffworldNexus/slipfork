@@ -8,97 +8,97 @@
   <a href="https://offworldnexus.github.io/slipfork/">Documentation</a> · <a href="ARCHITECTURE.md">Architecture</a>
 </p>
 
-**Your cloud environment locally in a box; CI is the clutch.**
+# Get a blazing-fast cloud running in your localhost box
 
-> **0.1.0 is a very experimental release.** Expect breaking changes, and file what breaks in the
-> [issue tracker](https://github.com/OffworldNexus/slipfork/issues).
+Slipfork is like Compose, without Docker and with opinions. Set up your full project from scratch in a handful of seconds. Not just the project itself: the database and the S3 bucket too. Fork your environment ad infinitum for parallel agents to work on it.
 
-Slipfork turns one `Forkfile` into your whole stack — container images, PostgreSQL, Redis, S3
-buckets and background workers — behind one `.localhost` URL. It runs natively on Btrfs with
-`crun`, so there is no Docker daemon and no shared staging box.
+![Creating and running a Slipfork project, in a terminal](.github/brand/demo.gif)
+
+Full recording with the player: https://offworldnexus.github.io/slipfork/
+
+## The usual development hurdles
+
+Slipfork's philosophy is to remove, fast and pragmatically, whatever slows development: slow tools and manual steps a machine could do for you.
+
+| Hurdle | Slipfork | Docker Compose | OrbStack | Bare-metal local dev | Remote shared dev environment |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Files belong to you, not root | ✅ | ❌ root by default; set `user:` per service | — | ✅ | ✅ |
+| Database and bucket boot with the app | ✅ | ✅ DB; S3 via MinIO | ⚠️ Compose runs Postgres; no built-in bucket | ❌ install by hand | ❌ provisioned separately |
+| A fork of the whole stack, with data | ✅ | ❌ copy volumes by hand | ⚠️ volume clones are copy-on-write; no whole-stack fork | ❌ copy by hand | ❌ a shared copy unless re-provisioned |
+| Two projects run at once, no port fights | ✅ | ❌ remap ports by hand | ⚠️ `.orb.local` domains per container | ❌ same ports collide by default | ❌ shared ports |
+| No Docker daemon to run | ✅ | ❌ needs Docker | ❌ runs a Docker engine in its VM | ✅ | ✅ none on laptop |
+| Runs on a macOS or Windows laptop | ❌ Linux only | ✅ Docker Desktop | ✅ macOS 14+; no Windows | ✅ | ✅ from any laptop |
+
+The Slipfork CLI is Linux-only; only its editor language server runs on macOS and Windows.
+
+OrbStack is free for personal use; commercial use needs a paid licence.
+
+By the end you have a Python app answering on `http://hello.localhost`, booted from one Forkfile. The steps below start from an empty folder.
+
+## Getting started
 
 ```console
 $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
-$ slipfork up
-✓ Ready -> http://acme-shop.localhost
-
-$ slipfork fork billing-api
-✓ billing-api (4.9s) -> http://billing-api--acme-shop.localhost
 ```
 
-## One file declares the topology
+The walkthrough builds a Python app from an empty folder; start it at [Getting started](https://offworldnexus.github.io/slipfork/#getting-started).
+
+## Supporting services
+
+Slipfork runs the services your app depends on, declared in the Forkfile beside the app.
 
 ```forkfile
 # forkfile: 0.1
-
-domain main
 postgres pg { database app_db }
-redis cache
+valkey cache
 s3 uploads
-
-env common {
-  DATABASE_URL = app_db.url
-  REDIS_URL    = cache.url
-  PUBLIC_URL   = self.url
-  SECRET_KEY   = secret(SECRET_KEY, random_string(50))
-}
-
-image api . {
-  use env common
-  service web {
-    port 8000
-    route /api
-    run: @uv run uvicorn app.main:app --host 0.0.0.0 --port $port
-  }
-}
 ```
 
-Services live inside the image that runs them, runtime `env` stays separate from build-time `arg`s,
-and `@uv` / `@pnpm` wire lockfile-watched installs automatically.
+| Service | Forkfile keyword | What you get |
+| :--- | :--- | :--- |
+| PostgreSQL 18 | [`postgres pg { database app_db }`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port`, `name`, `user`, `password` |
+| Valkey | [`valkey cache`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port` |
+| S3-compatible buckets | [`s3 uploads`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
 
-The `fork` is the whole operation: a `~150–365ms` CoW snapshot (asserted `< 500ms`), then booting the
-cloned 8-component stack — `~5.5s` cold on 4 vCPU, asserted `< 8.0s` on 2-vCPU CI. Branch off, test a
-risky migration, and the parent world keeps serving.
+Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`.
 
-[Get started](docs/getting-started.md) · [The Forkfile](docs/forkfile.md)
+Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
+
+### Planned, not in 0.2.0
+
+These services are not shipped in 0.2.0.
+
+MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit (local SMTP catcher)
 
 ## Worlds and forks
 
-A **world** is the running stack declared by one `Forkfile`. A **fork** is an atomic copy-on-write
-snapshot of that world and your checkout, booted on its own URL.
+A **world** is the running stack declared by one `Forkfile`. A **fork** is a copy-on-write snapshot of that world and your checkout, booted on its own URL.
 
 ```mermaid
 flowchart LR
   F["Forkfile"] -->|"slipfork up"| W["World acme-shop\nhttp://acme-shop.localhost"]
   W -->|"slipfork fork billing-api"| K["Fork billing-api\nhttp://billing-api--acme-shop.localhost"]
-  K -->|"slipfork drop billing-api"| R["snapshots deleted"]
-  W --- DB[("PostgreSQL 18")]
-  K --- DBF[("CoW snapshot")]
+  K -->|"slipfork drop billing-api"| R["Snapshots deleted"]
 ```
 
-Because `.venv`, `node_modules`, database pages and bucket objects already exist on Btrfs, the fork
-costs a snapshot rather than a rebuild.
+Checkout dependencies, database pages and bucket objects already live on Btrfs, so a fork is a snapshot, not a rebuild.
 
-`dev` is built in: `slipfork up` bind-mounts your checkout at `/project` for live reload. Drop it for
-the production shape with `-F -dev`, which starts each image's own `CMD` instead. The shipped
-`support/demo` keeps its code in `./api` and `./front`, so `slipfork fork prod-check -F -dev` serves
-the built FastAPI and SvelteKit images with no `/project` bind and no `mailpit`.
+`dev` is the default: `slipfork up` mounts your checkout at `/project` for live reload. Boot a fork with `-F -dev` to run each image's own `ENTRYPOINT` and `CMD`.
 
 | Verb | What it does |
 | :--- | :--- |
 | `slipfork up` | Boot the world and print `✓ Ready -> <url>` |
 | `slipfork fork feat-auth` | Snapshot code and data, boot a fork on its own URL |
 | `slipfork drop feat-auth` | Stop the fork and delete its snapshots |
-| `slipfork status` | One tree of every world and domain, forks included |
-| `slipfork logs -f api` | Stream merged logs with per-service gutters |
-| `slipfork shell pg` | Real PTY `psql`; `shell api` for bash, `shell cache` for redis-cli |
+| `slipfork status` | One tree of every running world and its forks |
+| `slipfork logs -f api` | Stream merged logs with one labelled column per service |
+| `slipfork shell pg` | An interactive psql session; `slipfork shell api` for bash, `slipfork shell cache` for redis-cli |
 | `slipfork features +mail` | Show features, or persist `+mail`/`-dev`/`reset` for the next boot |
 | `slipfork down` | Stop the world, keep the data subvolumes |
 
 ## Install
 
-One command adds the signed repository for your distro, or unpacks the verified tarball with
-`--user`. The copy-paste blocks per package manager live in [Install](docs/install.md).
+Each row is the package command, once the installer has added the signed repository. For the no-root tarball, see [Install](docs/install.md).
 
 | Distro | Repository | Install |
 | :--- | :--- | :--- |
@@ -112,8 +112,7 @@ One command adds the signed repository for your distro, or unpacks the verified 
 ## Requirements
 
 `slipfork` needs a Linux host with a Btrfs filesystem, `crun`, and `slirp4netns` on `PATH`.
-`slipfork doctor` checks
-exactly those things and prints one `next:` remedy per failing row — zero Docker required anywhere.
+`slipfork doctor` checks exactly those things and prints one `next:` remedy per failing row. No Docker is required.
 
 !!! warning "Editors on macOS and Windows"
 
@@ -122,9 +121,17 @@ exactly those things and prints one `next:` remedy per failing row — zero Dock
 
 ## Documentation
 
-* [Getting started](docs/getting-started.md) — install, Forkfile, `up`, `fork`, `drop`, `down`.
+* [Tutorial](docs/tutorial/part-1.md) — build a project step by step, starting with part 1.
 * [Install](docs/install.md) — `.deb`, `.rpm`, pacman, APK, the daemon and the `:80` ingress.
 * [The Forkfile](docs/forkfile.md) — the complete `# forkfile: 0.1` language.
 * [CLI](docs/cli.md) — daily verbs, domain trees, progress and `NO_COLOR`.
+
+!!! warning "Pre-1.0"
+
+    The Forkfile and CLI can change between releases; report what breaks in the
+    [issue tracker](https://github.com/OffworldNexus/slipfork/issues).
+
+The docs are served by a Slipfork world: run `make docs-serve` and open
+`http://<repo-dir>.localhost`, then `make docs-stop` to tear it down.
 
 Release history lives in [CHANGELOG.md](CHANGELOG.md).

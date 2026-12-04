@@ -41,7 +41,9 @@ mod visit;
 
 pub use ast::*;
 pub use boot::{
-    BootPlan, DirectBin, PrequelTool, SetupNode, ToolExec, boot_plan, boot_plan_with, direct_bin,
+    BootPlan, DirectBin, NODE_CACHE_DIR, NODE_POD_ENV, NODE_TOOLS, NodeTool, PrequelTool,
+    SetupNode, ToolExec, UV_POD_ENV, UV_PROJECT_VENV, boot_plan, boot_plan_with, direct_bin,
+    node_env_name, node_mount_target, node_tool, node_tool_for_command, uv_interpreter_mismatch,
 };
 pub use check::{CheckedForkfile, Symbol, SymbolKind, SymbolTable, check};
 pub use diag::{Diagnostic, Diagnostics};
@@ -83,6 +85,20 @@ pub fn format_check(source: &str) -> Result<FormatCheck, Diagnostics> {
     let formatted = fmt::format(&document);
     let diff = diff::line_diff(source, &formatted, "Forkfile");
     Ok(FormatCheck { formatted, diff })
+}
+
+/// The disk-backed base for a unit test's scratch tree. `/var/tmp` on unix keeps heavy state off the
+/// RAM-backed `/tmp`; elsewhere (Windows has no `/var/tmp`) it is the platform temp directory.
+#[cfg(test)]
+pub(crate) fn scratch_base() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        std::path::PathBuf::from("/var/tmp")
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir()
+    }
 }
 
 #[cfg(test)]

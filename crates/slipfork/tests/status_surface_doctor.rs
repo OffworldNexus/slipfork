@@ -1,0 +1,147 @@
+//! Status surface: the `doctor` rows and the real-PTY plain output.
+#![recursion_limit = "256"]
+
+#[path = "support/status_surface.rs"]
+mod support;
+use support::*;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+
+#[test]
+fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
+    let root = scratch("doctor");
+    let injected_path = root.join("bin");
+    fs::create_dir_all(&injected_path).expect("create injected PATH");
+    let unshare_available = Path::new("/usr/bin/unshare").is_file();
+    if unshare_available {
+        std::os::unix::fs::symlink("/usr/bin/unshare", injected_path.join("unshare"))
+            .expect("link unshare into the injected PATH");
+        std::os::unix::fs::symlink("/usr/bin/true", injected_path.join("true"))
+            .expect("link true into the injected PATH");
+    }
+    let btrfs = slipfork_world::is_btrfs_path(&root).unwrap_or(false)
+        || slipfork_world::is_btrfs_path(&root.join("state")).unwrap_or(false);
+    // The injected PATH has no crun and no systemctl, the runtime has no daemon socket, and a
+    // non-Btrfs scratch root fails Storage: every row is closed.
+    let expected_issues = 4 - usize::from(btrfs);
+    let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+        .arg("doctor")
+        .current_dir(&root)
+        .env("PATH", &injected_path)
+        .env("HOME", root.join("home"))
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("doctor must run");
+    let stdout = String::from_utf8(output.stdout).expect("doctor is UTF-8");
+    assert_eq!(row_count(&stdout), 4, "{stdout}");
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!("✗ {expected_issues} issue(s) found")),
+        "{stdout}"
+    );
+    assert_eq!(next_count(&stdout), expected_issues, "{stdout}");
+    for name in ["Storage", "Containers", "Daemon", "Domains"] {
+        assert!(stdout.contains(name), "missing {name}: {stdout}");
+    }
+    assert!(stdout.contains("crun not installed"), "{stdout}");
+    // The unit name is a copy-verbatim remedy; the jargon guard covers the rest.
+    let readable = stdout.replace("slipfork-ingress", "");
+    for jargon in ["netns", "ingress", "unprivileged user", ":80"] {
+        assert!(!readable.contains(jargon), "leaked `{jargon}`: {stdout}");
+    }
+    assert!(!stdout.contains(ANSI), "piped doctor stays plain: {stdout}");
+
+    let json = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+        .args(["doctor", "--json"])
+        .current_dir(&root)
+        .env("PATH", &injected_path)
+        .env("HOME", root.join("home"))
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+        .expect("doctor --json must run");
+    let parsed: Value = serde_json::from_slice(&json.stdout).expect("doctor --json parses");
+    assert_eq!(parsed["ready"], false);
+    let checks = parsed["checks"].as_array().expect("checks is an array");
+    assert_eq!(checks.len(), 4);
+    let names: Vec<&str> = checks
+        .iter()
+        .map(|check| check["name"].as_str().expect("check name"))
+        .collect();
+    assert_eq!(names, ["Storage", "Containers", "Daemon", "Domains"]);
+    assert!(!String::from_utf8_lossy(&json.stdout).contains(ANSI));
+
+    // With real tools on PATH the four rows stay four and the verdict matches the header.
+    let crun_available = Command::new("/usr/bin/crun")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    let ready = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+        .arg("doctor")
+        .current_dir(&root)
+        .env("HOME", root.join("home"))
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("doctor must run");
+    let stdout = String::from_utf8(ready.stdout).expect("doctor is UTF-8");
+    assert_eq!(row_count(&stdout), 4, "{stdout}");
+    let ready_line = stdout.starts_with("✓ Ready");
+    assert_eq!(
+        ready.status.code(),
+        Some(if ready_line { 0 } else { 1 }),
+        "{stdout}"
+    );
+    if crun_available && unshare_available && userns_ok() {
+        assert!(
+            stdout.contains("rootless container sandboxing enabled"),
+            "{stdout}"
+        );
+    } else {
+        assert!(stdout.contains("rootless container sandboxing"), "{stdout}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_real_pty_stays_plain_under_no_color_and_term_dumb() {
+    if !Command::new("script")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("skipping PTY assertion: `script` (util-linux) is not available");
+        return;
+    }
+    let root = scratch("pty");
+    for envs in [vec![("NO_COLOR", "1")], vec![("TERM", "dumb")]] {
+        let line = format!("'{}' status", env!("CARGO_BIN_EXE_slipfork"));
+        let mut command = Command::new("script");
+        command
+            .args(["-qec", &line, "/dev/null"])
+            .current_dir(&root)
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("run"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .env("TERM", "xterm-256color")
+            .env_remove("NO_COLOR");
+        for (key, value) in &envs {
+            command.env(key, value);
+        }
+        let output = command.output().expect("script must run");
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains(ANSI),
+            "{envs:?} emitted ANSI on a PTY"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

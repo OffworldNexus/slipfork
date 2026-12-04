@@ -6,7 +6,7 @@
   <text x="78" y="250" fill="#16151b" font-family="system-ui, sans-serif" font-size="112" font-weight="800" letter-spacing="-4">slipfork</text>
   <text x="82" y="322" fill="#a83e29" font-family="system-ui, sans-serif" font-size="40">Small bird. Whole flock.</text>
   <text x="82" y="386" fill="#16151b" font-family="system-ui, sans-serif" font-size="26">Your cloud environment locally in a box.</text>
-  <text x="82" y="424" fill="#5b5a66" font-family="system-ui, sans-serif" font-size="26">Containers, PostgreSQL, Redis and S3.</text>
+  <text x="82" y="424" fill="#5b5a66" font-family="system-ui, sans-serif" font-size="26">Containers, PostgreSQL, Valkey and S3.</text>
   <text x="82" y="462" fill="#5b5a66" font-family="system-ui, sans-serif" font-size="26">One Forkfile. One .localhost URL.</text>
   <text x="82" y="540" fill="#5b5a66" font-family="ui-monospace, monospace" font-size="20" letter-spacing="1">ONE FORKFILE · WHOLE STACK · FORKED IN MILLISECONDS</text>
   <rect y="616" width="1280" height="24" fill="#2d4066"/>

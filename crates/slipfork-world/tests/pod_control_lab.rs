@@ -21,8 +21,9 @@ use slipfork_world::uapi::{
 use slipfork_world::{
     Bind, BindSource, BootGraph, BootKind, BootStep, Error, ForkName, FrameLines, ImageFacts,
     LogKind, LogLine, LogReader, LogSink, NamespaceIdentity, NamespaceTable, PROTOCOL_VERSION,
-    PodEnv, PodFile, PodHost, PodSpec, PostgresLauncher, RedisLauncher, Request, RuntimePods,
-    S3Bucket, S3Credentials, StoreLayout, WorldName, WorldPlan, control, decode_request,
+    PodEnv, PodFile, PodHost, PodSpec, PostgresLauncher, Request, RuntimePods, S3Bucket,
+    S3Credentials, StoreLayout, Stream, ValkeyLauncher, WorldName, WorldPlan, control,
+    decode_request,
     pod_log::{
         INDEX_BYTES, INDEX_ENTRY_BYTES, INDEX_LINES, LogMerge, index_path, load_index, read_range,
     },
@@ -78,6 +79,7 @@ fn spec(root: &Path) -> PodSpec {
             name: "app.json".to_owned(),
             contents: "{\"name\":\"api\"}".to_owned(),
         }],
+        identity: None,
     }
 }
 
@@ -167,7 +169,7 @@ fn a_pod_bundle_keeps_the_world_network_and_never_leaks_secrets() {
 }
 
 /// Backing resources: bucket identities validate, policies gate anonymous reads, and the native
-/// S3 endpoint is container-free while postgres/redis still render real pods.
+/// S3 endpoint is container-free while postgres/valkey still render real pods.
 #[test]
 fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     let buckets = [
@@ -203,7 +205,7 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     fs::create_dir_all(rootfs.join("usr/lib/postgresql/18/bin")).expect("rootfs bin dir");
     fs::write(rootfs.join("usr/lib/postgresql/18/bin/postgres"), b"ELF").expect("seed postgres");
     fs::create_dir_all(rootfs.join("usr/local/bin")).expect("rootfs bin dir");
-    fs::write(rootfs.join("usr/local/bin/redis-server"), b"ELF").expect("seed redis-server");
+    fs::write(rootfs.join("usr/local/bin/valkey-server"), b"ELF").expect("seed valkey-server");
     let store = StoreLayout::at(lab("resources-store"));
     let world = WorldName::parse("demo").expect("valid world");
     let facts = ImageFacts {
@@ -230,9 +232,9 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
         BindSource::Host(store.world_clone(&world, slipfork_world::ResourceKind::Postgres, "pg"))
     );
     assert!(pg.validate().is_ok());
-    let cache = RedisLauncher::new(store.clone(), world.clone())
+    let cache = ValkeyLauncher::new(store.clone(), world.clone())
         .spec("cache", &rootfs, &facts)
-        .expect("render the redis pod");
+        .expect("render the valkey pod");
     assert!(cache.argv.iter().any(|arg| arg == "127.0.0.1"));
     assert_eq!(cache.binds[0].destination, "/data");
     assert!(cache.validate().is_ok());
@@ -338,12 +340,12 @@ fn control_requests_round_trip_over_a_real_socket_and_refuse_bad_input() {
     assert!(slipfork_world::decode_init_frame("not json").is_err());
 
     let pods_root = Path::new("/run/user/1000/slipfork/pods/demo");
-    assert!(
-        control::control_socket_path(pods_root)
-            .expect("short tmpfs path")
-            .ends_with(control::CONTROL_SOCKET)
+    let control_path = control::control_socket_path(pods_root).expect("short tmpfs path");
+    assert_eq!(
+        control_path.parent(),
+        Some(Path::new("/run/user/1000/slipfork"))
     );
-    let long = format!("/run/user/1000/{}", "a".repeat(120));
+    let long = format!("/run/user/1000/{}/slipfork/pods/demo", "a".repeat(120));
     assert!(
         control::control_socket_path(Path::new(&long)).is_err(),
         "an overlong sun_path must fail closed"
@@ -433,14 +435,19 @@ fn pty_requests_and_canonical_log_paths_round_trip() {
     );
     let socket = control::console_socket_path(Path::new("/run/user/1000/slipfork/pods/demo"), 3)
         .expect("short console socket path");
-    assert_eq!(
-        socket.file_name().and_then(|name| name.to_str()),
-        Some("pty-3.sock")
+    assert_eq!(socket.parent(), Some(Path::new("/run/user/1000/slipfork")));
+    assert!(
+        socket
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with("-pty-3.sock")),
+        "the console socket is `<digest>-pty-3.sock` beside the pods"
     );
 
     let lab = lab("canonical-log");
     let dir = lab.join("store").join("logs").join("demo");
-    slipfork_world::pod_log::append(&dir, "api", b"build output\n").expect("append a build log");
+    slipfork_world::pod_log::append_stream(&dir, "api", Stream::Combined, b"build output\n")
+        .expect("append a build log");
     let path = slipfork_world::pod_log::log_path(&dir, "api");
     assert_eq!(
         fs::metadata(&dir).expect("stat leaf").mode() & 0o777,
@@ -465,12 +472,38 @@ fn pty_requests_and_canonical_log_paths_round_trip() {
             .is_some_and(|(ts, _)| ts.parse::<u64>().is_ok()),
         "each append row carries a millisecond timestamp: {raw:?}"
     );
-    slipfork_world::pod_log::append(&dir, "api", b"more\n").expect("append again");
+    slipfork_world::pod_log::append_stream(&dir, "api", Stream::Combined, b"more\n")
+        .expect("append again");
     let raw = fs::read_to_string(&path).expect("read the log");
     let rows: Vec<&str> = raw.lines().collect();
     assert_eq!(rows.len(), 2, "{raw:?}");
     assert!(rows[1].ends_with("\tL\tmore"), "{raw:?}");
     assert_eq!(fs::metadata(&path).expect("stat").mode() & 0o777, 0o600);
+
+    // Tagged raw rows keep their stream through the framing and the indexed replay.
+    slipfork_world::pod_log::append_stream(&dir, "split", Stream::Stdout, b"out-line\n")
+        .expect("append a tagged stdout line");
+    slipfork_world::pod_log::append_stream(&dir, "split", Stream::Stderr, b"err-line\n")
+        .expect("append a tagged stderr line");
+    let split = fs::read_to_string(slipfork_world::pod_log::log_path(&dir, "split"))
+        .expect("read the tagged capture");
+    let split_rows: Vec<&str> = split.lines().collect();
+    assert_eq!(split_rows.len(), 2, "{split:?}");
+    assert!(split_rows[0].ends_with("\tO\tout-line"), "{split:?}");
+    assert!(split_rows[1].ends_with("\tE\terr-line"), "{split:?}");
+    let mut tagged = read_range(&dir, "split", None, None).expect("replay the tagged rows");
+    let mut streams = Vec::new();
+    while tagged
+        .read_lines(&mut |line| streams.push(line.stream))
+        .expect("read tagged rows")
+        > 0
+    {}
+    tagged.flush(&mut |line| streams.push(line.stream));
+    assert_eq!(
+        streams,
+        [Stream::Stdout, Stream::Stderr],
+        "the replayed rows keep their streams: {streams:?}"
+    );
     let _ = fs::remove_dir_all(&lab);
 }
 
@@ -651,8 +684,8 @@ fn boot_graph_refuses_a_dependency_cycle() {
         label: label.to_owned(),
         command: Some("true".to_owned()),
         stamp: None,
-        uses_env: false,
         line: 1,
+        setup_dir: None,
         deps,
     };
     let cyclic = WorldPlan {
@@ -1026,6 +1059,7 @@ mod pty_lab {
             env: Vec::new(),
             binds: Vec::new(),
             files: Vec::new(),
+            identity: None,
         };
         write_bundle(&spec, &supervisor.pod_host(), &pods_dir.join("api"))
             .expect("write the OCI bundle");
@@ -1214,6 +1248,7 @@ mod pty_lab {
             env: Vec::new(),
             binds: Vec::new(),
             files: Vec::new(),
+            identity: None,
         };
         for id in ["api", "worker", "dup"] {
             write_bundle(&spec(id), &supervisor.pod_host(), &pods_dir.join(id))

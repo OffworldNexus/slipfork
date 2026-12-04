@@ -1146,76 +1146,6 @@
     }
   },
   {
-    "type": "on_redis_item",
-    "named": true,
-    "fields": {
-      "condition": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "binary_expression",
-            "named": true
-          },
-          {
-            "type": "boolean",
-            "named": true
-          },
-          {
-            "type": "call",
-            "named": true
-          },
-          {
-            "type": "env_reference",
-            "named": true
-          },
-          {
-            "type": "fallback_expression",
-            "named": true
-          },
-          {
-            "type": "identifier",
-            "named": true
-          },
-          {
-            "type": "integer",
-            "named": true
-          },
-          {
-            "type": "port_reference",
-            "named": true
-          },
-          {
-            "type": "property",
-            "named": true
-          },
-          {
-            "type": "string",
-            "named": true
-          },
-          {
-            "type": "unary_expression",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "on_redis_item",
-          "named": true
-        },
-        {
-          "type": "version_declaration",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "on_s3_item",
     "named": true,
     "fields": {
@@ -1455,11 +1385,81 @@
           "named": true
         },
         {
-          "type": "redis",
+          "type": "s3",
           "named": true
         },
         {
-          "type": "s3",
+          "type": "valkey",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "on_valkey_item",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call",
+            "named": true
+          },
+          {
+            "type": "env_reference",
+            "named": true
+          },
+          {
+            "type": "fallback_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "port_reference",
+            "named": true
+          },
+          {
+            "type": "property",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "on_valkey_item",
+          "named": true
+        },
+        {
+          "type": "version_declaration",
           "named": true
         }
       ]
@@ -1558,36 +1558,6 @@
           }
         ]
       }
-    }
-  },
-  {
-    "type": "redis",
-    "named": true,
-    "fields": {
-      "id": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    },
-    "children": {
-      "multiple": true,
-      "required": false,
-      "types": [
-        {
-          "type": "on_redis_item",
-          "named": true
-        },
-        {
-          "type": "version_declaration",
-          "named": true
-        }
-      ]
     }
   },
   {
@@ -1756,11 +1726,11 @@
           "named": true
         },
         {
-          "type": "redis",
+          "type": "s3",
           "named": true
         },
         {
-          "type": "s3",
+          "type": "valkey",
           "named": true
         }
       ]
@@ -1877,6 +1847,36 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "valkey",
+    "named": true,
+    "fields": {
+      "id": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "on_valkey_item",
+          "named": true
+        },
+        {
+          "type": "version_declaration",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -2127,10 +2127,6 @@
     "named": false
   },
   {
-    "type": "redis",
-    "named": false
-  },
-  {
     "type": "rewrite",
     "named": false
   },
@@ -2188,6 +2184,10 @@
   },
   {
     "type": "use",
+    "named": false
+  },
+  {
+    "type": "valkey",
     "named": false
   },
   {

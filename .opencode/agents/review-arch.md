@@ -1,24 +1,45 @@
 ---
 description: Full-repo architecture reviewer enforcing Constructor IoC/DI, single Composition Root, cohesive structs <=500 LOC, canonical module ownership, and zero single-impl mock traits. Read-only.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#ea580c"
 steps: 25
 permissions:
   - action: question
     resource: "*"
     effect: deny
-  - action: edit
-    resource: "*"
+  - action: shell
+    resource: "git add *"
     effect: deny
-  - action: subagent
-    resource: "*"
+  - action: shell
+    resource: "git -C * add *"
     effect: deny
   - action: shell
     resource: "git commit *"
     effect: deny
   - action: shell
-    resource: "git add *"
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
+    effect: deny
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
     effect: deny
 ---
 

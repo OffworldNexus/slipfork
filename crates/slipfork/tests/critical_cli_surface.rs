@@ -10,6 +10,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
 #[path = "support/daemon_reap.rs"]
 mod reap;
 
@@ -135,6 +138,7 @@ fn help_and_version_are_the_shipped_surface() {
             "env",
             "features",
             "secret",
+            "docker",
             "open",
             "fmt",
             "migrate",
@@ -269,11 +273,18 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
         shell_help.contains("<TARGET>"),
         "`shell` must document its required target: {shell_help}"
     );
-    // A missing target is a clap usage error: exit 2 with exactly one remedy.
+    // A missing target is a usage error that names the argument: exit 2, exactly one remedy.
     let missing = run(&["shell"]);
     assert_eq!(missing.status.code(), Some(2), "{missing:?}");
     let stderr = String::from_utf8_lossy(&missing.stderr);
-    assert!(stderr.contains("required arguments"), "{stderr}");
+    assert!(
+        stderr.contains("required argument") && stderr.contains("<target>"),
+        "the refusal names the missing argument: {stderr}"
+    );
+    assert!(
+        stderr.contains("run `slipfork shell <service|resource>`"),
+        "the refusal carries one shell remedy: {stderr}"
+    );
     assert_eq!(stderr.matches("next:").count(), 1, "{stderr}");
 
     // `db` and `redis` are gone for good: no aliases, no hidden shims.
@@ -350,7 +361,10 @@ fn fork_and_drop_ship_help_and_fail_with_one_next() {
         );
     }
     // `drop` still spawns the per-user daemon, so reap it before deleting the scratch root.
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let missing = run(&["drop"]);
     assert_eq!(missing.status.code(), Some(2));
     assert_eq!(
@@ -460,7 +474,10 @@ fn piped_lifecycle_verbs_replay_plain_rows_and_fail_closed() {
         );
     }
     // `restart` and `down` spawn the per-user daemon, so reap it before deleting the scratch root.
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -566,6 +583,9 @@ fn lifecycle_verbs_take_a_positional_target_and_refuse_unknown_names() {
             "{args:?} stays plain"
         );
     }
-    reap::reap(&root);
+    assert!(
+        reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
+        "the daemon and its worlds must be reaped before the scratch root goes"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

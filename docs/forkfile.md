@@ -7,44 +7,46 @@ and routes. One file expresses local development and production, so your machine
 # forkfile: 0.1
 
 features {
-  dev = [mail]
-  mail
+    dev = [mail]
+    mail
 }
 
 domain main
-postgres pg { database app_db }
-redis cache
+postgres pg {
+    database app_db
+}
+valkey cache
 s3 uploads
 s3 assets {
-  policy public-read
-  cdn edge
+    policy public-read
+    cdn edge
 }
 
 env common {
-  DATABASE_URL   = app_db.url
-  REDIS_URL      = cache.url
-  UPLOADS_URL    = uploads.url
-  ASSETS_CDN_URL = edge.url
-  PUBLIC_URL     = self.url
-  LOGIN_URL      = "${self.url}/login"
-  COOKIE_DOMAIN  = main.name
-  SECRET_KEY     = secret(SECRET_KEY, random_string(50))
+    DATABASE_URL = app_db.url
+    VALKEY_URL = cache.url
+    UPLOADS_URL = uploads.url
+    ASSETS_CDN_URL = edge.url
+    PUBLIC_URL = self.url
+    LOGIN_URL = "${self.url}/login"
+    COOKIE_DOMAIN = main.name
+    SECRET_KEY = secret(SECRET_KEY, random_string(50))
 }
 
 image api . {
-  on dev: stage dev
-  use env common
+    on dev: stage dev
+    use env common
 
-  service web {
-    port 8000
-    route /api
-    pre-deploy: uv run --no-sync alembic upgrade head
-    on dev: run: @uv run uvicorn app.main:app --reload --host 0.0.0.0 --port $port
-  }
+    service web {
+        port 8000
+        route /api
+        pre-deploy: uv run --no-sync alembic upgrade head
+        on dev: run: @uv run uvicorn app.main:app --reload --host 0.0.0.0 --port $port
+    }
 }
 ```
 
-`slipfork fmt` rewrites the file canonically, and `slipfork fmt --check` is the CI gate.
+`slipfork fmt` rewrites a Forkfile in canonical form. `slipfork fmt --check` exits non-zero when a file is not formatted, so CI can gate on it.
 
 ## The version header
 
@@ -57,10 +59,23 @@ starts, with a `Forkfile:<line>:<col>` caret span naming the token.
 `/project`. Declare only extra switches, and let groups imply their members: `dev = [mail]` turns
 `mail` on whenever `dev` is on. Drop `dev` per command with `-F -dev` or `--no-default-features`.
 
+With `dev`, the image's live checkout is mounted at the stage's `WORKDIR`, so `slipfork exec` and
+`slipfork shell <target>` see your edits immediately. An explicit `WORKDIR` under `/project` keeps that mount.
+
+The mount shows your checkout's **host** ownership and modes. A service with a strict writability
+check refuses a group-writable tree, so run this in the checkout when that happens:
+
+```console
+$ chmod -R g-w,o-w .
+```
+
+A stage with no `WORKDIR` (still `/`) refuses a `dev` boot with one line + a `next:` hint.
+`-F -dev` keeps the image copy instead.
+
 `slipfork features` shows the resolved set and persists edits (`slipfork features +mail`,
 `slipfork features -dev`, `slipfork features reset`) into `.slipfork/features.json` for the next boot.
 
-`on <expr>` accepts `dev`, `!dev`, `dev & mail`, and `staging | preview`; it can select a Dockerfile
+`on <expr>` accepts `dev`, `!dev`, `dev & mail`, and `staging | preview`. It can select a Dockerfile
 `stage`, add a conditional `arg`, swap in a hot-reloading `@`-prefixed `run:`, or add a dev-only tool
 like `mailpit`. `else` closes a guard instead of mirroring it: `on dev { … } else { … }`,
 `on dev: … else: …`, and `else on <expr>` chains. Slipfork type-checks every `on` branch at once
@@ -69,7 +84,9 @@ before booting anything.
 In the production shape (`-F -dev`) a service needs no `else` at all: omit `run:` and Slipfork runs
 the image's own `ENTRYPOINT`/`CMD`, so the Dockerfile stays the single source of truth.
 
-```forkfile
+This excerpt is not a complete file: it has no `# forkfile: 0.1` header, so it is shown as plain text. Add it beside an `image` block.
+
+```text
 image frontend ./front {
   on dev: stage dev
   service front {
@@ -92,6 +109,31 @@ image frontend ./front {
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull an OCI image over HTTPS |
 | `dockerfile <path>` / `stage <name>` / `workdir <path>` | Overrides inside the block |
 | `arg KEY = <expr>` | Build-time only; `secret(...)` is rejected statically |
+| `service web { port 3000 }` | Exposes the running `web.port` and `web.name` to `arg` |
+
+This excerpt is also plain text: `app` in `run:` is a placeholder for your own binary.
+
+```text
+postgres pg { database app_db }
+valkey cache
+
+image api . {
+  arg DB_URL = app_db.url
+  arg VALKEY_PORT = cache.port
+  arg PORT = web.port
+  on dev { arg DEBUG = "1" }
+
+  service web {
+    port 3000
+    route /
+    run: app --port $port
+  }
+}
+```
+
+Declare `port` unconditionally in the service body; an active `on dev { port 5173 }` may still
+override the running port at boot. An `arg` whose expression does not evaluate is a
+`Forkfile:line:col` error that names the `arg`; it is never silently dropped.
 
 Every `service` and hook inside the block inherits the rootfs, the default `workdir`, `use env`
 groups and the bind-mounted project subvolume.
@@ -108,7 +150,7 @@ Top-level resources and named child resources share one flat, globally unique sy
 | Declaration | Local behaviour | Typed properties |
 | :--- | :--- | :--- |
 | `postgres pg { database app_db }` | PostgreSQL 18 (`version` optional) | `app_db.url`, `.host`, `.port`, `.name`, `.user`, `.password` |
-| `redis cache` | Redis 7 (`version` optional) | `cache.url`, `.host`, `.port` |
+| `valkey cache` | Valkey 9 (`version` optional) | `cache.url`, `.host`, `.port` |
 | `s3 uploads` | Private: anonymous `GET` answers `403` | `uploads.url`, `.endpoint`, `.bucket`, `.access_key`, `.secret_key` |
 | <code>s3 assets {<br>  policy public-read<br>  cdn edge<br>}</code> | `public-read` bucket plus a cloud CDN binding | bucket properties + the CDN's `.domain` and `.url` |
 | `domain main` | Primary host only: `<world>.localhost` | `main.name` (bare hostname) |
@@ -145,11 +187,11 @@ lowercase `[a-z0-9-]`, alphanumeric edges; buckets `3..=63` and never IPv4-shape
 domain main
 
 env common {
-  PUBLIC_URL = self.url
-  LOGIN_URL = "${self.url}/login"
-  COOKIE_DOMAIN = main.name
-  SECRET_KEY = secret(SECRET_KEY, random_string(50))
-  THIRD_PARTY_API_URL = var(THIRD_PARTY_API_URL) ?? "https://thirdparty.com"
+    PUBLIC_URL = self.url
+    LOGIN_URL = "${self.url}/login"
+    COOKIE_DOMAIN = main.name
+    SECRET_KEY = secret(SECRET_KEY, random_string(50))
+    THIRD_PARTY_API_URL = var(THIRD_PARTY_API_URL) ?? "https://thirdparty.com"
 }
 ```
 
@@ -179,23 +221,30 @@ A `service` declares one public `port`, exposed as `$port` and injected as `PORT
 
 The first declared `domain` **is** the primary host: `<domain>.name` evaluates to
 `<world>.localhost`, so an unfiltered route and `route / domain <first>` both answer on
-`http://<world>.localhost`; later declared domains only add subdomains.
+`http://<world>.localhost`. Later declared domains only add subdomains.
 
 `strip-prefix` and `rewrite` are mutually exclusive, and a route naming an undeclared `domain`
 fails statically. A service gets its own host by declaring `domain <id>` inline or inside
-`on <expr> { … }`:
+`on <expr> { … }`. The `features` block declares `mail`, so `on mail` can gate the block; `domain main`
+stays first so the world keeps its primary URL.
 
 ```forkfile
 # forkfile: 0.1
 
+features {
+    mail
+}
+
+domain main
+
 on mail {
-  domain mail
-  image mailpit from axllent/mailpit:latest {
-    service mailpit {
-      port 8025
-      route / domain mail
+    domain mail
+    image mailpit from axllent/mailpit:latest {
+        service mailpit {
+            port 8025
+            route / domain mail
+        }
     }
-  }
 }
 ```
 
@@ -203,25 +252,35 @@ on mail {
 # forkfile: 0.1
 
 image backend . {
-  service api {
-    port 8000
-    internal_ports [8081]
-    route exact /healthz
-    pre-deploy: uv run --no-sync alembic upgrade head
-    on dev {
-      before-start when changed(prisma/schema.prisma): @pnpm exec prisma generate
-      run: @uv run uvicorn app.main:app --reload --host 0.0.0.0 --port $port
+    service api {
+        port 8000
+        internal_ports [8081]
+        route exact /healthz
+        pre-deploy: uv run --no-sync alembic upgrade head
+        on dev {
+            before-start when changed(prisma/schema.prisma): @pnpm exec prisma generate
+            run: @uv run uvicorn app.main:app --reload --host 0.0.0.0 --port $port
+        }
     }
-  }
 }
 ```
 
-`before-start when changed(...)` hashes its inputs against `.slipfork/` stamps, so an unchanged step
-skips in under 1 ms and the stamps travel into every fork. An `@`-prefixed tool (`@uv`, `@poetry`,
-`@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go`, `@cargo`) also inserts one
-deduplicated lockfile-watched install node per `(image, lockfile_dir)` — so a hook treats `@<tool>`
-only as that boot-time prequel marker, never as a direct-binary rewrite. Keep it under `on dev`:
-a `dev` world may sync, while a non-`dev` command writes `uv run --no-sync …` itself.
+`before-start when changed(...)` hashes its inputs against `.slipfork/` stamps. An unchanged step
+skips, and the stamps travel into every fork.
+
+In a `dev` world, a node install (`@pnpm`, `@npm`, `@yarn`, `@bun`) writes the world's own
+`node_modules`, overmounted at the same path over the checkout's in every pod of that image. Host
+`pnpm install` is fine and stays on your machine: no pod reads it.
+
+The next `slipfork up` installs into the pods from the lockfile when `pnpm-lock.yaml`,
+`package.json`, `pnpm-workspace.yaml` or `.npmrc` changes. A host `pnpm add` needs nothing else.
+
+An `@`-prefixed tool (`@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`,
+`@go`, `@cargo`) installs its lockfile dependencies once per image before the service starts.
+Keep those tool lines under `on dev`: a `dev` world may sync, while a non-`dev` command writes
+`uv run --no-sync …` itself. A plain `uv run …` in a `run:`, a hook, or `slipfork exec` is also
+safe: in a `dev` world it writes the world's env, never the checkout `.venv`, and a non-`dev` world
+binds no checkout at all.
 
 ```mermaid
 flowchart LR
@@ -238,4 +297,4 @@ flowchart LR
 ## Where next
 
 * [CLI](cli.md) — the verbs that boot, inspect and fork this file.
-* [Getting started](getting-started.md) — a complete file you can boot today.
+* [Tutorial](tutorial.md) — build a world step by step, then fork it.
