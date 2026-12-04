@@ -11,14 +11,15 @@ use std::sync::atomic::Ordering;
 use serde_json::{Value, json};
 
 use super::pty;
-use super::streams::{INTERRUPTED, Renderer, install_sigint, refusal_next};
+use super::streams::{INTERRUPTED, install_sigint, refusal_next};
 use crate::commands::Session;
 use crate::daemon::{DaemonClient, DaemonError};
+use crate::ui::report::StreamRenderer;
 
 /// Parsed `shell` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetArgs {
-    /// Required service, image, postgres, database, or redis id.
+    /// Required service, image, postgres, database, or valkey id.
     pub target: String,
     /// Emit events and a final `{"exit":n}` instead of human output.
     pub json: bool,
@@ -62,7 +63,7 @@ impl Session {
             "target": args.target,
             "tty": false,
         });
-        let mut renderer = Renderer::exec(self.color(), args.json);
+        let mut renderer = StreamRenderer::verbatim(self.renderer());
         let stdin = std::io::stdin();
         let input_fd = stdin.as_raw_fd();
         let mut input = stdin.lock();
@@ -131,17 +132,21 @@ impl Session {
         params: Value,
         json: bool,
     ) -> ExitCode {
-        let (id, master) = match client.call_pty(method, params) {
+        let (id, master, note) = match client.call_pty(method, params) {
             Ok(received) => received,
             Err(error) => return self.exact_fail(&error, method, json),
         };
+        if let Some(note) = note {
+            let _ = self.renderer().write_note(0, &note, &mut std::io::stderr());
+        }
         if let Err(error) = pty::attach(client, &id, &master) {
             drop(master);
             let next = format!("retry `slipfork {method}` from a real terminal");
             return self.report("pty", &error.to_string(), &next, json);
         }
         drop(master);
-        match client.finish_pty(&id, method) {
+        let mut renderer = StreamRenderer::verbatim(self.renderer());
+        match client.finish_pty(&id, method, &mut |event| renderer.event(event)) {
             Ok(value) => match value.get("exit").and_then(Value::as_i64) {
                 Some(code) => exit_status(code),
                 None => self.report(
@@ -160,7 +165,7 @@ impl Session {
         let Some(mut client) = self.existing_daemon(json) else {
             return ExitCode::FAILURE;
         };
-        let mut renderer = Renderer::exec(self.color(), json);
+        let mut renderer = StreamRenderer::verbatim(self.renderer());
         let stdin = std::io::stdin();
         let input_fd = stdin.as_raw_fd();
         let mut input = stdin.lock();
@@ -188,8 +193,8 @@ impl Session {
             return self.report(&error.code, &error.message, &next, true);
         }
         if error.code == "shell-refused" {
-            eprintln!("{}", error.message);
-            return ExitCode::FAILURE;
+            let next = refusal_next(error, verb);
+            return self.report(&error.code, &error.message, &next, false);
         }
         self.stream_fail(error, verb, false)
     }

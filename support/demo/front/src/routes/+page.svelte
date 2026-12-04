@@ -13,8 +13,8 @@
   const host = $derived(data.host || 'demo.localhost');
   const assetUrl = $derived(status?.asset_url ?? `http://assets.${host}/badge.svg`);
   const mailUrl = $derived(status?.mail_url ?? `http://mail.${host}/`);
-  const health = $derived(status?.health ?? { postgres: false, redis: false, s3: false });
-  const activity = $derived(status?.redis?.activity ?? 0);
+  const health = $derived(status?.health ?? { postgres: false, valkey: false, s3: false });
+  const activity = $derived(status?.valkey?.activity ?? 0);
   const world = $derived(status?.world ?? host);
   const branch = $derived(status?.branch ?? 'unknown');
   const scope = $derived(status?.fork ? `fork · ${status.fork}` : 'parent world');
@@ -113,7 +113,7 @@
   </header>
 
   <p class="lede">
-    One world, one stack: PostgreSQL, Redis, two S3 buckets, a background worker and this SvelteKit
+    One world, one stack: PostgreSQL, Valkey, two S3 buckets, a background worker and this SvelteKit
     frontend, all behind <code>{host}</code>. Forking copies code and data in one Btrfs snapshot.
   </p>
 
@@ -129,7 +129,7 @@
       <h2>Dependencies</h2>
       <ul class="health">
         <li class:up={health.postgres}><span class="dot"></span>PostgreSQL <code>app_db</code></li>
-        <li class:up={health.redis}><span class="dot"></span>Redis <code>cache</code></li>
+        <li class:up={health.valkey}><span class="dot"></span>Valkey <code>cache</code></li>
         <li class:up={health.s3}><span class="dot"></span>S3 <code>assets</code></li>
       </ul>
       <p class="meta">{status?.counts?.items ?? 0} items · {status?.counts?.events ?? 0} worker events</p>

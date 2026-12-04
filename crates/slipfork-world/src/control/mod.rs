@@ -3,28 +3,35 @@
 //!
 //! One newline-delimited JSON frame travels over the init's stdin/stdout. stdin is also the
 //! `O_CLOEXEC` lifeline: when the supervisor closes it (or exits), PID 1 stops every pod and exits.
-//! The same frames are also served over `<pods>/control.sock` (mode `0600`) so a separate
+//! The same frames are also served over `<runtime>/slipfork/<digest>.sock` (mode `0600`) so a separate
 //! `slipfork down` / `slipfork restart` process can reach the world without the supervisor.
 
+mod call;
 mod config;
 mod dial;
 mod frames;
+mod oneoff;
+mod socket;
 mod stream;
 
 use std::fmt;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use slipfork_forkfile::{BucketPolicy, SecretValue};
 
+pub use call::{RequestError, request, request_within};
 pub use config::{configure_s3, launch_pod, list_pods, run_once};
 pub use dial::dial_tcp;
 pub use frames::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Stream, check_version,
     decode_init_frame, encode,
 };
+pub use oneoff::{ONEOFF_TIMEOUT, OneOffAnswer, OneOffCall, discard_one_off, launch_one_off};
+pub(crate) use socket::world_digest;
+pub use socket::{console_socket_path, control_socket_path, one_off_socket_path};
 pub use stream::{
     OutputEvent, StreamClient, StreamFrame, StreamInput, exec, exit_code, finish, logs, logs_window,
 };
@@ -32,34 +39,8 @@ pub use stream::{
 use crate::error::{Error, Result};
 use crate::pod::PodSpec;
 
-/// Socket name inside the world's tmpfs pod directory.
-pub const CONTROL_SOCKET: &str = "control.sock";
-
-/// `<pods>/control.sock`, refused before `bind(2)` when `sun_path` would overflow.
-pub fn control_socket_path(pods_root: &Path) -> Result<PathBuf> {
-    unix_path(pods_root.join(CONTROL_SOCKET), "control socket")
-}
-
-/// `<pods>/pty-<seq>.sock`: the `--console-socket` path handed to one `crun exec --tty`.
-pub fn console_socket_path(pods_root: &Path, seq: u64) -> Result<PathBuf> {
-    unix_path(
-        pods_root.join(format!("pty-{seq}.sock")),
-        "PTY console socket",
-    )
-}
-
-fn unix_path(path: PathBuf, label: &str) -> Result<PathBuf> {
-    // `sockaddr_un.sun_path` is 108 bytes including the trailing NUL; keep a safety margin.
-    if path.as_os_str().as_encoded_bytes().len() >= 100 {
-        return Err(Error::Protocol {
-            message: format!(
-                "{label} `{}` exceeds the AF_UNIX path limit",
-                path.display()
-            ),
-        });
-    }
-    Ok(path)
-}
+/// User remedy for a violated or version-skewed NDJSON control frame.
+pub const REMEDY_PROTOCOL: &str = "run `slipfork down` then `slipfork up`, or restart the daemon with `systemctl --user restart slipfork`";
 
 /// One bucket the native S3 server must serve.
 #[derive(Debug, Clone)]

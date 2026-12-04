@@ -6,7 +6,7 @@
 [project]
 site_name = "slipfork"
 site_url = "https://offworldnexus.github.io/slipfork/"
-site_description = "A copy-on-write Btrfs environment for polyglot apps and AI coding agents — your cloud locally in a box."
+site_description = "Compose without Docker: your stack, database and S3 bucket, forkable for agents"
 site_author = "Offworld Nexus"
 copyright = "&copy; 2026 Offworld Nexus"
 
@@ -19,7 +19,7 @@ site_dir = "site"
 
 nav = [
   { "Home" = "index.md" },
-  { "Getting started" = "getting-started.md" },
+  { "Tutorial" = ["tutorial.md", { "Part 1 – Boot your first world" = "tutorial/part-1.md" }, { "Part 2 – Add a database" = "tutorial/part-2.md" }, { "Part 3 – Add the front end" = "tutorial/part-3.md" }, { "Part 4 – Dev and production" = "tutorial/part-4.md" }, { "Part 5 – Fork the world" = "tutorial/part-5.md" }] },
   { "Install" = "install.md" },
   { "The Forkfile" = "forkfile.md" },
   { "CLI" = "cli.md" },
@@ -29,12 +29,18 @@ nav = [
   { "Troubleshooting" = "troubleshooting.md" },
 ]
 
-extra_css = ["brand/brand.css", "stylesheets/extra.css"]
+extra_css = ["brand/brand.css", "stylesheets/extra.css", "stylesheets/asciinema-player.css", "stylesheets/asciinema-cast.css"]
 
-# One classic script, no build step: it colours a `forkfile` fence and nothing
-# else. It loads after the theme bundle, including pages `navigation.instant`
-# swaps in.
-extra_javascript = ["javascripts/forkfile-highlight.js"]
+# Classic scripts, no build step. `forkfile-highlight.js` colours a `forkfile`
+# fence and nothing else. The asciinema player (vendored, Apache-2.0, see
+# `javascripts/asciinema-player.LICENSE`) loads before its init script, which
+# mounts every `.asciinema-cast` on the page. All of them load after the theme
+# bundle, including pages `navigation.instant` swaps in.
+extra_javascript = [
+  "javascripts/forkfile-highlight.js",
+  "javascripts/asciinema-player.min.js",
+  "javascripts/asciinema-init.js",
+]
 
 exclude_docs = """
 /archive/
@@ -50,6 +56,7 @@ exclude_docs = """
 /brand/mascot-compare.png
 /brand/mascot-reference.png
 /brand/mascot-side-by-side.png
+/javascripts/forkfile-highlight.check.mjs
 """
 
 [project.theme]

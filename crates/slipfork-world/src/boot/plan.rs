@@ -84,17 +84,19 @@ impl PlanBuilder<'_> {
                 self.resources.push(ResourceNode {
                     id: postgres.id.clone(),
                     resource: ResourceKind::Postgres,
+                    version: None,
                     databases,
                     buckets: Vec::new(),
                     line: postgres.span.line(),
                 });
             }
-            TopItem::Redis(redis) => self.resources.push(ResourceNode {
-                id: redis.id.clone(),
-                resource: ResourceKind::Redis,
+            TopItem::Valkey(valkey) => self.resources.push(ResourceNode {
+                id: valkey.id.clone(),
+                resource: ResourceKind::Valkey,
+                version: valkey.version_at(self.features).map(str::to_owned),
                 databases: Vec::new(),
                 buckets: Vec::new(),
-                line: redis.span.line(),
+                line: valkey.span.line(),
             }),
             TopItem::S3(s3) => {
                 let policy = s3.policy_at(self.features.active());
@@ -110,6 +112,7 @@ impl PlanBuilder<'_> {
                 self.resources.push(ResourceNode {
                     id: s3.bucket.clone(),
                     resource: ResourceKind::S3,
+                    version: None,
                     databases: Vec::new(),
                     buckets: vec![bucket],
                     line: s3.span.line(),

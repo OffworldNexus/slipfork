@@ -1,4 +1,4 @@
-"""Background worker: BRPOP on the Redis `jobs` list, event rows, 15s heartbeat."""
+"""Background worker: BRPOP on the Valkey `jobs` list, event rows, 15s heartbeat."""
 
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     world = world_id()
-    client = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
-    print(f"[worker] listening on Redis `jobs` for `{world}`", flush=True)
+    client = redis.Redis.from_url(os.environ["VALKEY_URL"], decode_responses=True)
+    print(f"[worker] listening on Valkey `jobs` for `{world}`", flush=True)
     wait_for_schema(world)
     last_beat = 0.0
     while not STOP:
