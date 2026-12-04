@@ -4,7 +4,7 @@ This tutorial begins where part 2 left off. In this part we add a SvelteKit fron
 
 ## The front end
 
-Let's scaffold the front end inside `notes` with the SvelteKit CLI. The flags skip every prompt and install nothing yet, so we can approve a build first:
+Let's scaffold the front end inside `notes` with the SvelteKit CLI. The flags skip every prompt and install nothing yet; we install in a moment:
 
 ```console
 $ npx sv create front --template minimal --types ts --no-add-ons --no-install --package-manager pnpm
@@ -12,15 +12,17 @@ $ npx sv create front --template minimal --types ts --no-add-ons --no-install --
 
 sv creates a `front` folder with a minimal SvelteKit app in TypeScript. It is a second project inside the first, with its own `package.json`.
 
-### Approve the esbuild build
+### Install the dependencies
 
-pnpm 12 stops an install until esbuild's build script is approved, and Vite needs esbuild. Create a file `notes/front/pnpm-workspace.yaml` with the following content:
+sv already wrote `front/pnpm-workspace.yaml` when it created the app, so there is nothing to add:
 
 ```yaml title="notes/front/pnpm-workspace.yaml"
-# lets esbuild run its build script; pnpm 12 stops the install without it
+engineStrict: true
 allowBuilds:
   esbuild: true
 ```
+
+`engineStrict` makes pnpm refuse a Node or pnpm version the project does not support. `allowBuilds` is pnpm's allow-list for dependency build scripts, which pnpm blocks by default; sv has already approved esbuild's.
 
 Install the front's dependencies once:
 
