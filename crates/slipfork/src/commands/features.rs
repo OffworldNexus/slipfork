@@ -168,11 +168,7 @@ impl Session {
                 implies.clone(),
             ]);
             styled.push(vec![
-                if active {
-                    palette.ok("●")
-                } else {
-                    palette.dim("○")
-                },
+                state_mark(palette, active),
                 if active {
                     palette.label(name)
                 } else {
@@ -202,6 +198,15 @@ impl Session {
             ));
         }
         self.renderer().emit_lines_exit(lines)
+    }
+}
+
+/// The state glyph of one feature row: a green `●` when active, the receded `○` otherwise.
+fn state_mark(palette: Palette, active: bool) -> String {
+    if active {
+        palette.ok("●")
+    } else {
+        palette.meta("○")
     }
 }
 
@@ -302,4 +307,19 @@ fn edit_of(change: &str) -> Result<FeatureEdit, ChangeError> {
     change
         .parse::<FeatureEdit>()
         .map_err(|error| (error, CHANGES_NEXT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_mark;
+    use crate::ui::report::Palette;
+
+    #[test]
+    fn the_inactive_marker_is_one_grey_circle_and_bare_with_colour_off() {
+        assert_eq!(
+            state_mark(Palette::new(true), false),
+            "\u{1b}[38;5;244m○\u{1b}[0m"
+        );
+        assert_eq!(state_mark(Palette::new(false), false), "○");
+    }
 }

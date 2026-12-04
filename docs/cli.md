@@ -76,7 +76,7 @@ The relay forwards the child's own escapes untouched; only Slipfork's own output
 
 A service that is not running (failed, crashed, or stopped), or an image id, still runs the command.
 Slipfork starts a fresh one-off pod from the target's image, with the service's env, the dev mount,
-its workdir and the world's `/opt/slipfork/venv`. It prints one dim line first and stops the pod
+its workdir and the world's `/opt/slipfork/venv`. It prints one grey line first and stops the pod
 when the command exits; if it cannot remove the pod, a warning names `slipfork down`. The service's state never changes, so `slipfork ps` still shows
 `web failed` afterwards. `slipfork exec web` without `--` names `slipfork shell web`, and a world
 that is down names `slipfork up`.
@@ -84,7 +84,7 @@ that is down names `slipfork up`.
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY
 $ echo piped | slipfork exec api -- cat    # piped stdin still streams
-$ slipfork exec web -- uv sync             # web crashed at start: one dim line, then a fresh pod
+$ slipfork exec web -- uv sync             # web crashed at start: one grey line, then a fresh pod
 ```
 
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (`~150–365ms`, asserted `< 500ms`)
@@ -175,7 +175,7 @@ registered world or fork is resolved through the daemon's `ps` first.
 
 ## Honest status rows
 
-`ps` and `status` never invent pods. A stopped fork that is still on disk gets one dim row and stays
+`ps` and `status` never invent pods. A stopped fork that is still on disk gets one grey row and stays
 directly usable with `up` and `drop`:
 
 ```console
@@ -200,8 +200,8 @@ orphans. An uncompilable or missing `Forkfile` does the same while live pods sta
 and the next `up` clears it. A stopped fork row works with `slipfork up feat-auth` or
 `slipfork drop feat-auth`.
 
-Stopping the root world never hides its forks: the root row turns dim
-(`○ acme-shop  ~/projects/acme-shop  stopped`), every stopped `.forks/*` sibling prints the same dim
+Stopping the root world never hides its forks: the root row turns grey
+(`○ acme-shop  ~/projects/acme-shop  stopped`), every stopped `.forks/*` sibling prints the same grey
 row, and every running fork keeps its `●` header.
 
 Inside `~/projects/acme-shop/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
@@ -210,7 +210,7 @@ Inside `~/projects/acme-shop/.forks/<fork>`, `ps` scopes strictly to that one fo
 
 Green marks `running` and `ready`; cyan marks `cached` and `up to date`; yellow marks `built`,
 `pulled` and `orphaned`; bold red marks `failed` and `stopped`. URLs are bold cyan and underlined,
-copyable `next:` commands are bold green, and paths, stopped forks and secondary prose stay dim.
+copyable `next:` commands are cyan, and paths, stopped forks and secondary prose stay grey.
 
 Columns size to the longest id, so a long target never shears the tree.
 
