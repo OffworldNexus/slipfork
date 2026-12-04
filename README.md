@@ -65,7 +65,7 @@ Checkout dependencies, database pages and bucket objects already live on Btrfs, 
 | `slipfork drop feat-auth` | Stop the fork and delete its snapshots |
 | `slipfork status` | One tree of every running world and its forks |
 | `slipfork logs -f api` | Stream merged logs with one labelled column per service |
-| `slipfork shell pg` | An interactive psql session; `slipfork shell api` for bash, `slipfork shell cache` for redis-cli |
+| `slipfork shell pg` | An interactive psql session; `slipfork shell api` for bash, `slipfork shell cache` for valkey-cli |
 | `slipfork features +mail` | Show features, or persist `+mail`/`-dev`/`reset` for the next boot |
 | `slipfork down` | Stop the world, keep the data subvolumes |
 
