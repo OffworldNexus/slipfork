@@ -25,18 +25,20 @@ ASSUME_YES=0
 DEVELOP=0
 DEVELOP_REF=""
 
+# Never SGR 2 (dim): many terminals render it as the default foreground, which
+# erases the role. Matches crates/slipfork/src/ui/report/palette.rs.
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
-    bold=$(printf '\033[1m'); cyan=$(printf '\033[36m'); dim=$(printf '\033[2m')
+    bold=$(printf '\033[1m'); cyan=$(printf '\033[36m')
     green=$(printf '\033[32m'); red=$(printf '\033[31m'); yellow=$(printf '\033[33m')
     reset=$(printf '\033[0m')
 else
-    bold="" cyan="" dim="" green="" red="" yellow="" reset=""
+    bold="" cyan="" green="" red="" yellow="" reset=""
 fi
 
 say() { printf '%s\n' "$*"; }
 info() { printf '%s%s%s\n' "$cyan" "$*" "$reset"; }
 warn() {
-    printf '%s%swarning:%s %s\n' "$yellow" "$dim" "$reset" "$1" >&2
+    printf '%swarning:%s %s\n' "$yellow" "$reset" "$1" >&2
     shift
     [ "$#" -eq 0 ] || printf '%s\n' "$@" >&2
 }
