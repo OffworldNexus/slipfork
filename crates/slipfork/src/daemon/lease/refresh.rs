@@ -15,13 +15,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use slipfork_forkfile::boot::stamp_of;
-use slipfork_world::WorldName;
+use slipfork_world::{PROJECT_STATE_DIR, WorldName};
 
 use super::desired_for;
 use crate::daemon::Failure;
 
-/// Slipfork's own bookkeeping directory: stamps and this refresh never count as checkout changes.
-const BOOKKEEPING: &str = ".slipfork";
 /// The refresh record, `<project>/.slipfork/uv-refresh.json`.
 const REFRESH_FILE: &str = "uv-refresh.json";
 /// The lockfile a `uv sync` step may rewrite.
@@ -70,7 +68,8 @@ fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<PathBuf, String>) -> io
         let entry = entry?;
         let path = entry.path();
         let relative = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-        if relative == Path::new(BOOKKEEPING) {
+        // Slipfork's own bookkeeping: stamps and this refresh never count as checkout changes.
+        if relative == Path::new(PROJECT_STATE_DIR) {
             continue;
         }
         let kind = entry.file_type()?;
@@ -131,11 +130,11 @@ pub(crate) fn clear(project: &Path) {
 }
 
 fn path(project: &Path) -> PathBuf {
-    project.join(BOOKKEEPING).join(REFRESH_FILE)
+    project.join(PROJECT_STATE_DIR).join(REFRESH_FILE)
 }
 
 fn write(project: &Path, refresh: &Refresh) -> io::Result<()> {
-    fs::create_dir_all(project.join(BOOKKEEPING))?;
+    fs::create_dir_all(project.join(PROJECT_STATE_DIR))?;
     let bytes = serde_json::to_vec(refresh).map_err(io::Error::other)?;
     fs::write(path(project), bytes)
 }

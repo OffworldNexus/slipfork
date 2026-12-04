@@ -80,8 +80,9 @@ pub use error::{Error, NameKind, Result};
 pub use fdpass::{PAYLOAD_CAP, recv_fd, send_fd};
 pub use identity::{Account, Identity, IdentityError};
 pub use layout::{
-    FORKS_DIR, ForkDir, ForkName, PODS_DIR, ProjectScope, STORE_DIR, StoreLayout, WorldName,
-    checkout_chain, fork_checkout, fork_checkouts, fork_under, fork_world_id, project_root,
+    FORKS_DIR, ForkDir, ForkName, PODS_DIR, PROJECT_STATE_DIR, ProjectScope, STORE_DIR,
+    StoreLayout, WorldName, checkout_chain, fork_checkout, fork_checkouts, fork_under,
+    fork_world_id, project_root,
 };
 pub use ledger::{
     Access, ChainEntry, ConvergeAction, ConvergeInput, ForkLedger, ForkRequest, ForkRow,
