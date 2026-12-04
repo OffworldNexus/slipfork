@@ -13,7 +13,8 @@ Protects:
 
 Adding new critical test files (including untracked files) is always allowed.
 Modifying or deleting an existing critical test requires an explicit covering glob
-in the assigned plan node's `paths`.
+in the `## Paths` section of the GitHub issue the slice delivers (`--issue <n>`),
+or passed directly with `--paths <glob>...`. Without either, the guard only reports.
 """
 
 from __future__ import annotations
@@ -129,47 +130,48 @@ def _unquote(value: str) -> str:
     return value
 
 
-def parse_node_paths(node_file: Path) -> list[str]:
-    lines = node_file.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0].strip() != "---":
-        msg = f"{node_file}: no YAML frontmatter"
-        raise GuardError(msg)
+REPO_SLUG: Final = "OffworldNexus/slipfork"
+PATHS_HEADING: Final = re.compile(r"^##\s+Paths\s*$", re.IGNORECASE)
+BACKTICKED: Final = re.compile(r"`([^`]+)`")
+
+
+def parse_issue_paths(body: str) -> list[str]:
+    """Return the backticked globs of an issue body's `## Paths` section."""
     paths: list[str] = []
     in_paths = False
-    for line in lines[1:]:
-        stripped = line.strip()
-        if stripped == "---":
-            break
-        if in_paths and stripped.startswith("- "):
-            paths.append(_unquote(stripped[2:].strip()))
-            continue
-        if in_paths and stripped:
-            in_paths = False
-        if stripped.startswith("paths:"):
+    for line in body.splitlines():
+        if PATHS_HEADING.match(line.strip()):
             in_paths = True
-            inline = stripped[len("paths:") :].strip()
-            if inline.startswith("[") and inline.endswith("]"):
-                paths.extend(
-                    _unquote(item.strip())
-                    for item in inline[1:-1].split(",")
-                    if item.strip()
-                )
+            continue
+        if in_paths and line.startswith("## "):
+            break
+        if in_paths:
+            paths.extend(match.strip() for match in BACKTICKED.findall(line))
     return paths
 
 
-def find_node_file(repo: Path, node_id: str) -> Path:
-    matches = sorted(
-        path
-        for path in (repo / "plan" / "nodes").rglob("NODE.md")
-        if path.parent.name == node_id
+def fetch_issue_body(issue: int) -> str:
+    completed = subprocess.run(
+        [
+            "gh",
+            "issue",
+            "view",
+            str(issue),
+            "-R",
+            REPO_SLUG,
+            "--json",
+            "body",
+            "--jq",
+            ".body",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    if not matches:
-        msg = f"no plan node named {node_id!r} under {repo / 'plan' / 'nodes'}"
+    if completed.returncode != 0:
+        msg = f"gh issue view {issue} failed ({completed.returncode}): {completed.stderr.strip()}"
         raise GuardError(msg)
-    if len(matches) > 1:
-        msg = f"ambiguous node id {node_id!r}"
-        raise GuardError(msg)
-    return matches[0]
+    return completed.stdout
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -224,16 +226,24 @@ def _describe(finding: Finding) -> str:
     elif finding.pattern is not None:
         verdict = f"authorized by {finding.pattern}"
     else:
-        verdict = "VIOLATION: not covered by any node path"
+        verdict = "VIOLATION: not covered by any authorized path"
     return f"  {status}  {finding.change.path}  [{verdict}]"
 
 
 def _run(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     changes = changed_files(repo, args.base)
+    source: str | None = None
     patterns: list[str] = []
-    if args.node is not None:
-        patterns = parse_node_paths(find_node_file(repo, args.node))
+    if args.issue is not None:
+        source = f"issue #{args.issue}"
+        patterns = parse_issue_paths(fetch_issue_body(args.issue))
+        if not patterns:
+            msg = f"{source} has no backticked globs under a `## Paths` heading"
+            raise GuardError(msg)
+    elif args.paths:
+        source = "--paths"
+        patterns = list(args.paths)
     findings = evaluate(changes, patterns)
 
     print(f"critical-guard: {args.base}..working tree, {len(changes)} changed file(s)")
@@ -244,21 +254,23 @@ def _run(args: argparse.Namespace) -> int:
         print(_describe(finding))
 
     violations = [finding for finding in findings if finding.is_violation]
-    if args.node is None or args.report:
+    if source is None or args.report:
         return EXIT_OK
     if violations:
         print(
-            f"critical-guard: FAILED: {len(violations)} unauthorized protected test change(s) in {args.node}."
+            f"critical-guard: FAILED: {len(violations)} unauthorized protected test change(s) for {source}."
         )
         return EXIT_VIOLATIONS
-    print(f"critical-guard: OK: authorized by {args.node}")
+    print(f"critical-guard: OK: authorized by {source}")
     return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Guard protected critical tests.")
     parser.add_argument("--base", required=True)
-    parser.add_argument("--node", default=None)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--issue", type=int, default=None)
+    scope.add_argument("--paths", nargs="+", default=None)
     parser.add_argument("--repo", default=Path(), type=Path)
     parser.add_argument("--report", action="store_true")
     args = parser.parse_args(argv)

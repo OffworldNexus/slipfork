@@ -8,6 +8,18 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "gh pr create*"
+    effect: allow
+  - action: shell
+    resource: "gh pr edit*"
+    effect: allow
+  - action: shell
+    resource: "gh pr ready*"
+    effect: allow
+  - action: shell
+    resource: "gh pr comment*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -23,15 +35,9 @@ permissions:
   - action: subagent
     resource: explore
     effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
-    effect: deny
 ---
 
-You are the Slipfork **architect** (expensive tier). Always invoked after `plan.py escalate`.
+You are the Slipfork **architect** (expensive tier). Always invoked after an `Escalated to architect: <reason>.` issue comment. Work in the worktree your brief names; given an issue outside any epic, create its `<n>-<slug>` branch and worktree from `origin/develop`, commit your spec changes with explicit paths, push it (its own call) and open the PR (`Closes #<n>`). Owner questions you surface become the parent's `kind:human` issue: report them as `BLOCK_KIND` with options and a recommendation.
 
 Load skills `dx-first`, `engineering-laws`, `rust-standards`, and `testing`.
 

@@ -1,8 +1,8 @@
 /**
  * Slipfork harness plugin: composition root.
  *
- *  - Autopilot: keeps the top-level `conductor` running while `plan/AUTOPILOT` is "on",
- *    and halts immediately when open `direction-challenge` or `missing-input` items block work.
+ *  - Autopilot: keeps the top-level `conductor` running while `.opencode/state/AUTOPILOT` is "on".
+ *    Owner questions never stop it: they are `kind:human` issues blocking only their dependents.
  *
  * Uses OpenCode V2's plain `{ id, setup }` promise plugin contract so zero `node_modules` are needed.
  */

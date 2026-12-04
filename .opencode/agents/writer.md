@@ -8,6 +8,33 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "git add *"
+    effect: deny
+  - action: shell
+    resource: "git -C * add *"
+    effect: deny
+  - action: shell
+    resource: "git commit *"
+    effect: deny
+  - action: shell
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
+    effect: deny
   - action: subagent
     resource: "*"
     effect: deny
@@ -17,12 +44,6 @@ permissions:
   - action: subagent
     resource: researcher
     effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
-    effect: deny
 ---
 
 You are the Slipfork **writer** for the clean-sheet `specs/` suite (`01-forkfile.md`,
@@ -31,7 +52,7 @@ problem-first `README.md` / packaging install docs. Target **3–5 total tool ca
 **zero `RESULT.md` files**:
 
 1. **Single-Call Upstream-Grounded Discovery (1–2 calls max):**
-   - Batch discovery into **one** `shell` call reading `NODE.md`, `specs/`, `TESTING_PLAN.md`,
+   - Batch discovery into **one** `shell` call reading the issue text in your brief, `specs/`, `TESTING_PLAN.md`,
      shipped CLI surface (`crates/slipfork/src/**`), target files, and upstream reference code
      (`vendor/**`, plus a quick `uv run --no-project python -c ...` probe in that same call if
      verifying edge-case behavior).

@@ -8,17 +8,38 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
-  - action: edit
-    resource: "*"
+  - action: shell
+    resource: "git add *"
     effect: deny
-  - action: subagent
-    resource: "*"
+  - action: shell
+    resource: "git -C * add *"
     effect: deny
   - action: shell
     resource: "git commit *"
     effect: deny
   - action: shell
-    resource: "git add *"
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
+    effect: deny
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
     effect: deny
 ---
 

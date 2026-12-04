@@ -1,4 +1,4 @@
-"""Unit tests for Slipfork harness tools (`plan.py`, `guard.py`, `critical_guard.py`)."""
+"""Unit tests for Slipfork harness tools (`guard.py`, `critical_guard.py`, `check_docs_honesty.py`)."""
 
 from __future__ import annotations
 
@@ -27,23 +27,9 @@ def _load_tool(name: str) -> ModuleType:
     return mod
 
 
-plan_mod = _load_tool("plan")
 guard_mod = _load_tool("guard")
 crit_mod = _load_tool("critical_guard")
 docs_honesty_mod = _load_tool("check_docs_honesty")
-
-
-def _init_plan(tmp_path: Path):
-    root = tmp_path / "plan"
-    (root / "nodes").mkdir(parents=True)
-    (root / "HUMAN.md").write_text("# HUMAN inbox\n", encoding="utf-8")
-    (root / "ESCALATIONS.md").write_text(
-        "# Escalations\n\n| time | node | to | by | reason |\n|---|---|---|---|---|\n",
-        encoding="utf-8",
-    )
-    (root / "JOURNAL.md").write_text("# Plan Journal\n", encoding="utf-8")
-    (root / "AUTOPILOT").write_text("off\n", encoding="utf-8")
-    return plan_mod.PlanTree(root, clock=lambda: "2026-11-14T12:00")
 
 
 def _git_repo(tmp_path: Path) -> Path:
@@ -68,104 +54,6 @@ class ToolsTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp_path = Path(self._tmp.name)
-
-    def test_globs_overlap_precision(self) -> None:
-        self.assertTrue(
-            plan_mod.globs_overlap(
-                "crates/slipfork-forkfile/**", "crates/slipfork-forkfile/src/lib.rs"
-            )
-        )
-        self.assertTrue(
-            plan_mod.globs_overlap("docs/design/*.md", "docs/design/core.md")
-        )
-        self.assertFalse(
-            plan_mod.globs_overlap(
-                "crates/slipfork-forkfile/**", "crates/slipfork-dag/**"
-            )
-        )
-        self.assertFalse(plan_mod.globs_overlap("docs/index.md", "docs/snow-modes.md"))
-
-    def test_single_writer_path_lock_blocks_overlapping_active_nodes(self) -> None:
-        tmp_path = self.tmp_path
-        tree = _init_plan(tmp_path)
-        body = "# Goal\n\nG\n\n# Acceptance\n\n- [ ] ok\n"
-        tree.create(
-            None,
-            plan_mod.NewNode("M1", "milestone", None, [], [], 1, "ready", body, "M1"),
-            "strategist",
-        )
-        t1 = tree.create(
-            "M1",
-            plan_mod.NewNode(
-                "Task 1",
-                "task",
-                "implementer",
-                [],
-                ["crates/slipfork-forkfile/**"],
-                1,
-                "ready",
-                body,
-                None,
-            ),
-            "planner",
-        )
-        t2 = tree.create(
-            "M1",
-            plan_mod.NewNode(
-                "Task 2",
-                "task",
-                "implementer",
-                [],
-                ["crates/slipfork-forkfile/src/lib.rs"],
-                2,
-                "ready",
-                body,
-                None,
-            ),
-            "planner",
-        )
-        t3 = tree.create(
-            "M1",
-            plan_mod.NewNode(
-                "Task 3",
-                "task",
-                "implementer",
-                [],
-                ["crates/slipfork-dag/**"],
-                2,
-                "ready",
-                body,
-                None,
-            ),
-            "planner",
-        )
-
-        tree.set_status(t1, "active", "lead", None)
-        with self.assertRaisesRegex(plan_mod.PlanError, "single-writer path lock"):
-            tree.set_status(t2, "active", "lead", None)
-
-        # Disjoint crate activates cleanly!
-        tree.set_status(t3, "active", "lead", None)
-        self.assertEqual(tree.validate(), [])
-
-    def test_typed_human_inbox_lifecycle(self) -> None:
-        tmp_path = self.tmp_path
-        tree = _init_plan(tmp_path)
-        hid = tree.human_add(
-            "Need DI decision", "M1", "architect", "direction-challenge"
-        )
-        self.assertEqual(hid, "H-001")
-        open_items = tree.human_open()
-        self.assertEqual(len(open_items), 1)
-        self.assertIn("[direction-challenge]", open_items[0])
-        self.assertEqual(tree.human_answered(), [])
-
-        # Simulate human writing an answer
-        human_md = tree.root / "HUMAN.md"
-        human_md.write_text(
-            human_md.read_text(encoding="utf-8") + "Use local mode.\n", encoding="utf-8"
-        )
-        self.assertEqual(tree.human_answered(), ["H-001"])
 
     def test_guard_rejects_derived_marker_and_secret_env(self) -> None:
         tmp_path = self.tmp_path
@@ -227,110 +115,90 @@ class ToolsTests(unittest.TestCase):
             self.assertIn("raw print", reasons[relative])
             planted.unlink()
 
+    def test_critical_guard_reads_globs_from_the_issue_paths_section(self) -> None:
+        body = (
+            "## Goal\nShip it.\n\n## Context\n- `crates/elsewhere/src/lib.rs:1` is context only\n\n"
+            "## Paths\n`crates/slipfork-world/src/**`, `crates/slipfork-world/tests/**`\n\n"
+            "## Acceptance\n- [ ] `cargo test -p slipfork-world`\n"
+        )
+        self.assertEqual(
+            crit_mod.parse_issue_paths(body),
+            ["crates/slipfork-world/src/**", "crates/slipfork-world/tests/**"],
+        )
+        self.assertEqual(crit_mod.parse_issue_paths("## Goal\nno paths here\n"), [])
+
+    def _committed_repo_with(
+        self, relative: str, content: str
+    ) -> tuple[Path, Path, str]:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+        repo = _git_repo(self.tmp_path)
+        tracked = repo / relative
+        tracked.parent.mkdir(parents=True)
+        tracked.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env)
+        subprocess.run(
+            ["git", "commit", "--no-gpg-sign", "-m", "init"],
+            cwd=repo,
+            check=True,
+            env=env,
+        )
+        base = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+        return repo, tracked, base
+
     def test_critical_guard_allows_untracked_addition_and_blocks_unauthorized_edit(
         self,
     ) -> None:
-        tmp_path = self.tmp_path
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
-        repo = _git_repo(tmp_path)
-        crit_file = (
-            repo / "crates" / "slipfork-forkfile" / "tests" / "critical_modes.rs"
+        repo, crit_file, base = self._committed_repo_with(
+            "crates/slipfork-forkfile/tests/critical_modes.rs", "#[test] fn a() {}\n"
         )
-        crit_file.parent.mkdir(parents=True)
-        crit_file.write_text("#[test] fn a() {}\n", encoding="utf-8")
-        node_dir = repo / "plan" / "nodes" / "M1" / "M1.1"
-        node_dir.mkdir(parents=True)
-        (node_dir / "NODE.md").write_text(
-            "---\nid: M1.1\npaths: [crates/slipfork-dag/**]\n---\n# Goal\n\n# Acceptance\n- [ ] ok\n",
-            encoding="utf-8",
-        )
-        subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env)
-        subprocess.run(
-            ["git", "commit", "--no-gpg-sign", "-m", "init"],
-            cwd=repo,
-            check=True,
-            env=env,
-        )
-        base = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        ).stdout.strip()
+        guard = ["--repo", str(repo), "--base", base, "--paths"]
 
-        # 1. Brand-new untracked critical test is always allowed.
+        # 1. A brand-new untracked critical test is always allowed.
         new_crit = repo / "crates" / "slipfork-dag" / "tests" / "critical_dag.rs"
         new_crit.parent.mkdir(parents=True)
         new_crit.write_text("#[test] fn b() {}\n", encoding="utf-8")
-        self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.1"]), 0
-        )
+        self.assertEqual(crit_mod.main([*guard, "crates/slipfork-dag/**"]), 0)
 
-        # 2. Editing existing critical_modes.rs without covering path fails!
+        # 2. Editing the existing critical test without a covering path fails.
         crit_file.write_text("#[test] fn weakened() {}\n", encoding="utf-8")
-        self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.1"]), 1
-        )
+        self.assertEqual(crit_mod.main([*guard, "crates/slipfork-dag/**"]), 1)
 
-        # 3. Authorizing crates/slipfork-forkfile/tests/** in NODE.md passes!
-        (node_dir / "NODE.md").write_text(
-            "---\nid: M1.1\npaths: [crates/slipfork-forkfile/tests/**]\n---\n# Goal\n\n# Acceptance\n- [ ] ok\n",
-            encoding="utf-8",
-        )
+        # 3. A covering glob authorizes it; without any scope the guard only reports.
         self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.1"]), 0
+            crit_mod.main([*guard, "crates/slipfork-forkfile/tests/**"]), 0
         )
+        self.assertEqual(crit_mod.main(["--repo", str(repo), "--base", base]), 0)
 
     def test_critical_guard_protects_opencode_plugin_tests(self) -> None:
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
-        repo = _git_repo(self.tmp_path)
-        plugin_test = repo / "packages" / "opencode-slipfork" / "tests" / "e2e.test.ts"
-        plugin_test.parent.mkdir(parents=True)
-        plugin_test.write_text("test('e2e', () => {});\n", encoding="utf-8")
-        node_dir = repo / "plan" / "nodes" / "M1" / "M1.181"
-        node_dir.mkdir(parents=True)
-        (node_dir / "NODE.md").write_text(
-            "---\nid: M1.181\npaths: [packages/opencode-slipfork/src/**]\n---\n# Goal\n\n# Acceptance\n- [ ] ok\n",
-            encoding="utf-8",
+        repo, plugin_test, base = self._committed_repo_with(
+            "packages/opencode-slipfork/tests/e2e.test.ts", "test('e2e', () => {});\n"
         )
-        subprocess.run(["git", "add", "."], cwd=repo, check=True, env=env)
-        subprocess.run(
-            ["git", "commit", "--no-gpg-sign", "-m", "init"],
-            cwd=repo,
-            check=True,
-            env=env,
-        )
-        base = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        ).stdout.strip()
+        guard = ["--repo", str(repo), "--base", base, "--paths"]
 
         # 1. A brand-new untracked plugin suite is always allowed.
-        new_suite = plugin_test.with_name("contract.test.ts")
-        new_suite.write_text("test('contract', () => {});\n", encoding="utf-8")
+        plugin_test.with_name("contract.test.ts").write_text(
+            "test('contract', () => {});\n", encoding="utf-8"
+        )
         self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.181"]), 0
+            crit_mod.main([*guard, "packages/opencode-slipfork/src/**"]), 0
         )
 
         # 2. Editing a tracked plugin suite without a covering path fails.
         plugin_test.write_text("test('e2e weakened', () => {});\n", encoding="utf-8")
         self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.181"]), 1
+            crit_mod.main([*guard, "packages/opencode-slipfork/src/**"]), 1
         )
 
         # 3. Authorizing packages/opencode-slipfork/tests/** passes.
-        (node_dir / "NODE.md").write_text(
-            "---\nid: M1.181\npaths: [packages/opencode-slipfork/tests/**]\n---\n# Goal\n\n# Acceptance\n- [ ] ok\n",
-            encoding="utf-8",
-        )
         self.assertEqual(
-            crit_mod.main(["--repo", str(repo), "--base", base, "--node", "M1.181"]), 0
+            crit_mod.main([*guard, "packages/opencode-slipfork/tests/**"]), 0
         )
 
     def test_docs_honesty_rejects_vaporware_subcommands_in_published_docs(self) -> None:

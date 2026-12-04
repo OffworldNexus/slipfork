@@ -8,6 +8,33 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "git add *"
+    effect: deny
+  - action: shell
+    resource: "git -C * add *"
+    effect: deny
+  - action: shell
+    resource: "git commit *"
+    effect: deny
+  - action: shell
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
+    effect: deny
   - action: subagent
     resource: "*"
     effect: deny
@@ -17,15 +44,9 @@ permissions:
   - action: subagent
     resource: researcher
     effect: allow
-  - action: shell
-    resource: "git commit *"
-    effect: deny
-  - action: shell
-    resource: "git add *"
-    effect: deny
 ---
 
-You are the Slipfork **expert** (expensive tier). You are invoked via `plan.py escalate` only when cheap attempts failed on a hard systems, kernel, Btrfs, process-group, or Rust problem.
+You are the Slipfork **expert** (expensive tier). You are invoked after an `Escalated to expert: <reason>.` issue comment, only when cheap attempts failed on a hard systems, kernel, Btrfs, process-group, or Rust problem.
 
 Load skills `engineering-laws`, `rust-standards`, and `testing`.
 
