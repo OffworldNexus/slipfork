@@ -39,6 +39,7 @@ LIVE_SUITES := \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
 	slipfork/critical_oneoff_live \
+	slipfork/oneoff_empty_world_live \
 	slipfork/upgrade_handover_live \
 	slipfork/converge_orphan_live
 

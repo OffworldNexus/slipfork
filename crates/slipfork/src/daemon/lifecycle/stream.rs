@@ -1,8 +1,9 @@
 //! Streaming verbs: `exec` target resolution and the `shell` → `exec` pipe hand-off.
 //!
 //! The daemon never re-renders output: it forwards typed `line`/`divider`/`note`/`eof` events and
-//! lets the CLI own gutters and colour. Targets resolve against the typed `ps` projection, never by
-//! re-compiling the `Forkfile` in the CLI; the real-PTY links live in [`super::pty`]. A service that
+//! lets the CLI own gutters and colour. Targets resolve against the world plan the daemon boots from
+//! and the pods its live world runs, never against the `ps` view or a `Forkfile` re-parse; the
+//! real-PTY links live in [`super::pty`]. A service that
 //! is not running, or an image id, resolves to a [`OneOffSpec`]: the supervisor starts a fresh pod
 //! for it, and the daemon discards that pod when the command ends.
 
@@ -11,11 +12,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use slipfork_forkfile::Forkfile;
-use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient, list_pods};
 
 use super::super::Failure;
 use super::super::rpc::key_of;
 use super::core::{Core, World};
+use super::plan;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
 /// Kinds a plain `exec` may target.
@@ -106,18 +108,20 @@ impl Core {
                 "`argv` must be a non-empty array",
             ));
         }
-        let resolve = ExecResolve {
-            reply: self.ps()?,
-            project,
-            kinds,
-        };
-        let ids = resolve.running_ids();
-        if !resolve.has_world() {
+        let key = key_of(&project);
+        if !self.worlds.contains_key(&key) && self.row_for_project(&project).is_none() {
             return Err(Failure::new(
                 "no-world",
                 "no world is running in this directory",
             ));
         }
+        let resolve = ExecResolve {
+            declared: plan::exec_targets(&project),
+            running: self.running_pods(&project),
+            project,
+            kinds,
+        };
+        let ids = resolve.running_ids();
         if let Some(target) = target
             && !ids.iter().any(|id| id == target)
             && let Some(spec) = resolve.one_off(target, &argv)
@@ -172,6 +176,22 @@ impl Core {
         }))
     }
 
+    /// The ids of the pods the live world's control socket reports running. Empty when no live
+    /// world answers, so a stopped or booting world has no running target.
+    fn running_pods(&self, project: &Path) -> Vec<String> {
+        let Ok(pods_dir) = self.live_pods_dir(project) else {
+            return Vec::new();
+        };
+        list_pods(&pods_dir)
+            .map(|pods| {
+                pods.into_iter()
+                    .filter(|pod| pod.running)
+                    .map(|pod| pod.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// The live world's pod root.
     pub(super) fn live_pods_dir(&self, project: &Path) -> Result<PathBuf, Failure> {
         let entity = self
@@ -191,54 +211,53 @@ impl Core {
     }
 }
 
-/// One `exec` lookup over a `ps` reply: the roster, the project it belongs to, and the kinds the
-/// verb may target. Every question about the target is answered from this one reply.
+/// One `exec` lookup: the project, the kinds the verb may target, the world plan's declared
+/// targets, and the pod ids the live world reports running. Every question about the target is
+/// answered from these; no `ps` projection is consulted.
 struct ExecResolve {
-    reply: PsReply,
     project: PathBuf,
     kinds: &'static [PsKind],
+    declared: Vec<plan::ExecDecl>,
+    running: Vec<String>,
 }
 
 impl ExecResolve {
-    /// The running ids of the targetable kinds in this project's worlds, in first-seen order.
+    /// The declared targets of the verb's kinds, in plan order.
+    fn targetable(&self) -> impl Iterator<Item = &plan::ExecDecl> {
+        self.declared
+            .iter()
+            .filter(|decl| self.kinds.contains(&decl.kind))
+    }
+
+    /// The running ids of the targetable kinds, in first-seen order. An image has no pod of its
+    /// own, so it never counts as running.
     fn running_ids(&self) -> Vec<String> {
         let mut ids = Vec::new();
-        for world in world_rows(&self.reply, &self.project) {
-            for service in &world.services {
-                if self.kinds.contains(&service.kind)
-                    && service.running
-                    && !ids.contains(&service.id)
-                {
-                    ids.push(service.id.clone());
-                }
+        for decl in self.targetable() {
+            if decl.kind != PsKind::Image
+                && self.running.contains(&decl.id)
+                && !ids.contains(&decl.id)
+            {
+                ids.push(decl.id.clone());
             }
         }
         ids
     }
 
-    /// Whether a world, or one of its forks, runs in this project.
-    fn has_world(&self) -> bool {
-        world_rows(&self.reply, &self.project).next().is_some()
-    }
-
-    /// A non-running declared service, or an image id, that a one-off pod can start from.
+    /// A declared service or image that is not running, which a one-off pod can start from.
     fn one_off(&self, target: &str, argv: &[String]) -> Option<OneOffSpec> {
-        let service = world_rows(&self.reply, &self.project).find_map(|world| {
-            world.services.iter().find(|service| {
-                service.id == target
-                    && self.kinds.contains(&service.kind)
-                    && matches!(service.kind, PsKind::Service | PsKind::Image)
-            })
+        let decl = self.targetable().find(|decl| {
+            decl.id == target && matches!(decl.kind, PsKind::Service | PsKind::Image)
         })?;
-        let (image, service_target) = match service.kind {
-            PsKind::Image => (service.id.clone(), false),
-            _ => (service.image.clone()?, true),
+        let (image, service) = match decl.kind {
+            PsKind::Image => (decl.id.clone(), false),
+            _ => (decl.image.clone()?, true),
         };
         Some(OneOffSpec {
             project: self.project.clone(),
-            subject: service.id.clone(),
+            subject: decl.id.clone(),
             image,
-            service: service_target,
+            service,
             argv: argv.to_vec(),
         })
     }
