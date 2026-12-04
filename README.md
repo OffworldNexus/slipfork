@@ -43,6 +43,33 @@ $ curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh
 
 The walkthrough builds a Python app from an empty folder; start it at [Getting started](https://offworldnexus.github.io/slipfork/#getting-started).
 
+## Supporting services
+
+Slipfork runs the services your app depends on, declared in the Forkfile beside the app.
+
+```forkfile
+# forkfile: 0.1
+postgres pg { database app_db }
+valkey cache
+s3 uploads
+```
+
+| Service | Forkfile keyword | What you get |
+| :--- | :--- | :--- |
+| PostgreSQL 18 | [`postgres pg { database app_db }`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port`, `name`, `user`, `password` |
+| Valkey | [`valkey cache`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port` |
+| S3-compatible buckets | [`s3 uploads`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
+
+Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`.
+
+Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
+
+### Planned, not in 0.2.0
+
+These services are not shipped in 0.2.0.
+
+MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit (local SMTP catcher)
+
 ## Worlds and forks
 
 A **world** is the running stack declared by one `Forkfile`. A **fork** is a copy-on-write snapshot of that world and your checkout, booted on its own URL.

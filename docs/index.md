@@ -153,3 +153,30 @@ hello from hello
 ```
 
 The [tutorial](tutorial/part-1.md) continues from here: a FastAPI API on PostgreSQL, a SvelteKit front, then a fork.
+
+## Supporting services
+
+Slipfork runs the services your app depends on, declared in the Forkfile beside the app.
+
+```forkfile
+# forkfile: 0.1
+postgres pg { database app_db }
+valkey cache
+s3 uploads
+```
+
+| Service | Forkfile keyword | What you get |
+| :--- | :--- | :--- |
+| PostgreSQL 18 | [`postgres pg { database app_db }`](forkfile.md#resources) | `url`, `host`, `port`, `name`, `user`, `password` |
+| Valkey | [`valkey cache`](forkfile.md#resources) | `url`, `host`, `port` |
+| S3-compatible buckets | [`s3 uploads`](forkfile.md#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
+
+Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`.
+
+Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
+
+### Planned, not in 0.2.0
+
+These services are not shipped in 0.2.0.
+
+MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit (local SMTP catcher)
