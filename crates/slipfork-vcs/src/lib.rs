@@ -11,6 +11,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod exclude;
+
+pub use exclude::GitExclude;
+
 /// Whether a checkout carries uncommitted or untracked work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dirty {
@@ -42,6 +46,13 @@ pub enum VcsError {
         /// The first line of `git`'s own refusal.
         reason: String,
     },
+    /// The repository's exclude file could not be read or appended to.
+    ExcludeFile {
+        /// The exclude file git reads for this checkout.
+        path: PathBuf,
+        /// The operating-system error, already one line.
+        reason: String,
+    },
     /// Any other `git` invocation failed.
     Command {
         /// What the call was trying to read, for the one-line message.
@@ -69,6 +80,11 @@ impl fmt::Display for VcsError {
                 "cannot switch `{}` to {branch}: {reason}",
                 path.display()
             ),
+            Self::ExcludeFile { path, reason } => write!(
+                formatter,
+                "cannot update the git exclude file `{}`: {reason}",
+                path.display()
+            ),
             Self::Command { action, reason } => write!(formatter, "git {action} failed: {reason}"),
         }
     }
@@ -92,6 +108,14 @@ pub trait VcsWorkspace: Send + Sync {
     /// A path that is not a directory is `Clean`: a fork whose checkout never materialised must not
     /// block its own removal.
     fn dirtiness(&self, project: &Path) -> Result<Dirty, VcsError>;
+
+    /// Adds `/<entry>/` lines for `entries` to the repository's exclude file, so `git status` stops
+    /// listing them, and reports whether anything was written.
+    ///
+    /// `entries` are project-root names supplied by the caller. A project outside a work tree is
+    /// [`GitExclude::NotInRepo`]; an exclude file that cannot be written is
+    /// [`VcsError::ExcludeFile`] and leaves the file as it was.
+    fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError>;
 }
 
 /// The `git` adapter behind [`VcsWorkspace`].
@@ -183,5 +207,9 @@ impl VcsWorkspace for GitWorkspace {
             return Ok(Dirty::Clean);
         }
         Ok(Dirty::Dirty)
+    }
+
+    fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError> {
+        GitWorkspace::ensure_excludes(self, project, entries)
     }
 }

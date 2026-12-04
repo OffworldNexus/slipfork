@@ -103,6 +103,16 @@ $ slipfork fork prod-check -F -dev
 `--no-default-features` starts from an empty base. `slipfork up` and `fork` persist the result in
 `.slipfork/features.json`; `slipfork env` evaluates without writing.
 
+`up` keeps Slipfork's directories out of `git status`. When the project is inside a git work tree,
+the boot adds `/.slipfork/` and `/.forks/` to the repository's exclude file (`.git/info/exclude`,
+or the shared one for a linked worktree). It adds only the lines that are missing, and skips any
+directory your ignore rules already cover. It never edits `.gitignore`. Outside git it does
+nothing. An exclude file that cannot be written does not stop the boot: the boot prints one note
+that names the file.
+
+`drop` removes the project's `.forks/` directory after the last fork is gone. A `.forks/` that
+still holds a fork, or any other entry, stays where it is.
+
 ## Docker-compatible registry verbs
 
 `slipfork docker` is a Docker-shaped CLI over the native OCI engine, not a Docker daemon: there is

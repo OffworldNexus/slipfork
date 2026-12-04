@@ -6,6 +6,9 @@ use crate::resources::ResourceKind;
 
 mod family;
 mod names;
+mod project_files;
+
+pub use project_files::{PROJECT_EXCLUDES, remove_empty_forks_dir};
 
 // The family type is returned by `fork_family` and inferred at every call site.
 #[allow(unused_imports)]

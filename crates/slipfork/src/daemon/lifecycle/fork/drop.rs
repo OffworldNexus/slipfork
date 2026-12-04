@@ -280,6 +280,12 @@ impl Core {
         engine
             .drop_fork(&root_checkout, &root_world, &fork, dirtiness, force)
             .map_err(|error| btrfs_failure(&error, &root_checkout))?;
+        // The last fork's removal leaves `.forks/` empty: sweep it, and keep it while any fork is left.
+        if let Err(error) = slipfork_world::remove_empty_forks_dir(&root_checkout) {
+            eprintln!(
+                "slipfork daemon: could not remove empty .forks/: {error}; next: remove it by hand once it is writable"
+            );
+        }
         emit(plan.delete.finished(
             "deleted".to_owned(),
             "project + world data",
