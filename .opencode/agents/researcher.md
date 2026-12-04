@@ -1,19 +1,40 @@
 ---
 description: Investigates Linux CoW filesystems (Btrfs subvolumes/ioctls), namespaces, process groups, OSPP/tunnel wire protocols, and polyglot test runners with primary-source citations and live probes.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: claude-agent/haiku
 color: "#8b5cf6"
 steps: 50
 permissions:
   - action: question
     resource: "*"
     effect: deny
-  - action: subagent
-    resource: "*"
+  - action: shell
+    resource: "git add *"
     effect: deny
-  - action: subagent
-    resource: explore
-    effect: allow
+  - action: shell
+    resource: "git -C * add *"
+    effect: deny
+  - action: shell
+    resource: "git commit *"
+    effect: deny
+  - action: shell
+    resource: "git -C * commit *"
+    effect: deny
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "git -C * push*"
+    effect: deny
+  - action: shell
+    resource: "git merge *"
+    effect: deny
+  - action: shell
+    resource: "git -C * merge *"
+    effect: deny
+  - action: shell
+    resource: "git worktree *"
+    effect: deny
   - action: edit
     resource: "*"
     effect: deny
@@ -22,6 +43,15 @@ permissions:
     effect: allow
   - action: edit
     resource: "specs/**"
+    effect: allow
+  - action: edit
+    resource: "/tmp/opencode/*"
+    effect: allow
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: explore
     effect: allow
 ---
 

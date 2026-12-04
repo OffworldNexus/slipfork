@@ -19,7 +19,7 @@ syn match   forkfileComment /#.*$/ contains=forkfileTodo
 syn match forkfileHeader /^#\s*forkfile:\s*\S\+/
 
 " Directives and block keywords (hyphenated ones need explicit alternation) --
-syn match forkfileKeyword /\<\%(features\|default\|image\|from\|dockerfile\|stage\|workdir\|arg\|use\|env\|before-start\|pre-deploy\|post-deploy\|failed-deploy\|run\|when\|changed\|service\|port\|internal_ports\|route\|strip-prefix\|rewrite\|exact\|domain\|postgres\|database\|version\|redis\|s3\|cdn\|policy\|on\|else\)\>/
+syn match forkfileKeyword /\<\%(features\|default\|image\|from\|dockerfile\|stage\|workdir\|arg\|use\|env\|before-start\|pre-deploy\|post-deploy\|failed-deploy\|run\|when\|changed\|service\|port\|internal_ports\|route\|strip-prefix\|rewrite\|exact\|domain\|postgres\|database\|version\|valkey\|s3\|cdn\|policy\|on\|else\)\>/
 
 " Identifiers inside `"${...}"` (declared before builtins/properties so the
 " more specific groups win at the same start column).
@@ -27,7 +27,7 @@ syn match forkfileIdent /\<\l\w*\>/ contained
 
 " Declared component name after a declaring keyword. Anchored to the line start
 " so a `run:` command such as `... image build` never colours `build`.
-syn match forkfileType /\%(^\s*\%(image\|service\|postgres\|database\|redis\|s3\|cdn\|domain\)\s\+\)\@<=\<\h[a-zA-Z0-9_-]*\>/
+syn match forkfileType /\%(^\s*\%(image\|service\|postgres\|database\|valkey\|s3\|cdn\|domain\)\s\+\)\@<=\<\h[a-zA-Z0-9_-]*\>/
 
 " Component/base identifier before a dot: `cache` in `cache.url`.
 syn match forkfileBase /\<\h[a-zA-Z0-9_-]*\ze\./

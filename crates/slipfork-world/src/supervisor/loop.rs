@@ -222,6 +222,7 @@ impl WorldSupervisor {
                 }
             }
         }
+        let _ = self.pods.remove_sockets();
         let _ = fs::remove_dir_all(self.pods.path());
         outcome?;
         // The forwarder runs in its own process group, so the group-empty proof never covers it;

@@ -73,7 +73,7 @@ impl<'a> Builder<'a> {
             self.declare(
                 &mut seen,
                 &cluster.id,
-                "redis",
+                "valkey",
                 &["resources", "redis_clusters"],
             );
         }
@@ -96,7 +96,7 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|database| database.id.clone())
             .collect();
-        self.redis = snow
+        self.valkey = snow
             .resources
             .redis_clusters
             .iter()

@@ -1,15 +1,16 @@
 id = "forkfile"
 name = "Forkfile"
-description = "First-party Forkfile support for Slipfork: live diagnostics, @tool hover, go-to-definition, and format-on-save through the standalone `slipfork-lsp` binary."
-version = "0.1.0"
+description = "Forkfile support for Slipfork in Zed: live diagnostics, @tool hover, go-to-definition and format-on-save via slipfork-lsp"
+version = "0.2.0"
 schema_version = 1
 authors = ["Slipfork contributors"]
 repository = "https://github.com/OffworldNexus/slipfork"
 languages = ["languages/forkfile"]
 
 [grammars.forkfile]
-repository = "file://../tree-sitter-forkfile"
-rev = "HEAD"
+repository = "https://github.com/OffworldNexus/slipfork"
+path = "editors/tree-sitter-forkfile"
+rev = "da78b2010171cdc8c4cd04f5a103c55d9780a02b"
 
 [language_servers.slipfork-lsp]
 name = "Slipfork LSP"
