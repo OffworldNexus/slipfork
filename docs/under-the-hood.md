@@ -50,7 +50,7 @@ A Btrfs checkout is a subvolume, and a fork of it is a copy-on-write snapshot. A
     ├── logs/<world>/                   # pod logs and one log per run
     ├── pods/<world>/                   # writable pod rootfs clones, deleted on down
     └── worlds/
-        ├── acme-shop/                  # s3 and redis data, lease and stamps
+        ├── acme-shop/                  # s3 and valkey data, lease and stamps
         ├── acme-shop.pg.pg/            # PostgreSQL data (PGDATA)
         └── billing-api--acme-shop/     # fork world data, a CoW snapshot
 ```
@@ -70,7 +70,7 @@ flowchart LR
   Up --> URL["http://billing-api--acme-shop.localhost"]
 ```
 
-A fork inherits the world's pod venv under `envs/`, `node_modules`, the live PostgreSQL, Redis and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
+A fork inherits the world's pod venv under `envs/`, `node_modules`, the live PostgreSQL, Valkey and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
 
 On the 4-vCPU reference VM, the snapshot step targets `~150–365ms` with a `< 500ms` ceiling.
 
@@ -170,7 +170,7 @@ sequenceDiagram
   D->>P: ioctl(TIOCSWINSZ)
 ```
 
-Service and image targets open `bash` when the rootfs has it (prompt `(<world>:<target>) \w$ `) and `sh` otherwise; postgres targets open `psql`, and redis targets open `redis-cli`.
+Service and image targets open `bash` when the rootfs has it (prompt `(<world>:<target>) \w$ `) and `sh` otherwise; postgres targets open `psql`, and valkey targets open `valkey-cli`.
 
 Pod output lands in `<store>/logs/<world>/<id>.log`, never the terminal. Each build, setup, hook or service start also gets its own `runs/<run_id>.log`, and the boot bar keeps exactly one row per task.
 

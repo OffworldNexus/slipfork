@@ -223,7 +223,7 @@ The converter is one-way, deterministic, and parses its own output before writin
 | `images` | `[{ id, context \| registry+repository+tag, dockerfile?, envs?[] }]` | enclosing `image <id> <dir>` / `image <id> from <ref>`, `build_env` |
 | `resources.pg_clusters` | `[{ id, version? }]` (default `18`) | `postgres <id> { version … }` |
 | `resources.pg_databases` | `[{ id, cluster, pool? }]` (default `true`) | `database <id>` inside its cluster |
-| `resources.redis_clusters` | `[{ id, version? }]` (default `7`) | `redis <id> { version … }` |
+| `resources.redis_clusters` | `[{ id, version? }]` (default `9`) | `valkey <id> { version … }` |
 | `resources.s3_buckets` | `[id]` or `[{ id }]` | `s3 <bucket>` |
 | `domains` | `[id]` or `[{ id }]` | `domain <id>` |
 | `envs` | `{ <group>: { KEY: "<template>" } }` | `env <group> { KEY = <expr> }` |
@@ -253,6 +253,6 @@ Literal text around a lookup becomes `"${...}"` interpolation: a `postgres://` p
 ### Command and cross-reference rules
 
 - `run_command` is split into direct `argv`; `| & ; < > $ ` * ? ( ) { } [ ] ~ !` and unterminated quotes are refused with "move the pipeline into `scripts/<name>.sh`".
-- Every id shares one flat namespace, so `redis cache` plus `domain cache` is refused naming both kinds.
+- Every id shares one flat namespace, so `valkey cache` plus `domain cache` is refused naming both kinds.
 - Every reference is proven before rendering: unknown cluster, image, env group, component, or a component routed on two ports all fail with `path: message` plus a `next:` remedy.
 - Output order is fixed (`features`, resources, env groups, mode-gated groups, services) with one blank line between blocks and a single `# migrated from snow.yml` header, so identical input yields byte-identical output.

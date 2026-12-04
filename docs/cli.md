@@ -29,7 +29,7 @@ flowchart LR
   CLI["slipfork CLI"] -->|"daemon.sock"| D["per-user daemon"]
   D --> W["World namespace"]
   W --> S["service pods (crun)"]
-  W --> R["pg · redis · s3"]
+  W --> R["pg · valkey · s3"]
   D --> I["stateless localhost router"]
   I --> S
 ```
@@ -49,9 +49,9 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart a service, a world/fork, or every service here |
 | `slipfork fork [NAME] [-F FEATURES] [--no-default-features]` | Snapshot code and world data, boot the fork on its own URL; `NAME` defaults to the checkout's git branch |
 | `slipfork drop <NAME> [-f]` | Stop a fork and delete its snapshots; `-f` (`--force`) discards uncommitted changes in the fork checkout |
-| `slipfork logs [-f] [-a] [-t] [--since <TIME>] [--until <TIME>] [--last <N>] [TARGETS]...` | Merged service logs; `-a` adds postgres, redis, and s3 resource pods; several targets merge in time order |
+| `slipfork logs [-f] [-a] [-t] [--since <TIME>] [--until <TIME>] [--last <N>] [TARGETS]...` | Merged service logs; `-a` adds postgres, valkey, and s3 resource pods; several targets merge in time order |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one recorded step run; bare `-r` replays the latest failed run, and `--runs` lists the whole catalog |
-| `slipfork shell <TARGET>` | Real PTY: `bash`/`sh`, `psql`, or `redis-cli` for one declared target |
+| `slipfork shell <TARGET>` | Real PTY: `bash`/`sh`, `psql`, or `valkey-cli` for one declared target |
 | `slipfork exec [-i\|--no-interactive] [TARGET] -- <CMD>...` | Run a command inside a running service, or in a fresh one-off pod for a service that is not running or an image id; exit code forwarded |
 | `slipfork env [COMPONENT] [--reveal] [-F FEATURES]` | Resolved runtime variables, secrets redacted; `--reveal` needs an interactive terminal |
 | `slipfork features [CHANGES]... [-F FEATURES]` | This world's features, or persisted edits: `+mail`, `-dev`, `enable <f>`, `disable <f>`, `reset` |
@@ -264,7 +264,7 @@ wins), so `uv`, `pnpm`, `git`, and shell history work without an image `ENV HOME
 | :--- | :--- |
 | `service` or `image` (`api`) | Real PTY `bash` when the rootfs has it (prompt `(<world>:<api>) \w$ `), else `sh` |
 | `postgres` or `database` (`pg`, `app_db`) | `psql` inside the database pod; piped input uses `psql -X -q -v ON_ERROR_STOP=1` |
-| `redis` (`cache`) | `redis-cli` inside the cache pod |
+| `valkey` (`cache`) | `valkey-cli` inside the cache pod |
 | `s3` bucket (`uploads`) | Refused: a bucket is not a shell |
 
 ```console

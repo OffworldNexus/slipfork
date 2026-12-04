@@ -36,7 +36,7 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
     ├── cache/node/{pnpm,npm,yarn,bun}/           # Store-level package-manager stores and caches, bound at /opt/slipfork/cache/node
     ├── pods/<world>/                             # Ephemeral writable pod rootfs clones (deleted on down & drop)
     └── worlds/
-        ├── demo/                                 # World subvolume: s3/ + redis/ + .slipfork-{lease,world-stamp}.json
+        ├── demo/                                 # World subvolume: s3/ + valkey/ + .slipfork-{lease,world-stamp}.json
         ├── demo.pg.pg/                           # Sibling PGDATA subvolume + .slipfork-pg-stamp.json
         ├── feat-auth--demo/                      # CoW snapshot of world subvolume + its lease & world stamp
         └── feat-auth--demo.pg.pg/                # Crash-consistent CoW snapshot of live PGDATA + PG stamp
@@ -60,7 +60,7 @@ A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0
 flowchart LR
   Seed["templates/postgres-18\n(golden initdb, RDONLY)"] -.->|"up (one CoW ioctl)"| Pg["worlds/demo.pg.pg\n(+ world_epoch)"]
   Proj["~/projects/demo\n(code + deps + .slipfork/)"] ==>|"fork (one CoW ioctl; plain checkout is copied)"| FProj[".forks/feat-auth"]
-  World["worlds/demo\n(s3 + redis + lease + world stamp)"] ==>|"fork (one CoW ioctl)"| FWorld["worlds/feat-auth--demo"]
+  World["worlds/demo\n(s3 + valkey + lease + world stamp)"] ==>|"fork (one CoW ioctl)"| FWorld["worlds/feat-auth--demo"]
   Pg ==>|"fork (CHECKPOINT + syncfs, then CoW)"| FPg["worlds/feat-auth--demo.pg.pg"]
 ```
 
@@ -71,7 +71,7 @@ flowchart LR
 
     Retention keeps the newest 20 successful runs per world and never prunes a `failed` or crashed (`running`) record, so the artifact an operator needs outlives every teardown; `down` deletes only `<runtime_dir>/pods/<world>` and `<store>/pods/<world>/`, and `drop` removes the world's logs.
 
-**Pod user baseline.** Service and build pods run as the image's resolved `USER` — `0:0` (container root) when a Dockerfile declares none — mapped 1:1 onto the invoking host uid/gid inside the world user namespace, so the rootfs stays invoking-uid-owned. Postgres, Redis, and PG-template pods pass no image identity and instead run as the invoking host uid/gid with a synthetic `slipfork` account; the image's own `/etc/passwd` and `/etc/group` stay authoritative, and a synthetic pair is written only for an explicit image identity that has no passwd entry (for example a numeric `USER`). Root gets Docker's `14`-capability set and any non-root uid gets an empty set.
+**Pod user baseline.** Service and build pods run as the image's resolved `USER` — `0:0` (container root) when a Dockerfile declares none — mapped 1:1 onto the invoking host uid/gid inside the world user namespace, so the rootfs stays invoking-uid-owned. Postgres, Valkey, and PG-template pods pass no image identity and instead run as the invoking host uid/gid with a synthetic `slipfork` account; the image's own `/etc/passwd` and `/etc/group` stay authoritative, and a synthetic pair is written only for an explicit image identity that has no passwd entry (for example a numeric `USER`). Root gets Docker's `14`-capability set and any non-root uid gets an empty set.
 
 Unprivileged pods get a writable `0755` `/home/slipfork` inside their CoW rootfs and `HOME=/home/slipfork` in `config.json` whenever the merged image/Forkfile env leaves `HOME` unset, empty, or `/root`; a declared non-`/root` `HOME` always wins and uid `0` keeps `/root`. Images such as `python:3.13-slim` and `node:22-slim` therefore need no `ENV HOME` change for `uv`, `pnpm`, `git`, or `bash` to write caches.
 
@@ -100,7 +100,7 @@ Slipfork pulls zero external S3 images and runs zero distributed daemons. Detach
   - When `PG_VERSION` already exists in `PGDATA`, `PostgresLauncher` unlinks stale `postmaster.pid`, `postmaster.opts`, and `pg_stat`, mounts `/dev/shm`, and `exec`s the `postgres` binary **directly** by absolute path (never `docker-entrypoint.sh` bash wrappers).
   - Dev flags `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c wal_level=minimal -c max_wal_senders=0 -c autovacuum=off -c shared_buffers=32MB -c dynamic_shared_memory_type=posix` replay any tail WAL in `< 5ms` while readiness polls `.sock/.s.PGSQL.5432` every **`2ms`**.
   - Before `fork`, `PostgresLauncher` sends `CHECKPOINT;` as a PostgreSQL v3 Simple Query over `Request::Dial { port: 5432 }` (`SCM_RIGHTS`, no `crun exec`/`psql` spawn) and then one `syncfs(2)` commits the flushed `shared_buffers`/`wal_buffers` page-cache writes into the Btrfs tree, so `INSERT`s committed immediately before `fork` survive.
-- **Redis 7 (`~5–15ms` start, direct `redis-server` exec):** `RedisLauncher` `exec`s `redis-server` directly by absolute path (never `docker-entrypoint.sh`) with `--bind 127.0.0.1 --dir /data --save "" --appendonly yes --appendfsync no` on `<world>/redis/<id>`, polling `:6379` every **`2ms`**.
+- **Valkey 9 (`~5–15ms` start, direct `valkey-server` exec):** `ValkeyLauncher` `exec`s `valkey-server` directly by absolute path (never `docker-entrypoint.sh`) with `--bind 127.0.0.1 --dir /data --save "" --appendonly yes --appendfsync no` on `<world>/valkey/<id>`, polling `:6379` every **`2ms`**.
 - **Leased image heads & verbatim Python commands:** On `fork` with a matching `world_epoch`, the forked world boots straight from the image heads recorded in the snapshotted `<world>/.slipfork-lease.json` (`cached`, `~1ms`, zero reconcile; §6). `@uv run <bin>` execs `/opt/slipfork/venv/bin/<bin>` directly; other `run:` commands run verbatim with uv pointed at the env. Slipfork never injects `uv` flags, so a non-`dev` world writes `uv run --no-sync …` itself.
 - **Direct-bin service launch (`@uv run <bin>` / `@pnpm exec <bin>`):** Once the setup node installed dependencies, the launcher resolves `@uv run <bin>` straight to `/opt/slipfork/venv/bin/<bin>` (never `<workdir>/.venv/bin/<bin>`) and `@pnpm exec <bin>` to `<workdir>/node_modules/.bin/<bin>`, which in a dev world is the overmount's own shim under `envs/<world>/<image>.node[.<lockdir>]/.bin/<bin>` (the tree the pod sees; a `node_modules` no overmount covers resolves on the host checkout, exactly as the pod sees it), then `exec`s it, skipping `uv`/corepack wrapper startup on every pod boot. A shim whose shebang interpreter the image does not provide is refused by name, never reported as a missing dynamic library.
 
@@ -108,15 +108,15 @@ Slipfork pulls zero external S3 images and runs zero distributed daemons. Detach
 flowchart LR
   Img["Image heads: backend / frontend\n(sealed by reconcile; ~1ms leased on fork)"] --> Stamp{"before-start & pre-deploy\nlease effect key current?"}
   Res["Resources: pg (~40ms) + cache (~10ms) + s3 (<1ms)\n(direct binary exec in parallel)"]
-  Stamp -->|"yes (up to date, 0ms)"| FastSvc["Services: api / worker / front\n(crun spawn IN PARALLEL with pg & redis)"]
-  Stamp -->|"no (cold up / stale hook)"| GateHook["Run setup / before-start;\npre-deploy awaits pg + redis + s3 ready"]
+  Stamp -->|"yes (up to date, 0ms)"| FastSvc["Services: api / worker / front\n(crun spawn IN PARALLEL with pg & valkey)"]
+  Stamp -->|"no (cold up / stale hook)"| GateHook["Run setup / before-start;\npre-deploy awaits pg + valkey + s3 ready"]
   Res --> GateHook --> SlowSvc["Services spawn after migration"]
   FastSvc & SlowSvc & Res --> Ready["World Ready + :80 route swap\n(all resources & services probed ready)"]
 ```
 
 **Boot-DAG Concurrency & Readiness Rule (`BootScheduler`):**
-1. **Stale or missing effect (cold `up`, schema/lockfile edit, or `world_epoch` mismatch):** `@<tool>` setup and `before-start` run after their `image` head resolves, `pre-deploy` awaits `image` + `setup`/`before-start` + **all backing `resource`s (`pg`, `redis`, `s3`) ready** before running migrations, and `service` container spawn waits for `pre-deploy` completion.
-2. **Current effects (`fork` or warm `up` with matching `world_epoch` + effect keys in the lease):** `setup`, `before-start`, and `pre-deploy` verify immediately upon `image` completion (`0ms` `up to date`, **without** waiting on `pg`/`redis`), and `service` containers spawn **in parallel** alongside `pg` and `redis` startup — while `:80` ingress activation, `✓ Ready`, and `post-deploy` still await **every** `resource` and `service` readiness probe.
+1. **Stale or missing effect (cold `up`, schema/lockfile edit, or `world_epoch` mismatch):** `@<tool>` setup and `before-start` run after their `image` head resolves, `pre-deploy` awaits `image` + `setup`/`before-start` + **all backing `resource`s (`pg`, `valkey`, `s3`) ready** before running migrations, and `service` container spawn waits for `pre-deploy` completion.
+2. **Current effects (`fork` or warm `up` with matching `world_epoch` + effect keys in the lease):** `setup`, `before-start`, and `pre-deploy` verify immediately upon `image` completion (`0ms` `up to date`, **without** waiting on `pg`/`valkey`), and `service` containers spawn **in parallel** alongside `pg` and `valkey` startup — while `:80` ingress activation, `✓ Ready`, and `post-deploy` still await **every** `resource` and `service` readiness probe.
 
 !!! note "Where the seconds go"
     Snapshot, world init and pod spawn stay in the low hundreds of milliseconds; the median is set by `uvicorn --reload` import/transform and `vite dev` first-request SSR inside the app pods. On a warm fork those steps print `cached`/`up to date`, mint no run id, and re-run zero commands.
@@ -125,7 +125,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | `CHECKPOINT` + `syncfs(2)` on live PG, then parallel Btrfs CoW snapshots (project, world, PG) + git branch switch — reported as `snapshot_ms` | `150–365ms` | **`< 500ms`** |
 | World `unshare` + `slipfork-world-init` + `ConfigureS3` `:8333` + leased image-head/effect reuse (`cached` `~1ms`) | `15–35ms` | — |
-| Parallel `crun` pod boot (direct-exec PG18 `~40ms`, Redis `~10ms`, services spawning concurrently with `2ms` poll) + `:80` swap | `150–350ms` | — |
+| Parallel `crun` pod boot (direct-exec PG18 `~40ms`, Valkey `~10ms`, services spawning concurrently with `2ms` poll) + `:80` swap | `150–350ms` | — |
 | App boot inside the pods: real `uvicorn --reload` import/transform + `vite dev` first-request SSR (external to Slipfork, dominates the total) | `1.5–3.5s` | — |
 | **End-to-end (`Command::spawn` -> all 8 components ready + `http://<fork>--<world>.localhost` `200 OK`)** | **median `~5.5s`** | **`< 8.0s` (`8000ms`)** on 4-vCPU dev VM and 2-vCPU Actions loop-Btrfs |
 
@@ -150,7 +150,7 @@ flowchart LR
 
 Slipfork has **five explicit composition roots** and **zero** ambient OS/env probes in library crates:
 1. `crates/slipfork/src/main.rs` (CLI, `__daemon`, `__ingress`) — parses `Cli`, builds `UiMode`, `BootTui` (the one append-only boot narrative over `Pane`), `RawModeGuard`, `DaemonClient`, and `DaemonServer`. `__daemon` opens one `StateDb` + `ForkLedger` (§7) and constructs `BtrfsEngine`, `SnapshotStore`, `OciPuller`, `NativeImageBuilder`, and `Reconciler` per `store_root` (§6).
-2. Detached `__supervise` (`crates/slipfork/src/main.rs` child mode) — owns the single boot `tokio::Runtime` and constructs `BootScheduler` (injecting `tokio::runtime::Handle`), `PostgresLauncher`, `RedisLauncher`, `BtrfsEngine`, `FileSecretVault`, and `S3WorldConfig`; it receives sealed `WorldHeads` from the daemon, never builds, and writes the world's `Lease`.
+2. Detached `__supervise` (`crates/slipfork/src/main.rs` child mode) — owns the single boot `tokio::Runtime` and constructs `BootScheduler` (injecting `tokio::runtime::Handle`), `PostgresLauncher`, `ValkeyLauncher`, `BtrfsEngine`, `FileSecretVault`, and `S3WorldConfig`; it receives sealed `WorldHeads` from the daemon, never builds, and writes the world's `Lease`.
 3. `crates/slipfork-world/src/bin/world_init/main.rs` (world PID 1) — binds `0600` `control.sock`, serves `ConfigureS3`/`Dial`/`List`/`Shutdown`/`ExecPty`/`Exec`/`Logs`, and hosts `S3Server` on `:8333`.
 4. `crates/slipfork-lsp/src/main.rs` — standalone cross-platform stdio language server.
 5. `packages/opencode-slipfork/src/index.ts` — OpenCode V2 plugin shelling the `slipfork` binary.
@@ -159,7 +159,7 @@ Slipfork has **five explicit composition roots** and **zero** ambient OS/env pro
 | :--- | :--- | :--- |
 | `slipfork` | `Cli` (`clap` 4.6 + `clap_complete` + `clap_mangen`), `UiMode`, `BootTui` (append-only over `Pane`), `RawModeGuard`, `ReportRenderer`, `StreamRenderer`, `WallZone`, `Table`/`Column`/`ColumnWidths` (`ui/report/`), `Reconciler` (`daemon/reconcile/`), `ConvergeExecutor` (`daemon/lifecycle/converge.rs`), `DaemonClient`, `DaemonServer` | — |
 | `slipfork-forkfile` | `ForkfileCompiler`, `SecretValue` (redacted `Debug`, zeroize-on-drop), `BucketPolicy`, `DnsLabel`, `Formatter`, `SnowMigrator` | — |
-| `slipfork-world` | `BtrfsEngine`, `StateDb` + `ForkLedger` (`ledger/`), `BuildGraph` + `NodeKey` + `SnapshotStore` + `Lease` (`snapshot/`), `BootScheduler` (`Handle` + `spawn_blocking`), `PostgresLauncher`, `RedisLauncher`, `resources/s3/{server.rs,object_ops.rs,listing.rs,policy.rs}`, `WorldSupervisor` | `WorldEngine` → `BtrfsEngine` |
+| `slipfork-world` | `BtrfsEngine`, `StateDb` + `ForkLedger` (`ledger/`), `BuildGraph` + `NodeKey` + `SnapshotStore` + `Lease` (`snapshot/`), `BootScheduler` (`Handle` + `spawn_blocking`), `PostgresLauncher`, `ValkeyLauncher`, `resources/s3/{server.rs,object_ops.rs,listing.rs,policy.rs}`, `WorldSupervisor` | `WorldEngine` → `BtrfsEngine` |
 | `slipfork-image` | `NativeImageBuilder`, `BuildPlanner`, `OciPuller`, `DockerfileExecutor` | `BaseImageBuilder` → `NativeImageBuilder` |
 | `slipfork-ingress` | `IngressRouter`, `HttpRelay` (`httparse` raw byte/WS proxy) | — |
 | `slipfork-ospp` | `WsOsppClient`, `FileSecretVault`, `DeviceIdentity`, `DumpReader` | `OsppClient` → `WsOsppClient`, `SecretVault` → `FileSecretVault` |

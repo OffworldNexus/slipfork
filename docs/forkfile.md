@@ -15,7 +15,7 @@ domain main
 postgres pg {
     database app_db
 }
-redis cache
+valkey cache
 s3 uploads
 s3 assets {
     policy public-read
@@ -24,7 +24,7 @@ s3 assets {
 
 env common {
     DATABASE_URL = app_db.url
-    REDIS_URL = cache.url
+    VALKEY_URL = cache.url
     UPLOADS_URL = uploads.url
     ASSETS_CDN_URL = edge.url
     PUBLIC_URL = self.url
@@ -115,11 +115,11 @@ This excerpt is also plain text: `app` in `run:` is a placeholder for your own b
 
 ```text
 postgres pg { database app_db }
-redis cache
+valkey cache
 
 image api . {
   arg DB_URL = app_db.url
-  arg REDIS_PORT = cache.port
+  arg VALKEY_PORT = cache.port
   arg PORT = web.port
   on dev { arg DEBUG = "1" }
 
@@ -150,7 +150,7 @@ Top-level resources and named child resources share one flat, globally unique sy
 | Declaration | Local behaviour | Typed properties |
 | :--- | :--- | :--- |
 | `postgres pg { database app_db }` | PostgreSQL 18 (`version` optional) | `app_db.url`, `.host`, `.port`, `.name`, `.user`, `.password` |
-| `redis cache` | Redis 7 (`version` optional) | `cache.url`, `.host`, `.port` |
+| `valkey cache` | Valkey 9 (`version` optional) | `cache.url`, `.host`, `.port` |
 | `s3 uploads` | Private: anonymous `GET` answers `403` | `uploads.url`, `.endpoint`, `.bucket`, `.access_key`, `.secret_key` |
 | <code>s3 assets {<br>  policy public-read<br>  cdn edge<br>}</code> | `public-read` bucket plus a cloud CDN binding | bucket properties + the CDN's `.domain` and `.url` |
 | `domain main` | Primary host only: `<world>.localhost` | `main.name` (bare hostname) |

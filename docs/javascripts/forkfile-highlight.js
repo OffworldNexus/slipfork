@@ -30,18 +30,18 @@
 
   // Block openers take an identifier: `image api`, `service web`, `s3 uploads`.
   var BLOCK = lookup([
-    "features", "domain", "image", "service", "env", "postgres", "redis",
+    "features", "domain", "image", "service", "env", "postgres", "valkey",
     "s3", "cdn", "database"
   ]);
   var NAMED_BLOCK = lookup([
-    "domain", "image", "service", "env", "postgres", "redis", "s3", "cdn",
+    "domain", "image", "service", "env", "postgres", "valkey", "s3", "cdn",
     "database"
   ]);
   // A fence may open on any block word, plus the top-level `on`/`else` scopes.
   // `on` and `else` stay out of BLOCK on purpose: inside a body they are `kd`
   // directives, and moving them here would recolour every use as a keyword.
   var OPENER = lookup([
-    "features", "domain", "image", "service", "env", "postgres", "redis",
+    "features", "domain", "image", "service", "env", "postgres", "valkey",
     "s3", "cdn", "database", "on", "else"
   ]);
   // Directives and property words inside a block.

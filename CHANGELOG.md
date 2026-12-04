@@ -3,6 +3,21 @@
 All notable, user-visible changes to Slipfork. The format follows Keep a Changelog, and versions
 follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
+## [Unreleased]
+
+### Changed
+
+- The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
+  and `.port` properties and an optional `version` that defaults to `9`. The pod runs
+  `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
+  say Valkey.
+- The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+
+### Removed
+
+- The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
+  says to rename it to `valkey`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

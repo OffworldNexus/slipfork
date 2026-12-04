@@ -12,7 +12,7 @@ features {
 
 domain main
 postgres pg { database app_db }
-redis cache
+valkey cache
 s3 uploads
 s3 assets {
   policy public-read
@@ -21,7 +21,7 @@ s3 assets {
 
 env common {
   DATABASE_URL   = app_db.url
-  REDIS_URL      = cache.url
+  VALKEY_URL     = cache.url
   UPLOADS_URL    = uploads.url
   ASSETS_CDN_URL = edge.url
   PUBLIC_URL     = self.url
@@ -71,11 +71,11 @@ Each `image` declares a rootfs and encloses the `service`s and hooks that run in
 
 ```forkfile
 postgres pg { database app_db }
-redis cache
+valkey cache
 
 image api . {
   arg DB_URL = app_db.url
-  arg REDIS_PORT = cache.port
+  arg VALKEY_PORT = cache.port
   arg PORT = web.port
   on dev { arg DEBUG = "1" }
 
@@ -107,10 +107,12 @@ An inline `on <expr>: <item>` may be followed by `else` on the next line, includ
 
 ## 4. Resources, S3 hosts and `cdn`
 
+The cache resource is Valkey: `valkey <id>` runs `valkey-server` from the pinned `valkey/valkey` image. The URL scheme stays `redis://`, the RESP wire protocol every Redis and Valkey client speaks.
+
 | Declaration | Local behaviour | Typed properties |
 | :--- | :--- | :--- |
 | `postgres <id> { database <db> }` | PostgreSQL `18` (`version` optional) | `<db>.url` (secret), `.host`, `.port`, `.name`, `.user`, `.password` (secret) |
-| `redis <id>` | Redis `7` (`version` optional) | `<id>.url`, `.host`, `.port` |
+| `valkey <id>` | Valkey `9` (`version` optional) | `<id>.url`, `.host`, `.port` |
 | `s3 <bucket>` | Private: anonymous `GET`/`HEAD` answer `403` | `<bucket>.url` (secret), `.endpoint`, `.bucket`, `.access_key`, `.secret_key` (secret) |
 | `s3 <bucket> { policy public-read }` | Anonymous `GET`/`HEAD` answer `200`; writes need SigV4 | Bucket properties on `<bucket>` |
 | `s3 <bucket> { policy public-read; cdn <id> }` | Bucket host plus a cloud CDN binding | bucket properties plus the CDN's `.domain` and `.url` |
