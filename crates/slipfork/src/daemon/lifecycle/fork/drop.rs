@@ -26,6 +26,16 @@ fn family_root_path(checkout: &Path) -> PathBuf {
 }
 
 impl Core {
+    /// Whether the fork's family root row exists while its checkout is gone: then no project
+    /// owns the fork any more, and the ledger row is the only way to name it.
+    fn owner_root_gone(&self, resolved: &Resolved) -> bool {
+        resolved
+            .fork
+            .as_ref()
+            .and_then(|fork| self.row_by_id(fork.root_id))
+            .is_some_and(|root| !root.checkout_path.is_dir())
+    }
+
     /// Deletes every trace of a fork that never published, so a retry is never blocked.
     ///
     /// The order is the invariant: `stop_world` shuts the supervisor's control plane down first
@@ -74,7 +84,9 @@ impl Core {
     /// 2. the caller's ghost artifact `<root>/.forks/<name>` on disk, which no row names, so another
     ///    family's row can never shadow it;
     /// 3. every family by name: a unique root row drops through `drop_root` and its refusals; a fork
-    ///    of another project fails closed, because only its own project may drop it.
+    ///    of another project fails closed while its owner root checkout exists, because only its own
+    ///    project may drop it. Once that owner checkout is gone no project can, so the ledger row
+    ///    resolves the fork and it drops by name.
     fn resolve_name(
         &self,
         project: &Path,
@@ -105,6 +117,21 @@ impl Core {
             .resolve(&slipfork_world::ProjectScope::None, name)
         {
             Ok(Some(resolved)) if resolved.fork.is_none() => Ok(Some(resolved)),
+            Ok(Some(resolved)) if self.owner_root_gone(&resolved) => {
+                // The fork's checkout must sit under its gone root, which means it is no longer a
+                // directory. A directory anywhere else is work `drop` never deletes.
+                let checkout = &resolved.world.checkout_path;
+                if checkout.is_dir() {
+                    return Err(Failure::new(
+                        "fork-outside-root",
+                        format!(
+                            "fork `{name}` has its checkout at `{}`, outside its gone root\nnext: move or delete that checkout yourself, then retry `slipfork drop {name}`",
+                            checkout.display()
+                        ),
+                    ));
+                }
+                Ok(Some(resolved))
+            }
             Ok(Some(resolved)) => {
                 let owner = family_root_path(&resolved.world.checkout_path);
                 Err(Failure::new(

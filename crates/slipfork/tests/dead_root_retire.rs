@@ -12,6 +12,8 @@
 mod daemon_reap;
 #[path = "support/dead_root.rs"]
 mod dead_root;
+#[path = "dead_root/fork_owner.rs"]
+mod fork_owner;
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
@@ -230,13 +232,18 @@ fn drop_removes_a_root_whose_checkout_is_gone() {
 /// Registers `notes` as a root whose checkout is `a/notes` and whose store folder is never
 /// created. Returns the checkout path and the root's row id.
 fn register_notes(scratch: &Scratch) -> (PathBuf, i64) {
+    register_notes_at(scratch, &scratch.root().join("gone/.slipfork-store"))
+}
+
+/// Registers `notes` as a root whose checkout is `a/notes` and whose store is `store`.
+fn register_notes_at(scratch: &Scratch, store: &Path) -> (PathBuf, i64) {
     let checkout_path = scratch.root().join("a/notes");
     checkout(&checkout_path);
     let row = ledger(scratch)
         .register_root(RootRequest {
             name: WorldName::parse("notes").expect("valid name"),
             checkout_path: checkout_path.clone(),
-            store_root: scratch.root().join("gone/.slipfork-store"),
+            store_root: store.to_path_buf(),
             now_ms: NOW,
         })
         .expect("register the root");
@@ -341,10 +348,16 @@ fn drop_removes_a_root_whose_stopped_fork_is_still_registered() {
 /// Registers `name` as a fork of the root at `root_checkout` with `checkout` as its checkout. The
 /// daemon's own chain registration writes the row, so the checkout may sit anywhere on disk.
 /// Returns the fork's row id.
-fn register_fork_at(scratch: &Scratch, root_checkout: &Path, checkout: &Path, name: &str) -> i64 {
+fn register_fork_at(
+    scratch: &Scratch,
+    store: &Path,
+    root_checkout: &Path,
+    checkout: &Path,
+    name: &str,
+) -> i64 {
     ledger(scratch)
         .ensure_chain(
-            scratch.root().join("gone/.slipfork-store"),
+            store.to_path_buf(),
             vec![
                 ChainEntry {
                     world_name: WorldName::parse("notes").expect("valid name"),
@@ -365,7 +378,8 @@ fn register_fork_at(scratch: &Scratch, root_checkout: &Path, checkout: &Path, na
 
 /// A stopped fork `x` of `notes` whose checkout is a live directory holding work.
 fn stopped_fork_with_work(scratch: &Scratch, notes: &Path, checkout: &Path) -> (i64, PathBuf) {
-    let fork = register_fork_at(scratch, notes, checkout, "x");
+    let store = scratch.root().join("gone/.slipfork-store");
+    let fork = register_fork_at(scratch, &store, notes, checkout, "x");
     ledger(scratch)
         .mark_stopped(fork, NOW)
         .expect("the fork is stopped");

@@ -239,3 +239,68 @@ fn a_gone_fork_keeps_its_subvolume_through_down_and_drop_destroys_it() {
         "the drop path removes the fork row"
     );
 }
+
+/// A fork whose owner root checkout is gone, on a real Btrfs subvolume: `drop <fork>` from another
+/// project takes the subvolume-delete branch, destroys the subvolume and the fork row, and keeps the
+/// root row.
+#[test]
+fn drop_of_a_fork_whose_owner_checkout_is_gone_deletes_its_subvolume() {
+    let base = scratch_base();
+    assert!(
+        is_btrfs(&base),
+        "the owner-gone fork journey fails closed: set SLIPFORK_TEST_ROOT to a Btrfs scratch root \
+         (next: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test)"
+    );
+    let scratch = Scratch::new(&base);
+    let root = scratch.root().to_path_buf();
+    let state = scratch.state();
+    let name = scratch.world_name();
+    let store = root.join("store");
+    fs::create_dir_all(&store).expect("the private store folder");
+    let root_world = WorldName::parse(&name).expect("a valid root name");
+    let fork_name = ForkName::parse("bonjour").expect("a valid fork name");
+    let fork_world = StoreLayout::fork_world_name(&root_world, &fork_name);
+    let fork_data = StoreLayout::at(&store).fork_world(&root_world, &fork_name);
+
+    // The root serves from a moved checkout, then forks `bonjour`, which `down` stops.
+    let old = root.join("a").join(&name);
+    checkout(&old);
+    register(&state, &name, &old, &store);
+    fs::remove_dir_all(&old).expect("the old checkout vanishes");
+    let new = root.join("b").join(&name);
+    git_checkout(&new);
+    let up = run(&root, &new, &["up"]);
+    assert_eq!(up.status.code(), Some(0), "{}", text(&up));
+    let fork = run(&root, &new, &["fork", "bonjour"]);
+    assert_eq!(fork.status.code(), Some(0), "{}", text(&fork));
+    let stop = run(&root, &root, &["down", "bonjour"]);
+    assert_eq!(stop.status.code(), Some(0), "{}", text(&stop));
+    assert!(exists_as_subvolume(&fork_data), "the fork has data");
+    assert_eq!(
+        named_rows(&state, &fork_world.to_string()).len(),
+        1,
+        "one fork row before the drop"
+    );
+
+    // The owner's checkout vanishes: no project owns the fork any more, so the ledger row names it.
+    fs::remove_dir_all(&new).expect("the owner checkout vanishes");
+    let elsewhere = root.join("h").join("hello");
+    checkout(&elsewhere);
+    let drop = run(&root, &elsewhere, &["drop", "bonjour"]);
+    let out = text(&drop);
+    assert_eq!(drop.status.code(), Some(0), "{out}");
+    assert!(out.contains("✓ Dropped bonjour ("), "{out}");
+    assert!(
+        !exists_as_subvolume(&fork_data),
+        "the owner-gone drop destroys the fork's subvolume: {out}"
+    );
+    assert!(
+        named_rows(&state, &fork_world.to_string()).is_empty(),
+        "the owner-gone drop removes the fork row: {out}"
+    );
+    assert_eq!(
+        named_rows(&state, &name).len(),
+        1,
+        "the root row stays: {out}"
+    );
+}
