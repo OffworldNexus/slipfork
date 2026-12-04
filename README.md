@@ -18,9 +18,18 @@ Full recording with the player: https://offworldnexus.github.io/slipfork/
 
 ## The usual development hurdles
 
-- Container builds write root-owned files into your checkout; Slipfork maps the container to your user id, so those files stay yours.
-- Every project fights over the same localhost ports; each project gets its own `.localhost` domain.
-- The database and the bucket are a separate setup; declare PostgreSQL, Redis or S3 in the Forkfile and they boot with the world.
+Slipfork's philosophy is to remove, fast and pragmatically, whatever slows development: slow tools and manual steps a machine could do for you.
+
+| Hurdle | Slipfork | Docker Compose | Bare-metal local dev | Remote shared dev environment |
+| :--- | :--- | :--- | :--- | :--- |
+| Files belong to you, not root | ✅ | ❌ root by default; set `user:` per service | ✅ | ✅ |
+| Database and bucket boot with the app | ✅ | ✅ DB; S3 via MinIO | ❌ install by hand | ❌ provisioned separately |
+| A fork of the whole stack, with data | ✅ | ❌ copy volumes by hand | ❌ copy by hand | ❌ a shared copy unless re-provisioned |
+| Two projects run at once, no port fights | ✅ | ❌ remap ports by hand | ❌ same ports collide by default | ❌ shared ports |
+| No Docker daemon to run | ✅ | ❌ needs Docker | ✅ | ✅ none on laptop |
+| Runs on a macOS or Windows laptop | ❌ Linux only | ✅ Docker Desktop | ✅ | ✅ from any laptop |
+
+The Slipfork CLI is Linux-only; only its editor language server runs on macOS and Windows.
 
 By the end you have a Python app answering on `http://hello.localhost`, booted from one Forkfile. The steps below start from an empty folder.
 

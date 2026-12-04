@@ -19,7 +19,7 @@ site_dir = "site"
 
 nav = [
   { "Home" = "index.md" },
-  { "Tutorial" = ["tutorial.md", "tutorial/part-1.md", "tutorial/part-2.md", "tutorial/part-3.md", "tutorial/part-4.md", "tutorial/part-5.md"] },
+  { "Tutorial" = ["tutorial.md", { "Part 1 – Boot your first world" = "tutorial/part-1.md" }, { "Part 2 – Add a database" = "tutorial/part-2.md" }, { "Part 3 – Add the front end" = "tutorial/part-3.md" }, { "Part 4 – Dev and production" = "tutorial/part-4.md" }, { "Part 5 – Fork the world" = "tutorial/part-5.md" }] },
   { "Install" = "install.md" },
   { "The Forkfile" = "forkfile.md" },
   { "CLI" = "cli.md" },
@@ -29,7 +29,7 @@ nav = [
   { "Troubleshooting" = "troubleshooting.md" },
 ]
 
-extra_css = ["brand/brand.css", "stylesheets/extra.css", "stylesheets/asciinema-player.css"]
+extra_css = ["brand/brand.css", "stylesheets/extra.css", "stylesheets/asciinema-player.css", "stylesheets/asciinema-cast.css"]
 
 # Classic scripts, no build step. `forkfile-highlight.js` colours a `forkfile`
 # fence and nothing else. The asciinema player (vendored, Apache-2.0, see

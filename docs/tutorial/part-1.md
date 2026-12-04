@@ -1,58 +1,8 @@
 # Writing your first Slipfork world, part 1
 
-Let's learn by example.
+This is part 1 of five, and we start from an empty directory.
 
-Throughout this tutorial we'll build `notes`, a small app with a FastAPI back end, a PostgreSQL database and a SvelteKit front end. We'll boot all three as one world, then fork that world so two changes can run side by side.
-
-In this tutorial we'll cover:
-
-* the FastAPI back end, in part 1;
-* the PostgreSQL database, in part 2;
-* the SvelteKit front end, in part 3;
-* the dev and prod shapes, with features, in part 4;
-* a fork for a second change, in part 5.
-
-## Before you begin
-
-We'll assume you have Slipfork installed already. You can tell it's installed by running:
-
-```console
-$ slipfork doctor
-```
-
-```text
-✓ Ready
-  ✓  Storage     ~ · on Btrfs · instant copy-on-write forks ready
-  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
-  ✓  Daemon      running · background user service active
-  ✓  Domains     http://*.localhost · local domain routing active
-```
-
-The check above reports Ready when every check passes, and a count of issues when one fails.
-
-If Slipfork isn't installed, the shell can't find the command at all. We empty the search path to show you that error:
-
-```console
-$ env PATH=/nonexistent slipfork doctor
-```
-
-```text
-env: ‘slipfork’: No such file or directory
-```
-
-!!! warning "Not on Btrfs?"
-
-    Every world lives on Btrfs, so check the file system of the directory you work in:
-
-    ```console
-    $ findmnt -no FSTYPE -T .
-    ```
-
-    ```text
-    btrfs
-    ```
-
-    Anything other than `btrfs` means worlds have nowhere to live. On ext4 or XFS, mount a Btrfs workspace image first; the [workspace recipe](../install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) on the install page does it.
+In this part we write a FastAPI service and boot it as a world from one Forkfile.
 
 ## Creating the project
 

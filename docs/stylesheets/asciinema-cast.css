@@ -1,0 +1,24 @@
+/* The home-page recording: a centred column narrower than the prose, so the 100x30 terminal reads
+   at a glance. The player does not scale to its box (asciinema-init.js sets fit: "none"); this
+   file sets its size, so there is one sizing rule.
+   The root font size comes from the theme's stylesheet in the built site,
+   assets/stylesheets/modern/main.*.min.css: `html{...font-size:125%...}` (16px x 1.25 = 20px), then
+   `html{font-size:137.5%}` under `min-width:100em` and `html{font-size:150%}` under
+   `min-width:125em`. So 40rem is 800px up to a 1600px viewport, and wider past it. */
+.asciinema-cast {
+  max-width: 40rem;
+  margin: 1.5em auto;
+}
+
+/* On a phone the box would be narrower than the 100-column terminal. Pin the player to 40rem and
+   let the box scroll sideways instead. 44.9375em is 719px: media queries size em against the 16px
+   initial font, not the root font. */
+@media screen and (max-width: 44.9375em) {
+  .asciinema-cast {
+    overflow-x: auto;
+  }
+  .asciinema-cast .ap-wrapper {
+    width: 40rem;
+    max-width: none;
+  }
+}
