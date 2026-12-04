@@ -18,7 +18,7 @@ for key in \
   '[grammars.forkfile]' \
   'repository = "https://github.com/OffworldNexus/slipfork"' \
   'path = "editors/tree-sitter-forkfile"' \
-  'rev = "bb4bc72158089e862554f606ca28e0354a254611"' \
+  'rev = "da78b2010171cdc8c4cd04f5a103c55d9780a02b"' \
   '[language_servers.slipfork-lsp]'
 do
   grep -Fq "$key" "$here/extension.toml" ||
