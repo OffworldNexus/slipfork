@@ -1,7 +1,11 @@
+mod envs;
+mod observe;
 pub(crate) mod readiness;
+mod strip;
 mod teardown;
 
 use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::btrfs::{self, SubvolumeFlags};
@@ -9,6 +13,16 @@ use crate::error::{Error, Result};
 use crate::layout::{self, ForkName, StoreLayout, WorldName};
 use crate::port::{Dirtiness, ForkPaths, WorldEngine};
 use crate::resources::ResourceKind;
+
+/// Whether `path` is a live subvolume. An entry a racing reaper already unlinked is `false`; every
+/// other probe failure propagates, so a fork that cannot classify an entry fails closed instead of
+/// silently dropping it from the snapshot set.
+fn is_live_subvolume(path: &Path) -> Result<bool> {
+    match btrfs::is_subvolume_path(path) {
+        Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        probe => probe,
+    }
+}
 
 /// Btrfs adapter behind the [`WorldEngine`] port.
 ///
@@ -170,15 +184,16 @@ impl BtrfsEngine {
 
 impl WorldEngine for BtrfsEngine {
     fn ensure_store(&self) -> Result<()> {
-        let anchor = self.store_anchor();
-        let dir = Self::open_dir(&anchor)?;
-        Self::require_btrfs(&dir, &anchor)?;
+        // The data-home fallback (`<data_home>/slipfork/store`) and a fresh project mount both
+        // start absent, so the resolved root is created before it is opened. Validation targets
+        // that root itself (not the mount parent), which pins the failure to the path the user
+        // must fix instead of surfacing an `ENOENT` on a directory Slipfork never made.
+        let root = self.layout.store_root();
+        fs::create_dir_all(&root).map_err(|source| Error::io("create", &root, source))?;
+        let dir = Self::open_dir(&root)?;
+        Self::require_btrfs(&dir, &root)?;
         drop(dir);
-        for path in [
-            self.layout.store_root(),
-            self.layout.images_root(),
-            self.layout.worlds_root(),
-        ] {
+        for path in [self.layout.images_root(), self.layout.worlds_root()] {
             fs::create_dir_all(&path).map_err(|source| Error::io("create", &path, source))?;
         }
         Ok(())
@@ -191,6 +206,10 @@ impl WorldEngine for BtrfsEngine {
             Self::create_subvolume(&path)?;
         }
         Ok(path)
+    }
+
+    fn ensure_env(&self, world: &WorldName, image: &str) -> Result<PathBuf> {
+        self.ensure_world_env(world, image)
     }
 
     fn create_subvolume(&self, path: &Path) -> Result<()> {
@@ -211,12 +230,16 @@ impl WorldEngine for BtrfsEngine {
         self.flush_store()?;
         // A checkout is snapshotted with `SNAP_CREATE_V2` only when it is itself a subvolume. A
         // plain directory is never modified: its tree is copied into the fork path afterwards.
+        // Every fork lands flat at `<family_root>/.forks/<fork>` under `<fork>--<root_world>`,
+        // no matter how deep the parent checkout sits (`specs/03` §7.3).
+        let family = layout::fork_family(project, world)?;
         let project_is_subvolume = btrfs::is_subvolume_path(project)?;
-        let forks_dir = layout::project_forks_dir(project);
+        let forks_dir = layout::project_forks_dir(&family.root);
         fs::create_dir_all(&forks_dir).map_err(|source| Error::io("create", &forks_dir, source))?;
-        let project_snapshot = layout::project_fork_path(project, fork);
+        let project_snapshot = layout::project_fork_path(&family.root, fork);
+        let forked = StoreLayout::fork_world_name(&family.root_world, fork);
         let world_source = self.layout.world(world);
-        let world_snapshot = self.layout.fork_world(world, fork);
+        let world_snapshot = self.layout.world(&forked);
         // Every flat sibling resource clone belongs to the fork too (live PGDATA, AOF, buckets).
         let mut jobs = vec![(world_source, world_snapshot.clone())];
         if project_is_subvolume {
@@ -225,14 +248,13 @@ impl WorldEngine for BtrfsEngine {
         for (kind, pod) in self.world_clones(world)? {
             jobs.push((
                 self.layout.world_clone(world, kind, &pod),
-                self.layout.fork_world_clone(world, fork, kind, &pod),
+                self.layout.world_clone(&forked, kind, &pod),
             ));
         }
         // Snapshot live `svc-*` service rootfses in the same Btrfs transaction so the fork pays
         // zero extra `SNAP_CREATE_V2` commits for services and inherits warm runtime caches.
         let parent_pods = self.layout.world_pods(world);
         if parent_pods.is_dir() {
-            let forked = StoreLayout::fork_world_name(world, fork);
             let fork_pods = self.layout.world_pods(&forked);
             fs::create_dir_all(&fork_pods)
                 .map_err(|source| Error::io("create", &fork_pods, source))?;
@@ -243,10 +265,29 @@ impl WorldEngine for BtrfsEngine {
                 let file_name = entry.file_name();
                 let reusable = file_name.to_str().is_some_and(crate::pod::is_reusable_pod);
                 let source_path = entry.path();
-                if reusable && btrfs::is_subvolume_path(&source_path).unwrap_or(false) {
+                if reusable && is_live_subvolume(&source_path)? {
                     jobs.push((source_path, fork_pods.join(file_name)));
                 }
             }
+        }
+        // Every world-owned venv of the parent forks with it, in the same transaction: the fork's
+        // `uv` env is its own subvolume, so a host `uv add` or a fork's setup never reaches the parent.
+        // Every venv is probed before the fork directory exists, so a probe error leaves nothing behind.
+        let mut env_jobs = Vec::new();
+        for (image, source_path) in Self::env_entries(&self.layout.world_envs(world))? {
+            if is_live_subvolume(&source_path)? {
+                env_jobs.push((source_path, image));
+            }
+        }
+        if !env_jobs.is_empty() {
+            let fork_envs = self.layout.world_envs(&forked);
+            fs::create_dir_all(&fork_envs)
+                .map_err(|source| Error::io("create", &fork_envs, source))?;
+            jobs.extend(
+                env_jobs
+                    .into_iter()
+                    .map(|(source_path, image)| (source_path, fork_envs.join(image))),
+            );
         }
         // Issue every `SNAP_CREATE_V2` ioctl concurrently so they join the same Btrfs transaction
         // (`cur_trans->transaction->pending_snapshots`) and share one superblock barrier commit.
@@ -287,9 +328,23 @@ impl WorldEngine for BtrfsEngine {
                 return Err(Error::io("publish", &project_snapshot, source));
             }
         }
+        // Publication cloned the parent's own `.forks`/`.slipfork-store` bookkeeping into the
+        // checkout: nested snapshots surface as stubs and copied entries look like forks, so every
+        // follower of a fork would report phantom `checkout missing` rows. Strip them now; a
+        // failure destroys every snapshot this fork created and fails closed rather than returning
+        // a checkout that still holds managed directories.
+        if let Err(error) = self.strip_managed_dirs(&project_snapshot) {
+            for (_, target) in &jobs {
+                let _ = teardown::destroy_if_present(target);
+            }
+            let _ = teardown::destroy_if_present(&project_snapshot);
+            return Err(error);
+        }
         Ok(ForkPaths {
             project: project_snapshot,
             world: world_snapshot,
+            parent: family.parent,
+            root: family.root_world,
         })
     }
 
@@ -333,11 +388,14 @@ impl WorldEngine for BtrfsEngine {
                 target: format!("fork {fork}"),
             });
         }
-        // Sweep pod clones, flat resource clones, and `worlds/<fork>--<world>` BEFORE unlinking
-        // `.forks/<fork>`, so an interrupted drop keeps the fork addressable on retry instead of
-        // stranding orphan world subvolumes.
-        let forked = StoreLayout::fork_world_name(world, fork);
+        // Sweep pod clones, flat resource clones, and `worlds/<fork>--<root_world>` BEFORE
+        // unlinking `.forks/<fork>`, so an interrupted drop keeps the fork addressable on retry
+        // instead of stranding orphan world subvolumes. The family is resolved from the called
+        // project, so a drop issued at the root never compounds a nested world id.
+        let family = layout::fork_family(project, world)?;
+        let forked = StoreLayout::fork_world_name(&family.root_world, fork);
         teardown::sweep_pods_dir(&self.layout.world_pods(&forked))?;
+        Self::drop_env_dir(&self.layout.world_envs(&forked))?;
         let worlds = self.layout.worlds_root();
         if worlds.is_dir() {
             let entries =
@@ -354,8 +412,8 @@ impl WorldEngine for BtrfsEngine {
                 }
             }
         }
-        teardown::destroy_world_if_present(&self.layout.fork_world(world, fork))?;
-        teardown::destroy_if_present(&layout::project_fork_path(project, fork))
+        teardown::destroy_world_if_present(&self.layout.world(&forked))?;
+        teardown::destroy_if_present(&layout::project_fork_path(&family.root, fork))
     }
 
     fn drop_world(&self, world: &WorldName) -> Result<()> {
@@ -369,6 +427,21 @@ impl WorldEngine for BtrfsEngine {
                     .is_some_and(|(_, parent)| &parent == world)
                 {
                     teardown::sweep_pods_dir(&entry.path())?;
+                }
+            }
+        }
+        // The venvs of this world and of every fork rooted in it, mirroring the pod sweep above.
+        let envs = self.layout.envs_root();
+        if envs.is_dir() {
+            let entries = fs::read_dir(&envs).map_err(|source| Error::io("read", &envs, source))?;
+            for entry in entries {
+                let entry = entry.map_err(|source| Error::io("read", &envs, source))?;
+                let name = entry.file_name();
+                let owned = name.to_str() == Some(world.as_str())
+                    || StoreLayout::parse_fork_world(&name)
+                        .is_some_and(|(_, parent)| &parent == world);
+                if owned {
+                    Self::drop_env_dir(&entry.path())?;
                 }
             }
         }

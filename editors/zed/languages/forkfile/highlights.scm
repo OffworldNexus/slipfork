@@ -29,7 +29,7 @@
   "postgres"
   "database"
   "version"
-  "redis"
+  "valkey"
   "s3"
   "cdn"
   "policy"
@@ -70,7 +70,7 @@
 (service id: (identifier) @type)
 (postgres id: (identifier) @type)
 (database_declaration id: (identifier) @type)
-(redis id: (identifier) @type)
+(valkey id: (identifier) @type)
 (s3 bucket: (identifier) @type)
 (cdn_declaration id: (identifier) @type)
 (domain_declaration id: (identifier) @type)

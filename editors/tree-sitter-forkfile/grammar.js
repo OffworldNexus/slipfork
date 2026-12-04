@@ -17,7 +17,7 @@ module.exports = grammar({
     [$.on_image_item],
     [$.on_service_item],
     [$.on_postgres_item],
-    [$.on_redis_item],
+    [$.on_valkey_item],
     [$.on_s3_item],
     [$.on_env_item],
     [$.on_command_item],
@@ -35,7 +35,7 @@ module.exports = grammar({
       $.on_statement,
       $.domain_declaration,
       $.postgres,
-      $.redis,
+      $.valkey,
       $.s3,
       $.env,
     ),
@@ -192,12 +192,12 @@ module.exports = grammar({
     ),
     database_declaration: $ => seq('database', field('id', $.identifier)),
 
-    redis: $ => seq(
-      'redis',
+    valkey: $ => seq(
+      'valkey',
       field('id', $.identifier),
-      optional(seq('{', repeat($._redis_item), '}')),
+      optional(seq('{', repeat($._valkey_item), '}')),
     ),
-    _redis_item: $ => choice($.version_declaration, $.on_redis_item),
+    _valkey_item: $ => choice($.version_declaration, $.on_valkey_item),
 
     s3: $ => seq(
       's3',
@@ -283,21 +283,21 @@ module.exports = grammar({
         $.on_postgres_item,
       ),
     ),
-    on_redis_item: $ => seq(
+    on_valkey_item: $ => seq(
       'on',
       field('condition', $._expression),
       choice(
-        seq(':', $._redis_item),
-        seq('{', repeat($._redis_item), '}'),
+        seq(':', $._valkey_item),
+        seq('{', repeat($._valkey_item), '}'),
       ),
-      optional($._else_redis_item),
+      optional($._else_valkey_item),
     ),
-    _else_redis_item: $ => seq(
+    _else_valkey_item: $ => seq(
       'else',
       choice(
-        seq(':', $._redis_item),
-        seq('{', repeat($._redis_item), '}'),
-        $.on_redis_item,
+        seq(':', $._valkey_item),
+        seq('{', repeat($._valkey_item), '}'),
+        $.on_valkey_item,
       ),
     ),
     on_s3_item: $ => seq(

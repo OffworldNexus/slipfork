@@ -24,12 +24,19 @@ pub(super) fn destroy_if_present(path: &Path) -> Result<()> {
             Err(error) => Err(error),
         },
         Ok(false) => {
-            if let Err(source) = fs::remove_dir_all(path)
-                && source.kind() != io::ErrorKind::NotFound
-            {
-                return Err(Error::io("remove", path, source));
+            // A plain file (a crash leftover) is unlinked; `remove_dir_all` would refuse it.
+            let is_dir = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+            let removed = if is_dir {
+                fs::remove_dir_all(path)
+            } else {
+                fs::remove_file(path)
+            };
+            match removed {
+                Err(source) if source.kind() != io::ErrorKind::NotFound => {
+                    Err(Error::io("remove", path, source))
+                }
+                _ => Ok(()),
             }
-            Ok(())
         }
         Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),

@@ -15,7 +15,7 @@ pub(super) enum BoundSymbol {
     Database {
         name: String,
     },
-    Redis,
+    Valkey,
     S3 {
         bucket: String,
         policy: BucketPolicy,
@@ -27,6 +27,10 @@ pub(super) enum BoundSymbol {
         id: String,
         primary: bool,
     },
+    Service {
+        name: String,
+        port: Option<u16>,
+    },
 }
 
 impl BoundSymbol {
@@ -36,7 +40,7 @@ impl BoundSymbol {
             Self::Postgres { .. } | Self::Database { .. } => {
                 secret_property(SymbolKind::Postgres, BucketPolicy::Private, property)
             }
-            Self::Redis | Self::Cdn { .. } | Self::Domain { .. } => false,
+            Self::Valkey | Self::Cdn { .. } | Self::Domain { .. } | Self::Service { .. } => false,
         }
     }
 }
@@ -136,7 +140,7 @@ fn eval_property(symbol: &BoundSymbol, prop: &str, world: &str) -> Option<String
     match symbol {
         BoundSymbol::Postgres { first_db } => pg_prop(first_db, prop),
         BoundSymbol::Database { name } => pg_prop(name, prop),
-        BoundSymbol::Redis => match prop {
+        BoundSymbol::Valkey => match prop {
             "url" => Some("redis://127.0.0.1:6379/0".to_owned()),
             "host" => Some("127.0.0.1".to_owned()),
             "port" => Some("6379".to_owned()),
@@ -153,6 +157,11 @@ fn eval_property(symbol: &BoundSymbol, prop: &str, world: &str) -> Option<String
         BoundSymbol::Cdn { bucket } => match prop {
             "domain" => Some(format!("{bucket}.{world}.localhost")),
             "url" => Some(format!("http://{bucket}.{world}.localhost")),
+            _ => None,
+        },
+        BoundSymbol::Service { name, port } => match prop {
+            "port" => port.map(|value| value.to_string()),
+            "name" => Some(name.clone()),
             _ => None,
         },
         BoundSymbol::Domain { id, primary } => {

@@ -255,17 +255,36 @@ fn read_head(stream: &mut TcpStream) -> (Vec<u8>, Vec<u8>) {
     }
 }
 
-/// Read one response on a connection that stays open.
-fn read_response(stream: &mut TcpStream) -> (String, Vec<u8>) {
-    let (head, mut body) = read_head(stream);
+/// Read one response on a connection that stays open. Bytes read past this response's body stay in
+/// `leftover`, the connection's own buffer, and the next call on that connection consumes them first.
+fn read_response(stream: &mut TcpStream, leftover: &mut Vec<u8>) -> (String, Vec<u8>) {
+    let mut buffer = std::mem::take(leftover);
+    let head_end = loop {
+        if let Some(end) = buffer
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|index| index + 4)
+        {
+            break end;
+        }
+        fill(stream, &mut buffer, "read head");
+    };
+    let head = buffer[..head_end].to_vec();
     let length = content_length(&head);
-    while body.len() < length {
-        let mut chunk = [0_u8; 8192];
-        let read = stream.read(&mut chunk).expect("read body");
-        assert!(read > 0, "body ended early");
-        body.extend_from_slice(&chunk[..read]);
+    while buffer.len() < head_end + length {
+        fill(stream, &mut buffer, "read body");
     }
+    let body = buffer[head_end..head_end + length].to_vec();
+    *leftover = buffer.split_off(head_end + length);
     (String::from_utf8(head).expect("UTF-8 head"), body)
+}
+
+/// Append one read from `stream` to `buffer`; a closed stream fails the test.
+fn fill(stream: &mut TcpStream, buffer: &mut Vec<u8>, what: &str) {
+    let mut chunk = [0_u8; 8192];
+    let read = stream.read(&mut chunk).expect(what);
+    assert!(read > 0, "the stream closed before the response ended");
+    buffer.extend_from_slice(&chunk[..read]);
 }
 
 fn request_target(head: &[u8]) -> String {
@@ -500,13 +519,14 @@ fn keep_alive_serves_two_requests_and_pipelined_requests_are_not_lost() {
     let (address, proxy) = spawn_proxy(single_world("demo", port), 2);
 
     let mut sequential = connect_client(address);
+    let mut sequential_rest = Vec::new();
     for target in ["/one", "/two"] {
         write!(
             sequential,
             "GET {target} HTTP/1.1\r\nHost: demo.localhost\r\n\r\n"
         )
         .expect("request");
-        let (head, body) = read_response(&mut sequential);
+        let (head, body) = read_response(&mut sequential, &mut sequential_rest);
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
         assert!(head.contains("Connection: keep-alive"), "{head}");
         assert_eq!(body, b"routed");
@@ -521,8 +541,9 @@ fn keep_alive_serves_two_requests_and_pipelined_requests_are_not_lost() {
               GET /four HTTP/1.1\r\nHost: demo.localhost\r\n\r\n",
         )
         .expect("pipelined requests");
+    let mut pipelined_rest = Vec::new();
     for target in ["/three", "/four"] {
-        let (head, body) = read_response(&mut pipelined);
+        let (head, body) = read_response(&mut pipelined, &mut pipelined_rest);
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
         assert_eq!(body, b"routed");
         assert_eq!(seen.recv_timeout(TIMEOUT).expect("target"), target);

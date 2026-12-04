@@ -1,4 +1,4 @@
-//! Real backing-resource pods (`postgres:18`, `redis:7`) plus the native S3 registry.
+//! Real backing-resource pods (`postgres:18`, `valkey/valkey:9`) plus the native S3 registry.
 
 mod cache;
 mod pg;
@@ -6,10 +6,10 @@ mod s3;
 
 use std::path::Path;
 
-pub use cache::RedisLauncher;
+pub use cache::ValkeyLauncher;
 pub use pg::{
-    DatabaseBootstrap, DatabaseFault, DatabaseName, PostgresClone, PostgresLauncher,
-    PostgresTemplate, TemplateState,
+    DatabaseBootstrap, DatabaseFault, DatabaseName, PgSeed, PostgresClone, PostgresLauncher,
+    PostgresTemplate, SeedSpec, TemplateState,
 };
 pub use s3::{S3Bucket, S3Credentials, S3Server};
 
@@ -18,8 +18,8 @@ pub use s3::{S3Bucket, S3Credentials, S3Server};
 pub enum ResourceKind {
     /// `postgres:18` on `:5432`.
     Postgres,
-    /// `redis:7` on `:6379`.
-    Redis,
+    /// `valkey/valkey:9` on `:6379`.
+    Valkey,
     /// Native in-process S3 server on `:8333` (no container, no image).
     S3,
 }
@@ -30,15 +30,15 @@ impl ResourceKind {
     pub const fn data_dir(self) -> &'static str {
         match self {
             Self::Postgres => "pg",
-            Self::Redis => "redis",
+            Self::Valkey => "valkey",
             Self::S3 => "s3",
         }
     }
 
-    /// The kind owning `directory` (`pg`, `redis`, `s3`), so clone-name parsing has one source.
+    /// The kind owning `directory` (`pg`, `valkey`, `s3`), so clone-name parsing has one source.
     #[must_use]
     pub fn from_data_dir(directory: &str) -> Option<Self> {
-        [Self::Postgres, Self::Redis, Self::S3]
+        [Self::Postgres, Self::Valkey, Self::S3]
             .into_iter()
             .find(|kind| kind.data_dir() == directory)
     }
@@ -48,8 +48,18 @@ impl ResourceKind {
     pub const fn port(self) -> u16 {
         match self {
             Self::Postgres => 5432,
-            Self::Redis => 6379,
+            Self::Valkey => 6379,
             Self::S3 => 8333,
+        }
+    }
+
+    /// The pinned default major a resource runs when its `Forkfile` block declares no version.
+    #[must_use]
+    pub const fn default_version(self) -> Option<&'static str> {
+        match self {
+            Self::Postgres => Some("18"),
+            Self::Valkey => Some("9"),
+            Self::S3 => None,
         }
     }
 
@@ -58,9 +68,23 @@ impl ResourceKind {
     pub const fn image(self) -> Option<&'static str> {
         match self {
             Self::Postgres => Some("postgres:18"),
-            Self::Redis => Some("redis:7"),
+            Self::Valkey => Some("valkey/valkey:9"),
             Self::S3 => None,
         }
+    }
+
+    /// The image a container-backed resource pulls: `<repository>:<declared>`, or the pinned default.
+    ///
+    /// A declared `version <n>` becomes the tag verbatim, so the pod and `status` read one value.
+    #[must_use]
+    pub fn image_for(self, declared: Option<&str>) -> Option<String> {
+        let repository = match self {
+            Self::Postgres => "postgres",
+            Self::Valkey => "valkey/valkey",
+            Self::S3 => return None,
+        };
+        let version = declared.or(self.default_version())?;
+        Some(format!("{repository}:{version}"))
     }
 }
 
@@ -78,10 +102,40 @@ pub struct ImageFacts {
 /// The first rootfs-relative binary among `candidates`, as an in-container absolute path.
 ///
 /// The launchers exec one binary each, so they never depend on the image's `PATH` and a missing
-/// `initdb`/`redis-server` fails closed before a pod bundle is drawn.
+/// `initdb`/`valkey-server` fails closed before a pod bundle is drawn.
 pub(crate) fn binary_in(rootfs: &Path, candidates: &[&'static str]) -> Option<String> {
     candidates
         .iter()
         .find(|relative| rootfs.join(relative).is_file())
         .map(|relative| format!("/{relative}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ResourceKind, ValkeyLauncher};
+
+    #[test]
+    fn declared_valkey_version_selects_the_image() {
+        assert_eq!(
+            ResourceKind::Valkey.image_for(Some("8")).as_deref(),
+            Some("valkey/valkey:8")
+        );
+    }
+
+    #[test]
+    fn undeclared_version_runs_the_pinned_default() {
+        for kind in [ResourceKind::Postgres, ResourceKind::Valkey] {
+            assert_eq!(kind.image_for(None).as_deref(), kind.image());
+        }
+        assert_eq!(
+            ResourceKind::Valkey.image_for(None).as_deref(),
+            Some("valkey/valkey:9")
+        );
+        assert_eq!(ResourceKind::S3.image_for(Some("1")), None);
+    }
+
+    #[test]
+    fn valkey_launcher_probes_the_owner_port() {
+        assert_eq!(ValkeyLauncher::PORT, ResourceKind::Valkey.port());
+    }
 }

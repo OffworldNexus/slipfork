@@ -175,8 +175,7 @@ fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
     }
 
     for (needle, styled) in [
-        ("~/demo", "\u{1b}[1;36m~/demo"),
-        ("Btrfs", "\u{1b}[1mBtrfs"),
+        ("~/demo", "\u{1b}[38;5;244m~/demo"),
         ("crun ", "\u{1b}[1mcrun "),
         ("http://*.localhost", "\u{1b}[1;4;36mhttp://*.localhost"),
     ] {
@@ -186,6 +185,21 @@ fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
             "{needle} must carry its SGR role: {raw:?}"
         );
     }
+
+    // The Storage verdict is one bold phrase, so each seam carries exactly one separator.
+    let storage = rows[0].as_str();
+    assert!(
+        storage.contains(" · on Btrfs · ") || storage.contains(" · not on Btrfs · "),
+        "Storage joins its verdict into one phrase: {storage:?}"
+    );
+    assert!(
+        !storage.contains(" · on · ") && !storage.contains(" · not on · "),
+        "Storage never splits the verdict across separators: {storage:?}"
+    );
+    assert!(
+        raw.contains("\u{1b}[1mon Btrfs") || raw.contains("\u{1b}[1mnot on Btrfs"),
+        "the verdict phrase must be bold on a terminal: {raw:?}"
+    );
     // The package name and unit name are strings a user must copy verbatim; the jargon guard
     // still covers every other occurrence of `netns` and `ingress`.
     let readable = plain
@@ -226,6 +240,136 @@ fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
         .map(|check| check["name"].as_str().expect("check name"))
         .collect();
     assert_eq!(names, ["Storage", "Containers", "Daemon", "Domains"]);
+
+    let storage_detail = value["checks"][0]["detail"]
+        .as_str()
+        .expect("storage detail is a string");
+    assert!(
+        storage_detail.contains("on Btrfs"),
+        "the JSON verdict reads as one phrase: {storage_detail:?}"
+    );
+    assert!(
+        !storage_detail.contains(" · on · ") && !storage_detail.contains(" · not on · "),
+        "the JSON detail never doubles a separator: {storage_detail:?}"
+    );
+    assert_eq!(
+        storage_detail.matches(" · ").count(),
+        2,
+        "one separator per seam in `--json`: {storage_detail:?}"
+    );
+}
+
+/// Runs `doctor --json` from `cwd` through a real pipe and parses its one object.
+fn doctor_json(lab: &Lab, cwd: &std::path::Path) -> serde_json::Value {
+    let output = lab
+        .command(env!("CARGO_BIN_EXE_slipfork"))
+        .args(["doctor", "--json"])
+        .current_dir(cwd)
+        .output()
+        .expect("run doctor --json");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.contains(ANSI), "--json stays plain: {text:?}");
+    serde_json::from_slice(&output.stdout).expect("doctor --json is one object")
+}
+
+/// The filesystem type the kernel reports for `path`, through `stat -f`.
+fn fs_type(path: &std::path::Path) -> String {
+    let output = Command::new("stat")
+        .args(["-f", "-c", "%T"])
+        .arg(path)
+        .output()
+        .expect("run stat");
+    assert!(output.status.success(), "stat {path:?} failed");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+#[test]
+fn doctor_lists_writable_btrfs_mounts_whatever_the_working_directory() {
+    let lab = Lab::new();
+    let project = lab.project();
+    let root = std::path::Path::new("/");
+    let from_project = doctor_json(&lab, &project);
+    let from_root = doctor_json(&lab, root);
+
+    assert_eq!(
+        from_project["btrfs_mounts"], from_root["btrfs_mounts"],
+        "the mount list never depends on the working directory"
+    );
+    let mounts = from_project["btrfs_mounts"]
+        .as_array()
+        .expect("btrfs_mounts is an array");
+    for mount in mounts {
+        let path = mount.as_str().expect("a mount path is a string");
+        assert_eq!(
+            fs_type(std::path::Path::new(path)),
+            "btrfs",
+            "{path} must really be Btrfs"
+        );
+        for noise in ["docker", "overlay", "containerd", "podman", "/snap"] {
+            assert!(!path.contains(noise), "{path} is container or snap storage");
+        }
+    }
+    assert_eq!(
+        from_project["cwd_ok"].as_bool(),
+        Some(fs_type(&project) == "btrfs"),
+        "{from_project}"
+    );
+    assert_eq!(
+        from_root["cwd_ok"].as_bool(),
+        Some(fs_type(root) == "btrfs"),
+        "{from_root}"
+    );
+
+    if mounts.is_empty() {
+        let storage = &from_project["checks"][0];
+        assert!(
+            storage["detail"].as_str().is_some_and(
+                |detail| detail.contains("no writable Btrfs mount found on this machine")
+            ),
+            "{storage}"
+        );
+        assert!(
+            storage["next"]
+                .as_str()
+                .is_some_and(|next| next.starts_with("mount a Btrfs workspace image")),
+            "{storage}"
+        );
+    }
+
+    for cwd in [project.as_path(), root] {
+        let output = lab
+            .command(env!("CARGO_BIN_EXE_slipfork"))
+            .arg("doctor")
+            .current_dir(cwd)
+            .output()
+            .expect("run doctor");
+        let plain = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(
+            visible_rows(&plain).len(),
+            4,
+            "the mount line never counts as a row: {plain}"
+        );
+        let mount_lines: Vec<&str> = plain
+            .lines()
+            .filter(|line| line.contains("Btrfs mounts:"))
+            .collect();
+        assert_eq!(
+            mount_lines.len(),
+            usize::from(!mounts.is_empty()),
+            "the line appears iff a mount is listed: {plain}"
+        );
+        for line in mount_lines {
+            assert!(line.starts_with("     Btrfs mounts: "), "{line:?}");
+            assert!(!line.contains(ANSI), "a piped line stays plain: {line:?}");
+        }
+    }
+
+    let tty = pty(&lab, &["doctor"], &[("NO_COLOR", "1")]);
+    assert!(
+        !tty.contains(ANSI),
+        "NO_COLOR keeps the mount line plain: {tty:?}"
+    );
+    assert_eq!(visible_rows(&strip_ansi(&tty)).len(), 4, "{tty}");
 }
 
 #[test]

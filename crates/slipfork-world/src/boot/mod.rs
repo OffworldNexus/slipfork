@@ -16,12 +16,12 @@ pub use schedule::{
     StepExecutor, StepOutcome, classify_service,
 };
 pub use stamp::{
-    EpochState, ImageStamp, PG_STAMP_FILE, StampStore, StepStamp, WORLD_STAMP_FILE, WorldStamp,
+    EpochState, PG_STAMP_FILE, StampStore, StepStamp, WORLD_STAMP_FILE, WorldStamp,
     WorldStampStore, epoch_for, plan_epoch, step_digest, write_pg_checkpoint, write_pg_checkpoints,
 };
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::resources::{ResourceKind, S3Bucket};
 
@@ -30,7 +30,7 @@ use crate::resources::{ResourceKind, S3Bucket};
 pub enum BootKind {
     /// Build or pull one `image`.
     Image,
-    /// Start one backing resource pod (`postgres`, `redis`, `s3`).
+    /// Start one backing resource pod (`postgres`, `valkey`, `s3`).
     Resource,
     /// One deduplicated `@<tool>` / `when changed(...)` / `before-start` step.
     Setup,
@@ -95,6 +95,33 @@ pub struct ImageNode {
     pub line: u32,
 }
 
+/// The on-disk build context and `Dockerfile` of one image, resolved against the project root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePaths {
+    /// Absolute build-context root (`COPY`/`ADD` read from here).
+    pub context: PathBuf,
+    /// Absolute `Dockerfile` path.
+    pub dockerfile: PathBuf,
+}
+
+impl ImageNode {
+    /// Resolves this image's build context and `Dockerfile`; the single owner of the rule every
+    /// builder, stamp, and staleness caller uses.
+    #[must_use]
+    pub fn paths(&self, project: &Path) -> ImagePaths {
+        let context = project.join(&self.directory);
+        let dockerfile = context.join(
+            self.dockerfile
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("Dockerfile")),
+        );
+        ImagePaths {
+            context,
+            dockerfile,
+        }
+    }
+}
+
 /// One backing-resource declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceNode {
@@ -102,6 +129,8 @@ pub struct ResourceNode {
     pub id: String,
     /// Which real backend to start.
     pub resource: ResourceKind,
+    /// Declared `version <n>` the image is pinned to; `None` runs the owner's default.
+    pub version: Option<String>,
     /// Declared PostgreSQL child databases.
     pub databases: Vec<String>,
     /// Coalesced S3 buckets with private vs `public-read` policies.
@@ -157,12 +186,13 @@ pub struct BootStep {
     pub command: Option<String>,
     /// Conditional stamp for `@<tool>` / `when changed(...)` steps.
     pub stamp: Option<StepStamp>,
-    /// The command references `$env.KEY`, which needs the daemon's env resolver.
-    pub uses_env: bool,
     /// `Forkfile` line used by the `error:`/`next:` output.
     pub line: u32,
     /// Indexes of nodes that must finish first.
     pub deps: Vec<usize>,
+    /// Root-relative lockfile directory of a node-tool install (`pnpm install` and kin), which names
+    /// the world-owned `node_modules` env it writes. `None` for every other step.
+    pub setup_dir: Option<String>,
 }
 
 impl BootStep {
@@ -195,7 +225,7 @@ pub struct WorldPlan {
     pub services: Vec<ServiceNode>,
     /// Upstream edges a node awaits **only** while its stamp is stale.
     ///
-    /// `specs/03-under-the-hood.md` §3 rule 2: `pre-deploy` gates on `pg`/`redis`/`s3` only when
+    /// `specs/03-under-the-hood.md` §3 rule 2: `pre-deploy` gates on `pg`/`valkey`/`s3` only when
     /// its `world_epoch`/digest is stale; a current stamp releases it (and every service after it)
     /// without waiting for the resources. Keeping the edges here — instead of silently dropping
     /// them — lets [`BootGraph`] still validate cycles over the full conditional DAG.

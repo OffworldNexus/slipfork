@@ -1,15 +1,19 @@
 //! Composition-root probes for `slipfork doctor`.
 //!
-//! This is the only place outside `main.rs` that reads `/proc` or spawns a host tool; it is
-//! reached exclusively from the CLI entry point, which injects `PATH`, the project, and the state
-//! directory. The renderer never probes anything.
+//! [`Doctor::probe`] reads only injected values: `PATH`, the mount table, the runtime and state
+//! directories, and the write probe that [`super::run`] passes in. Beyond those it checks the
+//! host's sandbox and ingress facts and whether the working directory is on Btrfs. The renderer
+//! never probes anything.
 
+use std::ffi::CString;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::Check;
+use super::workspace::{BtrfsMounts, cwd_fstype, shell_path, shorten};
 use crate::world::HostEnv;
 
 /// One styled fragment of a doctor row.
@@ -18,7 +22,7 @@ pub enum Part {
     /// A filesystem path.
     Path(String),
     /// Secondary prose.
-    Dim(String),
+    Meta(String),
     /// A bold label.
     Bold(String),
     /// A primary URL.
@@ -35,7 +39,7 @@ impl Part {
     pub fn text(&self) -> &str {
         match self {
             Self::Path(text)
-            | Self::Dim(text)
+            | Self::Meta(text)
             | Self::Bold(text)
             | Self::Url(text)
             | Self::Ok(text)
@@ -45,10 +49,10 @@ impl Part {
 
     /// The same fragment under the shipped palette.
     #[must_use]
-    pub fn render(&self, palette: &crate::ui::Palette) -> String {
+    pub fn render(&self, palette: &crate::ui::report::Palette) -> String {
         match self {
             Self::Path(text) => palette.path(text),
-            Self::Dim(text) => palette.dim(text),
+            Self::Meta(text) => palette.meta(text),
             Self::Bold(text) => palette.label(text),
             Self::Url(text) => palette.url(text),
             Self::Ok(text) => palette.status(text),
@@ -57,7 +61,7 @@ impl Part {
     }
 }
 
-/// The resolved host verdict for the four host requirements.
+/// The resolved host verdict for the four host requirements, plus the writable Btrfs mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doctor {
     /// `Storage` row.
@@ -68,49 +72,98 @@ pub struct Doctor {
     pub daemon: Check,
     /// `Domains` row.
     pub domains: Check,
+    /// The writable Btrfs mounts on this machine, printed under the Storage row.
+    pub(crate) mounts: BtrfsMounts,
 }
 
 impl Doctor {
-    /// Probes the injected host state once.
+    /// Probes the injected host state once; `can_write` answers whether this user may write a
+    /// mount point, and decides which Btrfs mounts are listed.
     #[must_use]
-    pub fn probe(host: &HostEnv, cwd: &Path) -> Self {
+    pub fn probe(host: &HostEnv, cwd: &Path, can_write: impl Fn(&Path) -> bool) -> Self {
+        let mounts = BtrfsMounts::select(&host.mount_table, &can_write);
         Self {
-            storage: storage(cwd, &host.state_dir, host.home.as_deref()),
+            storage: storage(cwd, host, &mounts),
             containers: containers(host),
             daemon: daemon(host),
             domains: domains(host),
+            mounts,
         }
     }
 }
 
-fn storage(project: &Path, state_dir: &Path, home: Option<&Path>) -> Check {
-    let project_is_btrfs = slipfork_world::is_btrfs_path(project).unwrap_or(false);
-    let state_is_btrfs = slipfork_world::is_btrfs_path(state_dir).unwrap_or(false);
-    let shown = shorten(project, home);
-    if project_is_btrfs || state_is_btrfs {
+/// The Storage row: whether the working directory itself is on Btrfs, and where to work instead.
+fn storage(cwd: &Path, host: &HostEnv, mounts: &BtrfsMounts) -> Check {
+    let home = host.home.as_deref();
+    let on_btrfs = slipfork_world::is_btrfs_path(cwd).unwrap_or(false);
+    let fstype = cwd_fstype(&host.mount_table, cwd);
+    let first = mounts.points().first().map(|point| shorten(point, home));
+    storage_row(
+        &shorten(cwd, home),
+        on_btrfs,
+        fstype.as_deref(),
+        first.as_deref(),
+    )
+}
+
+/// The shipped `Storage` copy: the folder, one bold verdict phrase, one consequence or remedy.
+///
+/// Three parts means one separator each; the verdict is a single bold phrase so `--json` never
+/// reads `~/demo · on · Btrfs · …`. `first_mount` is shell-quoted only where the `cd` needs it.
+fn storage_row(
+    shown: &str,
+    on_btrfs: bool,
+    fstype: Option<&str>,
+    first_mount: Option<&str>,
+) -> Check {
+    if on_btrfs {
         return Check::new(
             "Storage",
             true,
             vec![
-                Part::Path(shown),
-                Part::Dim("on".to_owned()),
-                Part::Bold("Btrfs".to_owned()),
-                Part::Dim("instant copy-on-write forks ready".to_owned()),
+                Part::Path(shown.to_owned()),
+                Part::Bold("on Btrfs".to_owned()),
+                Part::Meta("this folder works".to_owned()),
             ],
             None,
         );
     }
+    let (place, next) = match first_mount {
+        Some(mount) => (
+            fstype.map_or_else(
+                || "this folder is on another filesystem".to_owned(),
+                |fs| format!("this folder is on {fs}"),
+            ),
+            format!("cd {}, then run `slipfork up` there", shell_path(mount)),
+        ),
+        None => (
+            "no writable Btrfs mount found on this machine".to_owned(),
+            "mount a Btrfs workspace image (Install guide, \"Only on ext4 or XFS\"), then run `slipfork doctor`"
+                .to_owned(),
+        ),
+    };
     Check::new(
         "Storage",
         false,
         vec![
-            Part::Path(shown),
-            Part::Dim("not on".to_owned()),
-            Part::Bold("Btrfs".to_owned()),
-            Part::Dim("instant copy-on-write forks are unavailable".to_owned()),
+            Part::Path(shown.to_owned()),
+            Part::Bold("not on Btrfs".to_owned()),
+            Part::Meta(place),
         ],
-        Some("move the project onto a Btrfs mount and run `slipfork up`".to_owned()),
+        Some(next),
     )
+}
+
+/// Whether this user may write `path`: the `access(2)` probe that decides which Btrfs mounts the
+/// doctor lists. `doctor::run` passes it to [`Doctor::probe`].
+#[must_use]
+pub fn writable(path: &Path) -> bool {
+    let Ok(text) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `access(2)` reads only `text`, a NUL-terminated string that lives across the call,
+    // and this process's credentials.
+    unsafe { libc::access(text.as_ptr(), libc::W_OK) == 0 }
 }
 
 /// Whether rootless container sandboxing can start on this host.
@@ -130,7 +183,7 @@ fn containers(host: &HostEnv) -> Check {
             false,
             vec![
                 Part::Bold("crun not installed".to_owned()),
-                Part::Dim("rootless container sandboxing unavailable".to_owned()),
+                Part::Meta("rootless container sandboxing unavailable".to_owned()),
             ],
             Some("install crun (for example `sudo apt-get install crun`) and retry".to_owned()),
         );
@@ -156,7 +209,7 @@ fn containers(host: &HostEnv) -> Check {
             true,
             vec![
                 Part::Bold(label),
-                Part::Dim("rootless container sandboxing enabled".to_owned()),
+                Part::Meta("rootless container sandboxing enabled".to_owned()),
             ],
             None,
         ),
@@ -164,7 +217,7 @@ fn containers(host: &HostEnv) -> Check {
             false,
             vec![
                 Part::Bold(label),
-                Part::Dim("rootless container sandboxing blocked by AppArmor".to_owned()),
+                Part::Meta("rootless container sandboxing blocked by AppArmor".to_owned()),
             ],
             Some(
                 "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 and retry"
@@ -175,7 +228,7 @@ fn containers(host: &HostEnv) -> Check {
             false,
             vec![
                 Part::Bold(label),
-                Part::Dim("rootless container sandboxing unavailable".to_owned()),
+                Part::Meta("rootless container sandboxing unavailable".to_owned()),
             ],
             Some("sudo sysctl -w user.max_user_namespaces=2147483647 and retry".to_owned()),
         ),
@@ -185,7 +238,7 @@ fn containers(host: &HostEnv) -> Check {
     if find(&host.path, "slirp4netns").is_none() {
         ready = false;
         parts.push(Part::Bold("slirp4netns not installed".to_owned()));
-        parts.push(Part::Dim(
+        parts.push(Part::Meta(
             "pods cannot reach PyPI, npm, or HTTPS".to_owned(),
         ));
         let egress_remedy =
@@ -240,7 +293,7 @@ fn daemon(host: &HostEnv) -> Check {
             true,
             vec![
                 Part::Ok("running".to_owned()),
-                Part::Dim("background user service active".to_owned()),
+                Part::Meta("background user service active".to_owned()),
             ],
             None,
         );
@@ -250,7 +303,7 @@ fn daemon(host: &HostEnv) -> Check {
         false,
         vec![
             Part::Bad("not running".to_owned()),
-            Part::Dim("`slipfork up` starts it automatically".to_owned()),
+            Part::Meta("`slipfork up` starts it automatically".to_owned()),
         ],
         Some(
             "run `slipfork up` (packages enable `slipfork.service`; otherwise \
@@ -297,7 +350,7 @@ fn domains(host: &HostEnv) -> Check {
             true,
             vec![
                 Part::Url("http://*.localhost".to_owned()),
-                Part::Dim("local domain routing active".to_owned()),
+                Part::Meta("local domain routing active".to_owned()),
             ],
             None,
         );
@@ -323,28 +376,73 @@ fn domains(host: &HostEnv) -> Check {
         false,
         vec![
             Part::Url("http://*.localhost".to_owned()),
-            Part::Dim(detail.to_owned()),
+            Part::Meta(detail.to_owned()),
         ],
         Some(next.to_owned()),
     )
-}
-
-fn shorten(path: &Path, home: Option<&Path>) -> String {
-    let Some(home) = home else {
-        return path.display().to_string();
-    };
-    let Ok(rest) = path.strip_prefix(home) else {
-        return path.display().to_string();
-    };
-    if rest.as_os_str().is_empty() {
-        "~".to_owned()
-    } else {
-        format!("~/{}", rest.display())
-    }
 }
 
 fn find(path: &[PathBuf], name: &str) -> Option<PathBuf> {
     path.iter()
         .map(|directory| directory.join(name))
         .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::storage_row;
+
+    #[test]
+    fn storage_row_is_three_parts_and_one_separator_each() {
+        let ready = storage_row("~/demo", true, None, None);
+        assert_eq!(ready.detail, "~/demo · on Btrfs · this folder works");
+        assert_eq!(ready.parts.len(), 3, "one separator per seam: {ready:?}");
+        assert_eq!(ready.detail.matches(" · ").count(), 2, "{:?}", ready.detail);
+        assert!(ready.ok);
+        assert_eq!(ready.next, None);
+
+        let elsewhere = storage_row("~/demo", false, Some("xfs"), Some("~/slipfork"));
+        assert_eq!(
+            elsewhere.detail,
+            "~/demo · not on Btrfs · this folder is on xfs"
+        );
+        assert_eq!(elsewhere.parts.len(), 3, "{elsewhere:?}");
+        assert_eq!(
+            elsewhere.detail.matches(" · ").count(),
+            2,
+            "{:?}",
+            elsewhere.detail
+        );
+        assert!(!elsewhere.ok);
+        assert_eq!(
+            elsewhere.next.as_deref(),
+            Some("cd ~/slipfork, then run `slipfork up` there")
+        );
+
+        let unknown = storage_row("~/demo", false, None, Some("~/slipfork"));
+        assert_eq!(
+            unknown.detail,
+            "~/demo · not on Btrfs · this folder is on another filesystem"
+        );
+
+        let spaced = storage_row("~/demo", false, Some("xfs"), Some("~/my drive"));
+        assert_eq!(
+            spaced.next.as_deref(),
+            Some("cd ~/'my drive', then run `slipfork up` there"),
+            "a mount with a space is quoted for the shell"
+        );
+
+        let none = storage_row("~/demo", false, Some("xfs"), None);
+        assert_eq!(
+            none.detail,
+            "~/demo · not on Btrfs · no writable Btrfs mount found on this machine"
+        );
+        assert_eq!(none.detail.matches(" · ").count(), 2, "{:?}", none.detail);
+        assert!(
+            none.next
+                .as_deref()
+                .is_some_and(|next| next.starts_with("mount a Btrfs workspace image")),
+            "{none:?}"
+        );
+    }
 }

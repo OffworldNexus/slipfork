@@ -3,6 +3,49 @@
 All notable, user-visible changes to Slipfork. The format follows Keep a Changelog, and versions
 follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
+## [Unreleased]
+
+### Changed
+
+- The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
+  and `.port` properties and an optional `version` that defaults to `9`. The pod runs
+  `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
+  say Valkey.
+- The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+- `slipfork doctor` reads the machine's mount table. Storage still judges the folder you run it
+  in, but a `Btrfs mounts:` line lists every Btrfs mount you can write to (container, overlay and
+  read-only mounts skipped), the remedy names one to `cd` into, and `--json` gains `cwd_ok` and
+  `btrfs_mounts`. Storage no longer passes just because the state directory is on Btrfs.
+
+### Removed
+
+- The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
+  says to rename it to `valkey`.
+
+## [0.2.0] - 2026-11-29
+
+### Added
+
+- Image-identity `crun` pods: the image's `USER` is mapped 1:1 onto the host uid, the Docker
+  capability set is applied, `from`-only builds default to container root, and every step and pod
+  runs under `0022`.
+- `ForkLedger` convergence (`ConvergeExecutor`) rebuilds a drifted fork towards its parent in
+  place, and `ps` reconstructs lineage from the ledger offline.
+
+### Changed
+
+- One snapshot graph (`SnapshotStore` + `WorldHeads`) with `Lease` idling, daemon-owned image
+  build/pull, and `up --no-cache` to rebuild every step from `FROM`.
+- Typed `Report` layer (`Report`/`Row`/`Outcome`/`Failure`): append-only boot output, one failure
+  surface with real diagnoses, and `logs --last N` / `-f`.
+- Children emit colour hints that the viewer strips before rendering; progress lines use local
+  clocks; `fmt` normalises blank lines.
+
+### Fixed
+
+- Build-input digests, `.git` excluded from the build context, unpack mtimes, `arg` symbol
+  resolution, daemon build-stamp skew, and store-fallback `ENOENT` handling.
+
 ## [0.1.1] - 2026-11-24
 
 ### Added
@@ -10,6 +53,12 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `ADD http(s)://…` in the native Dockerfile builder, fetched and hashed like local build context.
 - `make install` / `make uninstall` put a branch build in a user PATH prefix without touching
   packaged binaries.
+- `slipfork docker login|logout|list|images|pull|build` — a Docker-shaped surface over the daemon's
+  puller and native builder, with no `dockerd` and no socket.
+- `arg` expressions can read a running service's `port` (for example `arg PORT = web.port`) when
+  that service is declared unconditionally.
+- `slipfork logs --last N` tails the last N rendered lines; a followed `-f` implies `20` unless you
+  pass one.
 
 ### Changed
 
@@ -18,7 +67,18 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `slipfork up` never adopts or rewrites your checkout; `fork` copies a plain checkout before
   snapshotting it.
 - `up` verifies service health and refuses `✓ Ready` while a service is dead.
-- `slipfork fmt` defaults to 4-space indents, and the Zed extension manifest is fixed.
+- Image builds and boots share one content-addressed snapshot graph (`BuildGraph` + `SnapshotStore`
+  with `Lease` heads): an unchanged world is Idle, an edit rebuilds only the affected steps, and
+  `up --no-cache` rebuilds every step from `FROM`.
+- Worlds and forks are tracked in one SQLite ledger (`state.db`): checkouts are always flat under
+  `<root>/.forks/<name>`, `drop` re-parents the children it splices out, and `ps` shows the `←`
+  lineage.
+- Runtime pods run as the image's resolved `USER` (container root by default) mapped 1:1 onto your
+  uid, so tools behave as they would in a container; every step and pod pins `umask 0022`.
+- Boot output is append-only scrollback plus one in-place status line (`\r\x1b[2K`) carrying the
+  spinner, counter, and clock, with no fixed bottom panel or scroll region.
+- `slipfork fmt` preserves exactly one authored blank line between declarations and body items, and
+  defaults to 4-space indents; the Zed extension manifest is fixed.
 - Logs come from one durable run catalog: failed runs survive, `slipfork logs <image>` reads an
   image build, `-r <id>` selects a run, `--runs` lists them, and each failure ends with one `next:`
   command. The store stays user-writable on a Btrfs-root host.

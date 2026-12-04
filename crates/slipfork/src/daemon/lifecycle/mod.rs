@@ -7,6 +7,7 @@ mod logs;
 pub(crate) mod plan;
 mod ps;
 pub(super) mod pty;
+mod retire;
 pub(super) mod stream;
 mod streaming;
 pub(super) mod up;

@@ -27,7 +27,7 @@ const KEYWORDS: &[&str] = &[
     "postgres",
     "database",
     "version",
-    "redis",
+    "valkey",
     "s3",
     "cdn",
     "policy",

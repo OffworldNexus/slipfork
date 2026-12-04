@@ -8,6 +8,9 @@ Description=Slipfork per-user daemon
 [Service]
 Type=simple
 ExecStart=/usr/bin/slipfork __daemon
+# A restart (an upgrade's handover) stops only the daemon. Its world supervisors run in their own
+# sessions and must outlive it, so the new daemon adopts them instead of systemd reaping the cgroup.
+KillMode=process
 Restart=on-failure
 RestartSec=2
 
