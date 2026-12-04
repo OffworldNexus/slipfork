@@ -1,15 +1,16 @@
 //! Detached daemon start-up: the one path that runs `slipfork __daemon` for a client.
 
 use std::fs::{self, OpenOptions};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use super::client::DaemonError;
 use crate::world::HostEnv;
 
 /// Starts this very binary's daemon detached, logging to `<state_dir>/daemon.log`.
 ///
-/// The spawned daemon *is* `host.exe`, so its `ping` identity always matches the client's.
-pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<(), DaemonError> {
+/// The spawned daemon *is* `host.exe`, so its `ping` identity always matches the client's. The
+/// returned child lets the caller watch whether the daemon is still alive while it binds.
+pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<Child, DaemonError> {
     fs::create_dir_all(&host.runtime_dir).map_err(|error| {
         DaemonError::new(
             "daemon-unavailable",
@@ -46,6 +47,5 @@ pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<(), DaemonError> {
                 "daemon-unavailable",
                 format!("start `slipfork __daemon`: {error}"),
             )
-        })?;
-    Ok(())
+        })
 }

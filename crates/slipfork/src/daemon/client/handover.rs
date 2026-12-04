@@ -6,24 +6,26 @@
 //! (M3.223). Under the packaged unit, its own restart does the same, and only with `KillMode=process`.
 //! A world still booting is never handed over: the refusal names the command to wait with.
 
+use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::unit;
-use super::{ConnectNotice, DaemonClient, DaemonError, is_absent};
+use super::{
+    ConnectNotice, DaemonClient, DaemonError, POLL_INTERVAL, STARTUP_CEILING, daemon_log,
+    is_absent, wait_for_socket, wait_line_enabled,
+};
 use crate::daemon::identity::{DaemonIdentity, StaleDaemon, Standing};
 use crate::daemon::spawn::spawn_daemon;
 use crate::world::HostEnv;
 
 /// How long the old daemon may keep answering its socket after it was asked to leave.
 const GONE_BUDGET: Duration = Duration::from_secs(10);
-/// How long the daemon started for this build may take to answer as this build.
-const START_BUDGET: Duration = Duration::from_secs(20);
-const POLL: Duration = Duration::from_millis(50);
 
 /// One world the running daemon reports from `ps`, with the two facts a handover decides on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,11 +163,23 @@ impl DaemonClient {
             Exit::Unit => unit::restart()?,
         }
         drop(self);
+        // The spawn appends to this log; its own `error:`/`next:` pair, if any, lies past `log_from`.
+        let (log, log_from) = daemon_log(host);
+        let mut started = None;
         if exit != Exit::Unit {
             await_gone(&socket, pid)?;
-            spawn_daemon(host)?;
+            started = Some(spawn_daemon(host)?);
         }
-        let fresh = await_current(identity, &socket)?;
+        let mut stderr = io::stderr();
+        let progress = wait_line_enabled(host).then_some(&mut stderr as &mut dyn Write);
+        let fresh = await_current(
+            identity,
+            &socket,
+            started.as_mut(),
+            &log,
+            log_from,
+            progress,
+        )?;
         emit(&ConnectNotice::Upgraded {
             from: old,
             to: identity.version(),
@@ -214,31 +228,27 @@ fn await_gone(socket: &Path, pid: u32) -> Result<(), DaemonError> {
                 &format!("kill {pid}, then run `slipfork up`"),
             ));
         }
-        thread::sleep(POLL);
+        thread::sleep(POLL_INTERVAL);
     }
 }
 
-/// Waits until the daemon started for this build answers `socket` with this build's identity.
-fn await_current(identity: &DaemonIdentity, socket: &Path) -> Result<DaemonClient, DaemonError> {
-    let deadline = Instant::now() + START_BUDGET;
-    loop {
-        if let Ok(stream) = UnixStream::connect(socket) {
-            let mut client = DaemonClient::new(stream, socket.to_path_buf());
-            if let Ok(Standing::Current) = client.verify_identity(identity) {
-                return Ok(client);
-            }
-        }
-        if Instant::now() >= deadline {
-            return Err(refusal(
-                format!(
-                    "the daemon started at `{}` did not answer as this build",
-                    socket.display()
-                ),
-                "slipfork doctor",
-            ));
-        }
-        thread::sleep(POLL);
-    }
+/// Waits for the daemon this build started to answer as this build. While its child lives the wait
+/// goes on; the child's exit ends it at once, and `STARTUP_CEILING` bounds a hung child. With no
+/// child (the packaged unit restarted the daemon) only the socket and the ceiling bound it.
+fn await_current(
+    identity: &DaemonIdentity,
+    socket: &Path,
+    child: Option<&mut Child>,
+    log: &Path,
+    log_from: u64,
+    progress: Option<&mut dyn Write>,
+) -> Result<DaemonClient, DaemonError> {
+    let deadline = Instant::now() + STARTUP_CEILING;
+    wait_for_socket(socket, child, log, log_from, deadline, progress, |stream| {
+        let mut client = DaemonClient::new(stream, socket.to_path_buf());
+        let current = matches!(client.verify_identity(identity), Ok(Standing::Current));
+        Ok(current.then_some(client))
+    })
 }
 
 #[cfg(test)]
