@@ -10,7 +10,7 @@ postgres pg {
     database app_db
 }
 
-redis cache
+valkey cache
 
 s3 uploads
 
@@ -20,7 +20,7 @@ s3 assets {
 
 env common {
     DATABASE_URL = app_db.url
-    REDIS_URL = cache.url
+    VALKEY_URL = cache.url
     S3_ENDPOINT = uploads.endpoint
     S3_ACCESS_KEY = uploads.access_key
     S3_SECRET_KEY = uploads.secret_key

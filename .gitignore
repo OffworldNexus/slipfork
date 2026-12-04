@@ -6,6 +6,8 @@
 
 # Ephemeral agent & Slipfork worktrees / caches
 /.worktrees/
+# Harness local state (autopilot flag, curator schedule, plugin log)
+/.opencode/state/
 /.slipfork/
 /.venv/
 /.pytest_cache/

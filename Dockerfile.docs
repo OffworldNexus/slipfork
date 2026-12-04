@@ -1,0 +1,10 @@
+FROM python:3-slim AS dev
+
+# uv installs the docs toolchain
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+RUN uv pip install --system zensical
+
+# `dev` mounts the checkout here
+WORKDIR /docs
+
+CMD ["zensical", "serve", "--dev-addr", "0.0.0.0:8000"]

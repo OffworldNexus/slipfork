@@ -29,7 +29,8 @@ impl ReferenceWorldControl {
     /// Binds `<pods_dir>/control.sock` and answers `List`, `Restart`, `Logs`, `Exec`, `Shutdown`.
     pub fn bind(pods_dir: &Path, pods: Vec<PodStatus>) -> Self {
         fs::create_dir_all(pods_dir).expect("create the pod root");
-        let path = pods_dir.join("control.sock");
+        let path = slipfork_world::control::control_socket_path(pods_dir)
+            .expect("control socket path fits sun_path");
         let listener = UnixListener::bind(&path).expect("bind control.sock");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod control.sock");
         listener

@@ -1,8 +1,8 @@
 # Slipfork demo: a real polyglot world in one Forkfile
 
-Boot PostgreSQL, Redis, two S3 buckets, a background worker, FastAPI and SvelteKit on one command,
+Boot PostgreSQL, Valkey, two S3 buckets, a background worker, FastAPI and SvelteKit on one command,
 then fork the entire running stack in under a second. Nothing here is mocked: the tasks you add are
-real PostgreSQL rows, the counter is a real Redis key, and the email leaves through real SMTP.
+real PostgreSQL rows, the counter is a real Valkey key, and the email leaves through real SMTP.
 
 ```bash
 git clone https://github.com/offworldnexus/slipfork
@@ -34,11 +34,11 @@ The same matrix works on a fork with `feat-auth--demo` in place of `demo`, inclu
 | Component | Kind | Where it answers |
 | :--- | :--- | :--- |
 | `pg` | PostgreSQL 18, database `app_db` | `app_db.url` (secret) |
-| `cache` | Redis 7 | `cache.url` |
+| `cache` | Valkey 9 | `cache.url` |
 | `uploads` | native S3 bucket, private | `uploads.demo.localhost` (`403` anonymous) |
 | `assets` | native S3 bucket, `public-read` | `assets.demo.localhost` (`200` anonymous) |
 | `api` | FastAPI on `uv` in `./api`, `route /api` | `demo.localhost/api` |
-| `worker` | `uv` background loop in `./api`, `BRPOP` on Redis | no port, logs only |
+| `worker` | `uv` background loop in `./api`, `BRPOP` on Valkey | no port, logs only |
 | `front` | SvelteKit 2 + Svelte 5 on `pnpm` in `./front` | `demo.localhost/` on `3000` |
 | `mailpit` | `from axllent/mailpit:latest` | `mail.demo.localhost` |
 
@@ -55,9 +55,9 @@ flowchart LR
   World --> Front["front · SvelteKit"]
   World --> Worker["worker · uv"]
   Api --> PG[("PostgreSQL 18")]
-  Api --> Redis[("Redis 7")]
+  Api --> Valkey[("Valkey 9")]
   Api --> S3[("S3 uploads + assets")]
-  Worker --> Redis
+  Worker --> Valkey
   Worker --> PG
   World -->|"slipfork fork feat-auth"| Fork["feat-auth world<br/>feat-auth--demo.localhost"]
   Fork -->|"slipfork drop feat-auth"| Gone["snapshots deleted"]
@@ -86,7 +86,7 @@ fallback: their `run:` lives only under `on dev` and prod runs the image `CMD`.
 
 ## What a fork carries
 
-`slipfork fork feat-auth` snapshots the checkout, `.venv`, `node_modules`, PostgreSQL pages, Redis
+`slipfork fork feat-auth` snapshots the checkout, `.venv`, `node_modules`, PostgreSQL pages, Valkey
 keys and bucket objects with one Btrfs ioctl, then boots the clone on its own hostnames. The fork
 inherits the parent's dependency stamps, so `uv sync` and `pnpm install` report `(up to date)`.
 
@@ -94,7 +94,7 @@ inherits the parent's dependency stamps, so `uv sync` and `pnpm install` report 
 
     Add a task on `demo.localhost`, then open `feat-auth--demo.localhost`: the fork starts from the
     moment you forked and never sees later parent writes. Both worlds keep their own PostgreSQL and
-    Redis subvolumes, so deleting the fork is one `slipfork drop feat-auth`.
+    Valkey data, so deleting the fork is one `slipfork drop feat-auth`.
 
 ## Where to look
 

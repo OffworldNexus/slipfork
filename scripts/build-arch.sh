@@ -81,7 +81,7 @@ cat >"$stage/.PKGINFO" <<PKGINFO
 pkgname = slipfork
 pkgbase = slipfork
 pkgver = $version-$release
-pkgdesc = Copy-on-write Btrfs development environments, Docker-free
+pkgdesc = Compose without Docker: your stack, database and S3 bucket, forkable for agents
 url = https://github.com/OffworldNexus/slipfork
 builddate = $SOURCE_DATE_EPOCH
 packager = Offworld Nexus <hello@offworld.nexus>

@@ -23,15 +23,15 @@ The downloaded asset names are
 `slipfork-lsp-windows-{x86_64,aarch64}.zip`. If none applies, the error names
 the matrix and the `lsp.slipfork-lsp.binary.path` setting.
 
-The manifest uses `[grammars.forkfile] repository = "file://../tree-sitter-forkfile"`
-with `rev = "HEAD"` so Zed builds the canonical grammar in
-`editors/tree-sitter-forkfile` directly.
+The manifest uses `[grammars.forkfile]` with `repository = "https://github.com/OffworldNexus/slipfork"`,
+`path = "editors/tree-sitter-forkfile"`, and a pinned `rev`, so Zed fetches the canonical
+grammar from the public repository.
 
 ## Publishing
 
-Zed's extension registry cannot fetch a `file://` grammar. Publishing requires
-moving `editors/tree-sitter-forkfile` into its own public repository, then
-changing `repository` to that HTTPS URL and pinning `rev` to a tag or commit.
+Zed's extension registry cannot fetch a `file://` grammar. The move is done: the
+grammar is fetched from the public repository at a pinned commit (`rev`), in
+`editors/tree-sitter-forkfile`. Bump `rev` when that grammar changes.
 
 `./check.sh` validates the manifest and fails if the Zed highlight query drifts
 from the canonical grammar query.

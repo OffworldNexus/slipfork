@@ -5,7 +5,6 @@
 //! inputs against per-node stamps. No ambient process state, no globals.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::ast::*;
@@ -34,7 +33,20 @@ pub struct PrequelTool {
     pub lockfile: &'static str,
     /// The direct-bin rewrite this tool supports, if `specs/03` documents one.
     pub exec: Option<ToolExec>,
+    /// Pod environment the owner pins on every pod of a world that uses this tool. Owner-set, so
+    /// a `Forkfile` `env` entry never overrides it.
+    pub pod_env: &'static [(&'static str, &'static str)],
 }
+
+mod uv;
+pub use uv::{UV_POD_ENV, UV_PROJECT_VENV, uv_interpreter_mismatch};
+mod node;
+pub use node::{
+    NODE_CACHE_DIR, NODE_POD_ENV, NODE_TOOLS, NodeTool, node_env_name, node_mount_target,
+    node_tool, node_tool_for_command,
+};
+mod inputs;
+use inputs::stamp_inputs;
 
 /// The complete `@<tool>` table, in diagnostic order.
 pub const PREQUEL_TOOLS: &[PrequelTool] = &[
@@ -44,14 +56,16 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         lockfile: "uv.lock",
         exec: Some(ToolExec {
             subcommand: "run",
-            bin_dir: ".venv/bin",
+            bin_dir: "/opt/slipfork/venv/bin",
         }),
+        pod_env: UV_POD_ENV,
     },
     PrequelTool {
         name: "poetry",
         install: "poetry install",
         lockfile: "poetry.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "pnpm",
@@ -61,6 +75,7 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "npm",
@@ -70,6 +85,7 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "yarn",
@@ -79,36 +95,42 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
         }),
+        pod_env: &[],
     },
     PrequelTool {
         name: "bun",
         install: "bun install",
         lockfile: "bun.lockb",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "composer",
         install: "composer install",
         lockfile: "composer.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "bundle",
         install: "bundle install",
         lockfile: "Gemfile.lock",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "go",
         install: "go mod download",
         lockfile: "go.sum",
         exec: None,
+        pod_env: &[],
     },
     PrequelTool {
         name: "cargo",
         install: "cargo fetch",
         lockfile: "Cargo.lock",
         exec: None,
+        pod_env: &[],
     },
 ];
 
@@ -137,13 +159,18 @@ impl DirectBin<'_> {
     /// The container path of the installed binary under `workdir`.
     #[must_use]
     pub fn program(&self, workdir: &str) -> String {
-        format!("{workdir}/{}/{}", self.exec.bin_dir, self.bin)
+        format!("{}/{}", self.bin_dir(workdir), self.bin)
     }
 
-    /// The container directory that holds the installed shims.
+    /// The container directory that holds the installed shims. An absolute `bin_dir` (the
+    /// world-owned `uv` venv) is container-fixed and never joins the workdir.
     #[must_use]
     pub fn bin_dir(&self, workdir: &str) -> String {
-        format!("{workdir}/{}", self.exec.bin_dir)
+        if self.exec.bin_dir.starts_with('/') {
+            self.exec.bin_dir.to_owned()
+        } else {
+            format!("{workdir}/{}", self.exec.bin_dir)
+        }
     }
 }
 
@@ -215,8 +242,6 @@ pub struct SetupNode {
     pub patterns: Vec<PathBuf>,
     /// Content hash of `patterns` when the plan was built.
     pub stamp: String,
-    /// Whether the command interpolates `$env.<key>` at runtime.
-    pub uses_env: bool,
 }
 
 impl SetupNode {
@@ -229,8 +254,12 @@ impl SetupNode {
         if self.patterns.is_empty() {
             return false;
         }
-        let inputs = read_inputs(root, &self.patterns);
-        if inputs.iter().any(|(_, bytes)| bytes.is_none()) {
+        let inputs = stamp_inputs(root, &self.directory, self.tool.as_deref(), &self.patterns);
+        // Only the declared patterns must exist: the optional manifest hashes as absent when missing.
+        if inputs[..self.patterns.len()]
+            .iter()
+            .any(|(_, bytes)| bytes.is_none())
+        {
             return false;
         }
         self.stamp == stamp_of(&inputs)
@@ -306,13 +335,6 @@ fn mix(mut hash: u64, bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
-}
-
-fn read_inputs(root: &Path, patterns: &[PathBuf]) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    patterns
-        .iter()
-        .map(|pattern| (pattern.clone(), fs::read(root.join(pattern)).ok()))
-        .collect()
 }
 
 struct Planner<'a> {
@@ -393,9 +415,13 @@ impl Planner<'_> {
                 patterns.push(clean(&image_dir.join(pattern)));
             }
             patterns.dedup();
-            let uses_env = tool.is_none() && command.uses_env();
             let command = tool.map_or_else(|| command.text(), |tool| tool.install.to_string());
-            let stamp = stamp_of(&read_inputs(self.root, &patterns));
+            let stamp = stamp_of(&stamp_inputs(
+                self.root,
+                &directory,
+                tool.map(|tool| tool.name),
+                &patterns,
+            ));
             let key = (
                 image.to_string(),
                 directory.clone(),
@@ -412,7 +438,6 @@ impl Planner<'_> {
                 tool: tool.map(|tool| tool.name.to_string()),
                 patterns,
                 stamp,
-                uses_env,
             });
         }
     }
@@ -467,105 +492,4 @@ fn clean(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn table_matches_the_declared_at_tools_and_installs() {
-        let names: Vec<&str> = PREQUEL_TOOLS.iter().map(|tool| tool.name).collect();
-        assert_eq!(
-            names,
-            [
-                "uv", "poetry", "pnpm", "npm", "yarn", "bun", "composer", "bundle", "go", "cargo"
-            ]
-        );
-        assert_eq!(
-            PrequelTool::lookup("uv").map(|tool| tool.install),
-            Some("uv sync")
-        );
-        assert_eq!(
-            PrequelTool::lookup("go").map(|tool| tool.install),
-            Some("go mod download")
-        );
-        assert_eq!(
-            PrequelTool::lookup("cargo").map(|tool| tool.lockfile),
-            Some("Cargo.lock")
-        );
-        assert_eq!(
-            PrequelTool::lookup("uv").and_then(|tool| tool.exec),
-            Some(ToolExec {
-                subcommand: "run",
-                bin_dir: ".venv/bin",
-            })
-        );
-        assert_eq!(
-            PrequelTool::lookup("yarn").and_then(|tool| tool.exec),
-            Some(ToolExec {
-                subcommand: "exec",
-                bin_dir: "node_modules/.bin",
-            })
-        );
-        assert!(PrequelTool::lookup("bun").is_some_and(|tool| tool.exec.is_none()));
-        assert!(PrequelTool::lookup("python").is_none());
-    }
-
-    #[test]
-    fn direct_bin_is_the_only_tokenizer_for_the_documented_grammar() {
-        let uv = direct_bin("@uv run uvicorn app.main:app --reload").expect("uv run resolves");
-        assert_eq!(uv.tool.name, "uv");
-        assert_eq!(uv.bin, "uvicorn");
-        assert_eq!(uv.rest, " app.main:app --reload");
-        assert_eq!(uv.program("/project"), "/project/.venv/bin/uvicorn");
-        assert_eq!(uv.bin_dir("/project/front"), "/project/front/.venv/bin");
-
-        let pnpm = direct_bin("@pnpm exec vite dev").expect("pnpm exec resolves");
-        assert_eq!(pnpm.bin, "vite");
-        assert_eq!(pnpm.rest, " dev");
-        assert_eq!(
-            pnpm.program("/project/front"),
-            "/project/front/node_modules/.bin/vite"
-        );
-
-        assert_eq!(
-            direct_bin("@npm exec esbuild --bundle"),
-            Some(DirectBin {
-                tool: PrequelTool::lookup("npm").expect("npm row"),
-                exec: ToolExec {
-                    subcommand: "exec",
-                    bin_dir: "node_modules/.bin"
-                },
-                bin: "esbuild",
-                rest: " --bundle",
-            })
-        );
-
-        assert!(
-            direct_bin("@bun exec vite").is_none(),
-            "bun has no documented exec"
-        );
-        assert!(direct_bin("@poetry run pytest").is_none());
-        assert!(
-            direct_bin("@uv run -m uvicorn").is_none(),
-            "flag-first never resolves"
-        );
-        assert!(direct_bin("@uv sync").is_none());
-        assert!(direct_bin("uv run uvicorn").is_none());
-        assert!(direct_bin("@uv").is_none());
-    }
-
-    #[test]
-    fn stamps_are_pure_and_track_every_byte() {
-        let lock = PathBuf::from("uv.lock");
-        let first = stamp_of(&[(lock.clone(), Some(b"version = 1\n".to_vec()))]);
-        let again = stamp_of(&[(lock.clone(), Some(b"version = 1\n".to_vec()))]);
-        assert_eq!(first, again);
-        let changed = stamp_of(&[(lock.clone(), Some(b"version = 2\n".to_vec()))]);
-        assert_ne!(first, changed);
-        let other = stamp_of(&[(PathBuf::from("other.lock"), Some(b"version = 1\n".to_vec()))]);
-        assert_ne!(first, other);
-        assert_ne!(
-            stamp_of(&[(lock, None)]),
-            stamp_of(&[(PathBuf::from("uv.lock"), Some(Vec::new()))])
-        );
-    }
-}
+mod tests;

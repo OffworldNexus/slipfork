@@ -45,16 +45,17 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
                 .collect(),
             orphaned: false,
             image: service.image.map(str::to_owned),
+            command: service.command.clone(),
         })
         .collect();
     for resource in doc.resources_with(features) {
         let policy = match resource.kind {
             ResourceDeclKind::S3 => Some(PsBucketPolicy::from(bucket_policy(doc, resource.id))),
-            ResourceDeclKind::Postgres | ResourceDeclKind::Redis => None,
+            ResourceDeclKind::Postgres | ResourceDeclKind::Valkey => None,
         };
         let (kind, backend) = match resource.kind {
             ResourceDeclKind::Postgres => (PsKind::Postgres, ResourceKind::Postgres),
-            ResourceDeclKind::Redis => (PsKind::Redis, ResourceKind::Redis),
+            ResourceDeclKind::Valkey => (PsKind::Valkey, ResourceKind::Valkey),
             ResourceDeclKind::S3 => (PsKind::S3, ResourceKind::S3),
         };
         out.push(PsService {
@@ -65,13 +66,14 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
             version: resource
                 .version
                 .map(str::to_owned)
-                .or_else(|| backend.image().map(resource_version)),
+                .or_else(|| backend.default_version().map(str::to_owned)),
             cdn: resource.cdn.map(str::to_owned),
             policy,
             pid: None,
             routes: Vec::new(),
             orphaned: false,
             image: None,
+            command: None,
         });
     }
     out
@@ -102,10 +104,4 @@ fn domain(filter: &DomainFilter) -> String {
     match filter {
         DomainFilter::Domain { name, .. } => name.clone(),
     }
-}
-
-fn resource_version(image: &str) -> String {
-    image
-        .rsplit_once(':')
-        .map_or_else(|| image.to_owned(), |(_, version)| version.to_owned())
 }

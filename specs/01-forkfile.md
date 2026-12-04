@@ -12,7 +12,7 @@ features {
 
 domain main
 postgres pg { database app_db }
-redis cache
+valkey cache
 s3 uploads
 s3 assets {
   policy public-read
@@ -21,7 +21,7 @@ s3 assets {
 
 env common {
   DATABASE_URL   = app_db.url
-  REDIS_URL      = cache.url
+  VALKEY_URL     = cache.url
   UPLOADS_URL    = uploads.url
   ASSETS_CDN_URL = edge.url
   PUBLIC_URL     = self.url
@@ -65,12 +65,37 @@ Each `image` declares a rootfs and encloses the `service`s and hooks that run in
 | `image api ./backend { ... }` | Build in `./backend`; that directory is the default `workdir` |
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull OCI layers over HTTPS |
 | `arg KEY = <expr>` | Build-time value; `secret(...)` is rejected statically |
+| `service web { port 3000 }` | Exposes the running `web.port` and `web.name` to `arg` |
+
+`arg` expressions read the same flat symbol namespace as `env`, so a service's running port flows straight into the `Dockerfile`:
+
+```forkfile
+postgres pg { database app_db }
+valkey cache
+
+image api . {
+  arg DB_URL = app_db.url
+  arg VALKEY_PORT = cache.port
+  arg PORT = web.port
+  on dev { arg DEBUG = "1" }
+
+  service web {
+    port 3000
+    route /
+    run: app --port $port
+  }
+}
+```
+
+A service's `port` must be declared unconditionally in its body; a `port` inside `on dev` never satisfies `web.port`. An arg whose expression does not evaluate fails at `Forkfile:line:col`, naming the arg and the valid properties; no build arg is ever silently dropped.
 
 `workdir`, `dockerfile` and `stage` override inside the block. Build-time `arg`s are never runtime `env`, and a secret-tainted `arg` in any `on` branch fails the file.
 
 ## 3. `features` and `on <expr>`
 
 `dev` is built in and active for every local command: it is the switch that bind-mounts the checkout at `/project`. `-F -dev` (or `--no-default-features`) drops it and runs each image's own `ENTRYPOINT`/`CMD` with no `/project` bind.
+
+With `dev`, a Dockerfile-built image overlays its live build context at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` see host edits immediately; an explicit `WORKDIR /project…` keeps that bind. A stage that never sets `WORKDIR` still runs from `/`, which cannot be overlaid, so a `dev` boot refuses before any pod starts (one line + `next:`); `-F -dev` keeps the image copy and its `WORKDIR`.
 
 `features` declares extra switches and groups. The default base is `{dev} ∪ features.default`, and a group implies its members transitively, so `dev = [mail]` turns `mail` on whenever `dev` is on. `-F/--features` edits that set per command (`-F mail`, `-F +mail`, `-F -dev`, `-F dev,mail`), and `slipfork features` persists the same edits to `.slipfork/features.json`.
 
@@ -82,10 +107,12 @@ An inline `on <expr>: <item>` may be followed by `else` on the next line, includ
 
 ## 4. Resources, S3 hosts and `cdn`
 
+The cache resource is Valkey: `valkey <id>` runs `valkey-server` from the pinned `valkey/valkey` image. The URL scheme stays `redis://`, the RESP wire protocol every Redis and Valkey client speaks.
+
 | Declaration | Local behaviour | Typed properties |
 | :--- | :--- | :--- |
 | `postgres <id> { database <db> }` | PostgreSQL `18` (`version` optional) | `<db>.url` (secret), `.host`, `.port`, `.name`, `.user`, `.password` (secret) |
-| `redis <id>` | Redis `7` (`version` optional) | `<id>.url`, `.host`, `.port` |
+| `valkey <id>` | Valkey `9` (`version` optional) | `<id>.url`, `.host`, `.port` |
 | `s3 <bucket>` | Private: anonymous `GET`/`HEAD` answer `403` | `<bucket>.url` (secret), `.endpoint`, `.bucket`, `.access_key`, `.secret_key` (secret) |
 | `s3 <bucket> { policy public-read }` | Anonymous `GET`/`HEAD` answer `200`; writes need SigV4 | Bucket properties on `<bucket>` |
 | `s3 <bucket> { policy public-read; cdn <id> }` | Bucket host plus a cloud CDN binding | bucket properties plus the CDN's `.domain` and `.url` |
@@ -175,6 +202,8 @@ on mail {
   `on <expr>: <cmd>` and `on <expr> { ... }` guard individual lines inside every hook block, nesting to any depth; `else: <cmd>`, `else { ... }` and `else on <expr>` close the guard, on the same or the next line. Each guarded condition is type-checked statically and inactive branches never run, while `on` stays a literal command word unless a complete condition is followed by `:` or `{`.
 - **`before-start when changed(...)`:** hashes inputs against `.slipfork/` stamps, so an unchanged step skips in under 1 ms and the stamps travel into every fork.
 - **`@<tool>` auto-prequels:** `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go` and `@cargo` synthesize one deduplicated `(image, lockfile_dir)` install node.
+- **`@uv` writes the world's env, never the checkout:** the prequel syncs into `envs/<world>/<image>`, bound at `/opt/slipfork/venv`, and pods pin `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`, so they run the image's own Python. A `requires-python` the image cannot satisfy fails setup with one cause line plus `next:`.
+- **`@pnpm` / `@npm` / `@yarn` / `@bun` write the world's `node_modules`, never the checkout's:** in a `dev` world each install syncs into `envs/<world>/<image>.node[.<lockdir>]`, overmounted at `<workdir>/<lockdir>/node_modules` in every pod of that image, so a pod's `pnpm install` never replaces the host's tree and no pod reads a host `node_modules`. A host `pnpm install` is fine and is never read by a pod. The next `up` re-installs in the pods when `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml` (for example `allowBuilds`) or `.npmrc` changes, or when the env's install marker is missing. Pods pin their package-manager caches to the store-level `<store>/cache/node`, never their own `$HOME`. A non-`dev` world binds no checkout, so it gets no overmount.
 - **`@<tool>` means "sync at boot":** the prequel marker belongs inside `on dev`, because it always synthesizes that deduplicated `uv sync` / `pnpm install` node — including dev dependencies. A hook treats `@<tool>` only as that boot-time prequel marker; the hook runner never rewrites it to a direct binary.
 - **Slipfork never rewrites `uv`:** `uv run` executes verbatim, so it syncs per `uv`'s own rules. A non-`dev` world should write `uv run --no-sync …` explicitly in `run:` and in `before-start`/`pre-deploy`/`post-deploy`/`failed-deploy`; `slipfork exec` is passed through untouched too.
 

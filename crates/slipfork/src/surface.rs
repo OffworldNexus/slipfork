@@ -63,7 +63,7 @@ pub const VERBS: &[VerbSpec] = &[
     },
     VerbSpec {
         name: "shell",
-        summary: "Attach a real PTY: bash/sh, psql, or redis-cli for one target.",
+        summary: "Attach a real PTY: bash/sh, psql, or valkey-cli for one target.",
         flags: &["--json"],
     },
     VerbSpec {
@@ -90,6 +90,11 @@ pub const VERBS: &[VerbSpec] = &[
     VerbSpec {
         name: "secret",
         summary: "List, override, or remove local offline secrets.",
+        flags: &["--json"],
+    },
+    VerbSpec {
+        name: "docker",
+        summary: "Docker-compatible registry and image verbs.",
         flags: &["--json"],
     },
     VerbSpec {
