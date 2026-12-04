@@ -19,7 +19,7 @@ site_dir = "site"
 
 nav = [
   { "Home" = "index.md" },
-  { "Tutorial" = "tutorial.md" },
+  { "Tutorial" = ["tutorial.md", "tutorial/part-1.md", "tutorial/part-2.md", "tutorial/part-3.md", "tutorial/part-4.md", "tutorial/part-5.md"] },
   { "Install" = "install.md" },
   { "The Forkfile" = "forkfile.md" },
   { "CLI" = "cli.md" },
