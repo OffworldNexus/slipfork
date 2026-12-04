@@ -53,7 +53,9 @@ Images are sparse and `discard=async` returns freed blocks, so dropping a fork g
 
 A fresh Btrfs top level is root-owned, so the final `chown` makes `$WS` writable for `slipfork up` and `doctor`.
 
-Run `slipfork doctor` inside the checkout you will boot. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
+Run `slipfork doctor` inside the checkout you will boot.
+
+Storage passes only when that folder is itself on Btrfs; its `Btrfs mounts:` line lists the other mounts you can `cd` into. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
 
 ## Packages
 

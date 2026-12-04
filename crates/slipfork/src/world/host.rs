@@ -23,8 +23,8 @@ pub struct HostEnv {
     pub runtime_dir: PathBuf,
     /// `$XDG_STATE_HOME/slipfork`, or `~/.local/state/slipfork`.
     pub state_dir: PathBuf,
-    /// Host mount points read once by `main.rs` from `/proc/self/mountinfo`.
-    pub mounts: Vec<PathBuf>,
+    /// The host mount table, read once by the composition root from `/proc/self/mountinfo`.
+    pub mount_table: Vec<crate::mounts::MountEntry>,
     /// Host architecture name (`std::env::consts::ARCH`).
     pub arch: &'static str,
     /// Invoking uid.
@@ -72,13 +72,13 @@ impl HostEnv {
         if let Some(store) = &self.store_override {
             return store.clone();
         }
-        let mount = crate::mounts::mount_for(&self.mounts, project);
-        slipfork_world::LogStore::root_for(
-            &self.mounts,
-            project,
-            &self.data_home(),
-            can_write(mount),
-        )
+        let mount = crate::mounts::mount_for(&self.mount_table, project);
+        let mounts: Vec<PathBuf> = self
+            .mount_table
+            .iter()
+            .map(|entry| entry.point.clone())
+            .collect();
+        slipfork_world::LogStore::root_for(&mounts, project, &self.data_home(), can_write(mount))
     }
 
     /// The same host, scoped to one world's recorded store instead of its mount-derived store.

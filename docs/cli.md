@@ -58,7 +58,7 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 | `slipfork secret list\|set\|unset` | Manage local offline secrets as `COMPONENT.KEY`; `set` reads one value from stdin |
 | `slipfork docker login\|logout\|list\|images\|pull\|build` | Registry credentials, cached OCI refs, native pulls and builds; never a Docker daemon |
 | `slipfork open [SERVICE]` | Open the world or service URL in a browser; prints it when headless |
-| `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains |
+| `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains; Storage checks this folder and lists your Btrfs mounts |
 | `slipfork fmt [PATH] [--check]` | Format a Forkfile in place; `--check` reports only and exits `1` when it is not formatted |
 | `slipfork migrate [PATH] [--write] [--force]` | Convert a legacy `snow.yml` into a Forkfile; prints it unless `--write` saves it next to `PATH` |
 | `slipfork completions <SHELL>` | Print bash, zsh or fish completions |
@@ -245,6 +245,8 @@ instead of a log command that resolves nowhere.
 
     Four rows only: Storage, Containers, Daemon, Domains. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command.
+
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists every Btrfs mount you can write to, and skips one you cannot write to, so `cd` into one when this folder is not on Btrfs.
 
 ## Shells and logs
 

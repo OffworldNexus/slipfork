@@ -12,6 +12,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+- `slipfork doctor` reads the machine's mount table. Storage still judges the folder you run it
+  in, but a `Btrfs mounts:` line lists every Btrfs mount you can write to (container, overlay and
+  read-only mounts skipped), the remedy names one to `cd` into, and `--json` gains `cwd_ok` and
+  `btrfs_mounts`. Storage no longer passes just because the state directory is on Btrfs.
 
 ### Removed
 

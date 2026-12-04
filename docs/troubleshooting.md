@@ -6,7 +6,7 @@ remedy that matches the failing row.
 ```console
 $ slipfork doctor
 ✓ Ready
-  ✓  Storage     ~ · on Btrfs · instant copy-on-write forks ready
+  ✓  Storage     ~/slipfork/demo · on Btrfs · this folder works
   ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
   ✓  Daemon      running · background user service active
   ✓  Domains     http://*.localhost · local domain routing active
@@ -16,7 +16,7 @@ $ slipfork doctor
 flowchart TD
   E["a command failed"] --> D["slipfork doctor"]
   D -->|"✓ Ready"| M["read the error line and its next: remedy"]
-  D -->|"✗ Storage"| B["move the project onto Btrfs"]
+  D -->|"✗ Storage"| B["cd into a listed Btrfs mount, or mount a workspace image"]
   D -->|"✗ Containers"| N["install crun, or enable rootless containers"]
   D -->|"✗ Daemon"| R["systemctl --user enable --now slipfork.service"]
   D -->|"✗ Domains"| S["sudo systemctl enable --now slipfork-ingress.socket"]
@@ -26,21 +26,36 @@ flowchart TD
 
 | Row | Passing detail | Failing detail | Remedy |
 | :--- | :--- | :--- | :--- |
-| `Storage` | `<path> · on Btrfs · instant copy-on-write forks ready` | `<path> · not on Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
+| `Storage` | `<folder> · on Btrfs · this folder works` | `<folder> · not on Btrfs · this folder is on <fstype>` | `cd` into a Btrfs mount listed under `Btrfs mounts:`, then `slipfork up` there |
+| `Storage` | same | `<folder> · not on Btrfs · no writable Btrfs mount found on this machine` | mount a Btrfs workspace image ([Install guide, "Only on ext4 or XFS"](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image)), then run `slipfork doctor` |
 | `Containers` | `crun <ver> · rootless container sandboxing enabled` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry |
 | `Containers` | same | `crun <ver> · rootless container sandboxing blocked by AppArmor` | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
 | `Containers` | same | `crun <ver> · rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
 | `Daemon` | `running · background user service active` | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service` |
 | `Domains` | `http://*.localhost · local domain routing active` | `http://*.localhost · local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
 
+The Storage row adds a `Btrfs mounts:` line whenever a writable Btrfs mount exists, and names the one to `cd` into:
+
+```console
+$ cd ~
+$ slipfork doctor
+✗ 1 issue(s) found
+  ✗  Storage     ~ · not on Btrfs · this folder is on ext4
+     Btrfs mounts: ~/slipfork · /mnt/data
+     next: cd ~/slipfork, then run `slipfork up` there
+  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon      running · background user service active
+  ✓  Domains     http://*.localhost · local domain routing active
+```
+
 `doctor` exits non-zero when any row fails, so it is safe inside a setup script. Its `--json` form
-emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
+carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words; `cwd_ok` is the Storage verdict for this folder.
 
 !!! info "Not on Btrfs yet?"
 
     You do not need to repartition. Follow
     [Mount a Btrfs workspace image in your home folder](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image),
-    then rerun `slipfork doctor` from inside that mount.
+    then `cd` into the mount that `slipfork doctor` lists under `Btrfs mounts:` and run it there.
 
 ## Storage and container failures
 
