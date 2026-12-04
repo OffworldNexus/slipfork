@@ -9,12 +9,20 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
     //    hook rows still stream after the resize and the status line re-measures to the new width.)
     fs::write(project.join("Forkfile"), HOOK_FORKFILE).expect("write the hook Forkfile");
     assert!(project.join("Forkfile").is_file());
+    // The 100-column resize waits until the hook's first streamed row is on screen instead of a
+    // guessed delay: a cold store reaches the hook at a variable time, and every 120-column frame
+    // painted before the hook row is then pre-resize.
     let hook_boot = run_pty(
         project,
         env,
         &["up"],
         &[],
-        Some((Duration::from_millis(700), 30, 100)),
+        Some(pty::ResizeWhen {
+            what: "the hook's first streamed row \" rolling-tail-1\"",
+            ready: &|text: &str| text.contains(" rolling-tail-1\r\n"),
+            rows: 30,
+            cols: 100,
+        }),
     );
     assert!(
         hook_boot.status.success(),
