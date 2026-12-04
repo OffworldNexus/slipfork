@@ -117,11 +117,19 @@ impl Core {
         }
         let resolve = ExecResolve {
             declared: plan::exec_targets(&project),
-            running: self.running_pods(&project),
+            running: self.running_pods(&project)?,
             project,
             kinds,
         };
         let ids = resolve.running_ids();
+        if let Some(target) = target
+            && resolve.is_orphan(target)
+        {
+            return Err(Failure::new(
+                "orphan-pod",
+                format!("`{target}` is running but the Forkfile no longer declares it"),
+            ));
+        }
         if let Some(target) = target
             && !ids.iter().any(|id| id == target)
             && let Some(spec) = resolve.one_off(target, &argv)
@@ -176,20 +184,22 @@ impl Core {
         }))
     }
 
-    /// The ids of the pods the live world's control socket reports running. Empty when no live
-    /// world answers, so a stopped or booting world has no running target.
-    fn running_pods(&self, project: &Path) -> Vec<String> {
-        let Ok(pods_dir) = self.live_pods_dir(project) else {
-            return Vec::new();
-        };
-        list_pods(&pods_dir)
-            .map(|pods| {
-                pods.into_iter()
-                    .filter(|pod| pod.running)
-                    .map(|pod| pod.id)
-                    .collect()
-            })
-            .unwrap_or_default()
+    /// The ids of the pods the live world's control socket reports running. A booting or absent
+    /// world is refused by [`Self::live_pods_dir`]; a live world whose socket does not answer is
+    /// refused here, so an unreachable world is never read as "nothing is running".
+    fn running_pods(&self, project: &Path) -> Result<Vec<String>, Failure> {
+        let pods_dir = self.live_pods_dir(project)?;
+        let pods = list_pods(&pods_dir).map_err(|error| {
+            Failure::new(
+                "world-refused",
+                format!("the live world did not list its pods: {error}"),
+            )
+        })?;
+        Ok(pods
+            .into_iter()
+            .filter(|pod| pod.running)
+            .map(|pod| pod.id)
+            .collect())
     }
 
     /// The live world's pod root.
@@ -242,6 +252,12 @@ impl ExecResolve {
             }
         }
         ids
+    }
+
+    /// A running pod whose id no declared target answers to: the Forkfile dropped its service.
+    fn is_orphan(&self, target: &str) -> bool {
+        self.running.iter().any(|id| id == target)
+            && !self.declared.iter().any(|decl| decl.id == target)
     }
 
     /// A declared service or image that is not running, which a one-off pod can start from.
@@ -338,5 +354,33 @@ pub(crate) fn finish(
         (Some(error), _) => Err(Failure::new("world-refused", error.message)),
         (None, Some(value)) => Ok(value),
         (None, None) => Err(Failure::new("world-refused", "the world sent no reply")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{ANY, ExecResolve, plan};
+    use crate::ps::PsKind;
+
+    /// A live pod the Forkfile no longer declares is an orphan, never a target; a declared running
+    /// service is a target, and an id nothing runs is neither.
+    #[test]
+    fn a_running_pod_the_forkfile_dropped_is_an_orphan_not_a_target() {
+        let resolve = ExecResolve {
+            project: PathBuf::from("/var/tmp/app"),
+            kinds: ANY,
+            declared: vec![plan::ExecDecl {
+                kind: PsKind::Service,
+                id: "web".to_owned(),
+                image: Some("app".to_owned()),
+            }],
+            running: vec!["web".to_owned(), "old".to_owned()],
+        };
+        assert!(resolve.is_orphan("old"));
+        assert!(!resolve.is_orphan("web"));
+        assert!(!resolve.is_orphan("gone"));
+        assert_eq!(resolve.running_ids(), vec!["web".to_owned()]);
     }
 }

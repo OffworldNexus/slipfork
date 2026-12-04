@@ -55,6 +55,29 @@ fn a_one_off_exec_never_takes_down_a_world_with_a_live_service() {
         text(&run(&root, &project, &["ps"]))
     );
 
+    // A running service execs into its own live pod: no one-off starts, so no "fresh pod" note.
+    let live = run(
+        &root,
+        &project,
+        &["exec", "web", "--", "sh", "-c", "echo live-ran"],
+    );
+    assert_eq!(live.status.code(), Some(0), "{}", text(&live));
+    assert!(
+        String::from_utf8_lossy(&live.stdout).contains("live-ran"),
+        "{}",
+        text(&live)
+    );
+    assert!(
+        !text(&live).contains("fresh pod"),
+        "a running service must not start a one-off pod:\n{}",
+        text(&live)
+    );
+    assert!(
+        listed_as(&root, &project, "web", "running"),
+        "`web` must still run after exec into it:\n{}",
+        text(&run(&root, &project, &["ps"]))
+    );
+
     // The image target starts a fresh one-off pod; its command's stdout and exit code come back.
     let ran = run(
         &root,
