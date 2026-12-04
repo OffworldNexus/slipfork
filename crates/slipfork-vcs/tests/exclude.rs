@@ -153,6 +153,27 @@ fn a_project_outside_git_is_not_in_repo() {
 }
 
 #[test]
+fn a_git_refusal_other_than_not_a_repository_is_surfaced() {
+    let root = tempfile::Builder::new()
+        .prefix("slipfork-exclude-")
+        .tempdir_in("/var/tmp")
+        .expect("the exclude lab root must be writable disk");
+    let file = root.path().join("not-a-directory");
+    fs::write(&file, "a file, so `git -C` cannot enter it").expect("a plain file");
+
+    assert!(
+        matches!(
+            workspace().ensure_excludes(&file, &ENTRIES),
+            Err(VcsError::Command {
+                action: "rev-parse",
+                ..
+            })
+        ),
+        "git's own refusal is an error, never a silent `NotInRepo`"
+    );
+}
+
+#[test]
 fn an_exclude_path_that_cannot_be_read_is_refused_with_its_path() {
     let (_root, repo) = repository();
     let exclude = repo.join(".git/info/exclude");

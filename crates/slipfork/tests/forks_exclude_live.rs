@@ -112,6 +112,17 @@ impl Run {
         stdout(&output)
     }
 
+    /// Whether git ignores the project-relative path, as `git check-ignore` reports it.
+    fn is_ignored(&self, relative: &str) -> bool {
+        Command::new(require_tool("git"))
+            .arg("-C")
+            .arg(&self.project)
+            .args(["check-ignore", "-q", relative])
+            .status()
+            .expect("run git check-ignore")
+            .success()
+    }
+
     /// The patterns in the project's exclude file, with git's default comment header skipped.
     fn exclude_entries(&self) -> Vec<String> {
         fs::read_to_string(self.project.join(EXCLUDE))
@@ -160,10 +171,19 @@ fn up_hides_its_dirs_from_git_status_and_writes_each_line_once() {
         stdout(&first),
         stderr(&first)
     );
-    assert!(
-        run.project.join(".slipfork").is_dir(),
-        "a boot leaves .slipfork/ behind"
-    );
+    // Plant a real file under each dir. `up` need not leave the dir behind, and git never lists an
+    // empty dir, so a status check on its own would pass vacuously. The probe file is what git must
+    // either report or ignore.
+    let planted: Vec<(PathBuf, bool)> = [".slipfork", ".forks"]
+        .into_iter()
+        .map(|name| {
+            let dir = run.project.join(name);
+            let existed = dir.exists();
+            fs::create_dir_all(&dir).expect("create the probe dir");
+            fs::write(dir.join("probe"), "probe").expect("write the probe file");
+            (dir, existed)
+        })
+        .collect();
     let status = run.git_status();
     assert!(
         status
@@ -171,6 +191,17 @@ fn up_hides_its_dirs_from_git_status_and_writes_each_line_once() {
             .all(|line| !line.contains(".slipfork") && !line.contains(".forks")),
         "git status must not list the state or fork dirs:\n{status}"
     );
+    assert!(
+        run.is_ignored(".slipfork/probe") && run.is_ignored(".forks/probe"),
+        "git check-ignore must match the probe files under the state and fork dirs:\n{status}"
+    );
+    // The probes must not outlive the assertions: a `.forks/probe` file is not a fork.
+    for (dir, existed) in planted {
+        fs::remove_file(dir.join("probe")).expect("remove the probe file");
+        if !existed {
+            let _ = fs::remove_dir(&dir);
+        }
+    }
     assert_eq!(run.exclude_entries(), ["/.slipfork/", "/.forks/"]);
 
     let again = run.slipfork(&run.project, &["up"]);
@@ -240,6 +271,10 @@ fn an_unwritable_exclude_file_never_fails_the_boot() {
         output.contains("next: make `")
             && output.contains("writable, then run `slipfork down && slipfork up`"),
         "the boot note ends with one remedy line:\n{output}"
+    );
+    assert!(
+        !output.contains("\u{1b}["),
+        "the boot note is plain when the boot is not a terminal:\n{output:?}"
     );
 
     let down = run.slipfork(&run.project, &["down"]);

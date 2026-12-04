@@ -18,19 +18,32 @@ pub(super) fn note(
 ) -> Option<String> {
     let refusal = match vcs.ensure_excludes(project, &PROJECT_EXCLUDES) {
         Ok(_) | Err(VcsError::Unavailable { .. }) => None,
-        Err(error) => Some(refusal_line(&error)),
+        Err(error) => Some(refusal_line(&error, project)),
     };
     let notes: Vec<String> = [log_note, refusal].into_iter().flatten().collect();
     (!notes.is_empty()).then(|| notes.join("; "))
 }
 
-/// One line: what failed and names the file, what stays visible, and the remedy.
-fn refusal_line(error: &VcsError) -> String {
+/// One line: what failed and names the file, what stays visible, and a remedy that stands alone.
+fn refusal_line(error: &VcsError, project: &Path) -> String {
     let next = match error {
         VcsError::ExcludeFile { path, .. } => format!("make `{}` writable", path.display()),
-        _ => "fix the git error above".to_owned(),
+        _ => format!(
+            "run `git -C {} status` to see the git error",
+            project.display()
+        ),
     };
     format!(
-        "{error}; git status will list .slipfork/ and .forks/; next: {next}, then run `slipfork down && slipfork up`"
+        "{error}; git status will list {}; next: {next}, then run `slipfork down && slipfork up`",
+        listed_dirs()
     )
+}
+
+/// The layout owner's project directories as `git status` spells them: `.slipfork/ and .forks/`.
+fn listed_dirs() -> String {
+    PROJECT_EXCLUDES
+        .iter()
+        .map(|name| format!("{name}/"))
+        .collect::<Vec<_>>()
+        .join(" and ")
 }

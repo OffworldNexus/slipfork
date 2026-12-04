@@ -108,8 +108,11 @@ running.
 ## `.slipfork/` or `.forks/` in `git status`
 
 A boot inside a git work tree adds both to the repository's exclude file, so they stay out of
-`git status` and `git add -A`. Slipfork never edits `.gitignore`; add `/.slipfork/` and
-`/.forks/` there yourself if you want the rule shared with your team.
+`git status` and `git add -A`. Slipfork never edits `.gitignore`.
+
+!!! tip "Share the rule with your team"
+
+    Add `/.slipfork/` and `/.forks/` to your `.gitignore` yourself, so every clone ignores them too.
 
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |

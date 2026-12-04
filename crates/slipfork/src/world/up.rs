@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::boot::BootTui;
 use crate::commands::Session;
-use crate::ui::report::Failure;
+use crate::ui::report::{Failure, Palette};
 use crate::world::features::WorldFeatures;
 use crate::world::runtime::frames::{ADOPTION_NOTE, ROTATION_NOTE};
 
@@ -150,9 +150,12 @@ impl Session {
                 }
                 // The daemon rotated a read-only `host.boot.log`; one plain line, never verbose-only
                 // and never forwarded to the pane (no double row under `-v`, dropped under `--json`).
+                // The note arrives as plain text (the daemon never styles it); the CLI dims it only
+                // when its own colour decision is on, so `NO_COLOR` and a pipe keep zero escapes.
                 if event["kind"].as_str() == Some(ROTATION_NOTE) {
                     if !args.json {
-                        tui.line(event["text"].as_str().unwrap_or_default());
+                        let palette = Palette::new(self.ui().color());
+                        tui.line(&palette.dim(event["text"].as_str().unwrap_or_default()));
                     }
                     return;
                 }

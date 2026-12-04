@@ -43,7 +43,18 @@ impl GitWorkspace {
             ],
         )?;
         if !output.status.success() {
-            return Ok(None);
+            // Only git's own "not a repository" answer means a plain checkout; any other refusal
+            // (an unreadable `.git`, a project path that is not a directory) is surfaced as is.
+            if String::from_utf8_lossy(&output.stderr)
+                .to_ascii_lowercase()
+                .contains("not a git repository")
+            {
+                return Ok(None);
+            }
+            return Err(VcsError::Command {
+                action: "rev-parse",
+                reason: GitWorkspace::refusal(&output),
+            });
         }
         let text = String::from_utf8_lossy(&output.stdout).into_owned();
         let mut lines = text.lines();
