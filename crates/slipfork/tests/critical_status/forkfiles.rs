@@ -2,7 +2,7 @@
 
 pub(super) const SUITE_FORKFILE: &str = "# forkfile: 0.1\n\
 postgres pg {\n  version 18\n}\n\
-redis cache\n\
+valkey cache\n\
 s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
 image box from python:3.13-slim {\n\
 \x20 service alpha {\n    port 8101\n    route /alpha\n    run: python3 -m http.server 8101\n  }\n\
@@ -11,7 +11,7 @@ image box from python:3.13-slim {\n\
 
 pub(super) const HOOK_FORKFILE: &str = "# forkfile: 0.1\n\
 postgres pg {\n  version 18\n}\n\
-redis cache\n\
+valkey cache\n\
 s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
 image box from python:3.13-slim {\n  pre-deploy: sh -c 'echo rolling-tail-1; sleep 1.4; echo rolling-tail-2; : 01234567890123456789012345678901234567890123456789'\n  service worker {\n    run: sleep 3600\n  }\n}\n";
 
@@ -33,7 +33,7 @@ image box from python:3.13-slim {\n\
 
 pub(super) const ONE_SERVICE: &str = "# forkfile: 0.1\n\
 postgres pg {\n  version 18\n}\n\
-redis cache\n\
+valkey cache\n\
 s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
 image box from python:3.13-slim {\n\
 \x20 service alpha {\n    port 8101\n    route /alpha\n    run: python3 -m http.server 8101\n  }\n\

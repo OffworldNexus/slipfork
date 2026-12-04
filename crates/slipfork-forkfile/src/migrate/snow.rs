@@ -75,7 +75,7 @@ pub(crate) struct Resources {
     #[serde(default)]
     pub pg_databases: Vec<PgDatabase>,
     #[serde(default)]
-    pub redis_clusters: Vec<RedisCluster>,
+    pub redis_clusters: Vec<ValkeyCluster>,
     #[serde(default)]
     pub s3_buckets: Vec<Id>,
 }
@@ -117,7 +117,7 @@ pub(crate) struct PgDatabase {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RedisCluster {
+pub(crate) struct ValkeyCluster {
     pub id: String,
     #[serde(default)]
     pub version: Option<Version>,

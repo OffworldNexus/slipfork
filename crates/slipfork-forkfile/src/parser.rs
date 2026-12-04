@@ -302,7 +302,7 @@ impl<'a> Parser<'a> {
                 return Err(Diagnostic::new(
                     token.span,
                     format!("expected a declaration, found {}", other.describe()),
-                    "start a top-level block with `features`, `image`, `on`, `domain`, `postgres`, `redis`, `s3`, or `env`",
+                    "start a top-level block with `features`, `image`, `on`, `domain`, `postgres`, `valkey`, `s3`, or `env`",
                 ));
             }
         };
@@ -316,13 +316,18 @@ impl<'a> Parser<'a> {
                 .expect_ident_spanned("a domain name", "write `domain <id>`")
                 .map(|(id, id_span)| TopItem::Domain(Domain { id, id_span, span })),
             "postgres" => self.parse_postgres(span).map(TopItem::Postgres),
-            "redis" => self.parse_redis(span).map(TopItem::Redis),
+            "valkey" => self.parse_valkey(span).map(TopItem::Valkey),
+            "redis" => Err(Diagnostic::new(
+                span,
+                "`redis` is not a Forkfile keyword; the cache resource is `valkey`",
+                "rename it to valkey",
+            )),
             "s3" => self.parse_s3(span).map(TopItem::S3),
             "env" => self.parse_env(span).map(TopItem::Env),
             other => Err(Diagnostic::new(
                 token.span,
                 format!("unknown declaration `{other}`"),
-                "use `features`, `image`, `on`, `domain`, `postgres`, `redis`, `s3`, or `env`",
+                "use `features`, `image`, `on`, `domain`, `postgres`, `valkey`, `s3`, or `env`",
             )),
         }
     }

@@ -17,7 +17,7 @@ features {
 
 domain main
 postgres pg { database app_db }
-redis cache
+valkey cache
 s3 uploads
 s3 assets {
   policy public-read
@@ -26,7 +26,7 @@ s3 assets {
 
 env common {
   DATABASE_URL         = app_db.url
-  REDIS_URL            = cache.url
+  VALKEY_URL            = cache.url
   UPLOADS_URL          = uploads.url
   AWS_S3_CUSTOM_DOMAIN = static-cdn.domain
   PUBLIC_URL           = self.url

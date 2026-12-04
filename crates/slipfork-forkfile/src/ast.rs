@@ -69,8 +69,8 @@ pub enum TopItem {
     Domain(Domain),
     /// `postgres <id> { ... }`
     Postgres(Postgres),
-    /// `redis <id>`
-    Redis(Redis),
+    /// `valkey <id>`
+    Valkey(Valkey),
     /// `s3 <bucket> { ... }`
     S3(S3),
     /// `env <group> { ... }`

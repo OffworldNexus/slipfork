@@ -13,8 +13,8 @@ pub enum SymbolKind {
     Postgres,
     /// `database <id>` inside a postgres block.
     Database,
-    /// `redis <id>`
-    Redis,
+    /// `valkey <id>`
+    Valkey,
     /// `s3 <bucket>`
     S3,
     /// `cdn <id>` inside an s3 block.
@@ -34,7 +34,7 @@ impl SymbolKind {
         match self {
             Self::Postgres => "postgres",
             Self::Database => "database",
-            Self::Redis => "redis",
+            Self::Valkey => "valkey",
             Self::S3 => "s3",
             Self::Cdn => "cdn",
             Self::Domain => "domain",
@@ -50,7 +50,7 @@ impl SymbolKind {
             Self::Postgres | Self::Database => {
                 Some(&["url", "host", "port", "name", "user", "password"])
             }
-            Self::Redis => Some(&["url", "host", "port"]),
+            Self::Valkey => Some(&["url", "host", "port"]),
             Self::S3 => Some(&["url", "endpoint", "bucket", "access_key", "secret_key"]),
             Self::Cdn => Some(&["domain", "url"]),
             Self::Domain => Some(&["name"]),
@@ -63,10 +63,10 @@ impl SymbolKind {
     #[must_use]
     pub fn property_type(self, property: &str) -> Option<&'static str> {
         match (self, property) {
-            (Self::Postgres | Self::Database | Self::Redis, "port") => Some("number"),
+            (Self::Postgres | Self::Database | Self::Valkey, "port") => Some("number"),
             (Self::Service, "port") => Some("number"),
             (Self::Postgres | Self::Database, "url" | "host" | "name" | "user" | "password")
-            | (Self::Redis, "url" | "host")
+            | (Self::Valkey, "url" | "host")
             | (Self::S3, "url" | "endpoint" | "bucket" | "access_key" | "secret_key")
             | (Self::Cdn, "domain" | "url")
             | (Self::Domain | Self::Service, "name") => Some("string"),
@@ -117,7 +117,7 @@ impl SymbolTable {
                     first.col(),
                     kind.label()
                 ),
-                "rename one declaration so every `postgres`, `database`, `redis`, `s3`, `cdn`, `domain`, `image`, and `service` id stays globally unique",
+                "rename one declaration so every `postgres`, `database`, `valkey`, `s3`, `cdn`, `domain`, `image`, and `service` id stays globally unique",
             ));
         }
         self.entries.insert(
@@ -207,8 +207,8 @@ impl SymbolTable {
                 );
                 self.collect_postgres_items(&postgres.body.items, diagnostics);
             }
-            TopItem::Redis(redis) => {
-                self.record(diagnostics, &redis.id, SymbolKind::Redis, redis.id_span);
+            TopItem::Valkey(valkey) => {
+                self.record(diagnostics, &valkey.id, SymbolKind::Valkey, valkey.id_span);
             }
             TopItem::S3(s3) => {
                 self.record(diagnostics, &s3.bucket, SymbolKind::S3, s3.id_span);

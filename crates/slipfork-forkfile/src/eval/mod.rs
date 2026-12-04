@@ -334,8 +334,8 @@ fn collect_symbols(
             let first_db = dbs.into_iter().next().unwrap_or_else(|| pg.id.clone());
             map.insert(pg.id.clone(), BoundSymbol::Postgres { first_db });
         }
-        TopItem::Redis(redis) => {
-            map.insert(redis.id.clone(), BoundSymbol::Redis);
+        TopItem::Valkey(valkey) => {
+            map.insert(valkey.id.clone(), BoundSymbol::Valkey);
         }
         TopItem::S3(s3) => {
             map.insert(

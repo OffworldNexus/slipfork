@@ -51,11 +51,11 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
     for resource in doc.resources_with(features) {
         let policy = match resource.kind {
             ResourceDeclKind::S3 => Some(PsBucketPolicy::from(bucket_policy(doc, resource.id))),
-            ResourceDeclKind::Postgres | ResourceDeclKind::Redis => None,
+            ResourceDeclKind::Postgres | ResourceDeclKind::Valkey => None,
         };
         let (kind, backend) = match resource.kind {
             ResourceDeclKind::Postgres => (PsKind::Postgres, ResourceKind::Postgres),
-            ResourceDeclKind::Redis => (PsKind::Redis, ResourceKind::Redis),
+            ResourceDeclKind::Valkey => (PsKind::Redis, ResourceKind::Redis),
             ResourceDeclKind::S3 => (PsKind::S3, ResourceKind::S3),
         };
         out.push(PsService {

@@ -216,13 +216,13 @@ fn render_top(renderer: &mut Renderer, item: &TopItem) {
                 renderer.line("}");
             }
         }
-        TopItem::Redis(redis) => {
-            if redis.body.items.is_empty() && redis.body.comments.is_empty() {
-                renderer.line(&format!("redis {}", redis.id));
+        TopItem::Valkey(valkey) => {
+            if valkey.body.items.is_empty() && valkey.body.comments.is_empty() {
+                renderer.line(&format!("valkey {}", valkey.id));
             } else {
-                renderer.line(&format!("redis {} {{", redis.id));
+                renderer.line(&format!("valkey {} {{", valkey.id));
                 renderer
-                    .indented(|renderer| render_block(renderer, &redis.body, render_redis_item));
+                    .indented(|renderer| render_block(renderer, &valkey.body, render_valkey_item));
                 renderer.line("}");
             }
         }
@@ -387,12 +387,12 @@ fn render_postgres_item(renderer: &mut Renderer, item: &PostgresItem) {
     }
 }
 
-fn render_redis_item(renderer: &mut Renderer, item: &RedisItem) {
+fn render_valkey_item(renderer: &mut Renderer, item: &ValkeyItem) {
     match item {
-        RedisItem::Version(version) => {
+        ValkeyItem::Version(version) => {
             renderer.line(&format!("version {}", render_version(version)));
         }
-        RedisItem::On(on) => render_on(renderer, on, render_redis_item),
+        ValkeyItem::On(on) => render_on(renderer, on, render_valkey_item),
     }
 }
 

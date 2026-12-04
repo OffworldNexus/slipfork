@@ -73,7 +73,7 @@ s3 assets {
 postgres pg {
   database app_db
 }
-redis cache
+valkey cache
 "#;
 
 const APP_PY: &str = r#"import os, pathlib

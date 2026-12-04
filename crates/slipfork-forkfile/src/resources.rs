@@ -1,4 +1,4 @@
-//! Backing resource declarations: `domain`, `postgres`, `redis`, and `s3`.
+//! Backing resource declarations: `domain`, `postgres`, `valkey`, and `s3`.
 
 use std::collections::BTreeSet;
 
@@ -118,27 +118,27 @@ pub enum PostgresItem {
     On(On<PostgresItem>),
 }
 
-/// `redis <id>`
+/// `valkey <id>`
 #[derive(Debug, Clone)]
-pub struct Redis {
+pub struct Valkey {
     pub id: String,
-    /// Where the redis id token was declared.
+    /// Where the valkey id token was declared.
     pub id_span: Span,
-    pub body: Block<RedisItem>,
+    pub body: Block<ValkeyItem>,
     pub span: Span,
 }
 
-ast_eq!(Redis { id, body });
+ast_eq!(Valkey { id, body });
 
-/// A declaration inside a `redis` block.
+/// A declaration inside a `valkey` block.
 // A parsed AST is built once per document; the guarded body is not worth boxing.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
-pub enum RedisItem {
+pub enum ValkeyItem {
     /// `version <n>`
     Version(String),
     /// `on <expr> ...`
-    On(On<RedisItem>),
+    On(On<ValkeyItem>),
 }
 
 /// `s3 <bucket>`

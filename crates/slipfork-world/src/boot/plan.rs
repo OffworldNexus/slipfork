@@ -89,12 +89,12 @@ impl PlanBuilder<'_> {
                     line: postgres.span.line(),
                 });
             }
-            TopItem::Redis(redis) => self.resources.push(ResourceNode {
-                id: redis.id.clone(),
+            TopItem::Valkey(valkey) => self.resources.push(ResourceNode {
+                id: valkey.id.clone(),
                 resource: ResourceKind::Redis,
                 databases: Vec::new(),
                 buckets: Vec::new(),
-                line: redis.span.line(),
+                line: valkey.span.line(),
             }),
             TopItem::S3(s3) => {
                 let policy = s3.policy_at(self.features.active());

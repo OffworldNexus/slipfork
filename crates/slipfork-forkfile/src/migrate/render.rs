@@ -55,17 +55,17 @@ fn document(model: &Model) -> Forkfile {
             span: at,
         }));
     }
-    for redis in &model.redis {
-        let body = match &redis.version {
+    for valkey in &model.valkey {
+        let body = match &valkey.version {
             Some(version) => Block {
-                items: vec![RedisItem::Version(version.clone())],
+                items: vec![ValkeyItem::Version(version.clone())],
                 comments: Vec::new(),
                 blank_lines: Vec::new(),
             },
             None => Block::default(),
         };
-        items.push(TopItem::Redis(Redis {
-            id: redis.id.clone(),
+        items.push(TopItem::Valkey(Valkey {
+            id: valkey.id.clone(),
             id_span: at,
             body,
             span: at,

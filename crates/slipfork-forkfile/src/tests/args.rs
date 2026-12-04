@@ -3,11 +3,11 @@ use super::*;
 const BOUND: &str = r#"# forkfile: 0.1
 
 postgres pg { database app_db }
-redis cache
+valkey cache
 
 image api . {
   arg DB_URL = app_db.url
-  arg REDIS_PORT = cache.port
+  arg VALKEY_PORT = cache.port
   arg PORT = web.port
   arg NAME = web.name
   on dev { arg PORT = "5173" }
@@ -45,7 +45,7 @@ fn service_properties_bind_into_build_args() {
         prod_args["DB_URL"],
         "postgresql://postgres@127.0.0.1:5432/app_db"
     );
-    assert_eq!(prod_args["REDIS_PORT"], "6379");
+    assert_eq!(prod_args["VALKEY_PORT"], "6379");
 }
 
 const NOPE: &str = r#"# forkfile: 0.1

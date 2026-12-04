@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use crate::ast::{
-    EnvItem, Forkfile, ImageItem, PostgresItem, RedisItem, Route, S3Item, Service, ServiceItem,
-    TopItem,
+    EnvItem, Forkfile, ImageItem, PostgresItem, Route, S3Item, Service, ServiceItem, TopItem,
+    ValkeyItem,
 };
 use crate::eval::FeatureSet;
 use crate::gate::each_enabled;
@@ -35,8 +35,8 @@ pub struct ServiceDecl<'a> {
 pub enum ResourceDeclKind {
     /// `postgres <id>`.
     Postgres,
-    /// `redis <id>`.
-    Redis,
+    /// `valkey <id>`.
+    Valkey,
     /// `s3 <bucket>`.
     S3,
 }
@@ -112,10 +112,10 @@ impl Forkfile {
                 cdn: None,
                 databases: postgres_databases(&postgres.body.items, features),
             }),
-            TopItem::Redis(redis) => resources.push(ResourceDecl {
-                id: &redis.id,
-                kind: ResourceDeclKind::Redis,
-                version: redis_version(&redis.body.items, features),
+            TopItem::Valkey(valkey) => resources.push(ResourceDecl {
+                id: &valkey.id,
+                kind: ResourceDeclKind::Valkey,
+                version: valkey_version(&valkey.body.items, features),
                 cdn: None,
                 databases: Vec::new(),
             }),
@@ -252,10 +252,10 @@ fn postgres_databases<'a>(items: &'a [PostgresItem], features: &FeatureSet) -> V
     databases
 }
 
-fn redis_version<'a>(items: &'a [RedisItem], features: &FeatureSet) -> Option<&'a str> {
+fn valkey_version<'a>(items: &'a [ValkeyItem], features: &FeatureSet) -> Option<&'a str> {
     let mut version = None;
     each_enabled(items, features, &mut |item| {
-        if let RedisItem::Version(found) = item {
+        if let ValkeyItem::Version(found) = item {
             version = Some(found.as_str());
         }
     });
