@@ -25,13 +25,18 @@ do
     fail "extension.toml is missing: $key" "restore the key from editors/zed/README.md"
 done
 
-# The grammar rev must be a commit already on origin/release/0.2.0, so Zed can fetch it.
+# The grammar rev must be a commit in this checkout's history (so Zed can fetch it once pushed)
+# whose grammar matches the one shipped here (so the pin is never stale). No branch name is assumed.
 rev="$(sed -n '/^\[grammars\.forkfile\]/,/^\[/{s/^rev = "\(.*\)"$/\1/p;}' "$here/extension.toml")"
-git -C "$here" rev-parse --verify -q origin/release/0.2.0 >/dev/null ||
-  fail "origin/release/0.2.0 is not fetched" "run git fetch origin release/0.2.0"
-git -C "$here" merge-base --is-ancestor "$rev" origin/release/0.2.0 ||
-  fail "grammar rev $rev is not an ancestor of origin/release/0.2.0" \
-    "pin [grammars.forkfile] rev to the last commit on origin/release/0.2.0 that touches editors/tree-sitter-forkfile"
+git -C "$here" cat-file -e "$rev^{commit}" 2>/dev/null ||
+  fail "grammar rev $rev is not in this checkout's history" \
+    "fetch full history (git fetch --unshallow) or pin [grammars.forkfile] rev to a pushed commit"
+git -C "$here" merge-base --is-ancestor "$rev" HEAD ||
+  fail "grammar rev $rev is not an ancestor of HEAD" \
+    "pin [grammars.forkfile] rev to a commit on this branch that touches editors/tree-sitter-forkfile"
+git -C "$here" diff --quiet "$rev" HEAD -- ../tree-sitter-forkfile ||
+  fail "editors/tree-sitter-forkfile changed since grammar rev $rev" \
+    "pin [grammars.forkfile] rev to the last commit that touches editors/tree-sitter-forkfile"
 
 grep -Fq 'language_servers = ["slipfork-lsp"]' "$here/languages/forkfile/config.toml" ||
   fail "languages/forkfile/config.toml does not launch slipfork-lsp" \
