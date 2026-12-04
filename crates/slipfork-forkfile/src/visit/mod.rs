@@ -8,14 +8,13 @@
 use std::collections::BTreeMap;
 
 use crate::ast::{
-    EnvItem, Forkfile, ImageItem, PostgresItem, RedisItem, Route, S3Item, Service, ServiceItem,
-    TopItem,
+    EnvItem, Forkfile, ImageItem, PostgresItem, Route, S3Item, Service, ServiceItem, TopItem,
 };
 use crate::eval::FeatureSet;
 use crate::gate::each_enabled;
 use crate::{Expr, ExprKind};
 
-/// One service declaration with the port, routes, and enclosing image that apply to it.
+/// One service declaration with the port, routes, run command, and enclosing image.
 #[derive(Debug, Clone)]
 pub struct ServiceDecl<'a> {
     /// Service id.
@@ -26,6 +25,8 @@ pub struct ServiceDecl<'a> {
     pub routes: Vec<&'a Route>,
     /// The `image <id>` block the service was declared inside.
     pub image: Option<&'a str>,
+    /// The active `run:` command's source text, for read-only status surfaces.
+    pub command: Option<String>,
 }
 
 /// Which backing resource an id declares.
@@ -33,8 +34,8 @@ pub struct ServiceDecl<'a> {
 pub enum ResourceDeclKind {
     /// `postgres <id>`.
     Postgres,
-    /// `redis <id>`.
-    Redis,
+    /// `valkey <id>`.
+    Valkey,
     /// `s3 <bucket>`.
     S3,
 }
@@ -110,10 +111,10 @@ impl Forkfile {
                 cdn: None,
                 databases: postgres_databases(&postgres.body.items, features),
             }),
-            TopItem::Redis(redis) => resources.push(ResourceDecl {
-                id: &redis.id,
-                kind: ResourceDeclKind::Redis,
-                version: redis_version(&redis.body.items, features),
+            TopItem::Valkey(valkey) => resources.push(ResourceDecl {
+                id: &valkey.id,
+                kind: ResourceDeclKind::Valkey,
+                version: valkey.version_at(features),
                 cdn: None,
                 databases: Vec::new(),
             }),
@@ -211,9 +212,14 @@ fn service_decl<'a>(
 ) -> ServiceDecl<'a> {
     let mut port = None;
     let mut routes = Vec::new();
+    let mut command = None;
     each_enabled(&service.body.items, features, &mut |item| match item {
         ServiceItem::Port(value) => port = Some(*value),
         ServiceItem::Route(route) => routes.push(route),
+        // The last active `run:` hook is the command the service boots with.
+        ServiceItem::Run(hook) => {
+            command = hook.commands(features).last().map(|command| command.text());
+        }
         _ => {}
     });
     ServiceDecl {
@@ -221,6 +227,7 @@ fn service_decl<'a>(
         port,
         routes,
         image: Some(image),
+        command,
     }
 }
 
@@ -242,16 +249,6 @@ fn postgres_databases<'a>(items: &'a [PostgresItem], features: &FeatureSet) -> V
         }
     });
     databases
-}
-
-fn redis_version<'a>(items: &'a [RedisItem], features: &FeatureSet) -> Option<&'a str> {
-    let mut version = None;
-    each_enabled(items, features, &mut |item| {
-        if let RedisItem::Version(found) = item {
-            version = Some(found.as_str());
-        }
-    });
-    version
 }
 
 fn s3_domains<'a>(items: &'a [S3Item], features: &FeatureSet, domains: &mut Vec<&'a str>) {

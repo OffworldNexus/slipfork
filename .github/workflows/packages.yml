@@ -282,7 +282,17 @@ jobs:
                 /usr/bin/slipfork --help | grep -q "^  up "'
               ;;
             opensuse/*)
+              # download.opensuse.org's redirect can land on a stale regional mirror, so retry refresh until zypper gets a good one.
               docker run --rm -v "$PWD/dist/packages:/pkg:ro" "${{ matrix.image }}" sh -eu -c '
+                for attempt in 1 2 3 4 5; do
+                  if zypper --non-interactive --gpg-auto-import-keys refresh >/tmp/refresh.log 2>&1; then break; fi
+                  if [ "$attempt" = 5 ]; then
+                    cat /tmp/refresh.log >&2
+                    echo "::error::zypper refresh failed 5 times (openSUSE mirror)" >&2
+                    exit 1
+                  fi
+                  sleep $((attempt * 20))
+                done
                 zypper --non-interactive --gpg-auto-import-keys install --allow-unsigned-rpm /pkg/*.rpm
                 /usr/bin/slipfork --version
                 slipfork-lsp --version
@@ -315,13 +325,14 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # CI certifies darwin/aarch64 on macos-15; the distribution archive builds
-          # on macos-26 (today's macos-latest arm64 fleet) so one starved arm64 pool
-          # cannot block release artifacts (macos-14 is x64, retired 2026-11-02).
+          # darwin/aarch64 builds on macos-15, the arm64 pool CI already certifies
+          # (ci.yml). macos-26 was tried first: its arm64 pool cancelled the leg at
+          # 15m with no runner ever assigned (the job was "not acquired by Runner of
+          # type hosted"; M3.244), which blocked release artifacts.
           - platform: darwin
             arch: aarch64
             triple: aarch64-apple-darwin
-            runs_on: macos-26
+            runs_on: macos-15
           - platform: windows
             arch: x86_64
             triple: x86_64-pc-windows-msvc

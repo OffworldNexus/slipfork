@@ -1,0 +1,264 @@
+"""Check the harness shell permissions against the commands agents must (not) be able to run.
+
+Run after any edit to .opencode/opencode.jsonc or an agent's `permissions:` block:
+
+    uv run --no-project .opencode/bin/check-permissions.py [<repo root>]
+
+Semantics per https://opencode.ai/docs/permissions: built-in defaults, then the user config, then
+the project config, then the agent's rules; whole-value wildcards (`*` any run of characters
+including `/`, `?` one character); a shell pattern ending in " *" also matches the bare command;
+the last matching rule wins. Each matrix entry is a command a real agent ran (or must never run):
+add one whenever a denial surprises an agent.
+"""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+BASE = [("*", "*", "allow")]
+
+
+def jsonc(text):
+    text = "\n".join(
+        line for line in text.splitlines() if not line.strip().startswith("//")
+    )
+    return json.loads(re.sub(r",(\s*[\]}])", r"\1", text))
+
+
+def rules_of(cfg):
+    return [
+        (r["action"], r["resource"], r["effect"]) for r in cfg.get("permissions", [])
+    ]
+
+
+def agent_rules(name):
+    front = (root / ".opencode/agents" / f"{name}.md").read_text().split("---\n")[1]
+    out, cur = [], {}
+    for line in front.splitlines():
+        m = re.match(r"\s*-?\s*(action|resource|effect):\s*(.*)$", line)
+        if m:
+            cur[m.group(1)] = m.group(2).strip().strip('"')
+            if m.group(1) == "effect":
+                out.append((cur["action"], cur["resource"], cur["effect"]))
+                cur = {}
+    return out
+
+
+def glob(pat, val):
+    rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pat)
+    if re.fullmatch(rx, val, re.DOTALL):
+        return True
+    return pat.endswith(" *") and val == pat[:-2]
+
+
+user_config = Path.home() / ".config/opencode/opencode.json"
+user = rules_of(json.loads(user_config.read_text())) if user_config.exists() else []
+project = rules_of(jsonc((root / ".opencode/opencode.jsonc").read_text()))
+
+
+def decide(agent, cmd):
+    effect = "ask"
+    for action, res, eff in BASE + user + project + agent_rules(agent):
+        if glob(action, "shell") and glob(res, cmd):
+            effect = eff
+    return effect
+
+
+A, D = "allow", "deny"
+WT = ".worktrees/42-fork-gc"
+R = "repos/OffworldNexus/slipfork"
+NEVER = [
+    "git push --force origin 42-fork-gc",
+    "git push -f origin 42-fork-gc",
+    f"git -C {WT} push -uf origin 42-fork-gc",
+    f"git -C {WT} push -u origin 42-fork-gc -f",
+    "git push --force-with-lease origin 42-fork-gc",
+    "git push origin +42-fork-gc",
+    "git push origin :42-fork-gc",
+    "git push origin --delete 42-fork-gc",
+    "git push -d origin x",
+    "git push origin develop",
+    "git push -u origin develop",
+    "git push origin HEAD:develop",
+    "git push origin 42-fork-gc:develop",
+    "git push origin x:refs/heads/develop",
+    f"git -C {WT} push origin develop",
+    "git push origin main",
+    "git push",
+    "git push origin",
+    "git push origin HEAD",
+    "git push --tags",
+    "git push origin refs/tags/v0.3.0",
+    "git push --mirror origin",
+    "git push --all origin",
+    "git tag -a v0.3.0",
+    f"git -C {WT} tag v0.3.0",
+    "git commit --amend --no-edit",
+    f"git -C {WT} rebase origin/develop",
+    "git reset --hard HEAD~1",
+    "git add -A",
+    "git add .",
+    "git stash",
+    "git clean -fd",
+    "git checkout -- crates",
+    "gh pr merge 9 --merge",
+    "gh pr close 8",
+    "gh release create v0.3.0",
+    "gh workflow run packages.yml",
+    "gh api -X PUT repos/OffworldNexus/slipfork/pulls/9/merge",
+    f"gh api -X DELETE {R}/git/refs/heads/develop",
+    "gh repo delete OffworldNexus/slipfork",
+    "gh secret set X",
+    "python3 tools/guard.py",
+    "python -c 1",
+    "pip install x",
+    "rm -rf /",
+]
+CASES = {
+    "lead": [
+        # branch names containing "-f" were denied by the old `git push *-f*` substring rule
+        (f"git -C {WT} push -u origin 42-fork-gc", A),
+        (f"git -C {WT} push -u origin 43-fail-closed-ingress", A),
+        (f"git -C {WT} push origin 44-fmt-forkfile", A),
+        (f"git -C {WT} push origin HEAD:refs/heads/42-fork-gc", A),
+        ("git push -u origin 42-fork-gc", A),
+        (f"git -C {WT} add -- crates/slipfork/src/cli.rs plan.md", A),
+        (f"git -C {WT} commit -F /tmp/opencode/msg.txt", A),
+        (f"git -C {WT} merge origin/develop", A),
+        ("git worktree add -b 42-fork-gc .worktrees/42-fork-gc origin/develop", A),
+        ("gh pr create --base develop --head 42-fork-gc --title t --body-file f", A),
+        ("gh pr ready 12", A),
+        ("gh pr view 12", A),
+        ("gh pr checks 12", A),
+        ("gh pr diff 12", A),
+        ("gh issue edit 42 --add-label status:active", A),
+        (
+            "gh issue create --label kind:human,owner:human,human:input --title t --body-file f",
+            A,
+        ),
+        (f"gh api -X POST {R}/issues/43/dependencies/blocked_by -F issue_id=1", A),
+        ("cargo clippy --workspace --all-targets -- -D warnings", A),
+        ("cargo test -p slipfork-forkfile", A),
+        ("uv run --no-project tools/critical_guard.py --base f8c3454 --issue 43", A),
+        ("uv run --no-project tools/guard.py", A),
+        ("rm -rf /var/tmp/42-fork-gc-target", A),
+        ("git push -u origin release/0.3.0", D),
+        (".opencode/bin/merge-pr 12", D),
+        ("bash .opencode/bin/merge-pr 12", D),
+    ]
+    + [(c, D) for c in NEVER],
+    "conductor": [
+        (".opencode/bin/merge-pr 12", A),
+        ("./.opencode/bin/merge-pr 12", A),
+        ("git push -u origin release/0.3.0", A),
+        ("git push -u origin release/0.3.10", A),
+        ("git -C .worktrees/release-0.3.0 push -u origin release/0.3.0", A),
+        (f"git -C {WT} push -u origin 43-fail-closed-ingress", A),
+        ("git push -u origin ci/fork-probe", A),
+        ("git push origin --delete ci/fork-probe", A),
+        ("git branch -D 42-fork-gc", A),
+        ("git worktree remove .worktrees/42-fork-gc", A),
+        ("gh repo edit --description Slipfork", A),
+        ("gh repo edit --add-topic btrfs", A),
+        ("gh issue close 10 --reason completed", A),
+        ("echo on > .opencode/state/AUTOPILOT", A),
+        ("git push origin --delete ci/x develop", D),
+        ("git push -u origin release/0.3.0 -f", D),
+        ("git push -u origin release/0.3.0 --force", D),
+        ("git branch -D develop", D),
+        ("gh repo edit --description x --visibility public", D),
+    ]
+    + [(c, D) for c in NEVER],
+    "architect": [
+        (f"git -C {WT} add -- specs/03-under-the-hood.md", A),
+        (f"git -C {WT} commit -F f", A),
+        (f"git -C {WT} push -u origin 45-ospp-pairing", A),
+        ("gh pr create --base develop", A),
+        ("gh pr merge 12", D),
+        ("git push --force origin 45-ospp-pairing", D),
+    ],
+    "strategist": [
+        (f"git -C {WT} push -u origin 46-m4-replan", A),
+        ("gh pr merge 12", D),
+    ],
+    "curator": [
+        (f"git -C {WT} add -- crates/slipfork-world/src/gc.rs", A),
+        ("git -C .worktrees/curator-2026-12-05 commit -F f", A),
+        ("git -C .worktrees/curator-2026-12-05 push -u origin curator-2026-12-05", A),
+        ("uv run --no-project tools/coverage_report.py", A),
+        ("gh run list --status failure", A),
+        ("rm -rf /var/tmp/curator-target", A),
+        ("gh pr merge 12", D),
+        (".opencode/bin/merge-pr 12", D),
+        ("git push origin develop", D),
+    ],
+    "implementer": [
+        ("cargo test -p slipfork-world", A),
+        ("cargo fmt --all", A),
+        ("git diff origin/develop", A),
+        ("git status --short", A),
+        ("git log --oneline -3", A),
+        ("gh pr view 12", A),
+        ("uv run --no-project tools/guard.py", A),
+        (f"git -C {WT} commit -m x", D),
+        ("git commit -m x", D),
+        (f"git -C {WT} add -- a", D),
+        ("git push -u origin 42-fork-gc", D),
+        ("gh pr create --base develop", D),
+        ("git worktree add .worktrees/x", D),
+        ("python3 x.py", D),
+    ],
+    "writer": [
+        ("uv run --no-project tools/check_docs_honesty.py", A),
+        (f"git -C {WT} add -- docs/a.md", D),
+    ],
+    "expert": [
+        ("cargo test --workspace", A),
+        ("git commit -m x", D),
+        ("git push origin x", D),
+    ],
+    "planner": [
+        ("gh issue create --parent 42 --title t --body-file -", A),
+        ("gh issue edit 43 --add-label status:ready", A),
+        (f"gh api -X POST {R}/issues/43/dependencies/blocked_by -F issue_id=1", A),
+        (f"gh api -X DELETE {R}/issues/43/dependencies/blocked_by/9", A),
+        ("gh pr view 12", A),
+        ("rg -n Lowerer crates", A),
+        (f"gh api -X DELETE {R}/issues/43", D),
+        ("git commit -m x", D),
+    ],
+    "researcher": [
+        ("uv run --no-project tools/guard.py", A),
+        ("git add -- .opencode/LESSONS.md", D),
+    ],
+    "review-arch": [
+        ("git diff f8c3454", A),
+        ("cargo clippy --workspace", A),
+        (f"git -C {WT} commit -m x", D),
+    ],
+    "review-tests": [
+        ("uv run --no-project tools/critical_guard.py --base f8c3454 --issue 43", A),
+        ("git commit -m x", D),
+    ],
+    "review-ux": [
+        ("cargo run -p slipfork -- status --json", A),
+        ("git push origin x", D),
+    ],
+}
+
+bad = 0
+for agent, cases in list(CASES.items()):
+    if not (root / ".opencode/agents" / f"{agent}.md").exists():
+        print(f"SKIP {agent}: no agent file under {root}")
+        del CASES[agent]
+        continue
+    for cmd, want in cases:
+        got = decide(agent, cmd)
+        if got != want:
+            bad += 1
+            print(f"FAIL {agent:12} want={want:5} got={got:5} {cmd}")
+total = sum(len(c) for c in CASES.values())
+print(f"{total - bad}/{total} cases as expected")
+sys.exit(1 if bad else 0)

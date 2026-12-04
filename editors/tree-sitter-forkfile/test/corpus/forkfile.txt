@@ -16,7 +16,7 @@ postgres db {
   database analytics
 }
 
-redis cache
+valkey cache
 
 s3 assets {
   policy public-read
@@ -70,7 +70,7 @@ on staging {
       (integer))
     (database_declaration
       (identifier)))
-  (redis
+  (valkey
     (identifier))
   (s3
     (identifier)
@@ -161,7 +161,7 @@ image app . {
   env {
     PUBLIC_DOMAIN = main.name
     CDN_URL = static-cdn.url
-    REDIS_URL = cache.url
+    VALKEY_URL = cache.url
   }
   service api {
     port 3000
