@@ -9,6 +9,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
   `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
+- `slipfork exec -- <cmd>` works with no target: the folder you run it in picks the image whose build
+  context holds it. One service is entered, an image without services gets a one-off pod, and several
+  services, a tie, or no match refuse with one `next:`.
 
 ### Changed
 
