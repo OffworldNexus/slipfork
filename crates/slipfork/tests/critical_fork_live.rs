@@ -12,18 +12,16 @@
 //! giving 2-vCPU GitHub Actions loop-Btrfs headroom (one discarded warm-up + three samples).
 //! Every missing host capability FAILS CLOSED.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::ffi::OsStringExt;
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, Mac};
 use sea_orm::sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -31,12 +29,9 @@ use sea_orm::{ConnectionTrait, SqlxSqliteConnector};
 use sha2::{Digest, Sha256};
 use slipfork_ingress::IngressHandoff;
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, ForkLedger, ForkName, ResourceKind, STORE_DIR, StoreLayout,
-    WorldEngine, WorldName, WorldState, is_subvolume_path,
+    BtrfsEngine, Dirtiness, ForkLedger, ForkName, ResourceKind, StoreLayout, WorldEngine,
+    WorldName, WorldState, is_subvolume_path,
 };
-
-const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
-const TMPFS_MAGIC: u64 = 0x0102_1994;
 
 /// Both journeys own the one daemon socket and the `demo` world name, so this binary serialises
 /// them instead of letting two labs race on `XDG_RUNTIME_DIR`.
@@ -48,116 +43,24 @@ const S3_REGION: &str = "us-east-1";
 const S3_DATE: &str = "20260101";
 const S3_AMZ_DATE: &str = "20260101T000000Z";
 
-fn fail_closed(message: &str) -> ! {
-    panic!("fail closed: {message}");
-}
-
-fn fs_magic(path: &Path) -> u64 {
-    let Ok(file) = fs::File::open(path) else {
-        return 0;
-    };
-    // SAFETY: `statfs` is plain-old-data and the descriptor stays live across the call.
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the kernel writes one `statfs` through the valid pointer.
-    let ret = unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) };
-    if ret == 0 { stat.f_type as u64 } else { 0 }
-}
-
-fn mount_store_for(path: &Path) -> PathBuf {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    let mut best: Option<(PathBuf, usize)> = None;
-    for line in mountinfo.lines() {
-        let Some((head, _)) = line.split_once(" - ") else {
-            continue;
-        };
-        let Some(raw) = head.split_ascii_whitespace().nth(4) else {
-            continue;
-        };
-        let mount = unmangle(raw);
-        if canonical.starts_with(&mount) {
-            let depth = mount.components().count();
-            if best.as_ref().is_none_or(|(_, prev)| depth >= *prev) {
-                best = Some((mount, depth));
-            }
-        }
-    }
-    best.map_or_else(|| PathBuf::from("/"), |(mount, _)| mount)
-        .join(STORE_DIR)
-}
-
-fn unmangle(raw: &str) -> PathBuf {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && bytes[i + 1..=i + 3]
-                .iter()
-                .all(|b| (b'0'..=b'7').contains(b))
-        {
-            out.push(
-                ((bytes[i + 1] - b'0') << 6) | ((bytes[i + 2] - b'0') << 3) | (bytes[i + 3] - b'0'),
-            );
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    PathBuf::from(OsString::from_vec(out))
-}
-
-fn require_tool(name: &str) -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| fail_closed(&format!("`{name}` is missing; install it and retry")))
-}
-
-fn require_registry_egress() {
-    let address = ("registry-1.docker.io", 443)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next());
-    let Some(address) = address else {
-        fail_closed(
-            "docker.io does not resolve.\nnext: connect the host to the network, then retry",
-        );
-    };
-    assert!(
-        TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok(),
-        "fail closed: no registry egress to registry-1.docker.io:443.\nnext: connect the host to the network, then retry"
-    );
-}
-
-fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if condition() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 /// A per-run token so an inserted image instruction always changes the step digest; a constant
 /// `RUN true` would report `cached` on the second identical test run.
 fn unique_suffix() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    format!("{}-{nanos}", std::process::id())
+    format!("{}-{}", std::process::id(), nanos())
 }
 
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{
+    fail_closed, init_git, mount_store_for, nanos, require_btrfs_and_tmpfs,
+    require_registry_egress, require_tool, wait_until,
+};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 

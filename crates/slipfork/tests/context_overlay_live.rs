@@ -17,7 +17,7 @@ use std::process::{Command, Output};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 use live_lab::{
-    btrfs_scratch, expected_store_root, nanos, require_tmpfs_runtime_dir, require_tool, stderr,
+    expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr,
     stdout,
 };
 use slipfork_forkfile::node_env_name;
@@ -72,15 +72,15 @@ struct Run {
 
 impl Run {
     fn new() -> Self {
-        let scratch = btrfs_scratch();
-        let root = scratch.join(format!("ctxoverlay-{}-{}", std::process::id(), nanos()));
-        fs::create_dir_all(&root).expect("create run root");
+        let root = live_run_root("ctxoverlay");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let project = root.join(WORLD);
         fs::create_dir_all(&project).expect("create project directory");
-        let runtime =
-            require_tmpfs_runtime_dir("co", &format!("slipfork/pods/{WORLD}--{API}/control.sock"));
+        let runtime = require_tmpfs_runtime_dir(
+            &format!("co-{}", std::process::id()),
+            Some(format!("slipfork/pods/{WORLD}--{API}/control.sock").as_str()),
+        );
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             runtime,
@@ -108,27 +108,7 @@ impl Run {
             .expect("write pnpm-workspace.yaml");
         fs::write(front.join("package.json"), front_manifest(pnpm_version))
             .expect("write package.json");
-        self.init_git();
-    }
-
-    /// Commits the fixture before any host install, so the seed holds only the fixture's files.
-    fn init_git(&self) {
-        let git = require_tool("git");
-        for args in [
-            &["init", "-q"][..],
-            &["config", "user.email", "test@slipfork.local"][..],
-            &["config", "user.name", "Slipfork Test"][..],
-            &["add", "-A"][..],
-            &["commit", "-q", "-m", "seed"][..],
-        ] {
-            let status = Command::new(&git)
-                .arg("-C")
-                .arg(&self.project)
-                .args(args)
-                .status()
-                .expect("run git");
-            assert!(status.success(), "git {args:?} failed");
-        }
+        init_git(&self.project);
     }
 
     fn slipfork(&self, args: &[&str]) -> Output {

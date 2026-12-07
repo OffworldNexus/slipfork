@@ -17,12 +17,12 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::Value;
 use slipfork_image::ImageLayout;
-use slipfork_world::{BtrfsEngine, Dirtiness, StoreLayout, WorldEngine, is_btrfs_path};
+use slipfork_world::{BtrfsEngine, Dirtiness, StoreLayout, WorldEngine};
 
 #[path = "support/registry.rs"]
 mod registry;
@@ -30,6 +30,12 @@ mod registry;
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{live_run_root_or_home_cache as live_run_root, nanos};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 #[path = "critical_registry/loopback.rs"]
@@ -45,48 +51,6 @@ const TOKEN: &str = "lab-token";
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const OCI_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const GZIP_LAYER: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
-const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
-
-// ---------------------------------------------------------------------------------------------
-// Fail-closed Btrfs scratch root (copied from the image suite's private support module).
-// ---------------------------------------------------------------------------------------------
-
-fn scratch_root() -> PathBuf {
-    if let Some(root) = std::env::var_os("SLIPFORK_TEST_ROOT") {
-        return PathBuf::from(root);
-    }
-    let home = std::env::var_os("HOME")
-        .expect("fail closed: HOME is unset; export SLIPFORK_TEST_ROOT=<btrfs dir>");
-    PathBuf::from(home).join(".cache/slipfork/tests")
-}
-
-fn live_run_root(prefix: &str) -> PathBuf {
-    let scratch = scratch_root();
-    assert!(
-        !scratch.starts_with("/tmp"),
-        "fail closed: `{}` is RAM-backed tmpfs and has no Btrfs ioctls.\nnext: set SLIPFORK_TEST_ROOT to a Btrfs directory such as ~/.cache/slipfork/tests or /var/tmp/slipfork",
-        scratch.display()
-    );
-    fs::create_dir_all(&scratch).expect("create the Btrfs scratch root");
-    match is_btrfs_path(&scratch) {
-        Ok(true) => {}
-        Ok(false) => panic!(
-            "fail closed: `{}` is not on Btrfs (BTRFS_SUPER_MAGIC 0x9123683E missing).\nnext: run on a Btrfs host or export SLIPFORK_TEST_ROOT=<btrfs dir>; {MOUNT_REMEDY}",
-            scratch.display()
-        ),
-        Err(error) => panic!(
-            "fail closed: probing `{}` failed: {error}\nnext: {MOUNT_REMEDY}",
-            scratch.display()
-        ),
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("{prefix}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create the registry run root");
-    run
-}
 
 fn require_crun() {
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -99,17 +63,10 @@ fn require_crun() {
     );
 }
 
-fn unique_nonce() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    format!("{}-{nanos}", std::process::id())
-}
-
 #[test]
 fn private_registry_login_pull_and_copy_from_build_never_leak_the_credential() {
     require_crun();
-    let nonce = unique_nonce();
+    let nonce = format!("{}-{}", std::process::id(), nanos());
     let registry = Registry::start(&nonce);
     let lab = Lab::new("registry-live");
     let base = registry.reference("private/base");

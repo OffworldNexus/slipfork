@@ -15,18 +15,23 @@
 #[allow(dead_code)]
 mod lab_daemons;
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{
+    btrfs_scratch, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr, stdout,
+};
+
 use std::fs;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 use serde_json::Value;
 use slipfork_world::{BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName};
 
-const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
-const TMPFS_MAGIC: u64 = 0x0102_1994;
 /// The service prints 100 history lines, then waits for `.logs-go` before its two live lines.
 const HISTORY: u32 = 100;
 const FORKFILE: &str = r#"# forkfile: 0.1
@@ -36,91 +41,6 @@ image box from python:3.13-slim {
   }
 }
 "#;
-
-fn fail_closed(message: &str) -> ! {
-    panic!("fail closed: {message}");
-}
-
-fn fs_magic(path: &Path) -> u64 {
-    let Ok(file) = fs::File::open(path) else {
-        return 0;
-    };
-    // SAFETY: `statfs` is plain-old-data and the descriptor stays live across the call.
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the kernel writes one `statfs` through the valid pointer.
-    let ret = unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) };
-    if ret == 0 { stat.f_type as u64 } else { 0 }
-}
-
-fn scratch_root() -> PathBuf {
-    let Some(root) = std::env::var_os("SLIPFORK_TEST_ROOT").filter(|root| !root.is_empty()) else {
-        fail_closed(
-            "SLIPFORK_TEST_ROOT is unset or empty.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        );
-    };
-    let root = PathBuf::from(root);
-    if fs_magic(&root) != BTRFS_SUPER_MAGIC {
-        fail_closed(&format!(
-            "`{}` is not on Btrfs.\nnext: mount -o user_subvol_rm_allowed,noatime <device> {}",
-            root.display(),
-            root.display()
-        ));
-    }
-    root
-}
-
-fn live_run_root() -> PathBuf {
-    let root = scratch_root();
-    assert!(
-        !root.starts_with("/tmp"),
-        "fail closed: `{}` is RAM-backed tmpfs",
-        root.display()
-    );
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_nanos();
-    let run = root.join(format!("last-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create the live run root");
-    run
-}
-
-fn require_tool(name: &str) -> PathBuf {
-    for directory in std::env::var_os("PATH")
-        .unwrap_or_default()
-        .to_string_lossy()
-        .split(':')
-    {
-        if directory.is_empty() {
-            continue;
-        }
-        let candidate = Path::new(directory).join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    fail_closed(&format!(
-        "`{name}` is not on PATH.\nnext: install {name} (crun, util-linux, slirp4netns) and re-run"
-    ))
-}
-
-fn require_tmpfs_runtime_dir() -> PathBuf {
-    let uid = unsafe { libc::geteuid() };
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    assert!(
-        base.is_dir() && fs_magic(&base) == TMPFS_MAGIC,
-        "fail closed: `{}` is not a tmpfs runtime directory.\nnext: export XDG_RUNTIME_DIR=/run/user/{uid}",
-        base.display()
-    );
-    let dir = base.join(format!("last-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create the private runtime dir");
-    fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .expect("chmod the private runtime dir");
-    dir
-}
 
 /// One project plus its isolated XDG state; `Drop` stops the world and removes the scratch root.
 struct Lab {
@@ -135,8 +55,8 @@ struct Lab {
 
 impl Lab {
     fn new() -> Self {
-        let run = live_run_root();
-        let runtime = require_tmpfs_runtime_dir();
+        let run = live_run_root("last");
+        let runtime = require_tmpfs_runtime_dir(&format!("last-{}", std::process::id()), None);
         let data_home = run.join("data");
         let project = run.join(format!("last-{}", std::process::id()));
         fs::create_dir_all(&project).expect("create the project");
@@ -150,7 +70,7 @@ impl Lab {
         )
         .expect("valid world name");
         let store = LogStore::root_for(
-            std::slice::from_ref(&scratch_root()),
+            std::slice::from_ref(&btrfs_scratch()),
             &project,
             &data_home,
             true,
@@ -202,14 +122,6 @@ impl Drop for Lab {
         let _ = fs::remove_dir_all(&self.run);
         let _ = fs::remove_dir_all(&self.runtime);
     }
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Every `hist-<n>` number in rendered order.

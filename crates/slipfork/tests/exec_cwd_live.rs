@@ -19,6 +19,12 @@ mod dead_root;
 #[allow(dead_code)]
 mod lab_daemons;
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::stdout;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -194,10 +200,6 @@ fn write_context(folder: &Path, workdir: &str) {
         format!("FROM python:3.13-slim\nWORKDIR {workdir}\n"),
     )
     .expect("write the Dockerfile");
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// One refusal: exit `1`, exactly one `next:` line carrying `next`, and zero ANSI on piped stderr.

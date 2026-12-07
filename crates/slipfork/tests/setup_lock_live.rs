@@ -15,18 +15,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
-use slipfork_world::{
-    BtrfsEngine, LEASE_FILE, LogStore, StoreLayout, WorldEngine, WorldName, is_btrfs_path,
-};
+use slipfork_world::{BtrfsEngine, LEASE_FILE, StoreLayout, WorldEngine, WorldName};
 
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
 
-const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{
+    expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr,
+    stdout,
+};
+
 const WORLD: &str = "setuplock";
 /// The fork the journey takes: its checkout is `<project>/.forks/<FORK>`.
 const FORK: &str = "feat";
@@ -36,7 +42,6 @@ const LOCKFILE: &str = "front/pnpm-lock.yaml";
 /// The marker the `before-start` hook creates inside the checkout's bookkeeping directory.
 const HOOK_MARKER: &str = ".slipfork/hook-started";
 const DRIFT: &str = "the checkout changed while the world was booting";
-const TMPFS_MAGIC: u64 = 0x0102_1994;
 
 // The `front` block's Dockerfile: corepack provides the pnpm the install runs. It never COPYs the
 // lockfile, so the lockfile exists only because the world's install wrote it.
@@ -64,20 +69,16 @@ struct Run {
 
 impl Run {
     fn new() -> Self {
-        let scratch = scratch_root();
-        fs::create_dir_all(&scratch).expect("create Btrfs scratch root");
-        assert!(
-            matches!(is_btrfs_path(&scratch), Ok(true)),
-            "fail closed: `{}` is not on Btrfs.\nnext: run on a Btrfs host or export SLIPFORK_TEST_ROOT=<btrfs dir>; {MOUNT_REMEDY}",
-            scratch.display()
-        );
-        let root = scratch.join(format!("setuplock-{}-{}", std::process::id(), nanos()));
-        fs::create_dir_all(&root).expect("create run root");
+        let root = live_run_root("setuplock");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let project = root.join(WORLD);
         fs::create_dir_all(&project).expect("create project directory");
-        let runtime = require_tmpfs_runtime_dir();
+        let socket_tail = format!("slipfork/pods/{FORK}--{WORLD}/control.sock");
+        let runtime = require_tmpfs_runtime_dir(
+            &format!("sl-{}", std::process::id()),
+            Some(socket_tail.as_str()),
+        );
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             runtime,
@@ -99,7 +100,7 @@ impl Run {
         fs::write(front.join("pnpm-workspace.yaml"), PNPM_WORKSPACE)
             .expect("write pnpm-workspace.yaml");
         self.write_manifest("0.0.1");
-        self.init_git();
+        init_git(&self.project);
     }
 
     fn write_manifest(&self, version: &str) {
@@ -108,25 +109,6 @@ impl Run {
             manifest(version),
         )
         .expect("write package.json");
-    }
-
-    fn init_git(&self) {
-        let git = require_tool("git");
-        for args in [
-            &["init", "-q"][..],
-            &["config", "user.email", "test@slipfork.local"][..],
-            &["config", "user.name", "Slipfork Test"][..],
-            &["add", "-A"][..],
-            &["commit", "-q", "-m", "seed"][..],
-        ] {
-            let status = Command::new(&git)
-                .arg("-C")
-                .arg(&self.project)
-                .args(args)
-                .status()
-                .expect("run git");
-            assert!(status.success(), "git {args:?} failed");
-        }
     }
 
     /// Creates `name` at the project's HEAD, the branch `slipfork fork <name>` switches the copy to.
@@ -238,113 +220,6 @@ fn wait_for_marker(child: &mut Child, marker: &Path, within: Duration) -> Result
         }
         thread::sleep(Duration::from_millis(100));
     }
-}
-
-fn nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_nanos()
-}
-
-fn scratch_root() -> PathBuf {
-    let Some(root) = std::env::var_os("SLIPFORK_TEST_ROOT").filter(|root| !root.is_empty()) else {
-        panic!(
-            "fail closed: SLIPFORK_TEST_ROOT is unset or empty.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test"
-        )
-    };
-    let root = PathBuf::from(root);
-    assert!(
-        !root.starts_with("/tmp"),
-        "fail closed: `{}` is RAM-backed tmpfs and has no Btrfs ioctls.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        root.display()
-    );
-    root
-}
-
-fn require_tmpfs_runtime_dir() -> PathBuf {
-    let uid = unsafe { libc::geteuid() };
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    assert!(
-        dir.is_dir() && fs_magic(&dir) == TMPFS_MAGIC,
-        "fail closed: `{}` is not a tmpfs runtime directory.\nnext: export XDG_RUNTIME_DIR=/run/user/{uid} (a tmpfs)",
-        dir.display()
-    );
-    // A private runtime per run, short enough for the fork's AF_UNIX control socket.
-    let private = dir.join(format!("sl-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&private);
-    fs::create_dir_all(&private).expect("create the private runtime dir");
-    let longest_socket = private.join(format!("slipfork/pods/{FORK}--{WORLD}/control.sock"));
-    assert!(
-        longest_socket.as_os_str().len() < 108,
-        "fail closed: `{}` is {} bytes, over the 108-byte AF_UNIX limit.\nnext: export XDG_RUNTIME_DIR=/dev/shm/sf-live-runtime (a short tmpfs path)",
-        longest_socket.display(),
-        longest_socket.as_os_str().len()
-    );
-    fs::set_permissions(
-        &private,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .expect("chmod the private runtime dir");
-    private
-}
-
-fn fs_magic(path: &Path) -> u64 {
-    let Ok(file) = fs::File::open(path) else {
-        return 0;
-    };
-    // SAFETY: `statfs` is plain-old-data and the descriptor stays live across the call.
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the kernel writes one `statfs` through the valid pointer.
-    let ret = unsafe { libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(&file), &mut stat) };
-    if ret == 0 { stat.f_type as u64 } else { 0 }
-}
-
-/// The store root the CLI resolves for `run`, the same `LogStore::root_for` rule the journeys use.
-fn expected_store_root(run: &Path, data_home: &Path) -> PathBuf {
-    let mount = fs::canonicalize(run).unwrap_or_else(|_| run.to_path_buf());
-    let mount = longest_mount_containing(&mount);
-    let probe = mount.join(format!(".slipfork-write-probe-{}", std::process::id()));
-    let writable = fs::write(&probe, b"").is_ok();
-    let _ = fs::remove_file(&probe);
-    LogStore::root_for(std::slice::from_ref(&mount), run, data_home, writable)
-}
-
-fn longest_mount_containing(path: &Path) -> PathBuf {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    mountinfo
-        .lines()
-        .filter_map(|line| line.split_once(" - ").map(|(head, _)| head))
-        .filter_map(|head| head.split_ascii_whitespace().nth(4))
-        .map(|raw| PathBuf::from(raw.replace("\\040", " ")))
-        .filter(|mount| path.starts_with(mount))
-        .max_by_key(|mount| mount.components().count())
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
-
-fn require_tool(name: &str) -> PathBuf {
-    for directory in std::env::var_os("PATH")
-        .unwrap_or_default()
-        .to_string_lossy()
-        .split(':')
-        .filter(|directory| !directory.is_empty())
-    {
-        let candidate = Path::new(directory).join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    panic!("fail closed: `{name}` is not on PATH.\nnext: install {name} and re-run")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn assert_ready(up: &Output, when: &str) {

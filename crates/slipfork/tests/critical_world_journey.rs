@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -26,8 +26,14 @@ use slipfork_world::{
     WorldName, is_subvolume_path,
 };
 
-const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
-const TMPFS_MAGIC: u64 = 0x0102_1994;
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{
+    expected_store_root, live_run_root, require_registry_egress, require_tmpfs_base, require_tool,
+    require_userns, stderr, stdout, wait_until_every,
+};
 
 const DOCKERFILE: &str = "\
 FROM python:3.13-slim
@@ -225,181 +231,6 @@ WORKDIR /project
 CMD [\"python3\", \"--version\"]
 ";
 
-fn fail_closed(message: &str) -> ! {
-    panic!("fail closed: {message}");
-}
-
-/// CI and `make live-test` always set `SLIPFORK_TEST_ROOT`; there is no ambient fallback.
-fn scratch_root() -> PathBuf {
-    let Some(root) = std::env::var_os("SLIPFORK_TEST_ROOT").filter(|root| !root.is_empty()) else {
-        fail_closed(
-            "SLIPFORK_TEST_ROOT is unset or empty.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        )
-    };
-    PathBuf::from(root)
-}
-
-fn fs_magic(path: &Path) -> u64 {
-    let Ok(file) = fs::File::open(path) else {
-        return 0;
-    };
-    // SAFETY: `statfs` is plain-old-data and the descriptor stays live across the call.
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the kernel writes one `statfs` through the valid pointer.
-    let ret = unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) };
-    if ret == 0 { stat.f_type as u64 } else { 0 }
-}
-
-fn live_run_root() -> PathBuf {
-    let scratch = scratch_root();
-    assert!(
-        !scratch.starts_with("/tmp"),
-        "fail closed: `{}` is RAM-backed tmpfs and has no Btrfs ioctls.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        scratch.display()
-    );
-    if let Err(source) = fs::create_dir_all(&scratch) {
-        fail_closed(&format!(
-            "cannot create `{}`: {source}\nnext: sudo chown -R \"$(id -u):$(id -g)\" {}",
-            scratch.display(),
-            scratch.display()
-        ));
-    }
-    assert!(
-        fs_magic(&scratch) == BTRFS_SUPER_MAGIC,
-        "fail closed: `{}` is not on Btrfs.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        scratch.display()
-    );
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_nanos();
-    let run = scratch.join(format!("journey-{}-{nanos}", std::process::id()));
-    if let Err(source) = fs::create_dir_all(&run) {
-        fail_closed(&format!(
-            "cannot create `{}`: {source}\nnext: sudo chown -R \"$(id -u):$(id -g)\" {}",
-            run.display(),
-            run.display()
-        ));
-    }
-    run
-}
-
-fn require_tool(name: &str) -> PathBuf {
-    for directory in std::env::var_os("PATH")
-        .unwrap_or_default()
-        .to_string_lossy()
-        .split(':')
-    {
-        if directory.is_empty() {
-            continue;
-        }
-        let candidate = Path::new(directory).join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    fail_closed(&format!(
-        "`{name}` is not on PATH.\nnext: install {name} (crun, util-linux) and re-run"
-    ))
-}
-
-fn require_tmpfs_runtime_dir() -> PathBuf {
-    let uid = unsafe { libc::geteuid() };
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    assert!(
-        dir.is_dir() && fs_magic(&dir) == TMPFS_MAGIC,
-        "fail closed: `{}` is not a tmpfs runtime directory.\nnext: export XDG_RUNTIME_DIR=/run/user/{uid} (a tmpfs)",
-        dir.display()
-    );
-    dir
-}
-
-fn require_userns(unshare: &Path) {
-    let status = Command::new(unshare)
-        .args(["--user", "--map-current-user", "--", "true"])
-        .status()
-        .expect("fail closed: could not execute unshare");
-    assert!(
-        status.success(),
-        "fail closed: unprivileged user namespaces are unavailable.\nnext: `sudo sysctl -w kernel.unprivileged_userns_clone=1`"
-    );
-}
-
-fn require_registry_egress() {
-    let address = ("registry-1.docker.io", 443)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next());
-    let Some(address) = address else {
-        fail_closed(
-            "docker.io does not resolve.\nnext: connect the host to the network, then retry",
-        );
-    };
-    assert!(
-        TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok(),
-        "fail closed: no registry egress to registry-1.docker.io:443.\nnext: connect the host to the network, then retry"
-    );
-}
-
-/// The longest mount containing `path`, exactly as the daemon's store-root resolver sees it.
-fn mount_for(path: &Path) -> PathBuf {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    let mut best: Option<(PathBuf, usize)> = None;
-    for line in mountinfo.lines() {
-        let Some((head, _)) = line.split_once(" - ") else {
-            continue;
-        };
-        let Some(raw) = head.split_ascii_whitespace().nth(4) else {
-            continue;
-        };
-        let bytes = raw.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\'
-                && i + 3 < bytes.len()
-                && bytes[i + 1..=i + 3]
-                    .iter()
-                    .all(|b| (b'0'..=b'7').contains(b))
-            {
-                out.push(
-                    ((bytes[i + 1] - b'0') << 6)
-                        | ((bytes[i + 2] - b'0') << 3)
-                        | (bytes[i + 3] - b'0'),
-                );
-                i += 4;
-            } else {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-        let mount = PathBuf::from(OsString::from_vec(out));
-        if canonical.starts_with(&mount) {
-            let depth = mount.components().count();
-            if best.as_ref().is_none_or(|(_, prev)| depth >= *prev) {
-                best = Some((mount, depth));
-            }
-        }
-    }
-    best.map_or_else(|| PathBuf::from("/"), |(mount, _)| mount)
-}
-
-/// The store root the CLI resolves for `run`: `<mount>/.slipfork-store` on a writable non-`/`
-/// mount, else `$XDG_DATA_HOME/slipfork/store` — the same `LogStore::root_for` rule.
-fn expected_store_root(run: &Path, data_home: &Path) -> PathBuf {
-    let mount = mount_for(run);
-    let probe = mount.join(format!(".slipfork-write-probe-{}", std::process::id()));
-    let writable = fs::write(&probe, b"").is_ok();
-    let _ = fs::remove_file(&probe);
-    LogStore::root_for(std::slice::from_ref(&mount), run, data_home, writable)
-}
-
 /// The scratch root plus its projects: `Drop` always tears both worlds down and removes the root.
 struct Journey {
     run: PathBuf,
@@ -411,7 +242,7 @@ struct Journey {
 
 impl Journey {
     fn new() -> Self {
-        let run = live_run_root();
+        let run = live_run_root("journey");
         let data_home = run.join("data");
         let store_root = expected_store_root(&run, &data_home);
         let engine = BtrfsEngine::new(StoreLayout::at(&store_root));
@@ -440,7 +271,7 @@ impl Journey {
         }
         Self {
             run,
-            runtime: require_tmpfs_runtime_dir(),
+            runtime: require_tmpfs_base(),
             data_home,
             store_root,
             projects: RefCell::new(Vec::new()),
@@ -838,7 +669,7 @@ impl Drop for Journey {
             self.shutdown_daemon();
         }
         let runtime_scope = self.runtime.as_os_str().as_bytes();
-        let _ = wait_until(
+        let _ = wait_until_every(
             || {
                 processes_mentioning(b"__daemon").into_iter().all(|pid| {
                     fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| {
@@ -847,15 +678,17 @@ impl Drop for Journey {
                 })
             },
             Duration::from_secs(10),
+            Duration::from_millis(100),
         );
         let scope = self.run.as_os_str().as_bytes();
-        let survived = !wait_until(
+        let survived = !wait_until_every(
             || {
                 processes_mentioning(b"slipfork-world-init")
                     .into_iter()
                     .all(|pid| !belongs_to_run(pid, scope))
             },
             Duration::from_secs(10),
+            Duration::from_millis(100),
         );
         if survived {
             let leaked: Vec<u32> = processes_mentioning(b"slipfork-world-init")
@@ -1033,14 +866,6 @@ fn up_failure(store_root: &Path, label: &str, output: &Output) -> String {
     )
 }
 
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 /// The one run id a pre-plan image failure's `next:` remedy names (`slipfork logs -r <id>`).
 fn failed_build_run(block: &str) -> String {
     block
@@ -1162,17 +987,6 @@ fn processes_mentioning(needle: &[u8]) -> Vec<u32> {
         }
     }
     found
-}
-
-fn wait_until(mut condition: impl FnMut() -> bool, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if condition() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
 }
 
 /// Hands one accepted `:80` descriptor to `ingress.accept` and returns the raw HTTP response.
@@ -1444,12 +1258,13 @@ fn world_up_restart_down_journey() {
     // 1a. Multi-S3 object roundtrips on a private bucket (`PUT`/auth `GET` 200, anon `GET`/`PUT`/
     // `DELETE` and tampered SigV4 403) and a public-read bucket (`PUT` 200, anon `GET` 200).
     let probe = good.join("s3.codes");
-    let probed = wait_until(
+    let probed = wait_until_every(
         || {
             fs::read_to_string(&probe)
                 .is_ok_and(|codes| codes == "200 200:priv 403 403 403 403 200 200:cdn hello")
         },
         Duration::from_secs(30),
+        Duration::from_millis(100),
     );
     assert!(
         probed,
@@ -1476,12 +1291,13 @@ fn world_up_restart_down_journey() {
     // 1b. Captured logs and ad-hoc exec against the real pod. Capture is asynchronous, so poll
     // the follow-less read until the pod's own startup line has landed.
     let mut log_text = String::new();
-    let captured = wait_until(
+    let captured = wait_until_every(
         || {
             log_text = stdout(&journey.slipfork(&good, &["logs", "api"]));
             log_text.contains("api ready")
         },
         Duration::from_secs(15),
+        Duration::from_millis(100),
     );
     assert!(
         captured,
@@ -1731,12 +1547,13 @@ fn world_up_restart_down_journey() {
     api.expect("40 120", Duration::from_secs(10));
     api.resize(100, 30);
     // SIGWINCH delivery is racy, so re-ask until the kernel reports the new geometry.
-    let resized = wait_until(
+    let resized = wait_until_every(
         || {
             api.send("stty size\n");
             api.wait_for("30 100", Duration::from_millis(500))
         },
         Duration::from_secs(10),
+        Duration::from_millis(100),
     );
     assert!(
         resized,
@@ -1867,7 +1684,11 @@ fn world_up_restart_down_journey() {
         .join("runs")
         .join(format!("{image_run}.log"));
     assert!(
-        wait_until(|| image_log.is_file(), Duration::from_secs(20)),
+        wait_until_every(
+            || image_log.is_file(),
+            Duration::from_secs(20),
+            Duration::from_millis(100)
+        ),
         "the image builder must record its run capture `{}`",
         image_log.display()
     );
@@ -3134,12 +2955,13 @@ fn world_up_restart_down_journey() {
         follow.seen.matches("api ready").count() >= before_up,
         "the follower keeps its history while `up` runs"
     );
-    let resumed = wait_until(
+    let resumed = wait_until_every(
         || {
             follow.drain(Duration::from_millis(250));
             follow.seen.matches("api ready").count() > before_up
         },
         Duration::from_secs(30),
+        Duration::from_millis(100),
     );
     assert!(
         resumed,
@@ -3263,9 +3085,10 @@ fn world_up_restart_down_journey() {
     );
     let down = journey.slipfork(&good, &["down"]);
     assert!(down.status.success(), "json-boot down: {}", stderr(&down));
-    let _ = wait_until(
+    let _ = wait_until_every(
         || scoped_leaks(&journey.run).is_empty(),
         Duration::from_secs(10),
+        Duration::from_millis(100),
     );
     let leaked = scoped_leaks(&journey.run);
     assert!(
@@ -3681,9 +3504,10 @@ fn changed_build_inputs_rebuild_and_restart_converges() {
     // 8. Teardown leaves no process or container behind.
     let down = journey.slipfork(&project, &["down"]);
     assert!(down.status.success(), "final down: {}", stderr(&down));
-    let _ = wait_until(
+    let _ = wait_until_every(
         || scoped_leaks(&journey.run).is_empty(),
         Duration::from_secs(10),
+        Duration::from_millis(100),
     );
     assert!(
         scoped_leaks(&journey.run).is_empty(),

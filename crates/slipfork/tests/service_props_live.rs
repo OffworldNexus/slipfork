@@ -10,19 +10,14 @@
 #![cfg(feature = "live")]
 
 use std::fs;
-use std::net::{TcpStream, ToSocketAddrs};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use ingress_probe::ingress_exchange;
 use lab_daemons::LabDaemons;
-use slipfork_world::{
-    BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName, fork_world_id, is_btrfs_path,
-};
+use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName, fork_world_id};
 
 #[path = "support/ingress_probe.rs"]
 #[allow(dead_code)]
@@ -32,8 +27,15 @@ mod ingress_probe;
 #[allow(dead_code)]
 mod lab_daemons;
 
-const TMPFS_MAGIC: u64 = 0x0102_1994;
-const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::{
+    expected_store_root, live_run_root, nanos, require_registry_egress, require_tmpfs_runtime_dir,
+    require_tool, require_userns, wait_until_every,
+};
+
 const WORLD: &str = "svcprops";
 const FORK: &str = "replica";
 const UNSET_WORLD: &str = "svcprops-unset";
@@ -148,19 +150,14 @@ struct Run {
 
 impl Run {
     fn new() -> Self {
-        let scratch = scratch_root();
-        fs::create_dir_all(&scratch).expect("create Btrfs scratch root");
-        assert!(
-            matches!(is_btrfs_path(&scratch), Ok(true)),
-            "fail closed: `{}` is not on Btrfs.\nnext: run on a Btrfs host or export SLIPFORK_TEST_ROOT=<btrfs dir>; {MOUNT_REMEDY}",
-            scratch.display()
-        );
         let salt = nanos();
-        let root = scratch.join(format!("svcprops-{}-{salt}", std::process::id()));
-        fs::create_dir_all(&root).expect("create run root");
+        let root = live_run_root("svcprops");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
-        let runtime = require_tmpfs_runtime_dir();
+        let runtime = require_tmpfs_runtime_dir(
+            &format!("svcprops-{}-{}", std::process::id(), nanos()),
+            None,
+        );
         let daemons = LabDaemons::new(&runtime, &root.join("state"));
         Self {
             root,
@@ -333,7 +330,7 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
 /// whole HTTP response. Bounded: a front that never reaches its API fails with its last reply.
 fn await_api(runtime: &Path, world: &str) -> String {
     let mut last = String::new();
-    let ready = wait_until(
+    let ready = wait_until_every(
         || {
             last = ingress_exchange(
                 runtime,
@@ -343,6 +340,7 @@ fn await_api(runtime: &Path, world: &str) -> String {
             last.starts_with("HTTP/1.1 200") && last.contains("api-stamp=")
         },
         Duration::from_secs(120),
+        Duration::from_millis(100),
     );
     assert!(
         ready,
@@ -392,134 +390,4 @@ fn text(output: &Output) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
-}
-
-fn nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_nanos()
-}
-
-fn wait_until(mut done: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
-}
-
-fn scratch_root() -> PathBuf {
-    let Some(root) = std::env::var_os("SLIPFORK_TEST_ROOT").filter(|root| !root.is_empty()) else {
-        panic!(
-            "fail closed: SLIPFORK_TEST_ROOT is unset or empty.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test"
-        )
-    };
-    let root = PathBuf::from(root);
-    assert!(
-        !root.starts_with("/tmp"),
-        "fail closed: `{}` is RAM-backed tmpfs and has no Btrfs ioctls.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-        root.display()
-    );
-    root
-}
-
-fn require_tool(name: &str) -> PathBuf {
-    for directory in std::env::var_os("PATH")
-        .unwrap_or_default()
-        .to_string_lossy()
-        .split(':')
-    {
-        if directory.is_empty() {
-            continue;
-        }
-        let candidate = Path::new(directory).join(name);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    panic!(
-        "fail closed: `{name}` is not on PATH.\nnext: install {name} (crun, util-linux, git) and re-run"
-    );
-}
-
-fn require_userns(unshare: &Path) {
-    let status = Command::new(unshare)
-        .args(["--user", "--map-current-user", "--", "true"])
-        .status()
-        .expect("fail closed: could not execute unshare");
-    assert!(
-        status.success(),
-        "fail closed: unprivileged user namespaces are unavailable.\nnext: `sudo sysctl -w kernel.unprivileged_userns_clone=1`"
-    );
-}
-
-fn require_registry_egress() {
-    let address = ("registry-1.docker.io", 443)
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addresses| addresses.next());
-    let Some(address) = address else {
-        panic!(
-            "fail closed: docker.io does not resolve.\nnext: connect the host to the network, then retry"
-        );
-    };
-    assert!(
-        TcpStream::connect_timeout(&address, Duration::from_secs(5)).is_ok(),
-        "fail closed: no registry egress to registry-1.docker.io:443.\nnext: connect the host to the network, then retry"
-    );
-}
-
-fn require_tmpfs_runtime_dir() -> PathBuf {
-    let uid = unsafe { libc::geteuid() };
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    assert!(
-        dir.is_dir() && fs_magic(&dir) == TMPFS_MAGIC,
-        "fail closed: `{}` is not a tmpfs runtime directory.\nnext: export XDG_RUNTIME_DIR=/run/user/{uid} (a tmpfs)",
-        dir.display()
-    );
-    // A private runtime per run: a shared base would let one lab's `daemon.sock` answer another.
-    let private = dir.join(format!("svcprops-{}-{}", std::process::id(), nanos()));
-    fs::create_dir_all(&private).expect("create the private runtime dir");
-    fs::set_permissions(&private, fs::Permissions::from_mode(0o700))
-        .expect("chmod the private runtime dir");
-    private
-}
-
-fn fs_magic(path: &Path) -> u64 {
-    let Ok(file) = fs::File::open(path) else {
-        return 0;
-    };
-    // SAFETY: `statfs` is plain-old-data and the descriptor stays live across the call.
-    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: the kernel writes one `statfs` through the valid pointer.
-    let ret = unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) };
-    if ret == 0 { stat.f_type as u64 } else { 0 }
-}
-
-/// The store root the CLI resolves for `run`, the same `LogStore::root_for` rule the journeys use.
-fn expected_store_root(run: &Path, data_home: &Path) -> PathBuf {
-    let mount = fs::canonicalize(run).unwrap_or_else(|_| run.to_path_buf());
-    let mount = longest_mount_containing(&mount);
-    let probe = mount.join(format!(".slipfork-write-probe-{}", std::process::id()));
-    let writable = fs::write(&probe, b"").is_ok();
-    let _ = fs::remove_file(&probe);
-    LogStore::root_for(std::slice::from_ref(&mount), run, data_home, writable)
-}
-
-fn longest_mount_containing(path: &Path) -> PathBuf {
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    mountinfo
-        .lines()
-        .filter_map(|line| line.split_once(" - ").map(|(head, _)| head))
-        .filter_map(|head| head.split_ascii_whitespace().nth(4))
-        .map(|raw| PathBuf::from(raw.replace("\\040", " ")))
-        .filter(|mount| path.starts_with(mount))
-        .max_by_key(|mount| mount.components().count())
-        .unwrap_or_else(|| PathBuf::from("/"))
 }

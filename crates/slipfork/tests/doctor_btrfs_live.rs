@@ -16,6 +16,12 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+use live_lab::MOUNT_REMEDY;
+
 use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -26,7 +32,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 use slipfork_world::is_btrfs_path;
 
-const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
 /// Storage the doctor never offers a project, whatever backs it.
 const HIDDEN_ROOTS: [&str; 2] = ["/snap", "/var/lib/snapd"];
 /// The doctor's documented noise: container-runtime and per-user storage, never a project home.
