@@ -242,9 +242,12 @@ impl WorldRuntime {
         let mut launch_env = Vec::new();
         let (argv, display) = if let (Some(label), Some((command, _))) = (&step.command, &bound) {
             let env_dir = self.env_dir(image);
-            let nodes = self.node_mounts(Some(image));
+            let nodes = self
+                .node_mounts(Some(image), dev.as_ref())
+                .map_err(BootFailure::new)?;
             let roots = LaunchRoots {
                 project: &self.project,
+                dev: dev.as_ref(),
                 env: &env_dir,
                 workdir: dev
                     .as_ref()

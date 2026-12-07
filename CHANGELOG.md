@@ -5,6 +5,11 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
+  `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
+
 ### Changed
 
 - Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
@@ -21,6 +26,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
   no command output, and a `\` continuation pastes as one command.
+- `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
+  shows `api/` at `/project`, so `uv sync` and `pnpm install` find their own manifests.
 
 ### Removed
 

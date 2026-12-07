@@ -34,11 +34,13 @@ LIVE_SUITES := \
 	slipfork/logs_colour_live \
 	slipfork/logs_last_live \
 	slipfork/uv_dev_live \
+	slipfork/service_props_live \
 	slipfork/node_modules_live \
 	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
 	slipfork/critical_oneoff_live \
+	slipfork/context_overlay_live \
 	slipfork/oneoff_empty_world_live \
 	slipfork/upgrade_handover_live \
 	slipfork/converge_orphan_live \

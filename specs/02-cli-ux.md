@@ -41,7 +41,7 @@ Resolution is deterministic and happens before any daemon mutation.
 
 ### Project root
 
-Every project verb (`up`, `down`, `restart`, `ps`, `exec`, `shell`, `logs`, `env`, `open`, `secret`, `features`, `fork`, `drop`, and `docker`) acts on one project root, found the way git finds `.git`: the nearest folder at or above the working directory that holds a `Forkfile` or an existing `.slipfork` record.
+Every project verb (`up`, `down`, `restart`, `ps`, `exec`, `shell`, `logs`, `env`, `open`, `secret`, `features`, `fork`, and `docker`) acts on one project root, found the way git finds `.git`: the nearest folder at or above the working directory that holds a `Forkfile` or an existing `.slipfork` record.
 
 The working directory wins when it holds one, and a `<project>/.forks/<name>` checkout is its own project, so `slipfork up` inside a fork boots that fork. Every project verb resolves this root once, so no two verbs can disagree about which project a subfolder belongs to.
 
@@ -56,7 +56,7 @@ The working directory wins when it holds one, and a `<project>/.forks/<name>` ch
 
 Four surfaces work without a project, and each says so:
 
-- A named TARGET of `up`, `down`, or `restart` (a world or fork name) resolves through the daemon's registry from anywhere, so it works outside any project.
+- A named TARGET of `up`, `down`, or `restart`, and `drop <name>` of a fork or root, resolves through the daemon's registry from anywhere, so it works outside any project.
 - `status` lists every world. `ps` scopes to the project, and outside one it reports that no world is here.
 - `doctor` reports the physical working directory and resolves no project.
 - `fmt` and `migrate` are path-relative: they edit the file they name, resolved against the working directory.

@@ -126,10 +126,9 @@ impl Session {
 
     /// Stops a fork and deletes both of its snapshots.
     pub fn drop(&self, args: &DropArgs) -> ExitCode {
-        let project = match self.require_project(args.json) {
-            Ok(project) => project,
-            Err(code) => return code,
-        };
+        // A named fork or root resolves through the daemon's registry from any folder, as a named
+        // `up`/`down` target does, so outside a project the physical cwd is sent as before #74.
+        let project = self.project().unwrap_or_else(|| self.cwd());
         let mut client = match self.connect() {
             Ok(client) => client,
             Err(error) => {
