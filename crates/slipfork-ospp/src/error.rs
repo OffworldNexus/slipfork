@@ -8,35 +8,6 @@ use std::io;
 
 use thiserror::Error;
 
-/// The typed `error.code` strings the OSPP v1 spec names explicitly
-/// (`specs/05-ospp-v1.md` §9).
-pub mod codes {
-    /// The client and server share no protocol version.
-    pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
-    /// No `auth_methods` / `key_methods` entry is supported by the server.
-    pub const UNSUPPORTED_AUTH: &str = "unsupported_auth";
-    /// No `encryption_methods` entry is supported by the client.
-    pub const UNSUPPORTED_ENCRYPTION: &str = "unsupported_encryption";
-    /// The authenticated key may not act on the project.
-    pub const UNAUTHORIZED_KEY: &str = "unauthorized_key";
-    /// The verbatim Git remote is unknown to the server.
-    pub const UNKNOWN_REMOTE: &str = "unknown_remote";
-    /// The proof-of-possession signature did not verify.
-    pub const BAD_PROOF: &str = "bad_proof";
-    /// The browser rejected the pairing request.
-    pub const REJECTED: &str = "rejected";
-    /// The machine key is already enrolled elsewhere.
-    pub const ALREADY_PAIRED: &str = "already_paired";
-    /// The unauthenticated pairing attempt was rate-limited.
-    pub const THROTTLED: &str = "throttled";
-    /// An unclaimed `${{ ... }}` entry could not resolve.
-    pub const UNRESOLVED: &str = "unresolved";
-    /// The requested resource dump is unavailable.
-    pub const DUMP_UNAVAILABLE: &str = "dump_unavailable";
-    /// A frame, field, or value violated the wire specification.
-    pub const BAD_FRAME: &str = "bad_frame";
-}
-
 /// An `ospp-v1` client failure.
 #[derive(Debug, Error)]
 pub enum OsppError {
