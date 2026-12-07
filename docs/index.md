@@ -171,7 +171,7 @@ s3 uploads
 | Valkey | [`valkey cache`](forkfile.md#resources) | `url`, `host`, `port` |
 | S3-compatible buckets | [`s3 uploads`](forkfile.md#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
 
-Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`.
+Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`. A Valkey `.url` uses the `redis://` scheme, so any Redis client connects; `slipfork shell cache` opens `valkey-cli` and `slipfork shell pg` opens `psql`.
 
 Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
 
@@ -179,4 +179,4 @@ Buckets are private by default; `policy public-read` opens one. Each bucket serv
 
 These services are not shipped in 0.2.0.
 
-MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit (local SMTP catcher)
+MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit as a first-class resource (it already runs as an `image`, see the [Forkfile reference](forkfile.md))
