@@ -17,7 +17,7 @@ flowchart LR
   D --> W["world namespace<br/>user + net + ipc"]
   W --> A["crun pod: web :8000"]
   W --> P["crun pod: pg :5432"]
-  W --> R["crun pod: cache :6379"]
+  W --> R["crun pod: valkey cache :6379"]
   B["browser / agent"] -->|"http://acme-shop.localhost"| S[":80 ingress socket"]
   S -->|"accepted fd"| D
   D -->|"route + stream"| A

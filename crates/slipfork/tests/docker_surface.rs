@@ -48,6 +48,8 @@ impl Lab {
         for dir in ["home", "run", "state", "config", "data"] {
             fs::create_dir_all(root.join(dir)).expect("create the docker lab root");
         }
+        // `docker images` is a project verb: the lab root is a project through its record.
+        fs::create_dir_all(root.join(".slipfork")).expect("create the project record");
         Self { root }
     }
 

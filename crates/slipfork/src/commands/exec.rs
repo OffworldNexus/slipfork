@@ -43,6 +43,10 @@ pub struct ExecArgs {
 impl Session {
     /// `slipfork shell <target>`: a real PTY on a terminal, a plain pipe otherwise.
     pub fn shell(&self, args: &TargetArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         install_sigint();
         let Some(mut client) = self.existing_daemon(args.json) else {
             return ExitCode::FAILURE;
@@ -50,7 +54,7 @@ impl Session {
         if !args.json && self.interactive() && self.stdin_is_terminal() {
             let (cols, rows) = pty::geometry();
             let params = json!({
-                "project": self.cwd(),
+                "project": project,
                 "target": args.target,
                 "tty": true,
                 "cols": cols,
@@ -59,7 +63,7 @@ impl Session {
             return self.relay_pty(&mut client, "shell", params, args.json);
         }
         let params = json!({
-            "project": self.cwd(),
+            "project": project,
             "target": args.target,
             "tty": false,
         });
@@ -86,6 +90,10 @@ impl Session {
 
     /// `slipfork exec [service|image] -- <cmd>`: auto-PTY on a terminal, exit code forwarded.
     pub fn exec(&self, args: &ExecArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let stdin_tty = self.stdin_is_terminal();
         let has_tty = self.interactive() && stdin_tty;
         if args.interactive && !has_tty {
@@ -104,7 +112,7 @@ impl Session {
             };
             let (cols, rows) = pty::geometry();
             let params = json!({
-                "project": self.cwd(),
+                "project": project,
                 "target": args.target,
                 "argv": args.argv,
                 "tty": true,
@@ -115,7 +123,7 @@ impl Session {
             return self.relay_pty(&mut client, "exec", params, args.json);
         }
         let params = json!({
-            "project": self.cwd(),
+            "project": project,
             "target": args.target,
             "argv": args.argv,
             "stdin": !(args.no_interactive && stdin_tty),

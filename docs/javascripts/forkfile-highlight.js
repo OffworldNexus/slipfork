@@ -373,16 +373,44 @@
     code.setAttribute(MARK, "");
   }
 
+  // A fence with `title="…/Forkfile"` skips the custom `forkfile` fence and
+  // renders as `div.highlight > span.filename + pre > code`. Only a title that
+  // ends in `Forkfile` qualifies, so `console`, `python` and `dockerfile`
+  // titled blocks stay untouched.
+  function isForkfileTitle(title) {
+    return /(^|\/)Forkfile$/.test((title || "").trim());
+  }
+
+  function titledForkfileCodes() {
+    var found = [];
+    var names = document.querySelectorAll(".highlight > .filename");
+    for (var i = 0; i < names.length; i++) {
+      var pre = names[i].nextElementSibling;
+      if (isForkfileTitle(names[i].textContent) && pre && pre.tagName === "PRE") {
+        var code = pre.querySelector("code");
+        if (code) {
+          found.push(code);
+        }
+      }
+    }
+    return found;
+  }
+
   function highlight() {
     var blocks = document.querySelectorAll("pre.forkfile > code");
     for (var i = 0; i < blocks.length; i++) {
       highlightCode(blocks[i]);
+    }
+    var titled = titledForkfileCodes();
+    for (var j = 0; j < titled.length; j++) {
+      highlightCode(titled[j]);
     }
   }
 
   global.ForkfileLexer = {
     tokenize: tokenize,
     classify: classify,
+    isForkfileTitle: isForkfileTitle,
     highlightCode: highlightCode,
     highlight: highlight,
     TOKEN_CLASSES: TOKEN_CLASSES,

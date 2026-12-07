@@ -34,7 +34,9 @@ on:
 
 concurrency:
   group: packages-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a PR supersedes the older rehearsal; tag, nightly and manual
+  # runs are never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -307,7 +309,9 @@ jobs:
   lsp:
     name: 'slipfork-lsp archive (${{ matrix.platform }}/${{ matrix.arch }})'
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 30
+    # A started darwin leg takes under 5 minutes (max observed 287 s), so 15 fails a
+    # hang fast; a leg that never gets a runner is cancelled by GitHub itself.
+    timeout-minutes: ${{ matrix.platform == 'darwin' && 15 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -325,14 +329,15 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # darwin/aarch64 builds on macos-15, the arm64 pool CI already certifies
-          # (ci.yml). macos-26 was tried first: its arm64 pool cancelled the leg at
-          # 15m with no runner ever assigned (the job was "not acquired by Runner of
-          # type hosted"; M3.244), which blocked release artifacts.
+          # darwin/aarch64 builds on macos-26, the same arm64 pool CI uses (ci.yml).
+          # Both arm64 pools have cancelled legs after ~15m with no runner ever
+          # assigned ("not acquired by Runner of type hosted"), which blocked PRs
+          # and release artifacts (#92); macos-15 did so 9 times in ~100 legs.
+          # macos-14 is not provisioned for this repository.
           - platform: darwin
             arch: aarch64
             triple: aarch64-apple-darwin
-            runs_on: macos-15
+            runs_on: macos-26
           - platform: windows
             arch: x86_64
             triple: x86_64-pc-windows-msvc

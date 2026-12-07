@@ -190,7 +190,11 @@ impl Session {
 
     /// Lists pulled OCI references plus components recorded by `docker build`.
     pub(super) fn docker_images(&self, args: &DockerArgs) -> ExitCode {
-        let root = self.images_root();
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
+        let root = self.images_root(project);
         let layout = ImageLayout::new(root.clone());
         let refs_path = layout.refs();
         let refs: BTreeMap<String, String> = match read_index(&refs_path) {
@@ -313,9 +317,9 @@ impl Session {
         self.host().config_dir.join("slipfork/registries.json")
     }
 
-    /// The OCI cache root for this directory's project store.
-    fn images_root(&self) -> std::path::PathBuf {
-        StoreLayout::at(self.host().store_root_for(self.cwd())).images_root()
+    /// The OCI cache root for the project's store.
+    fn images_root(&self, project: &Path) -> std::path::PathBuf {
+        StoreLayout::at(self.host().store_root_for(project)).images_root()
     }
 }
 

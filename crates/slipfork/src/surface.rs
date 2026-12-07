@@ -23,7 +23,7 @@ pub const VERBS: &[VerbSpec] = &[
     },
     VerbSpec {
         name: "ps",
-        summary: "Show only the world or fork rooted in this directory.",
+        summary: "Show only the world or fork of the project folder.",
         flags: &["--json", "-v", "--verbose"],
     },
     VerbSpec {
@@ -33,12 +33,12 @@ pub const VERBS: &[VerbSpec] = &[
     },
     VerbSpec {
         name: "up",
-        summary: "Boot from ./Forkfile, or the world/fork named by TARGET.",
+        summary: "Boot the project's Forkfile, or the world/fork named by TARGET.",
         flags: &["-F", "--features", "--no-default-features", "--json"],
     },
     VerbSpec {
         name: "down",
-        summary: "Stop the running world in this directory.",
+        summary: "Stop the project's running world.",
         flags: &["--json"],
     },
     VerbSpec {

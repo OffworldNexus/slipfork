@@ -44,9 +44,9 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
 
 The pod environment is world-owned: every pod of an image binds `<store>/envs/<world>/<image>` read-write at `/opt/slipfork/venv`, with `UV_PROJECT_ENVIRONMENT` pinned there, so no pod ever writes your checkout's `.venv`. A dev world (`features` contains `dev`) binds the checkout and always gets this env, so a plain `uv run` in a dev world writes the env, not the checkout; a non-dev world binds no checkout at all, so no pod there can reach one. Forks CoW-clone `envs/` with their world, and setup re-runs whenever that env is missing, empty, or broken. The host boot log for `up` lives at `<store>/logs/<world>/host.boot.log`, never in the checkout.
 
-The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at `<workdir>/<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs).
+The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at the pod path of `<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs): `/project/<lockdir>/node_modules` over the checkout, or inside an overlaid subfolder context at that context's own path.
 
-The bind sits over the checkout's directory at the same path, so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
+The bind sits over the directory the pod already shows at that path (the checkout, or the overlaid context), so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
 
 The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
 
@@ -75,7 +75,7 @@ flowchart LR
 
 Unprivileged pods get a writable `0755` `/home/slipfork` inside their CoW rootfs and `HOME=/home/slipfork` in `config.json` whenever the merged image/Forkfile env leaves `HOME` unset, empty, or `/root`; a declared non-`/root` `HOME` always wins and uid `0` keeps `/root`. Images such as `python:3.13-slim` and `node:22-slim` therefore need no `ENV HOME` change for `uv`, `pnpm`, `git`, or `bash` to write caches.
 
-**Pod DNS.** Every pod joins its own network namespace, so the resolver file bound as `/etc/resolv.conf` always carries a non-loopback `nameserver`; when the host's `/etc/resolv.conf` only lists loopback stubs (`127.0.0.53`) and `/run/systemd/resolve/resolv.conf` holds the real upstream servers, pods bind that upstream file instead. An absent or still-loopback upstream keeps `/etc/resolv.conf` untouched, so pods fail closed rather than resolving through an invented server.
+**Pod DNS.** Every pod inherits the world's network namespace and shares its `127.0.0.1`, which is not the host's, so the resolver file bound as `/etc/resolv.conf` always carries a non-loopback `nameserver`; when the host's `/etc/resolv.conf` only lists loopback stubs (`127.0.0.53`) and `/run/systemd/resolve/resolv.conf` holds the real upstream servers, pods bind that upstream file instead. An absent or still-loopback upstream keeps `/etc/resolv.conf` untouched, so pods fail closed rather than resolving through an invented server.
 
 **World egress.** The world's network namespace ships only `lo`, so Slipfork supervises one `slirp4netns` forwarder for the world's whole lifetime: pods get `tap0` on `10.0.2.100/24` with a default route, which is how `uv sync`, `pnpm install`, and any HTTPS call reach PyPI, npm, and the wider internet without Docker. `--disable-host-loopback` keeps the host's `127.0.0.1` unreachable from pods, the forwarder is reaped with the world, and every pod still binds a non-loopback `nameserver` (see **Pod DNS**).
 
@@ -163,10 +163,18 @@ Slipfork has **five explicit composition roots** and **zero** ambient OS/env pro
 | `slipfork-image` | `NativeImageBuilder`, `BuildPlanner`, `OciPuller`, `DockerfileExecutor` | `BaseImageBuilder` → `NativeImageBuilder` |
 | `slipfork-ingress` | `IngressRouter`, `HttpRelay` (`httparse` raw byte/WS proxy) | — |
 | `slipfork-ospp` | `WsOsppClient`, `FileSecretVault`, `DeviceIdentity`, `DumpReader` | `OsppClient` → `WsOsppClient`, `SecretVault` → `FileSecretVault` |
-| `slipfork-vcs` | `GitWorkspace` | `VcsWorkspace` → `GitWorkspace` |
+| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`) → `GitWorkspace` |
 | `slipfork-lsp` | `LspServer` | — |
 
 The canonical port set is strictly `WorldEngine`, `BaseImageBuilder`, `SecretVault`, `OsppClient`, and `VcsWorkspace` — zero single-impl mock traits sit beside them. The `<= 500`-line ceiling applies strictly to production modules (`crates/*/src/**/*.rs`); cohesive integration journeys under `crates/*/tests/**` (including the protected `critical_*` suites) are exempt so each workflow runs in one lab lifecycle.
+
+`VcsWorkspace::ensure_excludes(project, entries)` is the one write Slipfork makes to a repository's ignore configuration. `up` passes the project layout's excluded directories (`.slipfork/`, `.forks/`, owned by `slipfork-world`); the vcs crate names no directory itself.
+
+- Writes only the repository's exclude file (`git rev-parse --git-path info/exclude`, shared by linked worktrees, creating `info/` if absent), never `.gitignore`.
+- Anchors each entry at the repository root as `/<prefix><name>/`, so a project below the root excludes only its own directories.
+- Appends only missing lines: an entry already listed in that file or ignored by any ignore file (`git check-ignore`) is skipped. Returns `Added(lines)`, `Unchanged`, or `NotInRepo`.
+- Outside a git work tree it returns `NotInRepo`; on a host without `git` it writes nothing and `up` ignores the `Unavailable` error.
+- An exclude file that cannot be opened for append, or read for any reason other than missing, returns `VcsError::ExcludeFile` and is left as it was. `up` shows it as one boot note with a `next:` remedy and never fails the boot.
 
 `OciPuller` receives one injected `RegistryCredentials` store handle whose paths the composition root
 resolves once (`<config>/slipfork/registries.json` at mode `0600`, plus Docker's read-only per-host
@@ -187,7 +195,15 @@ Root steps get Docker's default capability sets inside the user namespace, non-r
 
 `COPY`/`ADD --chown` accepts names or numbers resolved against the destination image (fail closed on unknown users), but every copied entry is written owned by the invoking uid; `--chmod` sets the mode. The build context is never mounted, so `RUN` writes only to the rootfs and explicit cache mounts.
 
-Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` read host edits through the live mounts; a `WORKDIR` already under `/project` keeps that bind. A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid; `-F -dev` keeps the image copy and its `WORKDIR`.
+Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` read host edits through the live mounts.
+
+A root-context build keeps the checkout bind (the `/project` bind of the checkout) under a `WORKDIR` already at `/project`. A subfolder context is overlaid at its `WORKDIR` unless that is its own `/project/<context>` or beneath it, so `/project` shows the context's files, not the whole checkout.
+
+That overlay hides the checkout bind at the same path, and the overlays are listed after the checkout bind so they stack on top of it.
+
+A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid. A build context outside the checkout, or a node install above a hidden context, refuses the same way.
+
+`-F -dev` keeps the image copy and its `WORKDIR`.
 
 Runtime pods resolve the image's `USER` exactly as a build step does: `0:0` by default, mapped 1:1 onto the invoking host uid/gid, with Docker's `14`-capability set for root and an empty set for any non-root uid.
 
@@ -323,6 +339,10 @@ A `Lease` is the durable record of what one world runs; it lives inside the worl
 ```
 
 `head` is always the `world` key derived from the lease's own `spec` and entries. It therefore equals the desired head exactly when every entry is current, and any partial update recomputes it.
+
+A setup step that installs an `@<tool>` (`uv sync`, `pnpm install`, …) may write its own lockfile into the checkout. The supervisor journals that node's settled stamp when the step exits 0 and its lockfile alone moved.
+
+The boot then adopts the head the checkout has, and the step's stamp records the same post-step state, so the next `up` and `fork` re-run nothing. Any other edit to an input the head covers, such as a `Forkfile`, a manifest, an image context, or a journaled lockfile edited after its step, fails closed with `checkout-drift`: the boot stops and `up` names the retry.
 
 | Who | Does what with the lease & world stamps |
 | :--- | :--- |

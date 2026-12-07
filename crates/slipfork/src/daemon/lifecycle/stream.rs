@@ -34,9 +34,9 @@ pub(super) const SHELLABLE: &[PsKind] = &[
     PsKind::Postgres,
     PsKind::Valkey,
 ];
-/// Kinds `slipfork exec --select postgres` may target.
+/// Kinds the daemon `exec` `select` param (`postgres`) may target.
 const DATABASES: &[PsKind] = &[PsKind::Postgres];
-/// Kinds `slipfork exec --select valkey` may target.
+/// Kinds the daemon `exec` `select` param (`valkey`) may target.
 const CACHES: &[PsKind] = &[PsKind::Valkey];
 
 /// One validated `exec` destination inside a live pod: the owning project, pod id, and argv.

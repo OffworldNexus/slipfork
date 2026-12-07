@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use slipfork_forkfile::boot::SetupNode;
 use slipfork_forkfile::{FeatureEdit, FeatureSet};
 use slipfork_world::{
     BootEvent, BootKind, BootStep, HookPhase, PlanRow, StepStamp, WorldPlan, WorldStamp,
@@ -34,6 +35,15 @@ fn hook_plan(command: &str, lock: Option<&str>) -> WorldPlan {
             stamp: lock.map(|digest| StepStamp {
                 key: LOCK_STAMP.to_owned(),
                 digest: digest.to_owned(),
+                node: SetupNode {
+                    image: "api".to_owned(),
+                    directory: PathBuf::from("."),
+                    command: command.to_owned(),
+                    tool: None,
+                    patterns: vec![PathBuf::from("uv.lock")],
+                    stamp: digest.to_owned(),
+                    rest: digest.to_owned(),
+                },
             }),
             line: 7,
             setup_dir: None,
