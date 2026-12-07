@@ -3,7 +3,8 @@
 //! No daemon answers, so nothing may be converged or written: this opens `state.db` read-only,
 //! projects the rows the ledger already owns through the shared [`assemble_reply`] tree, and hands
 //! the pure renderer the same typed `PsReply` the daemon would send. Nothing can be proven live
-//! without a supervisor, so every row renders dim `○`; only a row the ledger itself settled
+//! without a supervisor, so every row renders grey (`meta`) `○`; only a row the ledger itself
+//! settled
 //! `broken` carries the one `!` remedy. Duplicate rows sharing a world name collapse to one.
 
 use std::collections::BTreeMap;

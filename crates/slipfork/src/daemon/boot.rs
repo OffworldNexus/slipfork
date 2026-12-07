@@ -13,6 +13,7 @@ use slipfork_world::LiveFork;
 use slipfork_world::WorldName;
 use slipfork_world::control::{PROTOCOL_VERSION, Request, request_within};
 
+use super::lease::setup_writes;
 use super::lease::{self, Head, Planned};
 use super::now_ms;
 use super::rpc::world_answers;
@@ -175,27 +176,28 @@ impl BootSession {
 
     /// Whether the checkout still describes the planned head.
     ///
-    /// The one move the boot may absorb is a uv step's own lock write (see `lease::refresh`): the
-    /// planned head then adopts the post-step head, so the lease `ready` persists describes the
-    /// checkout it serves. Any other move answers `false`.
+    /// The one move the boot may absorb is a setup step's own lockfile write (see
+    /// `lease::setup_writes`): the planned head then adopts the head the checkout now has, so the
+    /// lease `ready` persists describes the checkout it serves. Any other moved input answers `false`.
     fn checkout_matches(&mut self, world: &WorldName) -> bool {
         let Ok(current) = lease::desired_for(&self.project, world) else {
             return false;
         };
-        if current.spec == self.planned.0.spec {
+        if current.spec == self.planned.head.spec {
             return true;
         }
-        if !lease::refresh::accepts(&self.project, &self.planned.0.spec, &current.spec) {
+        if !setup_writes::accepts(&self.project, &self.planned.head.parts, &current.parts) {
             return false;
         }
-        let lease = &mut self.planned.1;
+        let lease = &mut self.planned.lease;
         lease.spec = current.spec.clone();
         lease.world_epoch = current.world_epoch.clone();
         lease.head = lease.derived_head();
-        self.planned.0 = Head {
+        self.planned.head = Head {
             spec: current.spec,
             head: lease.head,
             world_epoch: current.world_epoch,
+            parts: current.parts,
         };
         true
     }
@@ -240,7 +242,7 @@ impl BootSession {
             ));
         }
         // Write the preplanned lease verbatim, never re-deriving it under the lock.
-        if let Err(failure) = lease::write(&self.store_root, &world_name, &self.planned.1) {
+        if let Err(failure) = lease::write(&self.store_root, &world_name, &self.planned.lease) {
             self.stop();
             daemon.core()?.forget(&self.key);
             return Err(failure);
@@ -301,7 +303,7 @@ impl BootSession {
         if !self.checkout_matches(&world_name) {
             return self.fail_boot(daemon);
         }
-        lease::write(&self.store_root, &world_name, &self.planned.1)?;
+        lease::write(&self.store_root, &world_name, &self.planned.lease)?;
         let live = LiveFork {
             supervisor_pid: i64::from(self.supervisor_pid),
             pods_dir: self.pods_dir.clone(),

@@ -6,9 +6,9 @@ Development needs a dev server, hot reload and a mounted checkout. Production ba
 
 ## One Dockerfile, two stages
 
-Replace the contents of `notes/Dockerfile` with the two-stage version:
+Replace the contents of `api/Dockerfile` with the two-stage version:
 
-```dockerfile title="notes/Dockerfile"
+```dockerfile title="api/Dockerfile"
 # the shared base: the Python image and uv, with no project code
 FROM python:3.14-slim AS base
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -33,21 +33,20 @@ CMD ["uv", "run", "--no-sync", "uvicorn", "app:api", "--host", "0.0.0.0"]
 
 A stage is one named step of a Dockerfile. `dev` mounts your checkout at `/project`, and `prod` copies it in, so both shapes start from the same base.
 
-Create a file `notes/.dockerignore` with the following content, so the prod copy leaves out the host's virtualenv, the forks and the front's dependencies:
+Create a file `api/.dockerignore` with the following content, so the prod copy leaves out the host's virtualenv and the bytecode the host has cached:
 
-```text title="notes/.dockerignore"
+```text title="api/.dockerignore"
 .venv
-.forks
-front/node_modules
+__pycache__
 ```
 
-prod copies the whole folder into the image with `COPY . .`, so anything you leave out of the context stays out of the image.
+prod copies the whole `api/` folder into the image with `COPY . .`, so anything you leave out of the context stays out of the image.
 
 ## Switch with features
 
-A feature is a named switch that the Forkfile reads, and `dev` is built in and on. Replace the contents of `notes/Forkfile` with the following:
+A feature is a named switch that the Forkfile reads, and `dev` is built in and on. Replace the contents of `Forkfile` with the following:
 
-```forkfile title="notes/Forkfile"
+```forkfile title="Forkfile"
 # forkfile: 0.1
 
 postgres pg {
@@ -58,7 +57,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image notes . {
+image api api {
     use env common
     # with dev on, the dev stage builds; with it off, the last stage (prod) builds
     on dev: stage dev
@@ -72,9 +71,14 @@ image notes . {
     }
 }
 
-image frontend ./front {
+image front front {
     # the front exists only while dev is on
     on dev {
+        # the API's address inside the world, read by the server load
+        env {
+            API_URL = web.url
+        }
+
         service front {
             port 5173
             route /
@@ -85,40 +89,95 @@ image frontend ./front {
 }
 ```
 
-`on dev: stage dev` picks the dev stage, and the `on dev` blocks add the dev-only commands and the front. With dev off, the same file builds prod and runs the image's own command.
+`on dev: stage dev` picks the dev stage, and the `on dev` blocks add the dev-only commands, the front and its `API_URL`. With dev off, the same file builds prod and runs the image's own command.
 
-Your project should now look like:
+Your project should now look like. The `.svelte-kit` folder is new: Vite wrote it during part 3's first boot, and the tree lists it too:
 
 ```text
 notes
-├── .dockerignore
-├── .gitignore
-├── .python-version
 ├── .slipfork
-│   ├── setup-38dc0073685bdd80.stamp
-│   └── setup-fa198636859a004a.stamp
-├── Dockerfile
+│   ├── setup-80a961258cf2d05b.stamp
+│   ├── setup-e30c5c6bb1423960.stamp
+│   └── setup-writes.json
 ├── Forkfile
-├── README.md
-├── app.py
-├── front
-│   ├── .gitignore
-│   ├── .vscode
-│   ├── Dockerfile
-│   ├── README.md
-│   ├── package.json
-│   ├── pnpm-lock.yaml
-│   ├── pnpm-workspace.yaml
-│   ├── src
-│   ├── static
-│   ├── tsconfig.json
-│   └── vite.config.ts
-├── pyproject.toml
-├── src
-│   └── notes
-└── uv.lock
+├── api
+│   ├── .dockerignore
+│   ├── .python-version
+│   ├── Dockerfile
+│   ├── README.md
+│   ├── app.py
+│   ├── pyproject.toml
+│   ├── src
+│   │   └── api
+│   │       └── __init__.py
+│   └── uv.lock
+└── front
+    ├── .gitignore
+    ├── .svelte-kit
+    │   ├── generated
+    │   │   ├── build
+    │   │   │   ├── app-manifest.js
+    │   │   │   ├── client
+    │   │   │   │   ├── app.js
+    │   │   │   │   ├── matchers.js
+    │   │   │   │   └── nodes
+    │   │   │   │       ├── 0.js
+    │   │   │   │       ├── 1.js
+    │   │   │   │       └── 2.js
+    │   │   │   ├── server.js
+    │   │   │   └── shared
+    │   │   │       └── error-template.js
+    │   │   └── dev
+    │   │       ├── app-manifest.js
+    │   │       ├── client
+    │   │       │   ├── app.js
+    │   │       │   ├── matchers.js
+    │   │       │   └── nodes
+    │   │       │       ├── 0.js
+    │   │       │       ├── 1.js
+    │   │       │       └── 2.js
+    │   │       ├── env
+    │   │       │   ├── config.js
+    │   │       │   ├── private
+    │   │       │   │   └── server.js
+    │   │       │   ├── public
+    │   │       │   │   ├── client.js
+    │   │       │   │   └── server.js
+    │   │       │   └── service-worker.js
+    │   │       ├── server.js
+    │   │       └── shared
+    │   │           └── error-template.js
+    │   └── types
+    │       ├── route_meta_data.json
+    │       └── src
+    │           └── routes
+    │               ├── $types.d.ts
+    │               └── proxy+page.server.ts
+    ├── .vscode
+    │   └── extensions.json
+    ├── Dockerfile
+    ├── README.md
+    ├── package.json
+    ├── pnpm-lock.yaml
+    ├── pnpm-workspace.yaml
+    ├── src
+    │   ├── app.d.ts
+    │   ├── app.html
+    │   ├── env.ts
+    │   ├── lib
+    │   │   ├── assets
+    │   │   │   └── favicon.svg
+    │   │   └── index.ts
+    │   └── routes
+    │       ├── +layout.svelte
+    │       ├── +page.server.ts
+    │       └── +page.svelte
+    ├── static
+    │   └── robots.txt
+    ├── tsconfig.json
+    └── vite.config.ts
 
-8 directories, 19 files
+28 directories, 54 files
 ```
 
 Boot the dev shape:
@@ -128,33 +187,33 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     notes         cached  32ms
-✓ [2/7] image     frontend      cached  23ms
-✓ [3/7] resource  pg            ready  632ms
+✓ [1/7] image     api           cached  20ms
+✓ [2/7] image     front         cached  13ms
+✓ [3/7] resource  pg            ready  582ms
 → [5/7] setup     pnpm install  running
   ┃ ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
-  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [4/7] setup     uv sync       running
-  ┃ Resolved 18 packages in 10ms
-  ┃ Checked 17 packages in 0.49ms
-  │ Already up to date
-  │ Done in 6ms using pnpm v12.26.0
-✓ [5/7] setup     pnpm install  ready  7.8s
-✓ [4/7] setup     uv sync       ready  9.7s
-→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 9:10:10 AM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2899 ms
-  │   ➜  Local:   http://localhost:5173/
-  │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.7s
+  ┃ Resolved 18 packages in 4ms
+  ┃ Checked 17 packages in 0.56ms
+✓ [4/7] setup     uv sync       ready  1.1s
+  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [6/7] start     web           running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
   ┃ INFO:     Started reloader process [1] using StatReload
+  │ Already up to date
+  │ Done in 8ms using pnpm v12.26.0
+✓ [5/7] setup     pnpm install  ready  4.1s
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  4.1s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.5s
+→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
+  │ 4:50:51 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2210 ms
+  │   ➜  Local:   http://localhost:5173/
+  │   ➜  Network: http://10.0.2.100:5173/  tap0
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.8s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -192,14 +251,14 @@ edits: -dev
 next: run `slipfork up` to apply these features
 ```
 
-Boot again, then grep the API for the key you wrote:
+Boot again:
 
 ```console
 $ slipfork up
 ```
 
 ```text
-→ [1/4] image     notes     running
+→ [1/4] image     api    running
   ✓  1/10 from     python:3.14-slim  <1ms
   ✓  2/10 copy     --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/  <1ms
   ✓  3/10 from     base  <1ms
@@ -207,28 +266,28 @@ $ slipfork up
   ✓  5/10 from     base  <1ms
   ✓  6/10 workdir  /app  <1ms
     · 7/10 copy  <1ms · cloning
-    · 7/10 copy  29ms · sealing
-    · 7/10 copy  58ms · recording
-    · 7/10 copy  59ms · publishing
-  ✓  7/10 copy     pyproject.toml uv.lock README.md ./  57ms
+    · 7/10 copy  23ms · sealing
+    · 7/10 copy  36ms · recording
+    · 7/10 copy  37ms · publishing
+  ✓  7/10 copy     pyproject.toml uv.lock README.md ./  39ms
     · 8/10 run  <1ms · cloning
   →  8/10 run      uv sync --no-dev --frozen --no-install-project
     ┃ Using CPython 3.14.10 interpreter at: /usr/local/bin/python3
     ┃ Creating virtual environment at: .venv
-    ┃ Downloading psycopg-binary (3.7MiB)
     ┃ Downloading pydantic-core (2.2MiB)
+    ┃ Downloading psycopg-binary (3.7MiB)
     ┃  Downloaded pydantic-core
     ┃  Downloaded psycopg-binary
-    ┃ Prepared 16 packages in 353ms
-    ┃ Installed 16 packages in 173ms
+    ┃ Prepared 16 packages in 276ms
+    ┃ Installed 16 packages in 80ms
     ┃  + annotated-doc==0.0.7
     ┃  + annotated-types==0.8.0
     ┃  + anyio==4.16.0
     ┃  + click==8.5.1
-    ┃  + fastapi==0.165.1
+    ┃  + fastapi==0.165.2
     ┃  + h11==0.16.0
     ┃  + idna==3.21
-    ┃  + opentelemetry-api==1.45.3
+    ┃  + opentelemetry-api==1.46.1
     ┃  + psycopg==3.3.9
     ┃  + psycopg-binary==3.3.9
     ┃  + pydantic==2.14.4
@@ -236,42 +295,47 @@ $ slipfork up
     ┃  + starlette==1.10.0
     ┃  + typing-extensions==4.16.0
     ┃  + typing-inspection==0.4.5
-    ┃  + uvicorn==0.55.0
-    · 8/10 run  1.5s · sealing
-    · 8/10 run  1.6s · recording
-    · 8/10 run  1.6s · publishing
-  ✓  8/10 run      uv sync --no-dev --frozen --no-install-project  1.6s
+    ┃  + uvicorn==0.56.0
+    · 8/10 run  1.3s · sealing
+    · 8/10 run  1.3s · recording
+    · 8/10 run  1.3s · publishing
+  ✓  8/10 run      uv sync --no-dev --frozen --no-install-project  1.3s
     · 9/10 copy  <1ms · cloning
-    · 9/10 copy  37ms · sealing
-    · 9/10 copy  56ms · recording
-    · 9/10 copy  58ms · publishing
-  ✓  9/10 copy     . .  64ms
+    · 9/10 copy  19ms · sealing
+    · 9/10 copy  31ms · recording
+    · 9/10 copy  32ms · publishing
+  ✓  9/10 copy     . .  33ms
   ✓ 10/10 cmd      uv run --no-sync uvicorn app:api --host 0.0.0.0  <1ms
-✓ [1/4] image     notes     cached 7 · built 3  1.8s
-✓ [2/4] image     frontend  cached  30ms
-✓ [3/4] resource  pg        ready  683ms
-→ [4/4] start     web       running
+✓ [1/4] image     api    cached 7 · built 3  1.6s
+✓ [2/4] image     front  cached  20ms
+✓ [3/4] resource  pg     ready  522ms
+→ [4/4] start     web    running
   ┃ INFO:     Started server process [5]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web       ready  7.1s
+✓ [4/4] start     web    ready  6.2s
 ✓ Ready -> http://notes.localhost
 ```
 
+Now ask the production stage for the same key:
+
 ```console
-$ curl -s http://notes.localhost/api/db | grep -o '"version":"PostgreSQL'
+$ curl -s http://notes.localhost/api/db | jq
 ```
 
 ```text
-"version":"PostgreSQL
+{
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}
 ```
 
 The same key comes back from the production stage, so the answer did not depend on the dev shape. It worked!
 
 What happened is this:
 
-* Slipfork built the prod stage, with the code copied in and the locked dependencies installed.
+* Slipfork reused steps 1 to 6 and the start command from cache, and built steps 7 to 9: the dependency copy, the locked `uv sync` and the code copy.
+* The `.dockerignore` excludes `.venv` and `__pycache__` from the build context, so the image builds its own `.venv`.
 * It started `web` with the image's own command and no bind mount.
 * It did not start the front, because that service exists only while dev is on.
 
@@ -304,25 +368,16 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     notes         cached  27ms
-✓ [2/7] image     frontend      cached  17ms
-✓ [3/7] resource  pg            ready  620ms
+✓ [1/7] image     api           cached  22ms
+✓ [2/7] image     front         cached  22ms
+✓ [3/7] resource  pg            ready  856ms
 → [5/7] setup     pnpm install  running
   ┃ ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
-  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
-  │ Already up to date
-  │ Done in 5ms using pnpm v12.26.0
-✓ [5/7] setup     pnpm install  ready  3.5s
 → [4/7] setup     uv sync       running
-  ┃ Resolved 18 packages in 4ms
-  ┃ Checked 17 packages in 1ms
-→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 9:10:55 AM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2282 ms
-  │   ➜  Local:   http://localhost:5173/
-  │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.7s
-✓ [4/7] setup     uv sync       ready  9.5s
+  ┃ Resolved 18 packages in 6ms
+  ┃ Checked 17 packages in 0.58ms
+✓ [4/7] setup     uv sync       ready  1.4s
+  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [6/7] start     web           running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
@@ -330,7 +385,16 @@ $ slipfork up
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  4.5s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.9s
+  │ Already up to date
+  │ Done in 6ms using pnpm v12.26.0
+✓ [5/7] setup     pnpm install  ready  5.3s
+→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
+  │ 4:51:10 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2405 ms
+  │   ➜  Local:   http://localhost:5173/
+  │   ➜  Network: http://10.0.2.100:5173/  tap0
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.0s
 ✓ Ready -> http://notes.localhost
 ```
 

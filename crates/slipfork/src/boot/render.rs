@@ -257,7 +257,8 @@ fn assemble(
         if !colour {
             return format!("[{}{}]", "#".repeat(filled), ".".repeat(empty));
         }
-        // The bar fill is content: neutral, never a hue. Only the empty cells recede to dim.
+        // The bar fill is content: neutral, never a hue.
+        // Only the empty cells recede to grey (`meta`).
         format!(
             "[{}{}]",
             "█".repeat(filled),
@@ -368,7 +369,8 @@ pub fn next_line(next: &str, styled: bool) -> String {
     format!("{} {next}", palette.meta("next:"))
 }
 
-/// The `drop` verdict: `✓ Dropped jello (101ms)`, the fork name bold and the timing dim.
+/// The `drop` verdict: `✓ Dropped jello (101ms)`, the fork name bold and the timing grey
+/// (`meta`).
 #[must_use]
 pub fn dropped_row(fork: &str, millis: u64, styled: bool) -> String {
     let palette = Palette::new(styled);

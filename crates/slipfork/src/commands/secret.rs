@@ -61,11 +61,15 @@ impl Session {
     }
 
     fn secret_list(&self, args: &SecretArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let mut client = match self.connect() {
             Ok(client) => client,
             Err(error) => return self.daemon_failure(&error, args.json),
         };
-        let params = json!({ "project": self.cwd, "component": args.target });
+        let params = json!({ "project": project, "component": args.target });
         let reply = match client.call_streaming("secret.list", params, &mut |_| {}) {
             Ok(reply) => reply,
             Err(error) => return self.env_failure(&error, args.json),
@@ -129,6 +133,10 @@ impl Session {
     }
 
     fn secret_set(&self, args: &SecretArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let Some((component, key)) = split_target(args.target.as_deref()) else {
             return self.report(
                 "missing-target",
@@ -166,7 +174,7 @@ impl Session {
             Err(error) => return self.daemon_failure(&error, args.json),
         };
         let params = json!({
-            "project": self.cwd,
+            "project": project,
             "component": component,
             "key": key,
             "value": value,
@@ -189,6 +197,10 @@ impl Session {
     }
 
     fn secret_unset(&self, args: &SecretArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let Some((component, key)) = split_target(args.target.as_deref()) else {
             return self.report(
                 "missing-target",
@@ -201,7 +213,7 @@ impl Session {
             Ok(client) => client,
             Err(error) => return self.daemon_failure(&error, args.json),
         };
-        let params = json!({ "project": self.cwd, "component": component, "key": key });
+        let params = json!({ "project": project, "component": component, "key": key });
         let reply = match client.call_streaming("secret.unset", params, &mut |_| {}) {
             Ok(reply) => reply,
             Err(error) => return self.env_failure(&error, args.json),

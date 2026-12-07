@@ -21,7 +21,8 @@ use super::super::{Daemon, Failure, wire};
 use super::pty::PtyLink;
 use super::stream::{ExecLookup, ExecTarget, finish};
 
-/// A one-off pod this `exec` started: the door that made it, its id, and the dim line it prints.
+/// A one-off pod this `exec` started: the door that made it, its id, and the grey (`meta`) line
+/// it prints.
 struct OneOffPod {
     pods_dir: PathBuf,
     pod: String,
@@ -116,7 +117,8 @@ impl Daemon {
         outcome
     }
 
-    /// The pipe `exec`: the one dim note, then typed output frames out and client input in.
+    /// The pipe `exec`: the one grey (`meta`) note, then typed output frames out and client input
+    /// in.
     fn relay_exec_frames(
         &self,
         request: &wire::Request,

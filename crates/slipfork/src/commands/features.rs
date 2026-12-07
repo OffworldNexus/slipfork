@@ -51,14 +51,18 @@ pub struct FeaturesArgs {
 impl Session {
     /// Prints every available feature, or validates and persists one edit batch.
     pub fn features(&self, args: &FeaturesArgs) -> ExitCode {
-        let path = self.cwd().join("Forkfile");
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
+        let path = project.join("Forkfile");
         let source = match fs::read_to_string(&path) {
             Ok(source) => source,
             Err(error) => {
                 return self.report(
                     "forkfile",
                     &format!("cannot read `{}`: {error}", path.display()),
-                    "create a Forkfile in this directory, then run `slipfork up`",
+                    crate::world::NO_PROJECT_NEXT,
                     args.json,
                 );
             }
@@ -76,7 +80,7 @@ impl Session {
             }
         };
         let doc = &checked.document;
-        let current = match WorldFeatures::load(self.cwd()) {
+        let current = match WorldFeatures::load(project) {
             Ok(current) => current,
             Err(error) => return self.report("feature", &error, WorldFeatures::REMEDY, args.json),
         };
@@ -110,7 +114,7 @@ impl Session {
                 );
             }
         };
-        let world = match identities.name(self.cwd(), None) {
+        let world = match identities.name(project, None) {
             Ok(world) => world.as_str().to_owned(),
             Err(error) => {
                 return self.report(
@@ -121,12 +125,12 @@ impl Session {
                 );
             }
         };
-        if changed && let Err(error) = config.save(self.cwd()) {
+        if changed && let Err(error) = config.save(project) {
             return self.report(
                 "io",
                 &format!(
                     "cannot save `{}`: {error}",
-                    WorldFeatures::path(self.cwd()).display()
+                    WorldFeatures::path(project).display()
                 ),
                 "check that the project's `.slipfork` directory is writable",
                 args.json,
@@ -146,7 +150,7 @@ impl Session {
                 })
                 .collect();
             return self.renderer().json_exit(&json!({
-                "project": self.cwd().display().to_string(),
+                "project": project.display().to_string(),
                 "world": world,
                 "no_default": config.no_default,
                 "edits": config.edits,
@@ -168,11 +172,7 @@ impl Session {
                 implies.clone(),
             ]);
             styled.push(vec![
-                if active {
-                    palette.ok("●")
-                } else {
-                    palette.dim("○")
-                },
+                state_mark(palette, active),
                 if active {
                     palette.label(name)
                 } else {
@@ -205,7 +205,17 @@ impl Session {
     }
 }
 
-/// The persisted edits as one dim summary line (`edits: --no-default-features +mail -dev`).
+/// The state glyph of one feature row: a green `●` when active, the receded `○` otherwise.
+fn state_mark(palette: Palette, active: bool) -> String {
+    if active {
+        palette.ok("●")
+    } else {
+        palette.meta("○")
+    }
+}
+
+/// The persisted edits as one grey (`meta`) summary line
+/// (`edits: --no-default-features +mail -dev`).
 fn summary(config: &WorldFeatures) -> String {
     let mut text = String::from("edits:");
     if config.no_default {
@@ -302,4 +312,19 @@ fn edit_of(change: &str) -> Result<FeatureEdit, ChangeError> {
     change
         .parse::<FeatureEdit>()
         .map_err(|error| (error, CHANGES_NEXT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::state_mark;
+    use crate::ui::report::Palette;
+
+    #[test]
+    fn the_inactive_marker_is_one_grey_circle_and_bare_with_colour_off() {
+        assert_eq!(
+            state_mark(Palette::new(true), false),
+            "\u{1b}[38;5;244m○\u{1b}[0m"
+        );
+        assert_eq!(state_mark(Palette::new(false), false), "○");
+    }
 }

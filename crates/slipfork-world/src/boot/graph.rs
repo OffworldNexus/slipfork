@@ -92,6 +92,7 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
             stamp: conditional.then(|| StepStamp {
                 key: stamp_key(&node),
                 digest: node.stamp.clone(),
+                node: node.clone(),
             }),
             line,
             setup_dir: node

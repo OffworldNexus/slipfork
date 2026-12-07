@@ -12,7 +12,9 @@
  * of a fence, and the docs word tables drifting from the compiler grammar.
  */
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const SITE_DIR = "site";
@@ -83,10 +85,101 @@ for (const fence of fences) {
   }
 }
 
-// (b) the selector the DOM walk uses must not drift.
+// (a2) titled fences (`forkfile title="notes/Forkfile"`) bypass the custom
+// fence and render as `div.highlight > span.filename + pre > code`. They must
+// exist, classify, and (a3) really get painted by the script.
+const titled = [];
+for (const [path, html] of pages) {
+  const pattern = /<div class="[^"]*highlight[^"]*"><span class="filename">([^<]*)<\/span><pre>(?:<span><\/span>)?<code>([\s\S]*?)<\/code><\/pre>/g;
+  let match;
+  while ((match = pattern.exec(html)) !== null) {
+    const entry = { path, title: decode(match[1]).trim(), text: decode(match[2].replace(/<[^>]*>/g, "")) };
+    if (lexer.isForkfileTitle(entry.title)) {
+      titled.push(entry);
+    }
+  }
+}
+if (titled.length === 0) {
+  fail("no titled `…/Forkfile` fence on any built page",
+    "keep a `forkfile title=\"notes/Forkfile\"` fence in the tutorial");
+}
+for (const fence of titled) {
+  if (!lexer.classify(fence.text)) {
+    fail(`${fence.path}: titled fence ${JSON.stringify(fence.title)} does not classify`,
+      "a top-level opener is missing from OPENER in the docs lexer");
+  }
+}
+const highlightBody = scriptSource.slice(scriptSource.indexOf("function highlight()"));
+if (!highlightBody.includes("titledForkfileCodes()")) {
+  fail(`${SCRIPT} highlight() no longer paints titled \`…/Forkfile\` fences`,
+    "call titledForkfileCodes() from highlight()");
+}
+// Title fixture: a bare `Forkfile`, a directory-prefixed one, and titles that
+// must stay untouched.
+const titleCases = [
+  ["Forkfile", true],
+  ["front/Forkfile", true],
+  ["notes/Forkfile", true],
+  [" notes/Forkfile ", true],
+  ["Dockerfile", false],
+  ["docker/Dockerfile", false],
+  ["MyForkfile", false],
+  ["Forkfile.bak", false],
+  ["notes/Forkfile/readme.md", false],
+  ["app.py", false],
+  ["", false],
+];
+for (const [title, expected] of titleCases) {
+  if (typeof lexer.isForkfileTitle !== "function" || lexer.isForkfileTitle(title) !== expected) {
+    fail(`isForkfileTitle(${JSON.stringify(title)}) is not ${expected}`,
+      "titles `Forkfile` and `<dir>/Forkfile` are painted; every other title stays untouched");
+  }
+}
+
+// (a3) behavioural: run the real script in headless Chrome over each built
+// page that has a titled fence, and read the resulting DOM. Titled `Forkfile`
+// code must carry the marker; every other titled block must stay unpainted.
+// Skipped (loudly) only when no Chrome is installed; CI runners have one.
+const chrome = process.env.CHROME ||
+  ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].find(
+    (name) => spawnSync(name, ["--version"], { encoding: "utf8" }).status === 0);
+if (!chrome) {
+  console.log("note: no Chrome found; skipped the painted-DOM check (set CHROME=/path)");
+} else {
+  for (const path of new Set(titled.map((fence) => fence.path))) {
+    const dump = spawnSync(chrome, [
+      "--headless=new", "--no-sandbox", "--disable-gpu", "--allow-file-access-from-files",
+      "--virtual-time-budget=8000", "--dump-dom", pathToFileURL(resolve(path)).href,
+    ], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (dump.status !== 0) {
+      fail(`${chrome} could not render ${path}`, "run the check where headless Chrome works");
+    }
+    const painted = /<span class="filename">([^<]*)<\/span><pre[\s\S]*?<code([^>]*)>/g;
+    let match;
+    let forkfiles = 0;
+    while ((match = painted.exec(dump.stdout)) !== null) {
+      const isForkfile = lexer.isForkfileTitle(decode(match[1]));
+      const marked = match[2].includes("data-forkfile-highlighted");
+      forkfiles += isForkfile ? 1 : 0;
+      if (isForkfile !== marked) {
+        fail(`${path}: titled fence ${JSON.stringify(decode(match[1]).trim())} ${marked ? "is painted but is not a Forkfile" : "is not painted"}`,
+          "highlight() must paint titled `…/Forkfile` fences and nothing else");
+      }
+    }
+    if (forkfiles === 0) {
+      fail(`${path}: headless render found no titled Forkfile fence`, "the page lost its titled fence");
+    }
+  }
+}
+
+// (b) the selectors the DOM walk uses must not drift.
 if (!scriptSource.includes('"pre.forkfile > code"')) {
   fail(`${SCRIPT} no longer queries "pre.forkfile > code"`,
     "keep the selector matching the custom fence, not `.language-forkfile`");
+}
+if (!scriptSource.includes('".highlight > .filename"')) {
+  fail(`${SCRIPT} no longer queries ".highlight > .filename"`,
+    "keep titled `…/Forkfile` fences highlighted through their filename bar");
 }
 
 // (c) every page must still load the palette.

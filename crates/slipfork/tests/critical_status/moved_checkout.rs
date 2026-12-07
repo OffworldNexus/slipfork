@@ -329,7 +329,7 @@ pub(super) fn body() {
         "the broken row carries exactly one remedy: {problem}"
     );
 
-    // M3.227: `down` never destroys data. It stops the root, keeps its row as one dim `stopped`
+    // M3.227: `down` never destroys data. It stops the root, keeps its row as one grey `stopped`
     // entry with no convergence problem, and names `slipfork drop <world>` as the only remedy.
     let down = run(&root, &env, &["down", &world]);
     assert!(

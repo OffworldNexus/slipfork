@@ -35,7 +35,7 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
     let plain = status::render(&stopped, &Options::new(false).with_home(home.clone()));
     assert!(
         plain.contains("○ feat-auth  ~/demo/.forks/feat-auth  stopped  ← demo"),
-        "a stopped ledger row renders dim with its lineage: {plain}"
+        "a stopped ledger row renders grey (`meta`) with its lineage: {plain}"
     );
     assert!(
         plain.contains("api") && plain.contains("running"),
@@ -326,7 +326,8 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
     assert_eq!(text.matches("● feat-auth").count(), 1, "{text}");
     assert!(!text.contains('\u{1b}'), "{text}");
 
-    // A cwd inside a stopped checkout (a real directory on disk) scopes to that one dim row.
+    // A cwd inside a stopped checkout (a real directory on disk) scopes to that one grey
+    // (`meta`) row.
     let inside = status::scope(
         &live,
         &slipfork_world::ProjectScope::resolve(&forks.join("youpi")),

@@ -63,5 +63,10 @@ done
 sh -n packaging/alpine/slipfork.post-install
 sh -n packaging/alpine/slipfork.pre-deinstall
 sh -n docs/install.sh
+# Colour is per stream: a redirected stderr never carries SGR codes, whatever fd 1 is.
+sgr=$(printf '\033[')
+case "$(env -u NO_COLOR TERM=xterm sh docs/install.sh --bogus 2>&1 >/dev/null || true)" in
+    *"$sgr"*) echo "error: docs/install.sh coloured a non-terminal stderr; next: gate warn()/die() on [ -t 2 ]" >&2; exit 1 ;;
+esac
 echo "ok   install: $prefix/bin/slipfork runs, and the man page + Vim plugin landed under share"
 echo "ok   hooks: every package install hook parses, and the service opt-out wrote no unit"

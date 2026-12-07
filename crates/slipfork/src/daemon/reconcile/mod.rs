@@ -384,7 +384,7 @@ impl super::Daemon {
         let host = { self.core()?.host_for(&project) };
         let desired = crate::daemon::lease::prepare(&host, &project, &world, origin.as_ref())
             .ok()
-            .map(|(head, _)| head);
+            .map(|planned| planned.head);
         let action = self.core()?.restart(params, desired.as_ref(), emit)?;
         match action {
             super::lifecycle::core::RestartAction::Restarted(value) => Ok(Some(value)),
@@ -435,7 +435,8 @@ impl super::Daemon {
         let planned = crate::daemon::lease::prepare(&host, project, world, origin.as_ref())?;
         // gc runs only once the new heads are sealed, so unreachable nodes are reaped after a
         // known-good plan; its entry keys (never the synthetic world key) are pinned.
-        if let Err(error) = crate::daemon::lease::collect_garbage(&host, project, Some(&planned.1))
+        if let Err(error) =
+            crate::daemon::lease::collect_garbage(&host, project, Some(&planned.lease))
         {
             eprintln!("slipfork daemon: snapshot gc: {error}");
         }

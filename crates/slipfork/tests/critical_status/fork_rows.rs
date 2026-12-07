@@ -153,7 +153,7 @@ pub(super) fn body() {
         coloured
             .output
             .contains(&format!("\u{1b}[38;5;244m← feat-auth ← {world_id}")),
-        "a fork of a fork renders the dim `← parent ← root` lineage: {:?}",
+        "a fork of a fork renders the grey (`meta`) `← parent ← root` lineage: {:?}",
         coloured.output
     );
     // A stopped header owns a literal `stopped` column, and the live fork still carries its
@@ -175,7 +175,7 @@ pub(super) fn body() {
         "the live fork keeps its service row:\n{human}"
     );
 
-    // 2. A cwd inside the stopped fork scopes strictly to its one dim row.
+    // 2. A cwd inside the stopped fork scopes strictly to its one grey (`meta`) row.
     let human = String::from_utf8(run(&project.join(".forks/youpi"), &env, &["ps"]).stdout)
         .expect("ps is UTF-8");
     assert!(human.contains("○ youpi"), "{human}");
@@ -210,7 +210,7 @@ pub(super) fn body() {
         );
     }
 
-    // 5. Dropping the last live fork leaves only dim `stopped` rows: no world and no `-pgid`
+    // 5. Dropping the last live fork leaves only grey `stopped` rows: no world and no `-pgid`
     // process group survives.
     let down = run(&project, &env, &["down", "salut"]);
     assert!(

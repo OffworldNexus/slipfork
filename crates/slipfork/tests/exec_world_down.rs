@@ -21,7 +21,8 @@ fn scratch() -> PathBuf {
         .as_nanos();
     let root = PathBuf::from("/var/tmp")
         .join(format!("slipfork-exec-down-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(root.join("web-app")).expect("create the scratch project");
+    // The `.slipfork` record makes `web-app` a project, so the daemon's own remedies are reached.
+    fs::create_dir_all(root.join("web-app/.slipfork")).expect("create the scratch project");
     root
 }
 
@@ -90,6 +91,18 @@ fn exec_remedies_without_a_running_world_name_the_right_next_step() {
     let stdout = String::from_utf8_lossy(&json.stdout);
     assert!(stdout.contains("\"code\":\"no-world\""), "{stdout}");
     assert!(!stdout.contains(ANSI), "--json emits zero ANSI: {stdout}");
+
+    // `exec -- <cmd>` names no target: the cwd is read only by a running world, so with the world
+    // down the answer is the same `no-world` remedy, and the parser accepts the missing target.
+    let cwd_pick = run(&root, &["exec", "--", "true"]);
+    assert_eq!(cwd_pick.status.code(), Some(1), "{cwd_pick:?}");
+    let stderr = String::from_utf8_lossy(&cwd_pick.stderr);
+    assert_eq!(stderr.matches("next:").count(), 1, "{stderr}");
+    assert!(stderr.contains("next: run `slipfork up`"), "{stderr}");
+    let json_pick = run(&root, &["exec", "--json", "--", "true"]);
+    assert_eq!(json_pick.status.code(), Some(1), "{json_pick:?}");
+    let stdout = String::from_utf8_lossy(&json_pick.stdout);
+    assert!(stdout.contains("\"code\":\"no-world\""), "{stdout}");
 
     shutdown(&root);
     let _ = fs::remove_dir_all(&root);

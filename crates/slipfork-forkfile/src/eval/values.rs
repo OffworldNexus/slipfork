@@ -160,7 +160,9 @@ fn eval_property(symbol: &BoundSymbol, prop: &str, world: &str) -> Option<String
             _ => None,
         },
         BoundSymbol::Service { name, port } => match prop {
+            "host" => port.map(|_| "127.0.0.1".to_owned()),
             "port" => port.map(|value| value.to_string()),
+            "url" => port.map(|value| format!("http://127.0.0.1:{value}")),
             "name" => Some(name.clone()),
             _ => None,
         },

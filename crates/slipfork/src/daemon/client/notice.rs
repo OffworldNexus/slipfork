@@ -33,7 +33,7 @@ impl ConnectNotice {
                 crate::ui::report::Palette::new(*color).meta(EPHEMERAL_HINT)
             }
             Self::Upgraded { from, to, color } => crate::ui::report::Palette::new(*color)
-                .dim(&format!("upgraded daemon {from} -> {to}")),
+                .meta(&format!("upgraded daemon {from} -> {to}")),
         }
     }
 }
@@ -45,4 +45,32 @@ impl fmt::Display for ConnectNotice {
 }
 
 /// The one ephemeral hint; the package enables the user service and the `:80` socket.
-const EPHEMERAL_HINT: &str = "• daemon not installed; running ephemeral — the package enables it; on a tarball run `docs/install.sh`";
+const EPHEMERAL_HINT: &str = "• daemon not installed; running ephemeral — \
+                              the package enables it; on a tarball run `docs/install.sh`";
+
+#[cfg(test)]
+mod tests {
+    use super::ConnectNotice;
+
+    #[test]
+    fn the_connect_notices_are_one_meta_grey_line_and_colourless_when_off() {
+        let upgraded = |color| ConnectNotice::Upgraded {
+            from: "0.1.0".to_owned(),
+            to: "0.2.0",
+            color,
+        };
+        assert_eq!(
+            upgraded(true).render(),
+            "\u{1b}[38;5;244mupgraded daemon 0.1.0 -> 0.2.0\u{1b}[0m"
+        );
+        assert_eq!(upgraded(false).render(), "upgraded daemon 0.1.0 -> 0.2.0");
+        assert_eq!(
+            ConnectNotice::Ephemeral { color: false }.render(),
+            super::EPHEMERAL_HINT
+        );
+        assert_eq!(
+            ConnectNotice::Ephemeral { color: true }.render(),
+            format!("\u{1b}[38;5;244m{}\u{1b}[0m", super::EPHEMERAL_HINT)
+        );
+    }
+}

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use slipfork_vcs::Dirty;
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, ForkName, LedgerError, Resolved, RuntimePods, StoreLayout, WorldEngine,
-    WorldName, is_subvolume_path,
+    BtrfsEngine, Dirtiness, FORKS_DIR, ForkName, LedgerError, Resolved, RuntimePods, StoreLayout,
+    WorldEngine, WorldName, is_subvolume_path,
 };
 
 use super::super::core::Core;
@@ -98,7 +98,7 @@ impl Core {
         // fork is accepted here only when its checkout sits under this project's family root.
         match self
             .ledger
-            .resolve(&slipfork_world::ProjectScope::resolve(project), name)
+            .resolve(&slipfork_world::ProjectScope::from_project(project), name)
         {
             Ok(Some(resolved))
                 if resolved.fork.is_none()
@@ -280,6 +280,13 @@ impl Core {
         engine
             .drop_fork(&root_checkout, &root_world, &fork, dirtiness, force)
             .map_err(|error| btrfs_failure(&error, &root_checkout))?;
+        // The last fork's removal leaves `.forks/` empty: sweep it, and keep it while any fork is left.
+        if let Err(error) = slipfork_world::remove_empty_forks_dir(&root_checkout) {
+            eprintln!(
+                "slipfork daemon: could not remove empty {FORKS_DIR}/: {error}; next: remove `{}` by hand, then run `slipfork ps` to confirm nothing else is left",
+                root_checkout.join(FORKS_DIR).display()
+            );
+        }
         emit(plan.delete.finished(
             "deleted".to_owned(),
             "project + world data",

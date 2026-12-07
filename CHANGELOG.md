@@ -5,18 +5,65 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
+  `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
+- `slipfork exec -- <cmd>` works with no target: the folder you run it in picks the image whose build
+  context holds it. One service is entered, an image without services gets a one-off pod, and several
+  services, a tie, or no match refuse with one `next:`.
+- `up` keeps `.slipfork/` and `.forks/` out of `git status`: inside a git work tree it appends
+  `/.slipfork/` and `/.forks/` to `.git/info/exclude` once, never touches `.gitignore`, and an
+  unwritable exclude file prints one note instead of failing the boot.
+
+### Fixed
+
+- `drop` removes an empty `.forks/` after the last fork is gone, and leaves it while a fork or any
+  other entry remains.
+
 ### Changed
 
+- A masked secret (`[REDACTED]` in `secret list` and `env`) now has its own violet colour instead of
+  dim yellow, so it no longer reads as a warning; a value shown with `--reveal` stays plain bold.
+- Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
+  `up`, `down`, `ps`, `exec`, `logs`, `env`, `open`, `secret`, `fork`, `drop`, and `docker build`
+  use the nearest ancestor `Forkfile`. A `Forkfile` in the current folder still wins, and outside
+  every project the error names the folders searched.
 - The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
   and `.port` properties and an optional `version` that defaults to `9`. The pod runs
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+- Secondary notes, such as the upgraded-daemon notice and the `○` of a disabled feature, use one
+  grey instead of the faint style that many terminals draw as plain text. Output is unchanged
+  under `NO_COLOR`, off a TTY, and with `--json`.
+- When the daemon owns running worlds, upgrading no longer refuses connections: the new daemon takes
+  over the front door first, so requests queue instead of failing.
+- `slipfork doctor` reads the machine's mount table. Storage still judges the folder you run it
+  in, but a `Btrfs mounts:` line lists the Btrfs mounts a project could use (container, overlay,
+  read-only and `/snap` mounts skipped), the remedy names one to `cd` into, and `--json` gains
+  `cwd_ok` and `btrfs_mounts`. Storage no longer passes just because the state directory is on Btrfs.
+
+### Fixed
+
+- On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
+  no command output, and a `\` continuation pastes as one command.
+- `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
+  shows `api/` at `/project`, so `uv sync` and `pnpm install` find their own manifests.
+- A setup step that writes its own lockfile, such as `pnpm install` creating `front/pnpm-lock.yaml`,
+  no longer fails the first `slipfork up` with `the checkout changed while the world was booting`:
+  the world boots to `✓ Ready`, and the next `up` and `fork` re-run no install. Any other edit to an input the
+  head covers still fails closed while the world boots.
 
 ### Removed
 
 - The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
   says to rename it to `valkey`.
+
+### Fixed
+
+- `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
+  nested `sh -c "…"`, with no word-splitting or re-parsing.
 
 ## [0.2.0] - 2026-11-29
 

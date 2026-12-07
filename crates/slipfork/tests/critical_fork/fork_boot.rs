@@ -121,6 +121,11 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         "INSERT 0 1"
     );
     assert_eq!(
+        lab.exec(&lab.project, "cache", &["valkey-cli", "ping"]),
+        "PONG",
+        "the booted valkey cache must answer a live ping"
+    );
+    assert_eq!(
         lab.exec(
             &lab.project,
             "cache",

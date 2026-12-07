@@ -85,29 +85,42 @@ Checkout dependencies, database pages and bucket objects already live on Btrfs, 
 
 `dev` is the default: `slipfork up` mounts your checkout at `/project` for live reload. Boot a fork with `-F -dev` to run each image's own `ENTRYPOINT` and `CMD`.
 
-| Verb | What it does |
-| :--- | :--- |
-| `slipfork up` | Boot the world and print `✓ Ready -> <url>` |
-| `slipfork fork feat-auth` | Snapshot code and data, boot a fork on its own URL |
-| `slipfork drop feat-auth` | Stop the fork and delete its snapshots |
-| `slipfork status` | One tree of every running world and its forks |
-| `slipfork logs -f api` | Stream merged logs with one labelled column per service |
-| `slipfork shell pg` | An interactive psql session; `slipfork shell api` for bash, `slipfork shell cache` for redis-cli |
-| `slipfork features +mail` | Show features, or persist `+mail`/`-dev`/`reset` for the next boot |
-| `slipfork down` | Stop the world, keep the data subvolumes |
+The daily verbs, one line each:
+
+```bash
+slipfork up                  # boot the world and print ✓ Ready -> <url>
+slipfork fork feat-auth      # snapshot code and data, boot a fork on its own URL
+slipfork drop feat-auth      # stop the fork and delete its snapshots
+slipfork status              # one tree of every running world and its forks
+slipfork logs -f api         # stream merged logs, one labelled column per service
+slipfork shell pg            # interactive psql; api is bash, cache is valkey-cli
+slipfork features +mail      # show features, or persist +mail/-dev/reset for the next boot
+slipfork down                # stop the world, keep the data subvolumes
+```
 
 ## Install
 
-Each row is the package command, once the installer has added the signed repository. For the no-root tarball, see [Install](docs/install.md).
+Each command installs the package once the installer has added the signed repository; the last line is the no-root tarball. Details: [Install](docs/install.md).
 
-| Distro | Repository | Install |
-| :--- | :--- | :--- |
-| Debian, Ubuntu | `apt.offworld-nexus.app` | `sudo apt-get install -y slipfork` |
-| Fedora, RHEL, Rocky, Alma | `rpm.offworld-nexus.app` | `sudo dnf install -y slipfork` |
-| openSUSE | `rpm.offworld-nexus.app` | `sudo zypper install -y slipfork` |
-| Alpine | `apk.offworld-nexus.app` | `sudo apk add slipfork` |
-| Arch Linux | `arch.offworld-nexus.app` | `sudo pacman -S --needed slipfork` |
-| Any Linux, no root | `dl.offworld-nexus.app` | Installer with `--user` |
+```bash
+# Debian, Ubuntu (apt.offworld-nexus.app)
+sudo apt-get install -y slipfork
+
+# Fedora, RHEL, Rocky, Alma (rpm.offworld-nexus.app)
+sudo dnf install -y slipfork
+
+# openSUSE (rpm.offworld-nexus.app)
+sudo zypper install -y slipfork
+
+# Alpine (apk.offworld-nexus.app)
+sudo apk add slipfork
+
+# Arch Linux (arch.offworld-nexus.app)
+sudo pacman -S --needed slipfork
+
+# Any Linux, no root (dl.offworld-nexus.app)
+curl -fsSL https://offworldnexus.github.io/slipfork/install.sh | sh -s -- --user
+```
 
 ## Requirements
 

@@ -37,6 +37,8 @@ use crate::world::HostEnv;
 pub(super) const STARTUP_CEILING: Duration = Duration::from_secs(70);
 /// How often a waiting client re-checks the socket and the spawned child.
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// How long a failed exchange waits for a watched child to exit and report its own startup error.
+const EXIT_GRACE: Duration = Duration::from_secs(1);
 /// How often the live `starting daemon` line redraws on a terminal.
 const LINE_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -222,10 +224,21 @@ pub(super) fn wait_for_socket<T>(
 ) -> Result<T, DaemonError> {
     let mut line = progress.map(StartLine::new);
     loop {
-        if let Ok(stream) = UnixStream::connect(socket)
-            && let Some(found) = attempt(stream)?
-        {
-            return Ok(found);
+        if let Ok(stream) = UnixStream::connect(socket) {
+            match attempt(stream) {
+                Ok(Some(found)) => return Ok(found),
+                Ok(None) => {}
+                Err(error) => {
+                    // A daemon that fails converge exits on this very connection, so its reset
+                    // ping is not the story: its own `error:`/`next:` pair is, once it has exited.
+                    if let Some(child) = child.as_deref_mut()
+                        && let Some(status) = exit_within(child, EXIT_GRACE)
+                    {
+                        return Err(exited_startup(log, log_from, status, socket));
+                    }
+                    return Err(error);
+                }
+            }
         }
         // A child that exited has already written its `error:` and `next:` lines (or none).
         if let Some(status) = child.as_deref_mut().and_then(exit_status) {
@@ -246,6 +259,20 @@ pub(super) fn wait_for_socket<T>(
 /// The child's exit status once it has exited; `None` while it runs.
 fn exit_status(child: &mut Child) -> Option<ExitStatus> {
     child.try_wait().ok().flatten()
+}
+
+/// The child's exit status if it exits within `grace`; `None` while it still runs.
+fn exit_within(child: &mut Child, grace: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + grace;
+    loop {
+        if let Some(status) = exit_status(child) {
+            return Some(status);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The failure for a spawned daemon that exited before it answered: its own remedy when it logged

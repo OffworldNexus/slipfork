@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::boot::BootTui;
 use crate::commands::Session;
-use crate::ui::report::Failure;
+use crate::ui::report::{Failure, Palette};
 use crate::world::features::WorldFeatures;
 use crate::world::runtime::frames::{ADOPTION_NOTE, ROTATION_NOTE};
 
@@ -27,6 +27,11 @@ use super::emit::{emit_json, emit_stream};
 impl Session {
     /// Boots the world through the daemon and renders every boot node until ready.
     pub fn up(&self, args: &UpArgs) -> ExitCode {
+        if args.target.is_none()
+            && let Err(code) = self.require_project(args.json)
+        {
+            return code;
+        }
         let identities = match WorldIdentities::open(self.host().state_dir.clone()) {
             Ok(identities) => identities,
             Err(error) => {
@@ -40,6 +45,7 @@ impl Session {
         };
         let local = Targets::new(
             self.cwd(),
+            self.project(),
             &crate::ps::PsReply::default(),
             identities.ledger(),
         )
@@ -77,12 +83,13 @@ impl Session {
                         );
                     }
                 };
-                let resolved = match Targets::new(self.cwd(), &reply, identities.ledger())
-                    .resolve(args.target.as_deref())
-                {
-                    Ok(resolved) => resolved,
-                    Err(error) => return self.target_failure(&error, args.json),
-                };
+                let resolved =
+                    match Targets::new(self.cwd(), self.project(), &reply, identities.ledger())
+                        .resolve(args.target.as_deref())
+                    {
+                        Ok(resolved) => resolved,
+                        Err(error) => return self.target_failure(&error, args.json),
+                    };
                 client = Some(connected);
                 resolved
             }
@@ -150,9 +157,12 @@ impl Session {
                 }
                 // The daemon rotated a read-only `host.boot.log`; one plain line, never verbose-only
                 // and never forwarded to the pane (no double row under `-v`, dropped under `--json`).
+                // The note arrives as plain text (the daemon never styles it); the CLI tints it only
+                // when its own colour decision is on, so `NO_COLOR` and a pipe keep zero escapes.
                 if event["kind"].as_str() == Some(ROTATION_NOTE) {
                     if !args.json {
-                        tui.line(event["text"].as_str().unwrap_or_default());
+                        let palette = Palette::new(self.ui().color());
+                        tui.line(&palette.meta(event["text"].as_str().unwrap_or_default()));
                     }
                     return;
                 }
@@ -213,6 +223,11 @@ impl Session {
     /// Stops the world through the daemon, streaming one row per known pod and the final world row.
     pub fn down(&self, args: &DownArgs) -> ExitCode {
         let json_mode = args.json;
+        if args.target.is_none()
+            && let Err(code) = self.require_project(json_mode)
+        {
+            return code;
+        }
         let identities = match WorldIdentities::open(self.host().state_dir.clone()) {
             Ok(identities) => identities,
             Err(error) => {
@@ -256,7 +271,7 @@ impl Session {
                 }
             }
         };
-        let resolved = match Targets::new(self.cwd(), &reply, identities.ledger())
+        let resolved = match Targets::new(self.cwd(), self.project(), &reply, identities.ledger())
             .resolve(args.target.as_deref())
         {
             Ok(resolved) => resolved,
@@ -308,6 +323,11 @@ impl Session {
     /// Restarts one service or every service in place through the daemon.
     pub fn restart(&self, args: &RestartArgs) -> ExitCode {
         let json_mode = args.json;
+        if args.target.is_none()
+            && let Err(code) = self.require_project(json_mode)
+        {
+            return code;
+        }
         let identities = match WorldIdentities::open(self.host().state_dir.clone()) {
             Ok(identities) => identities,
             Err(error) => {
@@ -351,7 +371,7 @@ impl Session {
                 }
             }
         };
-        let resolved = match Targets::new(self.cwd(), &reply, identities.ledger())
+        let resolved = match Targets::new(self.cwd(), self.project(), &reply, identities.ledger())
             .resolve_restart(args.target.as_deref(), args.service.as_deref())
         {
             Ok(resolved) => resolved,

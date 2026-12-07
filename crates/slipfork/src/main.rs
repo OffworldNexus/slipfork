@@ -23,10 +23,19 @@ use std::ffi::OsString;
 use std::net::{SocketAddr, TcpListener};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use slipfork_vcs::GitWorkspace;
 
 use crate::ui::report::{Failure, Report, ReportRenderer};
+
+/// Set by the daemon's SIGTERM handler: the daemon stops accepting, drains, and exits.
+static DAEMON_TERM: AtomicBool = AtomicBool::new(false);
+
+/// The daemon's SIGTERM handler: it only sets `DAEMON_TERM`, which the accept loop polls.
+extern "C" fn on_daemon_term(_signal: libc::c_int) {
+    DAEMON_TERM.store(true, Ordering::SeqCst);
+}
 
 fn main() -> ExitCode {
     let argv: Vec<OsString> = std::env::args_os().collect();
@@ -65,7 +74,17 @@ fn main() -> ExitCode {
         // A host without `git` yields `None`, so `fork`/`drop` surface the typed `git-missing`
         // refusal instead of silently falling back to an ambient `PATH` lookup.
         let git = host.tool("git").ok();
-        return daemon::run(host, Arc::new(GitWorkspace::new(git)));
+        let mode = daemon::StartMode::from_args(&args[1..]);
+        if let Err(error) = daemon::install_term_handler(on_daemon_term) {
+            return fail(
+                &renderer,
+                "daemon-signal",
+                format!("install the SIGTERM handler: {error}"),
+                "check the process signal setup",
+                1,
+            );
+        }
+        return daemon::run(host, Arc::new(GitWorkspace::new(git)), mode, &DAEMON_TERM);
     }
     if args.first().is_some_and(|arg| arg == "__ingress") {
         let mode = match daemon::IngressMode::parse(&args[1..]) {

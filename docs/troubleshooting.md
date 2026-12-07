@@ -6,7 +6,7 @@ remedy that matches the failing row.
 ```console
 $ slipfork doctor
 ✓ Ready
-  ✓  Storage     ~ · on Btrfs · instant copy-on-write forks ready
+  ✓  Storage     ~/slipfork/demo · on Btrfs · this folder works
   ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
   ✓  Daemon      running · background user service active
   ✓  Domains     http://*.localhost · local domain routing active
@@ -16,46 +16,126 @@ $ slipfork doctor
 flowchart TD
   E["a command failed"] --> D["slipfork doctor"]
   D -->|"✓ Ready"| M["read the error line and its next: remedy"]
-  D -->|"✗ Storage"| B["move the project onto Btrfs"]
+  D -->|"✗ Storage"| B["cd into a listed Btrfs mount, or mount a workspace image"]
   D -->|"✗ Containers"| N["install crun, or enable rootless containers"]
-  D -->|"✗ Daemon"| R["systemctl --user enable --now slipfork.service"]
-  D -->|"✗ Domains"| S["sudo systemctl enable --now slipfork-ingress.socket"]
+  D -->|"✗ Daemon"| R["enable the user service (block below)"]
+  D -->|"✗ Domains"| S["enable the :80 ingress socket (block below)"]
 ```
 
 ## The four doctor rows
 
-| Row | Passing detail | Failing detail | Remedy |
-| :--- | :--- | :--- | :--- |
-| `Storage` | `<path> · on Btrfs · instant copy-on-write forks ready` | `<path> · not on Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
-| `Containers` | `crun <ver> · rootless container sandboxing enabled` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry |
-| `Containers` | same | `crun <ver> · rootless container sandboxing blocked by AppArmor` | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
-| `Containers` | same | `crun <ver> · rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
-| `Daemon` | `running · background user service active` | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service` |
-| `Domains` | `http://*.localhost · local domain routing active` | `http://*.localhost · local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
+| Row | When it fails, it says | Remedy |
+| :--- | :--- | :--- |
+| `Storage` | `<folder> · not on Btrfs · this folder is on <fstype>` | `cd` into a Btrfs mount listed under `Btrfs mounts:`, then boot it again there (block below) |
+| `Storage` | `<folder> · not on Btrfs · no writable Btrfs mount found on this machine` | Mount a Btrfs workspace image ([Install guide](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image)), then rerun the doctor |
+| `Containers` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry (block in the next section) |
+| `Containers` | `crun <ver> · … blocked by AppArmor` | Lift the AppArmor restriction (the AppArmor block below) |
+| `Containers` | `crun <ver> · … sandboxing unavailable` | Raise the user namespace limit (the user namespaces block below) |
+| `Daemon` | `not running · slipfork up starts it automatically` | Enable the user service (the Daemon block below) |
+| `Domains` | `http://*.localhost · local domain routing inactive` | Enable the `:80` ingress socket (the Domains block below) |
+
+**Blocked by AppArmor.** This changes a kernel setting until the next reboot.
+
+```bash
+# Containers: crun blocked by AppArmor
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+**Sandboxing unavailable.** This changes a kernel setting until the next reboot.
+
+```bash
+# Containers: user namespace limit too low
+sudo sysctl -w user.max_user_namespaces=2147483647
+```
+
+**Daemon not running.** This enables the user service and starts it now.
+
+```bash
+# Daemon: user service not enabled
+systemctl --user enable --now slipfork.service
+```
+
+**Domains inactive.** This enables the `:80` ingress socket and starts it now; it needs root.
+
+```bash
+# Domains: ingress socket not enabled
+sudo systemctl enable --now slipfork-ingress.socket
+```
+
+**After any fix above,** boot the world again.
+
+```bash
+# any row: boot the project
+slipfork up
+```
+
+A passing row reads like the `slipfork doctor` output above, with `✓` instead of `✗`.
+
+The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can write to whenever one exists (read-only, container and `/snap` mounts are left out), and names the one to `cd` into:
+
+```console
+$ cd ~
+$ slipfork doctor
+✗ 1 issue(s) found
+  ✗  Storage     ~ · not on Btrfs · this folder is on ext4
+     Btrfs mounts: ~/slipfork · /mnt/data
+     next: cd ~/slipfork, then run `slipfork up` there
+  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon      running · background user service active
+  ✓  Domains     http://*.localhost · local domain routing active
+```
 
 `doctor` exits non-zero when any row fails, so it is safe inside a setup script. Its `--json` form
-emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
+carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words; `cwd_ok` is the Storage verdict for this folder.
 
 !!! info "Not on Btrfs yet?"
 
     You do not need to repartition. Follow
     [Mount a Btrfs workspace image in your home folder](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image),
-    then rerun `slipfork doctor` from inside that mount.
+    then `cd` into the mount that `slipfork doctor` lists under `Btrfs mounts:` and run it there.
 
 ## Storage and container failures
 
-| Symptom | Command |
+| Symptom | Remedy |
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | [Mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) and move the checkout there |
-| `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: `up` refused before it adopted the old world. Move the checkout onto Btrfs, then run `slipfork up` there |
-| `checkout missing — restore it or run slipfork drop <world>` in `ps` | The registry still owns a checkout that is gone. Restore it, or run `slipfork drop <world>` to delete that world |
-| `crun not installed` | `sudo apt-get install crun` · `sudo dnf install crun` · `sudo pacman -S crun` · `sudo apk add crun` |
-| Rootless containers blocked by AppArmor | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
-| `rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
-| `Forkfile:<line>` with one `next:` | Fix that line, then `slipfork up` again |
-| A build failed | `slipfork logs <image>` (or bare `slipfork logs -r`), fix the Dockerfile, then `slipfork up` |
-| Lost the run id from a failure line | `slipfork logs --runs` lists every recorded run with its id, state and duration |
-| A row shows `orphaned` after a `Forkfile` edit | `slipfork up` stops undeclared pods and boots the new ones |
+| `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: the boot refused before it adopted the old world. Move the checkout onto Btrfs, then boot it there |
+| `checkout missing — restore it or run slipfork drop <world>` in `ps` | The registry still owns a checkout that is gone. Restore it, or delete that world (the drop block below) |
+| `crun not installed` | Install `crun` with your package manager (block below) |
+| Rootless containers blocked by AppArmor | Lift the restriction (the AppArmor block above) |
+| `rootless container sandboxing unavailable` | Raise the limit (the user namespaces block above) |
+| `Forkfile:<line>` with one `next:` | Fix that line, then boot again |
+| A build failed | Read the image's build log, fix the Dockerfile, then boot again (block below) |
+| Lost the run id from a failure line | List every recorded run with its id, state and duration (block below) |
+| A row shows `orphaned` after a `Forkfile` edit | Boot again: undeclared pods stop and the new ones boot |
+
+**`crun not installed`.** Install `crun` with your distro's package manager.
+
+```bash
+sudo apt-get install crun      # Debian, Ubuntu
+sudo dnf install crun          # Fedora, RHEL, Rocky, Alma
+sudo pacman -S crun            # Arch Linux
+sudo apk add crun              # Alpine
+```
+
+**A build failed.** Read the log of the image that failed, then fix its Dockerfile.
+
+```bash
+slipfork logs <image>          # one image's build log
+slipfork logs -r               # the failed run, replayed after a cold boot
+```
+
+**Lost the run id.** This lists every recorded run with its id, state and duration.
+
+```bash
+slipfork logs --runs
+```
+
+**Checkout missing.** This deletes the world's data and rows; the note below covers a root.
+
+```bash
+slipfork drop <world>          # delete the world's data and rows
+```
 
 !!! warning "Do not run worlds under `sudo`"
 
@@ -65,45 +145,132 @@ emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
 
 ## Daemon and domain failures
 
-| Symptom | Command |
+| Symptom | Remedy |
 | :--- | :--- |
-| `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
-| Doctor is green but the URL does not answer | `sudo systemctl enable --now slipfork-ingress.socket`, then `systemctl is-active slipfork-ingress.socket` |
-| `local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
-| `Address already in use` on port 80 (OS error) | `sudo ss -ltnp 'sport = :80'` and stop the other server |
-| `Permission denied` binding port 80 (OS error) | `sudo systemctl enable --now slipfork-ingress.socket` |
+| `not running · slipfork up starts it automatically` | Enable the user service (the Daemon block above), then restart it (block below) |
+| Doctor is green but the URL does not answer | Enable the ingress socket, then check that it is active (block below) |
+| `http://*.localhost · local domain routing inactive` | Enable the ingress socket (the Domains block above) |
+| `Address already in use` on port 80 (OS error) | Find the process holding port 80 (block below), then stop that other server |
+| `Permission denied` binding port 80 (OS error) | Enable the ingress socket (the Domains block above) |
 | `400` for a host outside `.localhost` | Use `<world>.localhost` or a declared `domain` |
-| `421` for an unknown `.localhost` world | `slipfork status`, then `slipfork up` in that project |
+| `421` for an unknown `.localhost` world | Check the status, then boot the project in that folder (block below) |
 | `404` inside a known world | Check the `route` prefix and `port` in the `Forkfile` |
+
+**Restart the daemon.** This restarts the daemon; your running worlds keep serving.
+
+```bash
+systemctl --user restart slipfork
+```
+
+**Doctor is green, but the URL does not answer.** Enable the ingress socket, then check that it is active.
+
+```bash
+sudo systemctl enable --now slipfork-ingress.socket
+systemctl is-active slipfork-ingress.socket
+```
+
+**Port 80 already in use.** This lists the process holding port 80; it changes nothing.
+
+```bash
+sudo ss -ltnp 'sport = :80'
+```
+
+**Unknown `.localhost` world.** This shows what is running; boot the project from its folder.
+
+```bash
+slipfork status
+slipfork up
+```
 
 Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to your daemon.
 
 ## Daemon and command failures
 
-| Symptom | Command |
+| Symptom | Remedy |
 | :--- | :--- |
-| `the slipfork daemon did not answer at …` (then `see daemon.log`) | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
-| `` error: `shell` is missing a required argument: `<target>` `` | `slipfork shell <service\|resource>`; `shell` never runs without a target |
-| Daemon keeps exiting | Read `<state_dir>/daemon.log`, then `slipfork doctor` |
-| `the running daemon is … (…); this CLI is …` from `status` or `logs` | `slipfork up` hands the older daemon over to this build |
+| `the slipfork daemon did not answer at …` (then `see daemon.log`) | Enable the user service and restart it (the Daemon blocks above) |
+| `` error: `shell` is missing a required argument: `<target>` `` | Name a target; `shell` never runs without one (block below) |
+| Daemon keeps exiting | Read `<state_dir>/daemon.log`, then run the doctor (block below) |
+| `the running daemon is … (…); this CLI is …` from `status` or `logs` | Boot again: the boot hands the older daemon over to this build |
 | `upgraded daemon <old> -> <new>` after `slipfork up` | Nothing: this CLI replaced the older daemon and your worlds kept serving |
-| `world … is still booting in the running daemon` | Wait for `slipfork status` to show it ready, then `slipfork up` |
-| `the packaged unit would stop the running worlds' supervisors on restart` | Run `docs/install.sh` to refresh the user unit, then `slipfork up` |
-| `the running daemon (pid N) did not stop within 10 seconds` | `kill N`, then `slipfork up`; your worlds keep serving through it |
-| `the running daemon at … names no pid` | `pkill -u "$USER" -f 'slipfork __daemon'`, then `slipfork up` |
-| `cannot read the running daemon's worlds` | `slipfork doctor` |
-| `the daemon started at … did not answer as this build` | `slipfork doctor`, then `slipfork up` |
-| `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then `slipfork up` |
-| `several routes match` | `slipfork open <service>` names the one route you want |
-| `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` (same as `--force`) discards the checkout |
-| `checkout missing` on a root or fork world | Restore the checkout to keep its data. Otherwise `slipfork drop <world>` deletes its data and rows (a root is refused while it runs; `slipfork down <world>` stops it first; a fork is stopped by `drop` itself) |
+| `world … is still booting in the running daemon` | Wait until the status shows it ready, then boot again |
+| `the packaged unit would stop the running worlds' supervisors on restart` | Refresh the user unit with the installer, then boot again (block below) |
+| `the running daemon (pid N) did not stop within 10 seconds` | Stop that daemon by its pid, then boot again (block below) |
+| `the running daemon at … names no pid` | Stop your slipfork daemon by name, then boot again (block below) |
+| `cannot read the running daemon's worlds` | Run the doctor (block below) |
+| `the daemon started at … did not answer as this build` | Run the doctor, then boot again |
+| `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then boot again |
+| `several routes match` | Open the one route you want by name (block below) |
+| `slipfork drop` refuses a dirty fork | Discard the checkout with `-f` (block below) |
+| `checkout missing` on a root or fork world | Restore the checkout to keep its data, or delete the world (the drop block above) |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
 | `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339. The command exits `2` with an `error:` line and a `next:` line |
 | Logs seem to jump or miss lines | Add `-t` to see each line's timestamp, then narrow with `--since` / `--until` |
 
+**Check the host.** The doctor names the failing row and its remedy.
+
+```bash
+slipfork doctor
+```
+
+**Name a target.** `shell` never runs without one.
+
+```bash
+slipfork shell <target>        # a service, image, database or cache name
+```
+
+**Daemon did not stop in time.** This stops the slipfork daemon; your worlds keep serving.
+
+```bash
+kill N                         # N: the pid named in the message
+```
+
+**Daemon has no pid on record.** This stops your slipfork daemon; your worlds keep serving.
+
+```bash
+pkill -u "$USER" -f 'slipfork __daemon'
+```
+
+**Packaged unit is stale.** Run the installer from a checkout to refresh the user unit.
+
+```bash
+sh docs/install.sh
+```
+
+**Several routes match.** Name the one route you want.
+
+```bash
+slipfork open <service>
+```
+
+**Dirty fork.** This discards the fork's checkout, including uncommitted changes.
+
+```bash
+slipfork drop <name> -f        # same as --force
+```
+
+!!! note "Dropping a world whose checkout is gone"
+
+    `slipfork drop <world>` deletes its data and rows. A root is refused while it runs, so run
+    `slipfork down <world>` first; `drop` stops a fork itself.
+
 `slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as
 running.
+
+## `.slipfork/` or `.forks/` in `git status`
+
+A boot inside a git work tree adds both to the repository's exclude file, so they stay out of
+`git status` and `git add -A`. Slipfork never edits `.gitignore`.
+
+!!! tip "Share the rule with your team"
+
+    Add `/.slipfork/` and `/.forks/` to your `.gitignore` yourself, so every clone ignores them too.
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `?? .slipfork/` or `?? .forks/` in `git status` | The project was not in a git work tree at boot, or the exclude file could not be written (the boot printed a note naming it) | Make the named file writable, then run `slipfork down` and `slipfork up` so the boot writes the lines |
+| `.forks/` still exists after `slipfork drop` | Another fork or entry is still inside it | `slipfork ps` lists what remains; the directory goes once it is empty |
 
 ## Remote pairing
 

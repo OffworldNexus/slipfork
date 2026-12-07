@@ -36,7 +36,7 @@ pub(super) fn vcs_failure(error: &VcsError) -> Failure {
     match error {
         VcsError::Unavailable { .. } => Failure::new("git-missing", "`git` is not on PATH"),
         VcsError::NoBranch { .. } => Failure::new("git-branch", first_line(&error.to_string())),
-        VcsError::Switch { .. } | VcsError::Command { .. } => {
+        VcsError::Switch { .. } | VcsError::Command { .. } | VcsError::ExcludeFile { .. } => {
             Failure::new("git-switch", first_line(&error.to_string()))
         }
     }

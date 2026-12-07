@@ -19,22 +19,26 @@ use super::{DropArgs, ForkArgs};
 impl Session {
     /// Forks the running world into its own CoW snapshots and boots it behind its own URL.
     pub fn fork(&self, args: &ForkArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let typed = !args.features.is_empty() || args.no_default_features;
         let request = WorldFeatures::new(args.no_default_features, args.features.clone());
         // Prove the fork's inherited configuration plus this request resolves before snapshotting.
-        if typed && let Err(code) = self.project_features(self.cwd(), &request, args.json) {
+        if typed && let Err(code) = self.project_features(project, &request, args.json) {
             return code;
         }
         let params = if typed {
             json!({
-                "project": self.cwd(),
+                "project": project,
                 "name": args.name,
                 "features": args.features,
                 "no_default_features": args.no_default_features,
                 "env": self.host().env,
             })
         } else {
-            json!({ "project": self.cwd(), "name": args.name, "env": self.host().env })
+            json!({ "project": project, "name": args.name, "env": self.host().env })
         };
         let mut client = match self.connect() {
             Ok(client) => client,
@@ -122,6 +126,9 @@ impl Session {
 
     /// Stops a fork and deletes both of its snapshots.
     pub fn drop(&self, args: &DropArgs) -> ExitCode {
+        // A named fork or root resolves through the daemon's registry from any folder, as a named
+        // `up`/`down` target does, so outside a project the physical cwd is sent as before #74.
+        let project = self.project().unwrap_or_else(|| self.cwd());
         let mut client = match self.connect() {
             Ok(client) => client,
             Err(error) => {
@@ -143,7 +150,7 @@ impl Session {
         );
         let outcome = client.call_streaming(
             "drop",
-            json!({ "project": self.cwd(), "name": args.name, "force": args.force }),
+            json!({ "project": project, "name": args.name, "force": args.force }),
             &mut |event| {
                 emit_stream(args.json, false, event);
                 tui.observe(event);

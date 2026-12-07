@@ -21,21 +21,32 @@ use slipfork_world::{
 use crate::daemon::Failure;
 
 mod head;
-pub(crate) mod refresh;
+pub(crate) mod setup_writes;
 use crate::world::features::WorldFeatures;
 use crate::world::{HostEnv, WorldHeads};
 use head::spec_head;
 
-/// One desired head: the canonical spec digest, the `world` key, and the paired `world_epoch`.
+/// The named inputs a head digest is built from, keyed by identity (`epoch`, `canonical`,
+/// `image|<id>`, `setup|<image>|<dir>|<command>`, `manifest|<dir>`), so a boot can name the one
+/// input that moved.
+pub(crate) type Parts = BTreeMap<String, String>;
+
+/// One desired head: the canonical spec digest, the `world` key, the paired `world_epoch`, and the
+/// named parts the digest is built from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Head {
     pub(crate) spec: String,
     pub(crate) head: NodeKey,
     pub(crate) world_epoch: String,
+    pub(crate) parts: Parts,
 }
 
 /// A preplanned head plus the exact lease its boot must persist verbatim.
-pub(crate) type Planned = (Head, Lease);
+#[derive(Debug)]
+pub(crate) struct Planned {
+    pub(crate) head: Head,
+    pub(crate) lease: Lease,
+}
 
 /// `<store>/worlds/<world>/.slipfork-lease.json`.
 pub(crate) fn path(store_root: &Path, world: &WorldName) -> PathBuf {
@@ -60,7 +71,10 @@ pub(crate) fn prepare(
     origin: Option<&WorldName>,
 ) -> Result<Planned, Failure> {
     let Head {
-        spec, world_epoch, ..
+        spec,
+        world_epoch,
+        parts,
+        ..
     } = desired_for(project, world)?;
     let heads = WorldHeads::load(&WorldHeads::path(&host.runtime_dir, world))
         .map_err(|message| Failure::new("image-heads", message))?;
@@ -98,8 +112,9 @@ pub(crate) fn prepare(
         spec,
         head: lease.head,
         world_epoch: lease.world_epoch.clone(),
+        parts,
     };
-    Ok((head, lease))
+    Ok(Planned { head, lease })
 }
 
 /// Compiles the checkout into its `Forkfile`, resolved features, and compiled world plan.
