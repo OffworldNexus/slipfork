@@ -144,17 +144,17 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/3] image  api      cached  29ms
+✓ [1/3] image  api      cached  13ms
 → [2/3] setup  uv sync  running
   ┃ Using CPython 3.14.10 interpreter at: /usr/local/bin/python3.14
   ┃ Creating virtual environment at: /opt/slipfork/venv
-  ┃ Resolved 15 packages in 3ms
+  ┃ Resolved 15 packages in 4ms
   ┃    Building api @ file:///project
   ┃       Built api @ file:///project
   ┃ Downloading pydantic-core (2.2MiB)
   ┃  Downloaded pydantic-core
-  ┃ Prepared 15 packages in 243ms
-  ┃ Installed 15 packages in 73ms
+  ┃ Prepared 15 packages in 224ms
+  ┃ Installed 15 packages in 164ms
   ┃  + annotated-doc==0.0.7
   ┃  + annotated-types==0.8.0
   ┃  + anyio==4.16.0
@@ -170,13 +170,13 @@ $ slipfork up
   ┃  + typing-extensions==4.16.0
   ┃  + typing-inspection==0.4.5
   ┃  + uvicorn==0.56.0
-✓ [2/3] setup  uv sync  ready  1.4s
+✓ [2/3] setup  uv sync  ready  1.3s
 → [3/3] start  web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.3s
+✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.5s
 ✓ Ready -> http://notes.localhost
 ```
 

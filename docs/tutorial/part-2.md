@@ -44,18 +44,18 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     api      cached  21ms
-✓ [2/4] resource  pg       ready  659ms
+✓ [1/4] image     api      cached  13ms
+✓ [2/4] resource  pg       ready  768ms
 → [3/4] setup     uv sync  running
-  ┃ Resolved 15 packages in 6ms
-  ┃ Checked 15 packages in 0.47ms
-✓ [3/4] setup     uv sync  ready  1.3s
+  ┃ Resolved 15 packages in 4ms
+  ┃ Checked 15 packages in 0.64ms
+✓ [3/4] setup     uv sync  ready  1.2s
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.3s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.8s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -134,14 +134,14 @@ $ cd ..
 ```
 
 ```text
-Resolved 18 packages in 520ms
+Resolved 18 packages in 418ms
    Building api @ file:///project
       Built api @ file:///project
 Downloading psycopg-binary (3.7MiB)
  Downloaded psycopg-binary
-Prepared 3 packages in 120ms
+Prepared 3 packages in 89ms
 Uninstalled 1 package in 1ms
-Installed 3 packages in 73ms
+Installed 3 packages in 36ms
  ~ api==0.1.0 (from file:///project)
  + psycopg==3.3.9
  + psycopg-binary==3.3.9
@@ -166,18 +166,18 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     api      cached  17ms
-✓ [2/4] resource  pg       ready  501ms
+✓ [1/4] image     api      cached  13ms
+✓ [2/4] resource  pg       ready  518ms
 → [3/4] setup     uv sync  running
   ┃ Resolved 18 packages in 4ms
-  ┃ Checked 17 packages in 0.50ms
-✓ [3/4] setup     uv sync  ready  1.1s
+  ┃ Checked 17 packages in 0.55ms
+✓ [3/4] setup     uv sync  ready  1.0s
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.1s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.8s
 ✓ Ready -> http://notes.localhost
 ```
 
