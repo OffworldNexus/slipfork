@@ -195,10 +195,12 @@ mod tests {
 45 29 0:61 / /mnt/shadowed rw - tmpfs tmpfs rw
 46 29 8:80 / /snap/data rw,relatime - btrfs /dev/sdf1 rw
 47 29 8:81 / /snapshots rw,relatime - btrfs /dev/sdf2 rw
+48 29 8:96 /@snapd /var/lib/snapd/hostfs rw,noatime - btrfs /dev/sdg1 rw
+49 29 8:112 / /var/lib/containers/storage rw,noatime - btrfs /dev/sdh1 rw
 ";
 
     /// The paths this user may write; `/mnt/sealed` is a Btrfs mount owned by root.
-    const WRITABLE: [&str; 9] = [
+    const WRITABLE: [&str; 11] = [
         "/home/u/slipfork",
         "/home/u/docker/ws",
         "/mnt/data",
@@ -208,6 +210,8 @@ mod tests {
         "/snap/pkg/9",
         "/snap/data",
         "/snapshots",
+        "/var/lib/snapd/hostfs",
+        "/var/lib/containers/storage",
     ];
 
     #[test]

@@ -403,7 +403,7 @@ instead of a log command that resolves nowhere.
     Four rows only: Storage, Containers, Daemon, Domains. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command.
 
-    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts a project could use, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
 
 ## Shells and logs
 

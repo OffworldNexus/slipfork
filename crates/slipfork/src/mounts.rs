@@ -15,8 +15,6 @@ pub struct MountEntry {
     pub point: PathBuf,
     /// The filesystem type after the ` - ` separator (`btrfs`, `ext4`, `overlay`, ...).
     pub fstype: String,
-    /// The mount source (`/dev/loop0`, `none`, ...), octal-unescaped.
-    pub source: String,
     /// `ro` appears among the per-mount options or the superblock options.
     pub read_only: bool,
 }
@@ -37,14 +35,12 @@ fn parse_entry(line: &str) -> Option<MountEntry> {
     let options = head_fields.next()?;
     let mut tail_fields = tail.split_ascii_whitespace();
     let fstype = tail_fields.next()?.to_owned();
-    let source = unmangle_mount_path(tail_fields.next()?)
-        .to_string_lossy()
-        .into_owned();
+    // The mount source (field 10) is not read: the super options follow it.
+    tail_fields.next()?;
     let super_options = tail_fields.next().unwrap_or_default();
     Some(MountEntry {
         point,
         fstype,
-        source,
         read_only: has_read_only(options) || has_read_only(super_options),
     })
 }
@@ -121,7 +117,7 @@ mod tests {
 ";
 
     #[test]
-    fn entries_keep_the_point_fstype_source_and_read_only_flag() {
+    fn entries_keep_the_point_fstype_and_read_only_flag() {
         let entries = parse_mount_entries(KERNEL);
         let points: Vec<&Path> = entries.iter().map(|entry| entry.point.as_path()).collect();
         assert_eq!(
@@ -134,7 +130,6 @@ mod tests {
             ]
         );
         assert_eq!(entries[1].fstype, "ext4");
-        assert_eq!(entries[1].source, "/dev/vda1");
         assert!(
             !entries[1].read_only,
             "`errors=remount-ro` is not a read-only option"
@@ -147,7 +142,6 @@ mod tests {
             entries[3].read_only,
             "`ro` in the per-mount options is read-only"
         );
-        assert_eq!(entries[3].source, "/dev/sdc1");
     }
 
     #[test]

@@ -283,8 +283,31 @@ fn fs_type(path: &std::path::Path) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
+/// Runtime names that mark container storage when they appear as a path component under a
+/// runtime root, mirroring `doctor/workspace.rs`.
+const NOISE_COMPONENTS: [&str; 4] = ["overlay", "docker", "containerd", "podman"];
+
+/// Whether a listed mount is container or snap storage: anything under `/snap`, or a runtime name
+/// as a whole component under `/var/lib` or `/run`. Component matching, so `/snapshots` passes.
+fn is_container_or_snap_storage(path: &std::path::Path) -> bool {
+    let runtime_root = ["/var/lib", "/run"]
+        .iter()
+        .any(|root| path.starts_with(root));
+    let runtime_component = runtime_root
+        && path.components().any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|name| NOISE_COMPONENTS.contains(&name))
+        });
+    path.starts_with("/snap") || runtime_component
+}
+
+/// Checks that the `Btrfs mounts:` line is consistent across working directories. A populated
+/// list is verified on a real Btrfs host by #33; this runs on whatever the host has, so it checks
+/// the shape of the answer rather than its contents.
 #[test]
-fn doctor_lists_writable_btrfs_mounts_whatever_the_working_directory() {
+fn doctor_mount_line_is_consistent_across_cwd() {
     let lab = Lab::new();
     let project = lab.project();
     let root = std::path::Path::new("/");
@@ -305,9 +328,10 @@ fn doctor_lists_writable_btrfs_mounts_whatever_the_working_directory() {
             "btrfs",
             "{path} must really be Btrfs"
         );
-        for noise in ["docker", "overlay", "containerd", "podman", "/snap"] {
-            assert!(!path.contains(noise), "{path} is container or snap storage");
-        }
+        assert!(
+            !is_container_or_snap_storage(std::path::Path::new(path)),
+            "{path} is container or snap storage"
+        );
     }
     assert_eq!(
         from_project["cwd_ok"].as_bool(),

@@ -71,7 +71,7 @@ slipfork up
 
 A passing row reads like the `slipfork doctor` output above, with `✓` instead of `✗`.
 
-The Storage row adds a `Btrfs mounts:` line whenever a usable Btrfs mount exists (read-only, container and `/snap` mounts are left out), and names the one to `cd` into:
+The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can write to whenever one exists (read-only, container and `/snap` mounts are left out), and names the one to `cd` into:
 
 ```console
 $ cd ~
