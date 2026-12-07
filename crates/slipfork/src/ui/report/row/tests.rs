@@ -235,7 +235,6 @@ fn every_step_settlement_maps_to_its_outcome() {
         exit_code: Some(1),
         run_id: Some("abc".to_owned()),
         reason: "exit 1".to_owned(),
-        runtime_ms: Some(9),
         next: "slipfork logs".to_owned(),
     };
     assert_eq!(
@@ -311,7 +310,6 @@ fn settlement_wire_shape_is_stable_and_round_trips() {
         exit_code: Some(1),
         run_id: Some("abc".to_owned()),
         reason: "exit 1".to_owned(),
-        runtime_ms: Some(9),
         next: "slipfork logs".to_owned(),
     });
     let envelope = value(&failed);
@@ -327,7 +325,6 @@ fn settlement_wire_shape_is_stable_and_round_trips() {
             "exit_code": 1,
             "run_id": "abc",
             "reason": "exit 1",
-            "runtime_ms": 9,
             "next": "slipfork logs",
         })
     );

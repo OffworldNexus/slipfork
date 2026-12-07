@@ -354,7 +354,6 @@ impl<'a> ImageAttempt<'a> {
             exit_code: failure.exit_code,
             run_id: run_id.clone(),
             reason: failure.reason.clone().unwrap_or_else(|| reason.clone()),
-            runtime_ms: Some(elapsed_ms),
             next,
         };
         let cause = failure.message.lines().next().unwrap_or(&failure.message);
