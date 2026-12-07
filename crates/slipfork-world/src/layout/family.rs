@@ -292,13 +292,13 @@ impl ProjectScope {
     /// scope, and any other directory is its own root.
     #[must_use]
     pub fn from_project(project: &Path) -> Self {
-        if let Some((_, fork)) = fork_checkout(project) {
+        if let Some((root, fork)) = fork_checkout(project) {
             let path = project.to_path_buf();
-            let derived = path
-                .parent()
-                .and_then(Path::file_name)
+            // The family root names the world: the checkout's own parent is the `.forks` directory.
+            let derived = root
+                .file_name()
                 .and_then(|name| name.to_str())
-                .and_then(|parent| fork_world_id(parent, fork.as_str()))
+                .and_then(|root| fork_world_id(root, fork.as_str()))
                 .map_or_else(
                     || {
                         path.file_name()

@@ -89,7 +89,7 @@ fn header_cells(world: &PsWorld, options: &Options) -> Vec<String> {
         _ => String::new(),
     };
     vec![
-        display_name(world).to_owned(),
+        display_name(world, options).to_owned(),
         display_path(&world.path, options.home.as_deref()),
         state.to_owned(),
         lineage_text(world),
@@ -283,7 +283,7 @@ fn render_world(
         PsWorldState::Stopped => {
             line.push_str(&palette.meta("○ "));
             let cells = vec![
-                palette.meta(display_name(world)),
+                palette.meta(display_name(world, options)),
                 palette.meta(&path),
                 Outcome::Stopped.state(palette),
                 lineage,
@@ -295,7 +295,7 @@ fn render_world(
             line.push_str(&palette.error("✗"));
             line.push(' ');
             let cells = vec![
-                palette.value(display_name(world)),
+                palette.value(display_name(world, options)),
                 palette.path(&path),
                 String::new(),
                 lineage,
@@ -311,7 +311,7 @@ fn render_world(
                 _ => String::new(),
             };
             let cells = vec![
-                palette.value(display_name(world)),
+                palette.value(display_name(world, options)),
                 palette.path(&path),
                 String::new(),
                 lineage,

@@ -335,9 +335,12 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
     assert_eq!(inside.worlds.len(), 1);
     assert_eq!(inside.worlds[0].state, slipfork::ps::PsWorldState::Stopped);
     assert_eq!(inside.worlds[0].fork.as_deref(), Some("youpi"));
-    let text = status::render(&inside, &options);
+    assert_eq!(inside.worlds[0].world, "youpi--demo");
+    // The fork-scoped `ps` has no parent header, so its row names the canonical world id.
+    let fork_options = options.clone().with_world_ids(true);
+    let text = status::render(&inside, &fork_options);
     assert!(
-        text.contains("○ youpi") && !text.contains("feat-auth"),
+        text.contains("○ youpi--demo  ") && !text.contains("feat-auth"),
         "{text}"
     );
 
@@ -348,9 +351,11 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
     );
     assert_eq!(running.worlds.len(), 1);
     assert_eq!(running.worlds[0].state, slipfork::ps::PsWorldState::Live);
-    let text = status::render(&running, &options);
+    let text = status::render(&running, &fork_options);
     assert!(
-        text.contains("● feat-auth") && !text.contains("● demo") && !text.contains("○ demo"),
+        text.contains("● feat-auth--demo  ")
+            && !text.contains("● demo")
+            && !text.contains("○ demo"),
         "{text}"
     );
 
