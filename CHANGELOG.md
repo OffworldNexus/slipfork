@@ -5,6 +5,11 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
+  `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
+
 ### Changed
 
 - The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
