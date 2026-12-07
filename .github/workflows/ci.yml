@@ -123,6 +123,20 @@ jobs:
           shm_gb=$(( $(df -Pk /dev/shm | awk 'NR==2 {print $2}') / 1048576 ))
           [ "$shm_gb" -ge 4 ] || { echo "error: /dev/shm is ${shm_gb}G, below the 4G the live suites need; next: sudo mount -o remount,size=4G /dev/shm" >&2; exit 1; }
           stat -f -c 'dev/shm fstype magic: %t' /dev/shm
+      # `uv_dev_live` runs plain `uv run` and fails closed without uv on PATH, so the live job pins
+      # the uv this lab runs (0.13.12) instead of depending on whatever the runner image ships.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.12"
+      # `node_modules_live` runs the host `pnpm` and the pods' toolchain, and fails closed without
+      # them, so the live job pins the Node and pnpm the droplet harness provisions (the same
+      # constants as tools/do_vm/config.py: Node 22.20.0, pnpm 12.25.1).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "12.25.1"
       - name: Live suites (make live-test)
         run: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test
       - name: Unmount the loop file
@@ -207,8 +221,8 @@ jobs:
         with:
           key: docs
       - uses: astral-sh/setup-uv@v5
-      # `make docs-check` builds with `uvx --offline`; warm the tool cache once
-      # so the offline build is a real offline gate rather than a fetch.
+      # `make docs-check` resolves Zensical online through `uvx`; warm the tool cache once
+      # so the build is not paying a first-run fetch.
       - name: Warm the Zensical tool cache
         run: uvx zensical --version
       - name: make docs-check
@@ -237,6 +251,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # check.sh verifies the pinned grammar rev is in history and matches the shipped grammar.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

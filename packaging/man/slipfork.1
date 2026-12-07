@@ -1,16 +1,16 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH slipfork 1  "slipfork 0.1.1" 
+.TH slipfork 1  "slipfork 0.2.0" 
 .SH NAME
-slipfork \- Copy\-on\-write Btrfs environments for polyglot apps and AI coding agents.
+slipfork \- Compose without Docker: your stack, database and S3 bucket, forkable for agents
 .SH SYNOPSIS
 \fBslipfork\fR [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
-Copy\-on\-write Btrfs environments for polyglot apps and AI coding agents.
+Compose without Docker: your stack, database and S3 bucket, forkable for agents
 .SH OPTIONS
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
-Add supervisor lineage and resource detail to status rows
+Add supervisor pid and resource detail to status rows
 .TP
 \fB\-\-json\fR
 Emit machine\-readable JSON with zero ANSI
@@ -50,7 +50,7 @@ Stop a fork and delete its project and world\-data snapshots
 Stream merged stdout and stderr with a colored gutter per service
 .TP
 \fBslipfork shell\fR
-Attach a real PTY: bash/sh, psql, or redis\-cli for one declared target
+Attach a real PTY: bash/sh, psql, or valkey\-cli for one declared target
 .TP
 \fBslipfork exec\fR
 Run a command inside a pod and forward its exit code
@@ -63,6 +63,9 @@ Show this world\*(Aqs features, or persist +mail/\-dev/reset edits
 .TP
 \fBslipfork secret\fR
 List, override, or remove local offline secrets for this world
+.TP
+\fBslipfork docker\fR
+Docker\-compatible registry and image verbs; never a Docker daemon
 .TP
 \fBslipfork open\fR
 Open the world or service URL in your browser, printing it when headless
@@ -90,4 +93,4 @@ Examples:
   slipfork logs \-f api
   slipfork exec api \-\- pytest \-q
 .SH VERSION
-v0.1.1
+v0.2.0

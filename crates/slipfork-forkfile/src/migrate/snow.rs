@@ -75,7 +75,7 @@ pub(crate) struct Resources {
     #[serde(default)]
     pub pg_databases: Vec<PgDatabase>,
     #[serde(default)]
-    pub redis_clusters: Vec<RedisCluster>,
+    pub redis_clusters: Vec<ValkeyCluster>,
     #[serde(default)]
     pub s3_buckets: Vec<Id>,
 }
@@ -109,14 +109,15 @@ impl Version {
 pub(crate) struct PgDatabase {
     pub id: String,
     pub cluster: String,
+    /// Legacy `snow.yml` key accepted for `deny_unknown_fields`; never read.
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "parsed for `deny_unknown_fields` only")]
     pub pool: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RedisCluster {
+pub(crate) struct ValkeyCluster {
     pub id: String,
     #[serde(default)]
     pub version: Option<Version>,
@@ -132,8 +133,9 @@ pub(crate) struct Component {
     pub envs: Vec<String>,
     #[serde(default)]
     pub internal_ports: Vec<u16>,
+    /// Legacy `snow.yml` key accepted for `deny_unknown_fields`; never read.
     #[serde(default)]
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "parsed for `deny_unknown_fields` only")]
     pub size_hint: Option<String>,
 }
 

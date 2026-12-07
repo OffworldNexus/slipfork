@@ -7,13 +7,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use slipfork_world::PodStatus;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
+use slipfork_world::{LedgerError, PodStatus, RuntimePods, WorldName, WorldRow, WorldState};
 
-use super::core::{Core, World};
+use super::core::{Core, World, ledger_failure};
 use super::plan;
+use super::retire::{Family, StoreKind, probe_store};
 use crate::daemon::Failure;
-use crate::daemon::rpc::{key_of, pid_alive, world_answers, world_call};
+use crate::daemon::now_ms;
+use crate::daemon::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
 
 impl Core {
     pub(crate) fn down(
@@ -21,6 +23,10 @@ impl Core {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Value, Failure> {
+        // A survivor's stale `stopped`/`broken` row must never make `down` "settle" it while its
+        // supervisor and pods keep running: adopt every answering world before resolving a target.
+        let supervisors = scan_supervisors(&self.host.runtime_dir);
+        self.adopt_survivors(&supervisors)?;
         let project = std::path::PathBuf::from(
             params
                 .get("project")
@@ -28,16 +34,56 @@ impl Core {
                 .ok_or_else(|| Failure::new("bad-params", "`project` is required"))?,
         );
         let key = key_of(&project);
+        // A root whose checkout is gone is probed before anything moves: a refusal (an active fork,
+        // an unreadable or unmounted store) leaves every row and every process untouched.
+        let gone = self.gone_root(&project)?;
+        if !self.worlds.contains_key(&key) {
+            // A row this daemon does not own is either a survivor (prove it, then stop it) or a
+            // settled/broken row the user explicitly asked `down` to clear.
+            let Some(row) = self.row_for_project(&project) else {
+                return Err(Failure::new(
+                    "no-world",
+                    "no world is running in this directory",
+                ));
+            };
+            // Only a settled row settles without a stop: a `live`/`booting` row keeps its teardown
+            // (supervisor and pods reaped) and is settled after the stop below.
+            if matches!(row.state, WorldState::Stopped | WorldState::Broken) {
+                if let Some(family) = gone {
+                    return self.settle_gone(family, emit);
+                }
+            }
+            match row.state {
+                // A survivor (or a row whose supervisor died) is stopped through the one
+                // teardown path, which proves the pid and reaps the group before settling.
+                WorldState::Live | WorldState::Booting | WorldState::Stopping => {
+                    self.worlds
+                        .insert(key.clone(), World::Live { row, child: None });
+                }
+                // The `checkout missing` remedy: settle the row the ledger gave up on.
+                WorldState::Broken => return self.settle_detached(row, emit),
+                WorldState::Stopped if !row.checkout_path.is_dir() => {
+                    return self.settle_detached(row, emit);
+                }
+                // A stopped world whose checkout is still there has nothing to stop.
+                WorldState::Stopped | WorldState::Creating | WorldState::Deleting => {
+                    return Err(Failure::new(
+                        "no-world",
+                        "no world is running in this directory",
+                    ));
+                }
+            }
+        }
         let Some(world) = self.worlds.get(&key) else {
             return Err(Failure::new(
                 "no-world",
                 "no world is running in this directory",
             ));
         };
-        if let World::Booting { world, .. } = world {
+        if let World::Booting { row, .. } = world {
             return Err(Failure::new(
                 "world-booting",
-                format!("world `{world}` is still starting"),
+                format!("world `{}` is still starting", row.world_name),
             ));
         }
         let started = Instant::now();
@@ -70,24 +116,63 @@ impl Core {
             "event": "finished", "kind": "removed", "name": "run subvolumes",
             "state": "", "duration_ms": sweep_ms, "elapsed_ms": sweep_ms,
         }));
+        let name = stopped["world"].as_str().unwrap_or_default().to_owned();
+        // A root whose checkout is gone is settled now that its teardown has finished.
+        let verdict = match gone {
+            Some(family) => Some(self.settle_gone_root(&family)?),
+            None => None,
+        };
+        let removed = verdict == Some(true);
+        emit(stopped_frame(
+            &name,
+            millis(started),
+            removed,
+            verdict.is_some(),
+        ));
+        let mut reply = stopped;
+        reply["removed"] = json!(removed);
+        Ok(reply)
+    }
+
+    /// Settles a root whose checkout is gone and nothing serves it: a family with no data is
+    /// removed, otherwise the root stays stopped with its data and the `drop` remedy.
+    fn settle_gone(
+        &mut self,
+        family: Family,
+        emit: &mut dyn FnMut(Value),
+    ) -> Result<Value, Failure> {
+        let started = Instant::now();
+        let name = family.root.world_name.clone();
         emit(json!({
-            "event": "stopped", "world": stopped["world"],
-            "elapsed_ms": millis(started),
+            "event": "started", "kind": "stopping", "name": name,
+            "step": 1, "total": 1,
         }));
-        self.persist()?;
-        Ok(stopped)
+        self.remove_lease(&family.root.checkout_path, &name);
+        let removed = self.settle_gone_root(&family)?;
+        self.ingress = None;
+        emit(stopped_frame(&name, millis(started), removed, true));
+        Ok(json!({
+            "stopped": true,
+            "world": name,
+            "sweep_ms": 0,
+            "swept": false,
+            "removed": removed,
+        }))
     }
 
     /// The pods the live world reports, read before its control plane is shut down.
     fn known_pods(&self, key: &str) -> Vec<PodStatus> {
-        let Some(World::Live { entry, .. }) = self.worlds.get(key) else {
+        let Some(World::Live { row, .. }) = self.worlds.get(key) else {
+            return Vec::new();
+        };
+        let Some(pods_dir) = row.pods_dir.as_deref() else {
             return Vec::new();
         };
         let roster = Request::List {
             v: PROTOCOL_VERSION,
             id: "daemon-down-list".to_owned(),
         };
-        world_call(&entry.pods_dir, &roster)
+        world_call(pods_dir, &roster)
             .ok()
             .and_then(|reply| slipfork_world::pod_statuses(&reply).ok())
             .unwrap_or_default()
@@ -106,44 +191,49 @@ impl Core {
         on_pod: &mut dyn FnMut(&str, u64),
     ) -> Result<Value, Failure> {
         let pods = self.known_pods(key);
-        let Some(mut world) = self.worlds.remove(key) else {
+        let Some(world) = self.worlds.remove(key) else {
             return Err(Failure::new(
                 "no-world",
                 "no world is running in this directory",
             ));
         };
-        let (project, name, pods_dir, pid, mut child) = match &mut world {
-            World::Booting {
-                project,
-                world,
-                pods_dir,
-                supervisor_pid,
-            } => (
-                project.clone(),
-                world.clone(),
-                pods_dir.clone(),
-                *supervisor_pid,
-                None,
+        let id = world.row().id;
+        let project = world.row().checkout_path.clone();
+        let name = world.row().world_name.clone();
+        let recorded_pods = world.row().pods_dir.clone();
+        let runtime_dir = self.host.runtime_dir.clone();
+        let pods_dir = recorded_pods.or_else(|| {
+            WorldName::parse(&name)
+                .ok()
+                .map(|world| RuntimePods::world_root(&runtime_dir, &world))
+        });
+        let (pid, mut child) = match world {
+            World::Booting { row, child } => (
+                row.supervisor_pid.and_then(|pid| u32::try_from(pid).ok()),
+                Some(child),
             ),
-            World::Live { entry, child } => (
-                entry.project.clone(),
-                entry.world.clone(),
-                entry.pods_dir.clone(),
-                entry.supervisor_pid,
-                child.take(),
+            World::Live { row, child } => (
+                row.supervisor_pid.and_then(|pid| u32::try_from(pid).ok()),
+                child,
             ),
         };
+        let pid = pid.unwrap_or(0);
+        if let Err(error) = self.ledger.mark_stopping(id, now_ms())
+            && !matches!(error, LedgerError::UnknownRow { .. })
+        {
+            return Err(ledger_failure(error));
+        }
         let pod_started = Instant::now();
         let roster = PodRoster::new(pods);
         // Pods that already exited answer at `t = 0`, before the shutdown request is sent.
         roster.report_exited(on_pod);
         let sweep_started = Instant::now();
-        if world_answers(&pods_dir) {
+        if let Some(dir) = pods_dir.as_deref().filter(|dir| world_answers(dir)) {
             let shutdown = Request::Shutdown {
                 v: PROTOCOL_VERSION,
                 id: "daemon-down".to_owned(),
             };
-            let _ = world_call(&pods_dir, &shutdown);
+            let _ = world_call(dir, &shutdown);
         }
         let pod_ms = millis(pod_started);
         roster.report_live(on_pod, pod_ms);
@@ -158,15 +248,18 @@ impl Core {
         }
         // Reap any `unshare`/`slipfork-world-init`/`slirp4netns` groups that escaped
         // `__supervise`'s pgid via `.process_group(0)` and wait until `/proc` proves none survive.
-        slipfork_world::reap_world_tree(pid, Some(&pods_dir), Duration::from_secs(5));
+        slipfork_world::reap_world_tree(pid, pods_dir.as_deref(), Duration::from_secs(5));
         // The init removes its own tmpfs root on a clean exit; a killed supervisor can leave
         // bundles and ephemeral subvolume mounts behind, so `down` sweeps the run root too.
-        let swept = sweep_run_root(Some(&pods_dir));
+        let swept = sweep_run_root(pods_dir.as_deref());
         let sweep_ms = millis(sweep_started);
         // A stopped world keeps its newest successes and every failed run, so `logs -r failed`
         // still works after `down`.
         Self::report_retain(self.retain_runs(&project, &name));
-        let _ = fs::remove_file(project.join(".slipfork/world.json"));
+        self.remove_lease(&project, &name);
+        self.ledger
+            .mark_stopped(id, now_ms())
+            .map_err(ledger_failure)?;
         self.ingress = None;
         Ok(json!({
             "stopped": true,
@@ -176,17 +269,79 @@ impl Core {
         }))
     }
 
+    /// Settles a row nothing owns: a root whose checkout still exists stays stopped (keeping its
+    /// name and world data), and a fork row is deleted outright. A root whose checkout is gone
+    /// goes through [`Self::settle_gone`] instead, after its store is probed.
+    ///
+    /// This is the remedy the `checkout missing` line names, so it must actually converge.
+    fn settle_detached(
+        &mut self,
+        row: WorldRow,
+        emit: &mut dyn FnMut(Value),
+    ) -> Result<Value, Failure> {
+        let started = Instant::now();
+        emit(json!({
+            "event": "started", "kind": "stopping", "name": row.world_name,
+            "step": 1, "total": 1,
+        }));
+        // `down` never destroys a fork's data: only the drop path deletes a fork's subvolume and
+        // row. A fork whose store is wholly absent holds no data, so its row is removed; any other
+        // fork stays stopped with its data and the one `drop` remedy. The store is probed before any
+        // side effect, so a refusal keeps the lease and the row.
+        let fork = self.fork_name(row.id);
+        let keeps_data =
+            fork.is_some() && probe_store(&row.store_root, &row.world_name)? != StoreKind::Absent;
+        // `removed` is true exactly when the row leaves the ledger, so the frame and the reply say so.
+        let removed = fork.is_some() && !keeps_data;
+        self.remove_lease(&row.checkout_path, &row.world_name);
+        if removed {
+            self.ledger
+                .delete_world_row(row.id)
+                .map_err(ledger_failure)?;
+        } else {
+            self.ledger
+                .mark_stopped(row.id, now_ms())
+                .map_err(ledger_failure)?;
+        }
+        self.ingress = None;
+        let mut frame = stopped_frame(&row.world_name, millis(started), removed, false);
+        if let Some(name) = fork.as_deref().filter(|_| keeps_data) {
+            frame["next"] = json!(format!(
+                "run `slipfork drop {name}` to delete it and its data"
+            ));
+        }
+        emit(frame);
+        Ok(json!({
+            "stopped": true,
+            "world": row.world_name,
+            "sweep_ms": 0,
+            "swept": false,
+            "removed": removed,
+        }))
+    }
+
     pub(crate) fn stop_all(&mut self) {
         let keys: Vec<String> = self.worlds.keys().cloned().collect();
         for key in keys {
             let _ = self.stop_world(&key, Duration::from_secs(10), &mut |_, _| {});
         }
-        let _ = self.persist();
     }
 }
 
 fn millis(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The final `stopped` frame. A removed root names its removal; a kept gone root names its one
+/// remedy, which is the only way to delete its data (`down` never destroys data).
+fn stopped_frame(world: &str, elapsed_ms: u64, removed: bool, gone: bool) -> Value {
+    let next = (gone && !removed).then(|| {
+        format!("restore the checkout, or run `slipfork drop {world}` to delete it and its data")
+    });
+    json!({
+        "event": "stopped", "world": world, "elapsed_ms": elapsed_ms,
+        "removed": removed, "next": next,
+    })
 }
 
 fn wait_exit(pid: u32, mut child: Option<&mut Child>, timeout: Duration) {
