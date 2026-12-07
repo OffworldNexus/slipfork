@@ -404,6 +404,7 @@ wins), so `uv`, `pnpm`, `git`, and shell history work without an image `ENV HOME
 
 ```console
 $ slipfork shell pg        # opens psql inside the pg pod
+$ echo 'select current_database()' | slipfork shell app_db   # a piped query runs and exits
 ```
 
 Refusals are one line plus one remedy on stderr:
