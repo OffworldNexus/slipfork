@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use slipfork_forkfile::Forkfile;
+use slipfork_forkfile::{Forkfile, SymbolKind};
 use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient, list_pods};
 
 use super::super::Failure;
@@ -83,13 +83,10 @@ impl Core {
     /// Resolves one `exec` `target`/`argv` pair against the live roster; the one validation path.
     pub(super) fn resolve_exec(&mut self, params: &Value) -> Result<ExecLookup, Failure> {
         let project = project_param(params)?;
-        let select = params
-            .get("select")
-            .and_then(Value::as_str)
-            .unwrap_or("any");
+        let select = select_param(params);
         let kinds = match select {
-            "postgres" => DATABASES,
-            "valkey" => CACHES,
+            Some(PsKind::Postgres) => DATABASES,
+            Some(PsKind::Valkey) => CACHES,
             _ => ANY,
         };
         let target = params.get("target").and_then(Value::as_str);
@@ -288,7 +285,16 @@ impl ExecResolve {
     }
 }
 
-fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, Failure> {
+/// The `select` kind a daemon `exec` asks for. Absent, `any`, and unknown names select no kind,
+/// so they fall back to every targetable kind.
+fn select_param(params: &Value) -> Option<PsKind> {
+    params
+        .get("select")
+        .and_then(Value::as_str)
+        .and_then(|name| serde_json::from_value(Value::from(name)).ok())
+}
+
+fn choose(target: Option<&str>, ids: &[String], select: Option<PsKind>) -> Result<String, Failure> {
     if let Some(target) = target {
         if ids.iter().any(|id| id == target) {
             return Ok(target.to_owned());
@@ -311,10 +317,10 @@ fn choose(target: Option<&str>, ids: &[String], select: &str) -> Result<String, 
     }
 }
 
-fn noun(select: &str) -> &'static str {
+fn noun(select: Option<PsKind>) -> &'static str {
     match select {
-        "postgres" => "postgres",
-        "valkey" => "valkey",
+        Some(PsKind::Postgres) => SymbolKind::Postgres.label(),
+        Some(PsKind::Valkey) => SymbolKind::Valkey.label(),
         _ => "service",
     }
 }

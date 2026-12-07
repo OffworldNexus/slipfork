@@ -1,10 +1,12 @@
-//! Real backing-resource pods (`postgres:18`, `valkey/valkey:9`) plus the native S3 registry.
+//! Real backing-resource pods (Postgres, Valkey) plus the native S3 registry.
 
 mod cache;
 mod pg;
 mod s3;
 
 use std::path::Path;
+
+use slipfork_forkfile::{POSTGRES_PORT, VALKEY_PORT};
 
 pub use cache::ValkeyLauncher;
 pub use pg::{
@@ -16,9 +18,9 @@ pub use s3::{S3Bucket, S3Credentials, S3Server};
 /// A backing service backed by `worlds/<world>/<data_dir>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceKind {
-    /// `postgres:18` on `:5432`.
+    /// The Postgres resource: a pinned `postgres` image serving [`POSTGRES_PORT`].
     Postgres,
-    /// `valkey/valkey:9` on `:6379`.
+    /// The Valkey resource: a pinned `valkey/valkey` image serving [`VALKEY_PORT`].
     Valkey,
     /// Native in-process S3 server on `:8333` (no container, no image).
     S3,
@@ -43,12 +45,13 @@ impl ResourceKind {
             .find(|kind| kind.data_dir() == directory)
     }
 
-    /// Loopback port inside the world namespace.
+    /// Loopback port inside the world namespace; the database and cache numbers come from the
+    /// `slipfork-forkfile` consts that the Forkfile's own `url`/`port` properties use.
     #[must_use]
     pub const fn port(self) -> u16 {
         match self {
-            Self::Postgres => 5432,
-            Self::Valkey => 6379,
+            Self::Postgres => POSTGRES_PORT,
+            Self::Valkey => VALKEY_PORT,
             Self::S3 => 8333,
         }
     }
@@ -59,16 +62,6 @@ impl ResourceKind {
         match self {
             Self::Postgres => Some("18"),
             Self::Valkey => Some("9"),
-            Self::S3 => None,
-        }
-    }
-
-    /// The upstream OCI image a container-backed resource needs; `None` for the native S3 server.
-    #[must_use]
-    pub const fn image(self) -> Option<&'static str> {
-        match self {
-            Self::Postgres => Some("postgres:18"),
-            Self::Valkey => Some("valkey/valkey:9"),
             Self::S3 => None,
         }
     }
@@ -124,13 +117,15 @@ mod tests {
 
     #[test]
     fn undeclared_version_runs_the_pinned_default() {
-        for kind in [ResourceKind::Postgres, ResourceKind::Valkey] {
-            assert_eq!(kind.image_for(None).as_deref(), kind.image());
-        }
+        assert_eq!(
+            ResourceKind::Postgres.image_for(None).as_deref(),
+            Some("postgres:18")
+        );
         assert_eq!(
             ResourceKind::Valkey.image_for(None).as_deref(),
             Some("valkey/valkey:9")
         );
+        assert_eq!(ResourceKind::S3.image_for(None), None);
         assert_eq!(ResourceKind::S3.image_for(Some("1")), None);
     }
 
