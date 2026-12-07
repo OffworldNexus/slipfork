@@ -15,13 +15,13 @@ $ slipfork fork try-it
 ```
 
 ```text
-✓ [1/9] fork      snapshot       done  project + world data  204ms
+✓ [1/9] fork      snapshot       done  project + world data  409ms
 ✓ [2/9] git       branch try-it  done  checked out  5ms
-✓ [3/9] image     api            cached  23ms
-✓ [4/9] image     front          cached  12ms
-• [6/9] setup     uv sync        up to date  <1ms
+✓ [3/9] image     api            cached  19ms
+✓ [4/9] image     front          cached  14ms
 • [7/9] setup     pnpm install   up to date  <1ms
-✓ [5/9] resource  pg             ready  495ms
+• [6/9] setup     uv sync        up to date  <1ms
+✓ [5/9] resource  pg             ready  523ms
 → [8/9] start     web            running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
@@ -29,14 +29,14 @@ $ slipfork fork try-it
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [8/9] start     web            ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  2.5s
+✓ [8/9] start     web            ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  2.7s
 → [9/9] start     front          running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 3:30:58 PM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2868 ms
+  │ 4:51:24 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2944 ms
   │   ➜  Local:   http://localhost:5173/
   │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.3s
-✓ try-it (4.0s) -> http://try-it--notes.localhost
+✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.4s
+✓ try-it (4.1s) -> http://try-it--notes.localhost
 ```
 
 What happened is this:
@@ -145,11 +145,11 @@ $ slipfork down
 ```
 
 ```text
-✓ [1/4] pod      front           stopped  65ms
-✓ [2/4] pod      pg              stopped  65ms
-✓ [3/4] pod      web             stopped  65ms
+✓ [1/4] pod      front           stopped  70ms
+✓ [2/4] pod      pg              stopped  70ms
+✓ [3/4] pod      web             stopped  70ms
 ✓ [4/4] removed  run subvolumes  done  248ms
-✓ Stopped notes (283ms)
+✓ Stopped notes (273ms)
 ```
 
 Drop removes the fork's snapshots and leaves the parent's data alone. This tutorial never commits, so `-f` also discards the fork's uncommitted files:
@@ -159,9 +159,9 @@ $ slipfork drop try-it -f
 ```
 
 ```text
-✓ [1/2] stop    try-it  done  pods stopped  223ms
-✓ [2/2] delete  try-it  done  project + world data  79ms
-✓ Dropped try-it (323ms)
+✓ [1/2] stop    try-it  done  pods stopped  243ms
+✓ [2/2] delete  try-it  done  project + world data  58ms
+✓ Dropped try-it (320ms)
 ```
 
 ## What's next?
