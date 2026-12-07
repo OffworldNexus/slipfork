@@ -372,7 +372,7 @@ impl Daemon {
                     .core()?
                     .detach_live(&rpc::key_of(&project))
                     .ok_or_else(|| {
-                        Failure::new("no-world", "no world is running in this directory")
+                        Failure::new("no-world", "no world is running in this project")
                     })?;
                 lifecycle::up::reconcile(plan);
                 let mut session = self.core()?.begin_up(params, planned, None)?;

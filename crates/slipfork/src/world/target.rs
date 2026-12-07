@@ -96,7 +96,7 @@ impl<'a> Targets<'a> {
         }
     }
 
-    /// Resolves a world or fork target; `None` means this directory's own world.
+    /// Resolves a world or fork target; `None` means this project's own world.
     ///
     /// # Errors
     ///
@@ -137,7 +137,7 @@ impl<'a> Targets<'a> {
     }
 
     /// Resolves a `restart` target: an explicit `-s` always names a service, and a bare target
-    /// first matches a declared/live service of this directory's own live world.
+    /// first matches a declared/live service of this project's own live world.
     ///
     /// # Errors
     ///
@@ -164,7 +164,7 @@ impl<'a> Targets<'a> {
         Ok(resolved)
     }
 
-    /// The world this directory's ledger row owns, or the layout/slug derivation before a row.
+    /// The world this project's ledger row owns, or the layout/slug derivation before a row.
     fn world_for(&self, project: &Path) -> Result<WorldName, TargetError> {
         WorldIdentities::new(self.ledger)
             .name(project, None)

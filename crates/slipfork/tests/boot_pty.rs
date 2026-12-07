@@ -931,7 +931,9 @@ fn completed_transcript(output: &str) -> String {
         }
     }
     out.push_str(rest);
-    strip_ansi(&out).replace("\r\n", "\n").replace('\r', "\n")
+    console::strip_ansi_codes(&out)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
 }
 
 /// The M3.152 append-only byte guard (`assert_append_only`): fails on any cursor addressing,
@@ -970,7 +972,7 @@ fn assert_append_only(output: &str, cols: usize, post_resize: Option<(usize, usi
                     index = start;
                     continue;
                 }
-                let width = console::measure_text_width(&strip_ansi(&rest[..end]));
+                let width = console::measure_text_width(&console::strip_ansi_codes(&rest[..end]));
                 let limit = match post_resize {
                     Some((offset, narrow)) if start >= offset => narrow,
                     _ => cols,
@@ -1001,22 +1003,4 @@ fn assert_append_only(output: &str, cols: usize, post_resize: Option<(usize, usi
         }
         index += 1;
     }
-}
-
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }

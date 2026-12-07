@@ -48,7 +48,7 @@ impl Core {
         if !self.worlds.contains_key(&key_of(&target.project)) {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         }
         // Refuse a duplicate name before the first progress row: an existing checkout, world

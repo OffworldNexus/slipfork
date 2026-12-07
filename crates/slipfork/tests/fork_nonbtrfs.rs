@@ -67,6 +67,11 @@ fn fork_and_drop_without_a_running_world_fail_closed() {
     assert_eq!(fork_json.status.code(), Some(1), "{fork_json:?}");
     let stdout = String::from_utf8_lossy(&fork_json.stdout);
     assert!(stdout.contains("\"code\":\"no-world\""), "{stdout}");
+    assert!(
+        stdout.contains("no world is running in this project"),
+        "the refusal names the project, not the directory: {stdout}"
+    );
+    assert!(!stdout.contains("this directory"), "{stdout}");
     assert!(!stdout.contains(ANSI), "--json emits zero ANSI: {stdout}");
     assert!(
         !project.join(".forks").exists(),

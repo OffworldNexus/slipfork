@@ -43,7 +43,7 @@ pub use device_key::{
 };
 pub use dump::{DumpReader, MAX_DUMP_CHUNK};
 pub use endpoint::{OsppEndpoint, is_loopback_host};
-pub use error::{OsppError, codes};
+pub use error::OsppError;
 pub use keys::{
     DUMP_INFO, KEM_ENCODED_KEY_BYTES, SECRET_INFO, SubscriptionKey, dump_aad, secret_aad,
 };

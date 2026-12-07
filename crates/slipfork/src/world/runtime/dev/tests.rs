@@ -1,0 +1,204 @@
+use std::path::{Path, PathBuf};
+
+use super::{DevMount, host_path, overlay_destinations, relative_context};
+
+fn mount(workdir: &str, rel: &str, context: &str, overlays: &[&str]) -> DevMount {
+    DevMount {
+        image: "api".to_owned(),
+        workdir: workdir.to_owned(),
+        context: PathBuf::from(context),
+        context_rel: rel.to_owned(),
+        overlays: overlays.iter().map(|dest| (*dest).to_owned()).collect(),
+    }
+}
+
+/// A root context's checkout bind already shows `/project`, so only paths beside it overlay.
+#[test]
+fn the_root_context_keeps_the_checkout_bind_under_project() {
+    assert_eq!(
+        overlay_destinations("/app", Some("/srv"), "/project"),
+        ["/app".to_owned(), "/srv".to_owned()]
+    );
+    assert_eq!(
+        overlay_destinations("/app", Some("/app"), "/project"),
+        ["/app".to_owned()]
+    );
+    assert_eq!(
+        overlay_destinations("/app", Some("/"), "/project"),
+        ["/app".to_owned()]
+    );
+    assert_eq!(
+        overlay_destinations("/project/ai", Some("/srv"), "/project"),
+        ["/srv".to_owned()]
+    );
+    assert!(overlay_destinations("/project", None, "/project").is_empty());
+}
+
+/// A subfolder context is overlaid at its `WORKDIR` even under `/project`, except where the
+/// checkout bind already shows the context itself (`/project/api`) or beneath it.
+#[test]
+fn a_subfolder_context_is_overlaid_at_its_workdir_even_under_project() {
+    assert_eq!(
+        overlay_destinations("/project", None, "/project/api"),
+        ["/project".to_owned()]
+    );
+    assert!(overlay_destinations("/project/api", None, "/project/api").is_empty());
+    assert!(overlay_destinations("/project/api/src", None, "/project/api").is_empty());
+    assert_eq!(
+        overlay_destinations("/project/apix", None, "/project/api"),
+        ["/project/apix".to_owned()],
+        "a string prefix is a sibling, not the context"
+    );
+}
+
+#[test]
+fn trailing_slashes_relative_and_root_destinations_never_duplicate_or_escape() {
+    assert_eq!(
+        overlay_destinations("/app/", Some("/app"), "/project"),
+        ["/app".to_owned()]
+    );
+    assert_eq!(
+        overlay_destinations("/app", Some("/srv/"), "/project"),
+        ["/app".to_owned(), "/srv".to_owned()]
+    );
+    assert!(overlay_destinations("app", Some("srv"), "/project").is_empty());
+    assert_eq!(
+        overlay_destinations("/app", Some(""), "/project"),
+        ["/app".to_owned()]
+    );
+}
+
+/// A subfolder context's lockfile directory installs at the context's pod path.
+#[test]
+fn a_subfolder_context_moves_its_node_install_to_the_context_pod_path() {
+    let api = mount("/project", "api", "/var/tmp/demo/api", &["/project"]);
+    assert_eq!(
+        api.pod_node_target("api"),
+        Ok("/project/node_modules".to_owned())
+    );
+    assert_eq!(
+        api.pod_node_target("api/packages/web"),
+        Ok("/project/packages/web/node_modules".to_owned())
+    );
+}
+
+/// A lockfile above a subfolder context that an overlay hides has no pod path: its install would
+/// land inside the context, so it is refused with one line and a `next:` remedy.
+#[test]
+fn a_lockfile_above_a_hidden_context_is_refused_with_its_remedy() {
+    let api = mount("/project", "api", "/var/tmp/demo/api", &["/project"]);
+    let error = api
+        .pod_node_target(".")
+        .expect_err("a root lockfile under a hidden context has no pod path");
+    assert_eq!(
+        error.lines().count(),
+        2,
+        "one line + one `next:` line: {error}"
+    );
+    assert!(
+        error.contains("node install in `.` sits above image `api`'s build context `api`"),
+        "{error}"
+    );
+    assert!(
+        error.contains("\nnext: move the lockfile into `api`"),
+        "{error}"
+    );
+    assert!(
+        api.pod_node_target("packages/other").is_err(),
+        "any lockfile outside the context is refused the same way"
+    );
+}
+
+/// Without an overlay over the checkout path, a lockfile above the context keeps its checkout
+/// path: the checkout bind still shows it, so nothing hides it.
+#[test]
+fn a_lockfile_above_an_exposed_context_keeps_the_checkout_path() {
+    let exposed = mount("/project/api", "api", "/var/tmp/demo/api", &[]);
+    assert_eq!(
+        exposed.pod_node_target("."),
+        Ok("/project/node_modules".to_owned())
+    );
+    assert_eq!(
+        exposed.pod_node_target("api"),
+        Ok("/project/api/node_modules".to_owned())
+    );
+}
+
+#[test]
+fn a_root_context_keeps_the_checkout_path_for_every_lockdir() {
+    let root = mount("/project", "", "/var/tmp/demo", &[]);
+    assert_eq!(
+        root.pod_node_target("front"),
+        Ok("/project/front/node_modules".to_owned())
+    );
+    assert_eq!(
+        root.pod_node_target("."),
+        Ok("/project/node_modules".to_owned())
+    );
+    assert_eq!(
+        super::node_target(None, "front"),
+        Ok("/project/front/node_modules".to_owned()),
+        "a non-dev world keeps the checkout path too"
+    );
+}
+
+/// A pod path maps to the context it shows, or to the checkout beneath the bind; a root context
+/// maps only the checkout, exactly as it always did.
+#[test]
+fn a_pod_path_maps_to_the_context_it_shows_or_the_checkout_beneath_it() {
+    let project = Path::new("/var/tmp/demo");
+    let api = mount("/project", "api", "/var/tmp/demo/api", &["/project"]);
+    assert_eq!(
+        host_path(Some(&api), project, "/project/node_modules"),
+        Some(PathBuf::from("/var/tmp/demo/api/node_modules"))
+    );
+    assert_eq!(
+        host_path(Some(&api), project, "/project"),
+        Some(PathBuf::from("/var/tmp/demo/api"))
+    );
+    let root = mount("/project", "", "/var/tmp/demo", &[]);
+    assert_eq!(
+        host_path(Some(&root), project, "/project/front"),
+        Some(PathBuf::from("/var/tmp/demo/front"))
+    );
+    assert_eq!(
+        host_path(Some(&root), project, "/app"),
+        None,
+        "a root context never backs a path the checkout does not show"
+    );
+    assert_eq!(
+        host_path(None, project, "/project/front"),
+        Some(PathBuf::from("/var/tmp/demo/front")),
+        "a non-dev world still maps the checkout bind"
+    );
+}
+
+/// A build context is a normalized descendant of the checkout or it is not mounted at all.
+#[test]
+fn a_context_outside_the_checkout_or_with_parent_steps_has_no_relative_path() {
+    let project = Path::new("/var/tmp/demo");
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/demo")),
+        Some(String::new())
+    );
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/demo/./api/")),
+        Some("api".to_owned())
+    );
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/demo/api/packages/web")),
+        Some("api/packages/web".to_owned())
+    );
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/other/api")),
+        None
+    );
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/demo/../other")),
+        None
+    );
+    assert_eq!(
+        relative_context(project, Path::new("/var/tmp/demo/api/../../x")),
+        None
+    );
+}

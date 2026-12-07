@@ -14,7 +14,6 @@ use crate::layout::StoreLayout;
 use crate::pod::{Bind, BindSource, PodEnv, PodSpec};
 use crate::port::{Dirtiness, WorldEngine};
 use crate::resources::binary_in;
-use crate::snapshot::NodeKey;
 
 use super::launcher::clear_stale_state;
 use super::{
@@ -238,12 +237,6 @@ impl SeedSpec {
     #[must_use]
     pub fn template_version(&self) -> &str {
         &self.template_version
-    }
-
-    /// The content-addressed `seed` key over the `postgres` image it was built from.
-    #[must_use]
-    pub fn node_key(&self, arch: &str, image: &NodeKey) -> NodeKey {
-        NodeKey::seed(arch, image, &self.argv, &self.template_version)
     }
 }
 
