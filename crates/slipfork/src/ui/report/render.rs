@@ -136,7 +136,7 @@ impl ReportRenderer {
         })
     }
 
-    /// Writes one dim, indented narration line into `out` without flushing.
+    /// Writes one indented narration line in the `meta` role into `out` without flushing.
     ///
     /// # Errors
     ///

@@ -21,6 +21,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+- Secondary notes, such as the upgraded-daemon notice and the `○` of a disabled feature, use one
+  grey instead of the faint style that many terminals draw as plain text. Output is unchanged
+  under `NO_COLOR`, off a TTY, and with `--json`.
 
 ### Fixed
 
