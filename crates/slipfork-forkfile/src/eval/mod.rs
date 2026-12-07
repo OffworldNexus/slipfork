@@ -11,6 +11,7 @@ mod values;
 use std::collections::BTreeMap;
 
 pub use features::{FeatureEdit, FeatureSet};
+pub use values::{POSTGRES_PORT, VALKEY_PORT};
 
 use crate::ast::{
     ActiveBody, Forkfile, Image, ImageItem, On, OnBody, PostgresItem, S3Item, ServiceItem, TopItem,

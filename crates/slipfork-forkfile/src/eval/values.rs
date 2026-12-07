@@ -6,6 +6,12 @@ use crate::ast::{BucketPolicy, secret_property};
 use crate::check::SymbolKind;
 use crate::expr::{Expr, ExprKind, GeneratorSpec, InterpPart};
 
+/// The loopback port a `valkey` resource serves inside the world namespace.
+pub const VALKEY_PORT: u16 = 6379;
+
+/// The loopback port a `postgres` resource serves inside the world namespace.
+pub const POSTGRES_PORT: u16 = 5432;
+
 /// Symbol metadata needed to evaluate `<base>.<prop>` inside one world.
 #[derive(Debug, Clone)]
 pub(super) enum BoundSymbol {
@@ -141,9 +147,9 @@ fn eval_property(symbol: &BoundSymbol, prop: &str, world: &str) -> Option<String
         BoundSymbol::Postgres { first_db } => pg_prop(first_db, prop),
         BoundSymbol::Database { name } => pg_prop(name, prop),
         BoundSymbol::Valkey => match prop {
-            "url" => Some("redis://127.0.0.1:6379/0".to_owned()),
+            "url" => Some(format!("redis://127.0.0.1:{VALKEY_PORT}/0")),
             "host" => Some("127.0.0.1".to_owned()),
-            "port" => Some("6379".to_owned()),
+            "port" => Some(VALKEY_PORT.to_string()),
             _ => None,
         },
         BoundSymbol::S3 { bucket, .. } => match prop {
@@ -182,9 +188,11 @@ fn eval_property(symbol: &BoundSymbol, prop: &str, world: &str) -> Option<String
 
 fn pg_prop(db: &str, prop: &str) -> Option<String> {
     match prop {
-        "url" => Some(format!("postgresql://postgres@127.0.0.1:5432/{db}")),
+        "url" => Some(format!(
+            "postgresql://postgres@127.0.0.1:{POSTGRES_PORT}/{db}"
+        )),
         "host" => Some("127.0.0.1".to_owned()),
-        "port" => Some("5432".to_owned()),
+        "port" => Some(POSTGRES_PORT.to_string()),
         "name" => Some(db.to_owned()),
         "user" => Some("postgres".to_owned()),
         "password" => Some(String::new()),

@@ -197,7 +197,7 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     }
     // Native S3 lives at the fixed loopback port and needs no image or pod.
     let s3 = slipfork_world::ResourceKind::S3;
-    assert_eq!(s3.image(), None);
+    assert_eq!(s3.image_for(None), None);
     assert_eq!(s3.port(), 8333);
     assert_eq!(s3.data_dir(), "s3");
 

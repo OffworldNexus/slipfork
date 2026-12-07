@@ -49,7 +49,7 @@ pub use boot::{
 pub use check::{CheckedForkfile, Symbol, SymbolKind, SymbolTable, check};
 pub use diag::{Diagnostic, Diagnostics};
 pub use dns::{DnsError, DnsLabel};
-pub use eval::{FeatureEdit, FeatureSet, Resolvers};
+pub use eval::{FeatureEdit, FeatureSet, POSTGRES_PORT, Resolvers, VALKEY_PORT};
 pub use expr::*;
 pub use facts::{keywords, self_properties};
 pub use fmt::FormatCheck;

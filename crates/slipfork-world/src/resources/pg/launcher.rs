@@ -37,7 +37,7 @@ impl PostgresLauncher {
     /// A postgres pod must answer inside this window or the boot fails closed.
     pub const READINESS_BUDGET: Duration = readiness::READINESS_BUDGET;
     /// The protocol port the pod's unix socket is named after (`.s.PGSQL.5432`).
-    pub const PORT: u16 = 5432;
+    pub const PORT: u16 = ResourceKind::Postgres.port();
 
     /// Binds the launcher to one store and one world.
     #[must_use]
@@ -55,7 +55,9 @@ impl PostgresLauncher {
     /// Host path of the pod's unix socket (`<clone>/.sock/.s.PGSQL.5432`).
     #[must_use]
     pub fn socket_path(&self, pod: &str) -> PathBuf {
-        self.clone_path(pod).join(SOCKET_DIR).join(".s.PGSQL.5432")
+        self.clone_path(pod)
+            .join(SOCKET_DIR)
+            .join(format!(".s.PGSQL.{}", Self::PORT))
     }
 
     /// Snapshots the sealed template once per world and unlinks inherited runtime files.
@@ -110,7 +112,7 @@ impl PostgresLauncher {
                 // The world loopback is served on PostgreSQL's default `localhost` binding, so the
                 // stock `psql`/libpq clients resolve `PGHOST` without a `-h` flag.
                 PodEnv::new("PGHOST", "127.0.0.1"),
-                PodEnv::new("PGPORT", "5432"),
+                PodEnv::new("PGPORT", &Self::PORT.to_string()),
                 PodEnv::new("PGUSER", PG_USER),
             ],
             binds: vec![
@@ -198,13 +200,17 @@ impl PostgresLauncher {
         if live.len() > 1 {
             return Err(Error::PostgresCheckpoint {
                 pod: live.join(", "),
-                message: "more than one postgres pod claims the world's :5432".to_owned(),
+                message: format!(
+                    "more than one postgres pod claims the world's :{}",
+                    Self::PORT
+                ),
             });
         }
         let mut elapsed = Duration::ZERO;
         for pod in live {
-            let stream = control::dial_tcp(pods_root, Self::PORT)
-                .map_err(|error| checkpoint_fault(&pod, "dial 127.0.0.1:5432", &error))?;
+            let stream = control::dial_tcp(pods_root, Self::PORT).map_err(|error| {
+                checkpoint_fault(&pod, &format!("dial 127.0.0.1:{}", Self::PORT), &error)
+            })?;
             elapsed += PostgresSession::new(stream)
                 .checkpoint()
                 .map_err(|error| checkpoint_fault(&pod, "CHECKPOINT", &error))?;
