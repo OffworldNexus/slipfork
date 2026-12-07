@@ -72,7 +72,7 @@ Run the doctor inside the checkout you will boot:
 slipfork doctor
 ```
 
-[Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
+Storage passes only when that folder is itself on Btrfs; its `Btrfs mounts:` line lists the other mounts you can `cd` into. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
 
 ## Packages
 

@@ -27,6 +27,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - Secondary notes, such as the upgraded-daemon notice and the `○` of a disabled feature, use one
   grey instead of the faint style that many terminals draw as plain text. Output is unchanged
   under `NO_COLOR`, off a TTY, and with `--json`.
+- `slipfork doctor` reads the machine's mount table. Storage still judges the folder you run it
+  in, but a `Btrfs mounts:` line lists the Btrfs mounts a project could use (container, overlay,
+  read-only and `/snap` mounts skipped), the remedy names one to `cd` into, and `--json` gains
+  `cwd_ok` and `btrfs_mounts`. Storage no longer passes just because the state directory is on Btrfs.
 
 ### Fixed
 

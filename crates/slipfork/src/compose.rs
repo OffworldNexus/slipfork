@@ -74,9 +74,8 @@ pub fn host(_args: &[OsString], _cwd: &Path, terminal: Terminal) -> Result<HostE
             .map(|directory| directory.join(name))
             .find(|candidate| candidate.is_file())
     });
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo")
-        .map(|text| mounts::parse_mountinfo(&text))
-        .unwrap_or_default();
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let mount_table = mounts::parse_mount_entries(&mountinfo);
     let install_root = std::env::var_os("SLIPFORK_INSTALL_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/"));
@@ -87,7 +86,7 @@ pub fn host(_args: &[OsString], _cwd: &Path, terminal: Terminal) -> Result<HostE
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}"))),
         state_dir: state_home.join("slipfork"),
-        mounts,
+        mount_table,
         arch: std::env::consts::ARCH,
         uid,
         gid,

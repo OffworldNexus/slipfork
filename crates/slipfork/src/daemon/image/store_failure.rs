@@ -259,7 +259,7 @@ mod tests {
             path: vec![PathBuf::from("/usr/bin")],
             runtime_dir: scratch.join("run"),
             state_dir: scratch.join("state"),
-            mounts: vec![PathBuf::from("/")],
+            mount_table: Vec::new(),
             arch: std::env::consts::ARCH,
             uid: 1000,
             gid: 1000,

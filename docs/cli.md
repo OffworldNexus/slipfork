@@ -108,7 +108,7 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 | `slipfork status` | Every world as one tree; bare `slipfork` is the same verb |
 | `slipfork ps` | The same tree for the project's world or fork |
 | `slipfork open` | Open the world or service URL; prints it when headless |
-| `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains |
+| `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains; Storage checks this folder and lists the Btrfs mounts you could use |
 | `slipfork logs` | Merged service logs, or one recorded step run |
 
 ```text
@@ -402,6 +402,8 @@ instead of a log command that resolves nowhere.
 
     Four rows only: Storage, Containers, Daemon, Domains. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command.
+
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
 
 ## Shells and logs
 

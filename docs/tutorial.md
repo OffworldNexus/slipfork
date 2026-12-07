@@ -14,7 +14,7 @@ $ slipfork doctor
 
 ```text
 ✓ Ready
-  ✓  Storage     ~ · on Btrfs · instant copy-on-write forks ready
+  ✓  Storage     ~ · on Btrfs · this folder works
   ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
   ✓  Daemon      running · background user service active
   ✓  Domains     http://*.localhost · local domain routing active
