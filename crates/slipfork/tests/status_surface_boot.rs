@@ -173,7 +173,7 @@ fn every_boot_row_keeps_one_start_per_role_and_carries_its_plan_counter() {
             "row {index} is styled: {:?}",
             styled[index]
         );
-        let visible = strip_ansi(&styled[index]);
+        let visible = console::strip_ansi_codes(&styled[index]).into_owned();
         assert_eq!(
             visible, plain[index],
             "row {index} styles without moving a cell"

@@ -29,25 +29,6 @@ pub fn plan_widths(rows: &[&Row]) -> slipfork::boot::OuterWidths {
     outer_widths(&rows)
 }
 
-/// Removes every `ESC[ … m` sequence, leaving the visible cells.
-pub fn strip_ansi(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ch.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 /// The visible column index where `needle` starts on one rendered row.
 pub fn column_start(line: &str, needle: &str) -> usize {
     let byte = line

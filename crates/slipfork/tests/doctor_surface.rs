@@ -68,27 +68,6 @@ impl Drop for Lab {
     }
 }
 
-/// Removes SGR sequences so row and jargon assertions read the visible text.
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character != '\u{1b}' {
-            out.push(character);
-            continue;
-        }
-        if chars.peek() == Some(&'[') {
-            chars.next();
-            for next in chars.by_ref() {
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Runs the shipped binary under a real PTY; `script` is mandatory, never skipped.
 fn pty(lab: &Lab, args: &[&str], envs: &[(&str, &str)]) -> String {
     let available = Command::new("script")
@@ -160,7 +139,7 @@ fn a_packaged_socket_reads_installed_but_inactive() {
 fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
     let lab = Lab::new();
     let raw = pty(&lab, &["doctor"], &[]);
-    let plain = strip_ansi(&raw);
+    let plain = console::strip_ansi_codes(&raw);
 
     let rows = visible_rows(&plain);
     assert_eq!(rows.len(), 4, "doctor renders exactly four rows: {plain:?}");
@@ -393,7 +372,11 @@ fn doctor_mount_line_is_consistent_across_cwd() {
         !tty.contains(ANSI),
         "NO_COLOR keeps the mount line plain: {tty:?}"
     );
-    assert_eq!(visible_rows(&strip_ansi(&tty)).len(), 4, "{tty}");
+    assert_eq!(
+        visible_rows(&console::strip_ansi_codes(&tty)).len(),
+        4,
+        "{tty}"
+    );
 }
 
 #[test]
