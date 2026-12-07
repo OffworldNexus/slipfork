@@ -15,13 +15,13 @@ $ slipfork fork try-it
 ```
 
 ```text
-✓ [1/9] fork      snapshot       done  project + world data  390ms
-✓ [2/9] git       branch try-it  done  checked out  8ms
-✓ [3/9] image     notes          cached  30ms
-✓ [4/9] image     frontend       cached  15ms
-• [7/9] setup     pnpm install   up to date  <1ms
+✓ [1/9] fork      snapshot       done  project + world data  204ms
+✓ [2/9] git       branch try-it  done  checked out  5ms
+✓ [3/9] image     api            cached  23ms
+✓ [4/9] image     front          cached  12ms
 • [6/9] setup     uv sync        up to date  <1ms
-✓ [5/9] resource  pg             ready  642ms
+• [7/9] setup     pnpm install   up to date  <1ms
+✓ [5/9] resource  pg             ready  495ms
 → [8/9] start     web            running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
@@ -29,14 +29,14 @@ $ slipfork fork try-it
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [8/9] start     web            ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  2.8s
+✓ [8/9] start     web            ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  2.5s
 → [9/9] start     front          running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 9:11:12 AM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2986 ms
+  │ 3:30:58 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2868 ms
   │   ➜  Local:   http://localhost:5173/
   │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.6s
-✓ try-it (4.4s) -> http://try-it--notes.localhost
+✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.3s
+✓ try-it (4.0s) -> http://try-it--notes.localhost
 ```
 
 What happened is this:
@@ -55,9 +55,9 @@ The name becomes part of the domain, so keep it readable in a URL. Long names wo
 
 ## Change the fork
 
-Create a file `notes/.forks/try-it/app.py` with the following content. The change adds one field to the response, and only this checkout has it:
+Replace the contents of `.forks/try-it/api/app.py` with the following content. The change adds one field to the response, and only this checkout has it:
 
-```python title="notes/.forks/try-it/app.py"
+```python title=".forks/try-it/api/app.py"
 import os
 
 import psycopg
@@ -86,31 +86,31 @@ The fork's checkout is mounted into its own pods, so the change reaches only tha
 
 ## Ask both worlds
 
-Ask the parent for the key it has always returned, and then the fork for the field only the fork has:
+Ask the parent for the field only the fork has, and then ask the fork for it too. `jq .fork` prints that one key, so the parent's answer shows that it has no `fork` key:
 
 ```console
 # ask the parent, which has not changed
-$ curl -s http://notes.localhost/api/db | grep -o '"version":"PostgreSQL'
+$ curl -s http://notes.localhost/api/db | jq .fork
 ```
 
 ```text
-"version":"PostgreSQL
+null
 ```
 
 ```console
 # ask the fork, which has the new field
-$ curl -s http://try-it--notes.localhost/api/db | grep -o '"fork":"try-it"'
+$ curl -s http://try-it--notes.localhost/api/db | jq .fork
 ```
 
 ```text
-"fork":"try-it"
+"try-it"
 ```
 
-The parent has no `fork` key, and the fork has one. It worked!
+The parent answers `null` because it has no `fork` key, and the fork answers `"try-it"`. It worked!
 
 !!! question "Fork not answering?"
 
-    If the fork's grep prints nothing, its reloader has not caught the change yet. Wait a few seconds and run the same command again, and don't edit the file a second time.
+    If the fork's answer is still `null`, its reloader has not caught the change yet. Wait a few seconds and run the same command again, and don't edit the file a second time.
 
 ### List the project's worlds
 
@@ -145,11 +145,11 @@ $ slipfork down
 ```
 
 ```text
-✓ [1/4] pod      front           stopped  80ms
-✓ [2/4] pod      pg              stopped  80ms
-✓ [3/4] pod      web             stopped  80ms
-✓ [4/4] removed  run subvolumes  done  317ms
-✓ Stopped notes (352ms)
+✓ [1/4] pod      front           stopped  65ms
+✓ [2/4] pod      pg              stopped  65ms
+✓ [3/4] pod      web             stopped  65ms
+✓ [4/4] removed  run subvolumes  done  248ms
+✓ Stopped notes (283ms)
 ```
 
 Drop removes the fork's snapshots and leaves the parent's data alone. This tutorial never commits, so `-f` also discards the fork's uncommitted files:
@@ -159,9 +159,9 @@ $ slipfork drop try-it -f
 ```
 
 ```text
-✓ [1/2] stop    try-it  done  pods stopped  216ms
-✓ [2/2] delete  try-it  done  project + world data  188ms
-✓ Dropped try-it (423ms)
+✓ [1/2] stop    try-it  done  pods stopped  223ms
+✓ [2/2] delete  try-it  done  project + world data  79ms
+✓ Dropped try-it (323ms)
 ```
 
 ## What's next?

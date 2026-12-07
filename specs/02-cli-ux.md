@@ -272,7 +272,7 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 
 ```bash
 slipfork exec api -- uv run ipython               # interactive REPL on a real PTY
-echo 'select 1;' | slipfork exec pg -- psql -tA   # piped stdin still streams
+echo 'select 1;' | slipfork shell app_db          # piped stdin still streams into psql
 slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.isatty())'  # False
 ```
 
