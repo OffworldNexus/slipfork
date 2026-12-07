@@ -360,6 +360,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: choco install make zip -y --no-progress
+      # `rust-toolchain.toml` pins a toolchain that cargo uses in the checkout, while
+      # the action above installs the target on `stable`: add it to the pinned one.
+      - name: Add the cross target to the pinned toolchain
+        if: matrix.exec_check == 'static'
+        shell: bash
+        run: rustup target add ${{ matrix.triple }}
       - name: Build the Zed asset
         shell: bash
         run: make lsp-assets LSP_TARGET=${{ matrix.triple }}
