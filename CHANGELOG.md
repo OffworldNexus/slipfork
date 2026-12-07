@@ -27,8 +27,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - Secondary notes, such as the upgraded-daemon notice and the `○` of a disabled feature, use one
   grey instead of the faint style that many terminals draw as plain text. Output is unchanged
   under `NO_COLOR`, off a TTY, and with `--json`.
-- Upgrading the daemon no longer refuses connections to running worlds: the new daemon takes over
-  the front door before the old one exits, so requests queue instead of failing.
+- When the daemon owns running worlds, upgrading no longer refuses connections: the new daemon takes
+  over the front door first, so requests queue instead of failing.
 
 ### Fixed
 

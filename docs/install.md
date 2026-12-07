@@ -164,10 +164,12 @@ slipfork up
 ```
 
 The old daemon stops and the new one starts. Your running worlds keep serving: each world's
-supervisor outlives the daemon, so the new daemon adopts it. The process and the URL stay the same,
-with no reboot. Requests to a running world queue at the front door during the swap rather than
-fail, so its URL keeps answering; an empty daemon's handover and the packaged unit's restart still
-have a short gap.
+supervisor outlives the daemon, so the new daemon adopts it.
+
+The process and the URL stay the same, with no reboot. Requests to a running world queue at the
+front door during the swap rather than fail, so its URL keeps answering.
+
+An empty daemon's handover and the packaged unit's restart still have a short gap.
 
 !!! info "A world still booting"
 

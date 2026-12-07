@@ -170,10 +170,15 @@ impl DaemonClient {
         let progress = wait_line_enabled(host).then_some(&mut stderr as &mut dyn Write);
         let fresh = match exit {
             Exit::Signal => {
-                // `(0, 0)` names no socket: a successor then declines, and the handover refuses.
-                let observed = identity_of(&socket);
+                // With no socket to observe, no successor can take it over: refuse before spawning.
+                let Some(observed) = identity_of(&socket) else {
+                    return Err(refusal(
+                        format!("`{}` is missing, nothing to hand over", socket.display()),
+                        "slipfork doctor",
+                    ));
+                };
                 drop(self);
-                let mut successor = spawn_successor(host, observed.unwrap_or((0, 0)))?;
+                let mut successor = spawn_successor(host, observed)?;
                 match await_takeover(&mut successor, &socket, observed, &log, log_from)? {
                     Takeover::Renamed => {
                         signal_term(pid);
@@ -186,6 +191,7 @@ impl DaemonClient {
                             progress,
                         )?
                     }
+                    // Another handover signals the old daemon: this CLI only waits for it.
                     Takeover::Won => {
                         await_current(identity, &socket, None, &log, log_from, progress)?
                     }
@@ -267,8 +273,7 @@ fn await_gone(socket: &Path, pid: u32) -> Result<(), DaemonError> {
 enum Takeover {
     /// The successor renamed its socket over `daemon.sock`: the old daemon may now be signalled.
     Renamed,
-    /// The successor found the handover lock taken and exited; the winning handover signals the
-    /// old daemon itself.
+    /// The successor declined: another handover holds the lock and signals the old daemon.
     Won,
 }
 
@@ -278,7 +283,7 @@ enum Takeover {
 fn await_takeover(
     successor: &mut Child,
     socket: &Path,
-    observed: Option<Inode>,
+    observed: Inode,
     log: &Path,
     log_from: u64,
 ) -> Result<Takeover, DaemonError> {
@@ -324,8 +329,8 @@ fn await_takeover(
 
 /// Whether `daemon.sock` moved off the inode observed before the spawn while the successor `pid`'s
 /// private `daemon.sock.<pid>` is gone: its rename landed, whether or not its marker is logged yet.
-fn renamed_over(socket: &Path, observed: Option<Inode>, pid: u32) -> bool {
-    observed.is_some_and(|seen| identity_of(socket).is_some_and(|now| now != seen))
+fn renamed_over(socket: &Path, observed: Inode, pid: u32) -> bool {
+    identity_of(socket).is_some_and(|now| now != observed)
         && !socket.with_file_name(format!("daemon.sock.{pid}")).exists()
 }
 

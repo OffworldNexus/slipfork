@@ -173,7 +173,10 @@ The successor then waits up to 15 s for the runtime lock, runs converge (adoptin
 !!! warning "Not overlapped"
     An empty daemon handed over by its typed `shutdown`, and the packaged unit restart (`systemctl --user restart slipfork`), still replace the daemon one after the other. They get Rule A only, so a connect inside the short exec-to-bind gap can still be refused.
 
-Proof: the live journey `upgrade_handover_live` probes the world through the front door every 50 ms across a handover. It requires zero refused connects and zero non-200 answers.
+!!! warning "A successor that fails after its rename"
+    A successor that fails after its rename, such as when converge fails, exits with its own `error:`/`next:` pair and leaves no listener, so connects are refused until the next `slipfork up` starts a daemon.
+
+Proof: the live journey `upgrade_handover_live` probes the world through the front door every 10 ms across a handover. It requires zero refused connects and zero non-200 answers.
 
 ---
 

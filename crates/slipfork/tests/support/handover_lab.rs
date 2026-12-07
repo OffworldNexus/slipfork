@@ -196,20 +196,73 @@ pub fn failure_detail(env: &LabEnv, output: &Output) -> String {
 pub fn daemon_request(env: &LabEnv, method: &str) -> serde_json::Value {
     let mut stream =
         UnixStream::connect(env.runtime.join("daemon.sock")).expect("connect the daemon socket");
+    stream
+        .write_all(request_frame(method).as_bytes())
+        .expect("write the request");
+    reply_ok(stream, method)
+}
+
+/// One request frame: `{"v":1,"id","method","params":{}}` and its newline.
+fn request_frame(method: &str) -> String {
     let request = serde_json::json!({
         "v": 1, "id": format!("handover-{method}"), "method": method, "params": {}
     });
-    stream
-        .write_all(format!("{request}\n").as_bytes())
-        .expect("write the request");
+    format!("{request}\n")
+}
+
+/// Reads the one reply line on `stream` and returns its `ok` payload.
+fn reply_ok(stream: UnixStream, method: &str) -> serde_json::Value {
     let mut line = String::new();
     BufReader::new(stream)
         .read_line(&mut line)
         .expect("read the reply");
+    assert!(
+        !line.is_empty(),
+        "`{method}`: the daemon closed the connection with no reply"
+    );
     let reply: serde_json::Value = serde_json::from_str(line.trim()).expect("reply is JSON");
     assert_eq!(reply["v"], 1, "{reply}");
     assert!(reply["error"].is_null(), "`{method}` failed: {reply}");
     reply["ok"].clone()
+}
+
+/// A request whose frame is only half sent. The daemon admits the connection, counts it in flight,
+/// and blocks reading the rest, so a handover's drain waits for it.
+pub struct HeldRequest {
+    stream: UnixStream,
+    method: String,
+    rest: String,
+}
+
+impl HeldRequest {
+    /// Connects to `daemon.sock` and writes the first half of `method`'s frame, with no newline.
+    pub fn open(env: &LabEnv, method: &str) -> Self {
+        let mut stream = UnixStream::connect(env.runtime.join("daemon.sock"))
+            .expect("connect the daemon socket");
+        let frame = request_frame(method);
+        let (first, rest) = frame.split_at(frame.len() / 2);
+        stream
+            .write_all(first.as_bytes())
+            .expect("write the first half of the request");
+        Self {
+            stream,
+            method: method.to_owned(),
+            rest: rest.to_owned(),
+        }
+    }
+
+    /// Sends the rest of the frame, then returns the reply's `ok` payload.
+    pub fn finish(self) -> serde_json::Value {
+        let Self {
+            mut stream,
+            method,
+            rest,
+        } = self;
+        stream
+            .write_all(rest.as_bytes())
+            .expect("write the rest of the request");
+        reply_ok(stream, &method)
+    }
 }
 
 /// The pid of the daemon the socket answers for, from its own `ping`.

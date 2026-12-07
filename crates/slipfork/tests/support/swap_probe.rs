@@ -104,7 +104,7 @@ impl Prober {
             while !flag.load(Ordering::SeqCst) {
                 let at = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
                 verdict.samples.push((at, probe_world(&env, &world)));
-                thread::sleep(Duration::from_millis(50));
+                thread::sleep(Duration::from_millis(10));
             }
             verdict
         });

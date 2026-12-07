@@ -8,10 +8,12 @@
 //! Nothing here is mocked: both builds are real processes, and the daemon, supervisor, and world are
 //! the shipped ones.
 //!
-//! The first journey upgrades while the world serves: a probe polls its URL every 50 ms throughout,
-//! and the zero-gap rule holds: no connect is refused and no probe answers other than `200`. The
-//! second journey upgrades an empty daemon, which is shut down over its socket. The lab is opt-in:
-//! without `SLIPFORK_TEST_ROOT` on Btrfs the test fails closed with the exact remedy.
+//! The first journey upgrades while the world serves: a probe polls its URL every 10 ms throughout,
+//! and the zero-gap rule holds: no connect is refused and no probe answers other than `200`. A
+//! `ping` is half sent to the old daemon before the upgrade and finished after it, and the draining
+//! old daemon answers it: that proves the graceful SIGTERM drain, not a kill. The second journey
+//! upgrades an empty daemon, which is shut down over its socket. The lab is opt-in: without
+//! `SLIPFORK_TEST_ROOT` on Btrfs the test fails closed with the exact remedy.
 
 #[allow(dead_code)]
 #[path = "support/lab_daemons.rs"]
@@ -25,8 +27,8 @@ mod ingress_probe;
 #[path = "support/handover_lab.rs"]
 mod handover_lab;
 use handover_lab::{
-    Builds, Guard, LabEnv, daemon_pid, daemon_request, failure_detail, handover_lines, install,
-    prepare, run_as, running, store_for, test_root, unique_suffix, wait_until, world_row,
+    Builds, Guard, HeldRequest, LabEnv, daemon_pid, daemon_request, failure_detail, handover_lines,
+    install, prepare, run_as, running, store_for, test_root, unique_suffix, wait_until, world_row,
 };
 
 #[allow(dead_code)]
@@ -109,6 +111,9 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         "the two builds must report different versions"
     );
 
+    // A `ping` is half sent to the old daemon before the upgrade: it is admitted and in flight.
+    let held = HeldRequest::open(&env, "ping");
+
     // The upgrade: `up` hands the daemon over while a probe polls the world's URL.
     // The handover's start is the epoch: every probe offset counts from just before `up` launches.
     let epoch = Instant::now();
@@ -137,6 +142,19 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
     eprintln!(
         "front door: {} probes through the swap, zero refused, zero non-200",
         verdict.samples.len()
+    );
+
+    // The held ping finishes after `up` returned. Only the old daemon can answer it, and it does so
+    // while draining: a default SIGTERM would have killed it with no reply.
+    let drained = held.finish();
+    assert_eq!(
+        drained["version"], builds.version_a,
+        "the draining old daemon answers the held ping"
+    );
+    assert_eq!(
+        drained["pid"].as_u64(),
+        Some(u64::from(daemon_a)),
+        "the held ping is answered by the old daemon pid {daemon_a}"
     );
 
     // The new daemon is build B, the old one is gone, and the world kept its supervisor.
