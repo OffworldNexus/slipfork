@@ -331,6 +331,6 @@ fn a_three_deep_lineage_prints_dim_left_arrows() {
     let coloured = status::render(&reply, &Options::new(true).with_home(home));
     assert!(
         coloured.contains("\u{1b}[38;5;244m← bonjour ← test1\u{1b}[0m"),
-        "lineage must be dim: {coloured}"
+        "lineage must be grey (`meta`): {coloured}"
     );
 }

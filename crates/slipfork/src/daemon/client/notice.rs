@@ -45,7 +45,8 @@ impl fmt::Display for ConnectNotice {
 }
 
 /// The one ephemeral hint; the package enables the user service and the `:80` socket.
-const EPHEMERAL_HINT: &str = "• daemon not installed; running ephemeral — the package enables it; on a tarball run `docs/install.sh`";
+const EPHEMERAL_HINT: &str = "• daemon not installed; running ephemeral — \
+                              the package enables it; on a tarball run `docs/install.sh`";
 
 #[cfg(test)]
 mod tests {

@@ -54,7 +54,7 @@ pub struct UpArgs {
     pub no_default_features: bool,
     /// Ignore sealed image and step caches for this run, forcing a full rebuild.
     pub no_cache: bool,
-    /// `-v`: add the dim `runtime:` plumbing row between a boot verdict and its `next:`.
+    /// `-v`: add the grey (`meta`) `runtime:` plumbing row between a boot verdict and its `next:`.
     pub verbose: bool,
 }
 
@@ -91,7 +91,7 @@ pub struct ForkArgs {
     pub features: Vec<FeatureEdit>,
     /// Start the fork from an empty feature base instead of the inherited configuration.
     pub no_default_features: bool,
-    /// `-v`: add the dim `runtime:` plumbing row between a boot verdict and its `next:`.
+    /// `-v`: add the grey (`meta`) `runtime:` plumbing row between a boot verdict and its `next:`.
     pub verbose: bool,
 }
 

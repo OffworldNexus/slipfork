@@ -60,7 +60,7 @@ pub(super) struct OneOffSpec {
 }
 
 impl OneOffSpec {
-    /// The one dim line `exec` prints before the command starts in its fresh pod.
+    /// The one grey (`meta`) line `exec` prints before the command starts in its fresh pod.
     pub(super) fn note(&self) -> String {
         if self.service {
             format!(

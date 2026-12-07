@@ -73,7 +73,7 @@ pub fn display_path(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
-/// The dim `○ No world for ~/dir` line for a scoped `ps` in an unrelated directory.
+/// The grey (`meta`) `○ No world for ~/dir` line for a scoped `ps` in an unrelated directory.
 #[must_use]
 pub fn no_world_line(cwd: &Path, home: Option<&Path>, color: bool) -> String {
     format!(

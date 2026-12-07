@@ -64,7 +64,7 @@ pub enum Done {
     Restarted,
     /// A world, fork, or service that stopped.
     Stopped,
-    /// A lease, tag, or effect key matched; rendered with a dim bullet.
+    /// A lease, tag, or effect key matched; rendered with a grey (`meta`) bullet.
     Declined,
     /// A neutral settled end with no more specific verb (`finished`).
     Finished,

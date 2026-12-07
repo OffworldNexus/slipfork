@@ -97,7 +97,8 @@ fn header_cells(world: &PsWorld, options: &Options) -> Vec<String> {
     ]
 }
 
-/// The dim `← parent ← root` ancestry suffix; a root has none and an absent column collapses.
+/// The grey (`meta`) `← parent ← root` ancestry suffix; a root has none and an absent column
+/// collapses.
 fn lineage_text(world: &PsWorld) -> String {
     world
         .lineage
@@ -126,7 +127,7 @@ pub fn parse(value: &Value) -> Result<PsReply, String> {
     decode(value)
 }
 
-/// Renders the `ps` reply as the flat domain tree; an empty reply is the dim `○` line.
+/// Renders the `ps` reply as the flat domain tree; an empty reply is the grey (`meta`) `○` line.
 #[must_use]
 pub fn render(reply: &PsReply, options: &Options) -> String {
     let mut worlds = Vec::new();
@@ -156,7 +157,7 @@ pub fn render(reply: &PsReply, options: &Options) -> String {
 ///
 /// The layout is resolved once by the composition root into a [`ProjectScope`]; this renderer only
 /// reads the reply and that value struct, so a scope never probes the filesystem twice. In a
-/// project root the scope carries the root row (running or dim `stopped`), every live fork, and
+/// project root the scope carries the root row (running or grey `stopped`), every live fork, and
 /// every stopped sibling discovered on disk, so a `down` root never hides a running fork.
 #[must_use]
 pub fn scope(reply: &PsReply, scope: &ProjectScope) -> PsReply {
@@ -172,7 +173,7 @@ pub fn scope(reply: &PsReply, scope: &ProjectScope) -> PsReply {
     }
 }
 
-/// Scopes strictly to one fork checkout: its live row, or its dim stopped row.
+/// Scopes strictly to one fork checkout: its live row, or its grey (`meta`) stopped row.
 fn scope_fork(reply: &PsReply, fork_path: &std::path::Path, name: &str, world: &str) -> PsReply {
     let mut worlds = Vec::new();
     flatten(&reply.worlds, &mut worlds);
@@ -248,7 +249,7 @@ fn retain_family(worlds: &[PsWorld], out: &mut Vec<PsWorld>) {
 }
 
 /// Flattens every world in display order: at each sibling level the live and broken rows come
-/// first, then the dim `○` stopped rows, so a live fork never renders below a stopped one.
+/// first, then the grey `○` stopped rows, so a live fork never renders below a stopped one.
 fn flatten<'a>(worlds: &'a [PsWorld], out: &mut Vec<&'a PsWorld>) {
     for world in worlds
         .iter()

@@ -154,7 +154,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
 
     // 8. `-v` keeps the same one verdict and one remedy; when the daemon settles a step with a
     //    runtime fact (the shipped `event["runtime"]` field; a failing instruction may omit it),
-    //    the dim `runtime:` row sits between the verdict and the remedy.
+    //    the grey (`meta`) `runtime:` row sits between the verdict and the remedy.
     let verbose = run_pty(project, env, &["up", "-v"], &[], None);
     assert!(!verbose.status.success(), "{:?}", verbose.output);
     assert_append_only(&verbose.output, "colour-PTY `up -v`");
