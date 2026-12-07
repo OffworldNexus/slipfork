@@ -178,14 +178,6 @@ pub enum EpochState {
     Mismatched,
 }
 
-impl EpochState {
-    /// Whether the stamps may be trusted.
-    #[must_use]
-    pub fn is_matched(&self) -> bool {
-        matches!(self, Self::Matched(_))
-    }
-}
-
 /// `<world>/.slipfork-world-stamp.json` reader/writer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldStampStore {
