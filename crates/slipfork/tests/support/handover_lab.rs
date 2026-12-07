@@ -2,6 +2,14 @@
 //! daemon requests over the isolated `daemon.sock`, the two builds, and the probe and teardown.
 //! Nothing here is mocked: every process is a real `slipfork`, and the world is the shipped one.
 
+#[path = "live_lab.rs"]
+#[allow(dead_code)]
+#[allow(clippy::duplicate_mod)]
+mod live_lab;
+
+use live_lab::unescape_mountinfo;
+pub use live_lab::wait_until;
+
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -77,7 +85,7 @@ pub fn store_for(path: &Path) -> PathBuf {
         let Some(raw) = head.split_ascii_whitespace().nth(4) else {
             continue;
         };
-        let mount = PathBuf::from(unescape_mountinfo(raw));
+        let mount = unescape_mountinfo(raw);
         if canonical.starts_with(&mount) {
             let depth = mount.components().count();
             if best.as_ref().is_none_or(|(_, prev)| depth >= *prev) {
@@ -87,31 +95,6 @@ pub fn store_for(path: &Path) -> PathBuf {
     }
     best.map_or_else(|| PathBuf::from("/"), |(mount, _)| mount)
         .join(STORE_DIR)
-}
-
-/// `/proc/self/mountinfo` escapes space, tab, newline, and backslash as three-digit octal.
-pub fn unescape_mountinfo(raw: &str) -> std::ffi::OsString {
-    use std::os::unix::ffi::OsStringExt;
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && bytes[i + 1..=i + 3]
-                .iter()
-                .all(|b| (b'0'..=b'7').contains(b))
-        {
-            out.push(
-                ((bytes[i + 1] - b'0') << 6) | ((bytes[i + 2] - b'0') << 3) | (bytes[i + 3] - b'0'),
-            );
-            i += 4;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    std::ffi::OsString::from_vec(out)
 }
 
 /// A `{pid}-{nanos:x}` suffix so two runs never share a project, world, or install path.
@@ -250,18 +233,6 @@ pub fn running(pid: u32) -> bool {
         stat.rsplit_once(')')
             .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
     })
-}
-
-/// Waits until `done` holds, polling every 50 ms, for at most `limit`.
-pub fn wait_until(mut done: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    done()
 }
 
 /// Build A's bytes and build B's bytes: A with its compiled version literal patched to another

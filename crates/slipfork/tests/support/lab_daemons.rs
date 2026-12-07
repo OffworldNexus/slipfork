@@ -10,13 +10,20 @@
 //! daemon still answers (`stop_lab_worlds`), then the daemon is asked to shut down over its socket,
 //! then every survivor gets SIGTERM and, if it is still alive after `TERM_GRACE`, SIGKILL.
 
+#[path = "live_lab.rs"]
+#[allow(dead_code)]
+#[allow(clippy::duplicate_mod)]
+mod live_lab;
+
+use live_lab::wait_until;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long a clean stop (worlds down, daemon shutdown) may take before survivors are signalled.
 const CLEAN_STOP: Duration = Duration::from_secs(15);
@@ -239,15 +246,4 @@ fn signal_all(pids: &[u32], signal: libc::c_int) {
             }
         }
     }
-}
-
-fn wait_until(mut done: impl FnMut() -> bool, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if done() {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    done()
 }

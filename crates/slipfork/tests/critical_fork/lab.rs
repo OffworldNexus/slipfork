@@ -28,39 +28,12 @@ impl Lab {
             )
         };
         let test_root = PathBuf::from(test_root);
-        if let Err(source) = fs::create_dir_all(&test_root) {
-            fail_closed(&format!(
-                "cannot create `{}`: {source}\nnext: sudo chown -R \"$(id -u):$(id -g)\" {}",
-                test_root.display(),
-                test_root.display()
-            ));
-        }
-        assert_eq!(
-            fs_magic(&test_root),
-            BTRFS_SUPER_MAGIC,
-            "fail closed: `{}` is not Btrfs.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-            test_root.display()
-        );
-        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else {
-            fail_closed("XDG_RUNTIME_DIR is unset.\nnext: export XDG_RUNTIME_DIR=/run/user/<uid>");
-        };
-        assert_eq!(
-            fs_magic(&runtime),
-            TMPFS_MAGIC,
-            "fail closed: `{}` is not tmpfs.\nnext: export XDG_RUNTIME_DIR=/run/user/<uid>",
-            runtime.display()
-        );
-        for tool in ["crun", "unshare", "git"] {
-            let _ = require_tool(tool);
-        }
+        let runtime = require_btrfs_and_tmpfs(&test_root);
         let store_root = mount_store_for(&test_root);
         let world = WorldName::parse("demo").expect("valid world");
         let _ = BtrfsEngine::new(StoreLayout::at(&store_root)).drop_world(&world);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock reads after the epoch")
-            .as_nanos();
-        let project = test_root.join(format!("fork-live-{nanos}")).join("demo");
+        let stamp = nanos();
+        let project = test_root.join(format!("fork-live-{stamp}")).join("demo");
         // This heavy fixture stays an explicit subvolume: its hundreds of MB of `uv`/`pnpm`
         // artifacts gate the `<500ms` CoW snapshot, and a copied fork would destroy that gate.
         fs::create_dir_all(project.parent().expect("scratch root"))
@@ -81,22 +54,7 @@ impl Lab {
                 ))
             });
         }
-        let git = require_tool("git");
-        for args in [
-            &["init", "-q"][..],
-            &["config", "user.email", "test@slipfork.local"][..],
-            &["config", "user.name", "Slipfork Test"][..],
-            &["add", "-A"][..],
-            &["commit", "-q", "-m", "seed"][..],
-        ] {
-            let status = Command::new(&git)
-                .arg("-C")
-                .arg(&project)
-                .args(args)
-                .status()
-                .expect("run git");
-            assert!(status.success(), "git {args:?} failed");
-        }
+        init_git(&project);
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &state_home));
         Self {
             project,
