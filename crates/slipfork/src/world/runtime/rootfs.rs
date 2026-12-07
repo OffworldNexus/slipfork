@@ -197,6 +197,7 @@ mod tests {
     ) -> LaunchRoots<'a> {
         LaunchRoots {
             project,
+            dev: None,
             env,
             workdir,
             rootfs,

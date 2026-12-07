@@ -44,9 +44,9 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
 
 The pod environment is world-owned: every pod of an image binds `<store>/envs/<world>/<image>` read-write at `/opt/slipfork/venv`, with `UV_PROJECT_ENVIRONMENT` pinned there, so no pod ever writes your checkout's `.venv`. A dev world (`features` contains `dev`) binds the checkout and always gets this env, so a plain `uv run` in a dev world writes the env, not the checkout; a non-dev world binds no checkout at all, so no pod there can reach one. Forks CoW-clone `envs/` with their world, and setup re-runs whenever that env is missing, empty, or broken. The host boot log for `up` lives at `<store>/logs/<world>/host.boot.log`, never in the checkout.
 
-The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at `<workdir>/<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs).
+The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at the pod path of `<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs): `/project/<lockdir>/node_modules` over the checkout, or inside an overlaid subfolder context at that context's own path.
 
-The bind sits over the checkout's directory at the same path, so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
+The bind sits over the directory the pod already shows at that path (the checkout, or the overlaid context), so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
 
 The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
 
@@ -195,7 +195,15 @@ Root steps get Docker's default capability sets inside the user namespace, non-r
 
 `COPY`/`ADD --chown` accepts names or numbers resolved against the destination image (fail closed on unknown users), but every copied entry is written owned by the invoking uid; `--chmod` sets the mode. The build context is never mounted, so `RUN` writes only to the rootfs and explicit cache mounts.
 
-Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` read host edits through the live mounts; a `WORKDIR` already under `/project` keeps that bind. A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid; `-F -dev` keeps the image copy and its `WORKDIR`.
+Under the built-in `dev` feature the runtime overlays `<project>/<build context>` at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` read host edits through the live mounts.
+
+A root-context build keeps the checkout bind (the `/project` bind of the checkout) under a `WORKDIR` already at `/project`. A subfolder context is overlaid at its `WORKDIR` unless that is its own `/project/<context>` or beneath it, so `/project` shows the context's files, not the whole checkout.
+
+That overlay hides the checkout bind at the same path, and the overlays are listed after the checkout bind so they stack on top of it.
+
+A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid. A build context outside the checkout, or a node install above a hidden context, refuses the same way.
+
+`-F -dev` keeps the image copy and its `WORKDIR`.
 
 Runtime pods resolve the image's `USER` exactly as a build step does: `0:0` by default, mapped 1:1 onto the invoking host uid/gid, with Docker's `14`-capability set for root and an empty set for any non-root uid.
 
