@@ -136,11 +136,31 @@ slipfork shell <TARGET>
 slipfork exec [-i|--no-interactive] [TARGET] -- <CMD>...
 ```
 
+`TARGET` is optional for `exec`, and `shell` still needs one. Without it, the folder you run `exec` in picks the image.
+
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY
 $ echo piped | slipfork exec api -- cat    # piped stdin still streams
 $ slipfork exec web -- uv sync             # web crashed at start: one dim line, then a fresh pod
+$ cd notes && slipfork exec -- uv add 'psycopg[binary]'   # the cwd picks the image
 ```
+
+??? note "`exec` without a target uses the folder you run it in"
+
+    The longest `image <id> <dir>` build context that holds your current folder picks the image, and a folder beneath it counts. An image with one service enters that service, and an image with no service runs the command in a one-off pod of that image.
+
+    Several services, a tie between images, or a folder no context holds refuse with one line and one `next:` remedy:
+
+    ```text
+    error: image `multi` declares several services, so this folder names none
+    next: run `slipfork exec <service> -- …` with one of: one, two
+
+    error: several images share the build context of this folder
+    next: run `slipfork exec <image> -- …` with one of: left, right
+
+    error: no image's build context holds the project root
+    next: run `slipfork exec <target> -- …` with one of: api, app
+    ```
 
 ??? note "`exec` and the terminal"
 
@@ -459,7 +479,7 @@ Install the script the way your shell expects, for example
 | Clean scrollback | No spinner residue, sha256 lines, Dockerfile dumps or hook noise |
 | `--json` parity | The same fields with zero escapes; failures emit `{"error":{code,message,next}}` |
 | Actionable errors | `error: <one sentence>` plus exactly one `next: <command>` |
-| Auto-selection | `exec` and `logs` pick the only candidate, else name the ids; `shell` always needs a `<TARGET>` |
+| Auto-selection | `exec` picks the image's one service, or the image itself when it has none, from the folder's build context, else names the ids; `logs` picks the only candidate, else names the ids; `shell` always needs a `<TARGET>` |
 
 ```console
 $ NO_COLOR=1 slipfork status
