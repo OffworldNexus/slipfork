@@ -244,12 +244,25 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one catalog run (`#<id>` accepted) with local wall-clock rows, `│`/`┃` gutters, and one verdict; bare `-r` means `failed` |
 | `slipfork logs --runs` | Borderless `#run_id`, kind, step, status, duration, recorded table of every executed step |
 | `slipfork shell <target>` | Required target: PTY bash/sh, `psql`, `valkey-cli`; refuses `s3` and unknowns |
-| `slipfork exec [service\|image] -- <cmd>` | Ad-hoc command inside the target with a real PTY on a terminal; exit code forwarded |
+| `slipfork exec [target] -- <cmd>` | Ad-hoc command inside `target` (a service or image) with a real PTY on a terminal; exit code forwarded. Omitted `target`: the cwd picks the image (below) |
 
 `slipfork exec` allocates a real kernel PTY whenever stdin and stdout are terminals and `--json` is off; `-i` fails closed without both terminals, and `--no-interactive` keeps a plain pipe. The PTY relay forwards the child's own escapes untouched while Slipfork's own rows obey `NO_COLOR`.
 
+With no target, `slipfork exec -- <cmd>` picks an image by the cwd, and only `image <id> <dir>` build contexts are eligible: a `from` image is never picked, and a context outside the checkout never is. A context matches when it equals the cwd or contains it, compared component-wise on the cwd relative to the project checkout (a cwd under `.forks/<name>/` uses that fork's checkout), so `front` never matches `frontend/` and the longest match wins. A service belongs to the image whose `image` block declares it (`service.image` in the world plan), and a cwd outside any project keeps the existing no-project error.
+
+| Picked image has | Result |
+| :--- | :--- |
+| one service | Execs into that service, as if it were named |
+| no service | Runs as `slipfork exec <image-id> -- <cmd>` does today: a one-off pod from that image |
+| several services | Refuses: one line, then one `next:` line listing the services, comma-separated and sorted |
+| a tie with another image of the same context length | Refuses: one line, then `next: slipfork exec <image> -- …` listing the tied images, sorted |
+| no image matches the cwd | Refuses: one line, then one `next:` line listing the valid targets, services then images, each sorted; with no Forkfile, the existing no-Forkfile remedy |
+
+A not-running service or world gives the same result as naming it today, so `no-world` applies when no world or fork row exists. `slipfork exec web -- <cmd>` is unchanged, `slipfork exec web` without `--` still points to `slipfork shell web`, and `slipfork shell <target>` keeps its required target (§6). Bare `slipfork exec` without `--` keeps its existing usage refusal, and every refusal here is a `--json` error `{"error":{code,message,next}}` using the existing `ambiguous-target` (several services, ties) or `no-target` (no match) code. The match lives in the daemon's `ExecResolve` (`daemon/lifecycle/stream.rs`), fed by a build-context field the world plan adds to `ExecDecl` (`daemon/lifecycle/plan.rs`), and the project root comes from the existing `project_param` resolver.
+
 ```bash
 slipfork exec api -- uv run ipython               # interactive REPL on a real PTY
+cd notes && slipfork exec -- uv add 'psycopg[binary]'   # image notes (context .)
 echo 'select 1;' | slipfork exec pg -- psql -tA   # piped stdin still streams
 slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.isatty())'  # False
 ```
