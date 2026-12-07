@@ -139,10 +139,16 @@ impl Palette {
         self.tint(text, "1")
     }
 
-    /// A redacted secret: dim yellow.
+    /// The masked value of a set secret (`[REDACTED]` in `secret list` and `env`): a dedicated
+    /// violet, 256-colour 98 (`#875fd7`).
+    ///
+    /// Its own role on purpose: a masked secret is neither a warning (yellow `33`) nor receded
+    /// metadata (`meta` grey 244). Its contrast is about 4.65:1 on black and 4.52:1 on white, so
+    /// it clears the 4.5:1 text threshold on both dark and light terminals. Never SGR `2`. Like every role it is the exact input text when colour is off
+    /// (`NO_COLOR`, `TERM=dumb`, a pipe, `--json`).
     #[must_use]
     pub fn redacted(self, text: &str) -> String {
-        self.tint(text, "2;33")
+        self.tint(text, "38;5;98")
     }
 
     /// A command a human can copy: bold green.
@@ -355,6 +361,7 @@ mod tests {
         assert_eq!(palette.meta("x"), "\u{1b}[38;5;244mx\u{1b}[0m");
         assert_eq!(palette.next("x"), "\u{1b}[36mx\u{1b}[0m");
         assert_eq!(palette.warn("x"), "\u{1b}[33mx\u{1b}[0m");
+        assert_eq!(palette.redacted("x"), "\u{1b}[38;5;98mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Header, "x"), "\u{1b}[1mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Added, "x"), "\u{1b}[32mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Removed, "x"), "\u{1b}[31mx\u{1b}[0m");
@@ -369,6 +376,7 @@ mod tests {
             plain.ready("x"),
             plain.error_bold("x"),
             plain.meta("x"),
+            plain.redacted("x"),
             plain.next("x"),
             plain.diff(DiffRole::Added, "x"),
         ] {
@@ -381,6 +389,16 @@ mod tests {
     fn the_secondary_role_is_one_grey_and_never_sgr_two() {
         assert!(!Palette::new(true).meta("x").contains("\u{1b}[2m"));
         assert_eq!(Palette::new(false).meta("○"), "○");
+    }
+
+    #[test]
+    fn the_redacted_role_is_its_own_hue_and_never_sgr_two() {
+        let redacted = Palette::new(true).redacted("x");
+        assert_eq!(redacted, "\u{1b}[38;5;98mx\u{1b}[0m");
+        assert!(
+            !redacted.contains("[2m") && !redacted.contains("[2;"),
+            "{redacted:?}"
+        );
     }
 
     #[test]
