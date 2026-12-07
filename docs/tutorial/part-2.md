@@ -4,9 +4,9 @@ This tutorial begins where part 1 left off. In this part we add a PostgreSQL dat
 
 ## The database
 
-Let's declare the database before the code that uses it. Replace the contents of `notes/Forkfile` with the following:
+Let's declare the database before the code that uses it. Replace the contents of `Forkfile` with the following:
 
-```forkfile title="notes/Forkfile"
+```forkfile title="Forkfile"
 # forkfile: 0.1
 
 # a PostgreSQL 18 pod named pg
@@ -21,7 +21,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image notes . {
+image api api {
     # attach the env group to this image's services
     use env common
 
@@ -44,18 +44,18 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     notes    cached  62ms
+✓ [1/4] image     api      cached  18ms
 → [3/4] setup     uv sync  running
-  ┃ Resolved 15 packages in 4ms
-  ┃ Checked 15 packages in 0.62ms
-✓ [2/4] resource  pg       ready  2.0s
-✓ [3/4] setup     uv sync  ready  2.6s
+  ┃ Resolved 15 packages in 3ms
+  ┃ Checked 15 packages in 0.47ms
+✓ [3/4] setup     uv sync  ready  845ms
+✓ [2/4] resource  pg       ready  1.2s
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.4s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.7s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -71,24 +71,35 @@ Now let's look at the world. Each command below is preceded by a comment that sa
 ```console
 # list what is running in this world
 $ slipfork ps
+```
+
+```text
 ● notes  ~/notes
   ├─ http://notes.localhost
   │  └─ /  ->  web  running
   └─ support
      └─ postgres 18  pg  running
-
-# ask PostgreSQL for the database we declared, from inside the pg pod
-$ slipfork exec pg -- psql -tA -c 'select current_database();'
-postgres
 ```
 
-`psql` with no database named prints the default, `postgres`; the app connects to `app_db` through `DATABASE_URL`. You run one query here, and the code runs the other.
+```console
+# ask the app_db database a question from its own shell
+$ echo 'select current_database()' | slipfork shell app_db
+```
+
+```text
+ current_database
+------------------
+ app_db
+(1 row)
+```
+
+`slipfork shell` gives an interactive shell on the database, and piping a query into it runs the query and exits. The app connects to `app_db` through `DATABASE_URL`, and you ran one query here while the code runs the other.
 
 ### Connecting from the API
 
-Now let's use the database from the API. Replace the contents of `notes/app.py` with the following:
+Now let's use the database from the API. Replace the contents of `api/app.py` with the following:
 
-```python title="notes/app.py"
+```python title="api/app.py"
 import os
 
 import psycopg
@@ -114,10 +125,12 @@ def db():
 
 The endpoint reads `DATABASE_URL` from the environment and opens a connection with psycopg, the PostgreSQL driver. The code never names a host or a password, because Slipfork injects the URL when the world boots.
 
-Add the driver that the endpoint imports:
+Add the driver that the endpoint imports, from the `api` folder:
 
 ```console
+$ cd api
 $ uv add "psycopg[binary]"
+$ cd ..
 ```
 
 Boot the world again:
@@ -127,27 +140,27 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     notes    cached  19ms
-✓ [2/4] resource  pg       ready  509ms
+✓ [1/4] image     api      cached  16ms
+✓ [2/4] resource  pg       ready  450ms
 → [3/4] setup     uv sync  running
-  ┃ Resolved 18 packages in 4ms
-  ┃    Building notes @ file:///project
-  ┃       Built notes @ file:///project
+  ┃ Resolved 18 packages in 3ms
+  ┃    Building api @ file:///project
+  ┃       Built api @ file:///project
   ┃ Downloading psycopg-binary (3.7MiB)
   ┃  Downloaded psycopg-binary
-  ┃ Prepared 3 packages in 233ms
-  ┃ Uninstalled 1 package in 0.97ms
-  ┃ Installed 3 packages in 61ms
-  ┃  ~ notes==0.1.0 (from file:///project)
+  ┃ Prepared 3 packages in 204ms
+  ┃ Uninstalled 1 package in 0.98ms
+  ┃ Installed 3 packages in 41ms
+  ┃  ~ api==0.1.0 (from file:///project)
   ┃  + psycopg==3.3.9
   ┃  + psycopg-binary==3.3.9
-✓ [3/4] setup     uv sync  ready  3.9s
+✓ [3/4] setup     uv sync  ready  1.2s
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.7s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.1s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -159,17 +172,19 @@ What happened is this:
 
 #### Seeing it work
 
-Ask the API for the `version` key that your query returns. The grep keeps only that key and the start of its PostgreSQL value:
+Ask the API for the `version` key that your query returns. `jq` prints the whole answer, with the PostgreSQL version in it:
 
 ```console
-$ curl -s http://notes.localhost/api/db | grep -o '"version":"PostgreSQL'
+$ curl -s http://notes.localhost/api/db | jq
 ```
 
 ```text
-"version":"PostgreSQL
+{
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}
 ```
 
-You should see `"version":"PostgreSQL` in the output, which came from the database the world started. It worked!
+You should see a `version` key whose value starts with `PostgreSQL`, which came from the database the world started. It worked!
 
 !!! question "Different error?"
 
@@ -185,6 +200,6 @@ Every change in this tutorial follows the same loop:
 
 1. Change the Forkfile or the code.
 2. Boot the world again.
-3. Check the answer with curl.
+3. Check the answer with `curl` and `jq`.
 
 When you're comfortable with an API that reaches its own database, read part 3 to put a SvelteKit front end on the same domain.

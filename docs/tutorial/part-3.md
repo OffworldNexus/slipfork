@@ -4,7 +4,7 @@ This tutorial begins where part 2 left off. In this part we add a SvelteKit fron
 
 ## The front end
 
-Let's scaffold the front end inside `notes` with the SvelteKit CLI. The flags skip every prompt and install nothing yet; we install in a moment:
+Let's scaffold the front end inside the project folder with the SvelteKit CLI. It needs Node.js 22, which ships `npx`. The flags skip every prompt and install nothing yet, because the world installs the dependencies on the first boot:
 
 ```console
 $ npx sv create front --template minimal --types ts --no-add-ons --no-install --package-manager pnpm
@@ -16,31 +16,27 @@ sv creates a `front` folder with a minimal SvelteKit app in TypeScript. It is a 
 
 sv already wrote `front/pnpm-workspace.yaml` when it created the app, so there is nothing to add:
 
-```yaml title="notes/front/pnpm-workspace.yaml"
+```yaml title="front/pnpm-workspace.yaml"
 engineStrict: true
 allowBuilds:
   esbuild: true
 ```
 
-`engineStrict` makes pnpm refuse a Node or pnpm version the project does not support. `allowBuilds` is pnpm's allow-list for dependency build scripts, which pnpm blocks by default; sv has already approved esbuild's.
+`engineStrict` makes pnpm refuse a Node or pnpm version the project does not support.
 
-Install the front's dependencies once:
+`allowBuilds` is pnpm's allow-list for dependency build scripts, and sv has already approved esbuild's build script. pnpm runs inside the world, which installs into its own `node_modules` rather than the checkout's, so this is the approval the world's install uses.
 
-```console
-$ pnpm --dir front install
-```
-
-pnpm writes `pnpm-lock.yaml`, and every later boot installs from it.
+You don't run `pnpm install` on the host. The first boot below runs it inside the world, and it writes `front/pnpm-lock.yaml` into your checkout, so every later boot installs from that lockfile.
 
 !!! note "Philosophy"
 
-    The front keeps its own `node_modules`, inside the world, and never shares your checkout's copy. A host pnpm add still reaches the pods on the next boot, because the world re-installs from the lockfile.
+    The world installs the front's dependencies into its own store, and the pods use that installed copy instead of a `node_modules` in your checkout.
 
 ### Give the front its image
 
-Create a file `notes/front/Dockerfile` with the following content:
+Create a file `front/Dockerfile` with the following content:
 
-```dockerfile title="notes/front/Dockerfile"
+```dockerfile title="front/Dockerfile"
 # Node runs the Vite dev server
 FROM node:22-slim
 
@@ -48,16 +44,16 @@ FROM node:22-slim
 RUN corepack enable
 
 # the front's checkout is mounted here
-WORKDIR /project/front
+WORKDIR /project
 ```
 
 The front's image is Node, as the API's image is Python. corepack turns on the pnpm version the project pins, so the pod runs the same pnpm that the lockfile was written with.
 
 ### Route the domain
 
-Now the Forkfile grows a second image. Replace the contents of `notes/Forkfile` with the following:
+Now the Forkfile grows a second image. Replace the contents of `Forkfile` with the following:
 
-```forkfile title="notes/Forkfile"
+```forkfile title="Forkfile"
 # forkfile: 0.1
 
 postgres pg {
@@ -70,7 +66,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image notes . {
+image api api {
     use env common
 
     service web {
@@ -83,7 +79,7 @@ image notes . {
     }
 }
 
-image frontend ./front {
+image front front {
     service front {
         port 5173
         # the catch-all route; the longest match wins, so /api still reaches web
@@ -97,37 +93,55 @@ image frontend ./front {
 
 `/api` goes to the API with its prefix kept; `/` goes to the front, and the longest match keeps `/api` away from it.
 
-Your project should now look like:
+Your project should now look like, before the first boot:
 
 ```text
 notes
-├── Dockerfile
+├── .slipfork
+│   ├── setup-80a961258cf2d05b.stamp
+│   └── setup-writes.json
 ├── Forkfile
-├── README.md
-├── app.py
-├── front
-│   ├── Dockerfile
-│   ├── README.md
-│   ├── package.json
-│   ├── pnpm-lock.yaml
-│   ├── pnpm-workspace.yaml
-│   ├── src
-│   ├── static
-│   ├── tsconfig.json
-│   └── vite.config.ts
-├── pyproject.toml
-├── src
-│   └── notes
-└── uv.lock
+├── api
+│   ├── .python-version
+│   ├── Dockerfile
+│   ├── README.md
+│   ├── app.py
+│   ├── pyproject.toml
+│   ├── src
+│   │   └── api
+│   │       └── __init__.py
+│   └── uv.lock
+└── front
+    ├── .gitignore
+    ├── .vscode
+    │   └── extensions.json
+    ├── Dockerfile
+    ├── README.md
+    ├── package.json
+    ├── pnpm-workspace.yaml
+    ├── src
+    │   ├── app.d.ts
+    │   ├── app.html
+    │   ├── lib
+    │   │   ├── assets
+    │   │   │   └── favicon.svg
+    │   │   └── index.ts
+    │   └── routes
+    │       ├── +layout.svelte
+    │       └── +page.svelte
+    ├── static
+    │   └── robots.txt
+    ├── tsconfig.json
+    └── vite.config.ts
 
-6 directories, 13 files
+12 directories, 25 files
 ```
 
 ### Write the front's page
 
-The scaffold's page is a placeholder, so let's replace it with one of our own. Create `notes/front/src/routes/+page.svelte` with the following content:
+The scaffold's page is a placeholder, so let's replace it with one of our own. Create `front/src/routes/+page.svelte` with the following content:
 
-```svelte title="notes/front/src/routes/+page.svelte"
+```svelte title="front/src/routes/+page.svelte"
 <script lang="ts">
   import { onMount } from 'svelte';
 
@@ -156,59 +170,62 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     notes         cached  31ms
-✓ [2/7] image     frontend      cached  17ms
-✓ [3/7] resource  pg            ready  758ms
+✓ [1/7] image     api           cached  30ms
+✓ [2/7] image     front         cached  21ms
+✓ [3/7] resource  pg            ready  1.3s
 → [5/7] setup     pnpm install  running
   ┃ ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
-  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
-  │ Progress: resolved 1, reused 0, downloaded 0, added 0
-  │ Packages are copied from the content-addressable store to the virtual store.
-  │   Content-addressable store is at: /opt/slipfork/cache/node/pnpm/v11
-  │   Virtual store is at:             node_modules/.pnpm
-  │ Progress: resolved 54, reused 53, downloaded 1, added 54, done
-  │ Packages: +54 (98% reused)
-  │ ↓+++++++++++++++++++++++++++++++++++++++++++++++++++++
 → [4/7] setup     uv sync       running
   ┃ Resolved 18 packages in 4ms
-  ┃ Checked 17 packages in 0.43ms
-  │ ✓ Lockfile passes supply-chain policies
-  │ ✓ 1 project script ran: . prepare
-  │ · Lockfile is up to date, resolution step is skipped
-  │ Done in 4.8s using pnpm v12.26.0
-✓ [5/7] setup     pnpm install  ready  9.7s
-✓ [4/7] setup     uv sync       ready  12.0s
-→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 9:09:32 AM [vite] (ssr) connected.
-  │ 9:09:32 AM [vite] (client) Forced re-optimization of dependencies
-  │   VITE v8.4.1  ready in 3201 ms
-  │   ➜  Local:   http://localhost:5173/
-  │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  4.0s
+  ┃ Checked 17 packages in 0.49ms
+✓ [4/7] setup     uv sync       ready  1.7s
+  ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [6/7] start     web           running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.4s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.3s
+  │ Progress: resolved 0, reused 1, downloaded 0, added 0
+  │ Packages are copied from the content-addressable store to the virtual store.
+  │   Content-addressable store is at: /opt/slipfork/cache/node/pnpm/v11
+  │   Virtual store is at:             node_modules/.pnpm
+  │ [WARN] These package permissions matched no dependency: esbuild. The permissions are kept for future installs.
+  │ Progress: resolved 53, reused 53, downloaded 0, added 53, done
+  │ Packages: +53 (100% reused)
+  │ +++++++++++++++++++++++++++++++++++++++++++++++++++++
+  │ ✓ 1 project script ran: . prepare
+  │ · 2 dependencies have newer versions: @sveltejs/adapter-auto and typescript (see "pnpm outdated")
+  │ Done in 4.7s using pnpm v12.26.0
+✓ [5/7] setup     pnpm install  ready  12.1s
+→ [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
+  │ 3:30:23 PM [vite] (ssr) connected.
+  │ 3:30:24 PM [vite] (client) Forced re-optimization of dependencies
+  │   VITE v8.4.1  ready in 3223 ms
+  │   ➜  Local:   http://localhost:5173/
+  │   ➜  Network: http://10.0.2.100:5173/  tap0
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.9s
 ✓ Ready -> http://notes.localhost
 ```
 
 What happened is this:
 
-* Slipfork used the cached images.
-* It installed each image's dependencies once, from its lockfile.
+* Slipfork used the cached `api` and `front` images.
+* The front's `pnpm install` ran inside the world and wrote `front/pnpm-lock.yaml` into your checkout.
+* It installed the API's dependencies from `api/uv.lock` with `uv sync`.
 * It started `web` and `front` in their own pods.
 * It routed `/api` to `web` and the rest of the domain to `front`.
 
 The API still answers under its prefix. Ask for the key you wrote in part 2:
 
 ```console
-$ curl -s http://notes.localhost/api/db | grep -o '"version":"PostgreSQL'
+$ curl -s http://notes.localhost/api/db | jq
 ```
 
 ```text
-"version":"PostgreSQL
+{
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}
 ```
 
 Go to `http://notes.localhost/` and you should see Notes, with the version from `/api/db` under the heading once the browser has run the fetch. The server sends the heading in its first response, so curl can check it too:

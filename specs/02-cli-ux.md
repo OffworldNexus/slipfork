@@ -285,7 +285,7 @@ A not-running service or world gives the same result as naming it today, so `no-
 ```bash
 slipfork exec api -- uv run ipython               # interactive REPL on a real PTY
 cd notes && slipfork exec -- uv add 'psycopg[binary]'   # image notes (context .)
-echo 'select 1;' | slipfork exec pg -- psql -tA   # piped stdin still streams
+echo 'select 1;' | slipfork shell app_db          # piped stdin still streams into psql
 slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.isatty())'  # False
 ```
 
