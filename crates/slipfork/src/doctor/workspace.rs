@@ -2,15 +2,18 @@
 //!
 //! Pure: the mount table and a writability predicate are injected, and this module only filters
 //! the table and renders what it keeps. Container-runtime and snap storage is excluded because it
-//! is Btrfs the user never works in; any other loop-mounted Btrfs, such as a workspace image, stays.
+//! is Btrfs a project cannot use: every mount under `/snap` goes, by path, loop-backed or not. Any
+//! other loop-mounted Btrfs, such as a workspace image in the home folder, stays.
 
 use std::path::{Path, PathBuf};
 
 use crate::mounts::{MountEntry, entry_for};
 use crate::ui::report::Palette;
 
-/// Mount points under container-runtime storage: Btrfs, but never a user workspace.
-const NOISE_PREFIXES: [&str; 6] = [
+/// Mount points under container-runtime or snap storage: Btrfs, but never a user workspace.
+const NOISE_PREFIXES: [&str; 8] = [
+    "/snap",
+    "/var/lib/snapd",
     "/var/lib/docker",
     "/var/lib/containers",
     "/var/lib/containerd",
@@ -131,12 +134,10 @@ fn is_effective(entries: &[MountEntry], entry: &MountEntry) -> bool {
     entry_for(entries, &entry.point).is_some_and(|top| std::ptr::eq(top, entry))
 }
 
-/// Container-runtime and snap storage. Snap loop images are excluded only when they are snap
-/// mounts, so a workspace image loop-mounted from the home directory stays listed.
+/// Container-runtime and snap storage, judged by mount point alone: a workspace image
+/// loop-mounted from the home directory stays listed, a Btrfs mount under `/snap` never is.
 fn is_noise(entry: &MountEntry) -> bool {
     let point = entry.point.as_path();
-    let snap_loop = entry.source.starts_with("/dev/loop")
-        && (point.starts_with("/snap") || point.starts_with("/var/lib/snapd"));
     let runtime_root = RUNTIME_ROOTS.iter().any(|root| point.starts_with(root));
     let runtime_component = runtime_root
         && point.components().any(|component| {
@@ -145,8 +146,7 @@ fn is_noise(entry: &MountEntry) -> bool {
                 .to_str()
                 .is_some_and(|name| NOISE_COMPONENTS.contains(&name))
         });
-    snap_loop
-        || runtime_component
+    runtime_component
         || NOISE_PREFIXES
             .iter()
             .any(|prefix| point.starts_with(prefix))
@@ -174,7 +174,7 @@ mod tests {
     /// the home directory (also a Btrfs under a `docker` name, which stays listed), writable and
     /// read-only Btrfs data disks, an escaped path, a Btrfs mount shadowed by a later tmpfs, and
     /// the runtime stacks (overlay, Btrfs under docker, rootless and podman stores, snap squashfs
-    /// and a loop Btrfs under `/snap`).
+    /// a loop Btrfs under `/snap`, and a non-loop Btrfs disk under `/snap`).
     const HOST: &str = "\
 29 1 253:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw,errors=remount-ro
 30 29 8:2 / /home rw,relatime shared:12 - ext4 /dev/vdb1 rw
@@ -193,16 +193,21 @@ mod tests {
 43 29 8:16 /@data /mnt/data rw,noatime shared:31 - btrfs /dev/sdb1 rw
 44 29 8:64 / /mnt/shadowed rw - btrfs /dev/sde1 rw
 45 29 0:61 / /mnt/shadowed rw - tmpfs tmpfs rw
+46 29 8:80 / /snap/data rw,relatime - btrfs /dev/sdf1 rw
+47 29 8:81 / /snapshots rw,relatime - btrfs /dev/sdf2 rw
 ";
 
     /// The paths this user may write; `/mnt/sealed` is a Btrfs mount owned by root.
-    const WRITABLE: [&str; 6] = [
+    const WRITABLE: [&str; 9] = [
         "/home/u/slipfork",
         "/home/u/docker/ws",
         "/mnt/data",
         r"/mnt/my drive\data",
         "/mnt/shadowed",
         "/var/lib/podman/storage",
+        "/snap/pkg/9",
+        "/snap/data",
+        "/snapshots",
     ];
 
     #[test]
@@ -218,9 +223,11 @@ mod tests {
                 PathBuf::from("/home/u/docker/ws"),
                 PathBuf::from(r"/mnt/my drive\data"),
                 PathBuf::from("/mnt/data"),
+                PathBuf::from("/snapshots"),
             ],
             "a point sits where its effective (last stacked) mount sits; the shadowed point and \
-             the runtime store stay out even though writable"
+             the runtime store and every `/snap` mount, loop-backed or not, stay out even though \
+             writable, while the sibling `/snapshots` is not under `/snap`"
         );
     }
 
@@ -236,8 +243,9 @@ mod tests {
                 PathBuf::from(r"/mnt/my drive\data"),
                 PathBuf::from("/mnt/sealed"),
                 PathBuf::from("/mnt/data"),
+                PathBuf::from("/snapshots"),
             ],
-            "archive is ro, the docker and podman stores and snap mounts are noise, \
+            "archive is ro, the docker and podman stores and every /snap mount are noise, \
              /mnt/shadowed is covered by a later tmpfs, and /mnt/data is listed once"
         );
     }
@@ -250,7 +258,7 @@ mod tests {
             .expect("mounts exist");
         assert_eq!(
             plain,
-            "     Btrfs mounts: ~/slipfork · ~/docker/ws · /mnt/my drive\\data · /mnt/sealed · /mnt/data"
+            "     Btrfs mounts: ~/slipfork · ~/docker/ws · /mnt/my drive\\data · /mnt/sealed · /mnt/data · +1 more"
         );
         assert!(
             !plain.contains('\u{1b}'),

@@ -18,6 +18,7 @@ use slipfork_world::{
 use super::HostEnv;
 use super::heads::{ImageHead, WorldHeads};
 use super::supervise::Emitter;
+use crate::daemon::lease::setup_writes::Journal;
 pub(crate) use nodes::node_envs_ready;
 pub(crate) use rootfs::uv_envs_ready;
 
@@ -74,6 +75,8 @@ pub(super) struct WorldRuntime {
     counter: AtomicUsize,
     total_steps: usize,
     emitter: Arc<Mutex<Emitter>>,
+    /// The lockfiles this boot's setup steps wrote, journaled for the daemon's checkout guard.
+    setup_writes: Journal,
 }
 
 /// The caller-injected inputs one world boot needs; every path and host fact is composed once.
@@ -255,6 +258,7 @@ impl WorldRuntime {
             layout,
             world,
             project: project.to_path_buf(),
+            setup_writes: Journal::new(project),
             features,
             resolved_env,
             uv_world,

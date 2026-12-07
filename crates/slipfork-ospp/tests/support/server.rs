@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hpke::aead::AesGcm256;
+use hpke::aead::{AeadCtxS, AesGcm256};
 use hpke::kdf::HkdfSha256;
 use hpke::kem::{DhP256HkdfSha256, Kem};
 use hpke::rand_core::{TryCryptoRng, TryRng};
@@ -327,6 +327,9 @@ impl Shared {
 
     fn handle_dump(self: &Arc<Self>, mut stream: TcpStream) {
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+        // Each sealed frame is one write; Nagle would hold its tail segment for
+        // the peer's delayed ACK and stall a streamed dump between frames.
+        let _ = stream.set_nodelay(true);
         let mut reader = BufReader::new(match stream.try_clone() {
             Ok(clone) => clone,
             Err(_) => return,
@@ -358,33 +361,52 @@ impl Shared {
             let _ = Self::respond(&mut stream, 404, b"unknown dump token");
             return;
         };
-        match seal_dump(
-            &entry.public_key,
-            &entry.subscription_id,
-            &entry.resource,
-            &entry.bytes,
-        ) {
-            Ok(body) => {
-                let _ = Self::respond(&mut stream, 200, &body);
-            }
-            Err(_) => {
-                let _ = Self::respond(&mut stream, 500, b"sealing failure");
-            }
+        let mut sealer =
+            match DumpSealer::new(&entry.public_key, &entry.subscription_id, &entry.resource) {
+                Ok(sealer) => sealer,
+                Err(_) => {
+                    let _ = Self::respond(&mut stream, 500, b"sealing failure");
+                    return;
+                }
+            };
+        // The length is exact before any frame is sealed, so the status line and
+        // headers leave immediately and the client reads frames as they are produced
+        // instead of waiting on the whole payload to be sealed first.
+        let length = sealer.content_length(entry.bytes.len());
+        if Self::write_head(&mut stream, 200, length).is_err() {
+            return;
         }
+        let _ = sealer.write_to(&mut stream, &entry.bytes);
+        let _ = stream.flush();
+    }
+
+    /// Drop a subscription from both the live push table and the observed state.
+    fn forget_subscription(&self, id: &str) {
+        lock(&self.subscriptions).remove(id);
+        lock(&self.state).subscriptions.remove(id);
     }
 
     fn respond(stream: &mut TcpStream, status: u16, body: &[u8]) -> std::io::Result<()> {
+        Self::write_head(stream, status, body.len())?;
+        stream.write_all(body)?;
+        stream.flush()
+    }
+
+    /// Status line and headers, written in one `write` so the response starts at once.
+    fn write_head(
+        stream: &mut TcpStream,
+        status: u16,
+        content_length: usize,
+    ) -> std::io::Result<()> {
         let reason = match status {
             200 => "OK",
             404 => "Not Found",
             _ => "Internal Server Error",
         };
-        write!(
-            stream,
-            "HTTP/1.1 {status} {reason}\r\ncontent-length: {}\r\ncontent-type: application/octet-stream\r\nconnection: close\r\n\r\n",
-            body.len()
-        )?;
-        stream.write_all(body)?;
+        let head = format!(
+            "HTTP/1.1 {status} {reason}\r\ncontent-length: {content_length}\r\ncontent-type: application/octet-stream\r\nconnection: close\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes())?;
         stream.flush()
     }
 }
@@ -576,12 +598,13 @@ impl<'a> Session<'a> {
                 nonce: hex::encode(server_nonce),
             },
         })?;
-        let response = match self.read()? {
+        let response = match self.read_handshake_frame()? {
             Some(ClientFrame::AuthResponse { response }) => response,
-            _ => {
+            Some(_) => {
                 self.send_error(None, "bad_frame", "expected auth_response")?;
                 return Err(OsppError::Protocol("expected auth_response".to_owned()));
             }
+            None => return Ok(()),
         };
         self.record("auth_response");
         self.authenticate_response(&server_nonce, &response, false)?;
@@ -641,10 +664,7 @@ impl<'a> Session<'a> {
                     forkfile,
                     claims,
                 } => self.subscribe(&outbound, (id, remote, encryption, forkfile, claims))?,
-                ClientFrame::Unsubscribe { id } => {
-                    lock(&self.shared.subscriptions).remove(&id);
-                    lock(&self.shared.state).subscriptions.remove(&id);
-                }
+                ClientFrame::Unsubscribe { id } => self.shared.forget_subscription(&id),
                 ClientFrame::DumpRequest {
                     id,
                     subscription_id,
@@ -681,11 +701,6 @@ impl<'a> Session<'a> {
         }
         let config = lock(&self.shared.config).clone();
         let resolved = resolve_components(&config, &claims);
-        let components = seal_components(&resolved, &encryption.public_key)?;
-        self.send(&ServerFrame::EnvResolved {
-            id: id.clone(),
-            components,
-        })?;
         let record = SubscriptionRecord {
             id: id.clone(),
             remote,
@@ -693,6 +708,9 @@ impl<'a> Session<'a> {
             claims,
             public_key: encryption.public_key,
         };
+        // Register before `env_resolved` leaves the socket: the client's `subscribe()`
+        // returns as soon as it reads that frame, and the test then inspects the
+        // recorded subscription and pushes updates, so both maps must already hold it.
         lock(&self.shared.subscriptions).insert(
             id.clone(),
             ActiveSubscription {
@@ -700,8 +718,19 @@ impl<'a> Session<'a> {
                 outbound: outbound.clone(),
             },
         );
-        lock(&self.shared.state).subscriptions.insert(id, record);
-        Ok(())
+        lock(&self.shared.state)
+            .subscriptions
+            .insert(id.clone(), record.clone());
+        let sent = seal_components(&resolved, &record.public_key).and_then(|components| {
+            self.send(&ServerFrame::EnvResolved {
+                id: id.clone(),
+                components,
+            })
+        });
+        if sent.is_err() {
+            self.shared.forget_subscription(&id);
+        }
+        sent
     }
 
     fn dump(
@@ -770,16 +799,17 @@ impl<'a> Session<'a> {
             },
         })?;
 
-        let (altcha, hostname, response) = match self.read()? {
+        let (altcha, hostname, response) = match self.read_handshake_frame()? {
             Some(ClientFrame::PairBegin {
                 altcha,
                 hostname,
                 response,
             }) => (altcha, hostname, response),
-            _ => {
+            Some(_) => {
                 self.send_error(None, "bad_frame", "expected pair_begin")?;
                 return Err(OsppError::Protocol("expected pair_begin".to_owned()));
             }
+            None => return Ok(()),
         };
         self.record("pair_begin");
         if !altcha_solution_matches(&altcha, &salt, &challenge) {
@@ -829,6 +859,28 @@ impl<'a> Session<'a> {
                 Ok(None) => {}
                 Ok(Some(_)) => {}
                 Err(_) => return Ok(()),
+            }
+        }
+    }
+
+    /// Wait for the client's next handshake frame.
+    ///
+    /// `read()` yields `None` on every poll slice, so a handshake step cannot treat
+    /// that as "wrong frame": a slow client (an altcha solve under load) would be
+    /// refused as a protocol violation. This loops until a frame arrives, gives up
+    /// after `IO_TIMEOUT`, and returns `None` once the server is stopping so the
+    /// session can end quietly.
+    fn read_handshake_frame(&mut self) -> Result<Option<ClientFrame>, OsppError> {
+        let deadline = Instant::now() + IO_TIMEOUT;
+        loop {
+            if self.shared.stop.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            if let Some(frame) = self.read()? {
+                return Ok(Some(frame));
+            }
+            if Instant::now() >= deadline {
+                return Err(OsppError::Timeout);
             }
         }
     }
@@ -983,37 +1035,87 @@ fn seal_secret(
         .map(|sealed| STANDARD.encode(sealed))
 }
 
-/// Server-side sealed dump stream: `info = "ospp-v1-dump"`,
-/// `aad = "<subscription_id>:<resource>"`, and a mandatory `len = 0` EOF frame.
+/// Plaintext bytes per sealed dump frame.
+const DUMP_CHUNK: usize = 64 * 1024;
+/// AES-256-GCM authentication tag length (RFC 9180).
+const AEAD_TAG_LEN: usize = 16;
+
+/// Server-side sealed dump stream for one recipient and one resource.
+///
+/// Wire format: `info = "ospp-v1-dump"`, `aad = "<subscription_id>:<resource>"`,
+/// the encapsulated key, then one `u32 BE length + ciphertext + tag` frame per
+/// 64 KiB chunk, closed by a mandatory `len = 0` EOF frame. The HPKE context is
+/// set up once (a single ECDH); frames are then sealed on demand so a caller can
+/// stream them to the socket as they are produced.
+pub struct DumpSealer {
+    enc: Vec<u8>,
+    context: AeadCtxS<AesGcm256, HkdfSha256, DhP256HkdfSha256>,
+    aad: String,
+}
+
+impl DumpSealer {
+    /// Set up the sender context for `public_key_hex` and this dump's AAD.
+    pub fn new(
+        public_key_hex: &str,
+        subscription_id: &str,
+        resource: &str,
+    ) -> Result<Self, OsppError> {
+        let public_key = recipient_public(public_key_hex)?;
+        let mut rng = FilledRng::new(256)?;
+        let (enc, context) = setup_sender_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
+            &OpModeS::Base,
+            &public_key,
+            DUMP_INFO,
+            &mut rng,
+        )
+        .map_err(|error| OsppError::Hpke(error.to_string()))?;
+        Ok(Self {
+            enc: enc.to_bytes().as_slice().to_vec(),
+            context,
+            aad: format!("{subscription_id}:{resource}"),
+        })
+    }
+
+    /// Exact body length for a `plaintext_len`-byte dump, known before sealing starts.
+    pub fn content_length(&self, plaintext_len: usize) -> usize {
+        let chunks = plaintext_len.div_ceil(DUMP_CHUNK);
+        let frames = plaintext_len + chunks * (4 + AEAD_TAG_LEN) + 4 + AEAD_TAG_LEN;
+        self.enc.len() + frames
+    }
+
+    /// Write the encapsulated key, every data frame and the EOF frame to `out`.
+    pub fn write_to<W: Write>(&mut self, out: &mut W, plaintext: &[u8]) -> std::io::Result<()> {
+        out.write_all(&self.enc)?;
+        for chunk in plaintext.chunks(DUMP_CHUNK) {
+            self.write_frame(out, chunk)?;
+        }
+        self.write_frame(out, &[])
+    }
+
+    fn write_frame<W: Write>(&mut self, out: &mut W, plaintext: &[u8]) -> std::io::Result<()> {
+        let sealed = self
+            .context
+            .seal(plaintext, self.aad.as_bytes())
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let mut frame = Vec::with_capacity(4 + sealed.len());
+        frame.extend_from_slice(&(plaintext.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&sealed);
+        out.write_all(&frame)
+    }
+}
+
+/// Whole-buffer sealing of a dump, used by callers that verify a complete stream.
 pub fn seal_dump(
     public_key_hex: &str,
     subscription_id: &str,
     resource: &str,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, OsppError> {
-    let public_key = recipient_public(public_key_hex)?;
-    let mut rng = FilledRng::new(256)?;
-    let (enc, mut context) = setup_sender_with_rng::<AesGcm256, HkdfSha256, DhP256HkdfSha256>(
-        &OpModeS::Base,
-        &public_key,
-        DUMP_INFO,
-        &mut rng,
-    )
-    .map_err(|error| OsppError::Hpke(error.to_string()))?;
-    let aad = format!("{subscription_id}:{resource}");
-    let mut out = enc.to_bytes().as_slice().to_vec();
-    for chunk in plaintext.chunks(64 * 1024) {
-        let sealed = context
-            .seal(chunk, aad.as_bytes())
-            .map_err(|error| OsppError::Hpke(error.to_string()))?;
-        out.extend_from_slice(&(chunk.len() as u32).to_be_bytes());
-        out.extend_from_slice(&sealed);
-    }
-    let eof = context
-        .seal(&[], aad.as_bytes())
+    let mut sealer = DumpSealer::new(public_key_hex, subscription_id, resource)?;
+    let mut out = Vec::with_capacity(sealer.content_length(plaintext.len()));
+    sealer
+        .write_to(&mut out, plaintext)
         .map_err(|error| OsppError::Hpke(error.to_string()))?;
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out.extend_from_slice(&eof);
     Ok(out)
 }
 

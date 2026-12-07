@@ -65,7 +65,7 @@ Each `image` declares a rootfs and encloses the `service`s and hooks that run in
 | `image api ./backend { ... }` | Build in `./backend`; that directory is the default `workdir` |
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull OCI layers over HTTPS |
 | `arg KEY = <expr>` | Build-time value; `secret(...)` is rejected statically |
-| `service web { port 3000 }` | Exposes the running `web.port` and `web.name` to `arg` |
+| `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads them (see §5) |
 
 `arg` expressions read the same flat symbol namespace as `env`, so a service's running port flows straight into the `Dockerfile`:
 
@@ -87,7 +87,9 @@ image api . {
 }
 ```
 
-A service's `port` must be declared unconditionally in its body; a `port` inside `on dev` never satisfies `web.port`. An arg whose expression does not evaluate fails at `Forkfile:line:col`, naming the arg and the valid properties; no build arg is ever silently dropped.
+A service's `port` must be declared unconditionally in its body; a `port` inside `on dev` never satisfies `web.port`, `web.host` or `web.url`. An arg whose expression does not evaluate fails at `Forkfile:line:col`, naming the arg and the valid properties; no build arg is ever silently dropped.
+
+`web.host` and `web.url` are runtime values, so an `arg` that names either one fails statically at `Forkfile:line:col` with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
 
 `workdir`, `dockerfile` and `stage` override inside the block. Build-time `arg`s are never runtime `env`, and a secret-tainted `arg` in any `on` branch fails the file.
 
@@ -95,7 +97,13 @@ A service's `port` must be declared unconditionally in its body; a `port` inside
 
 `dev` is built in and active for every local command: it is the switch that bind-mounts the checkout at `/project`. `-F -dev` (or `--no-default-features`) drops it and runs each image's own `ENTRYPOINT`/`CMD` with no `/project` bind.
 
-With `dev`, a Dockerfile-built image overlays its live build context at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` see host edits immediately; an explicit `WORKDIR /project…` keeps that bind. A stage that never sets `WORKDIR` still runs from `/`, which cannot be overlaid, so a `dev` boot refuses before any pod starts (one line + `next:`); `-F -dev` keeps the image copy and its `WORKDIR`.
+With `dev`, a Dockerfile-built image overlays its live build context at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` see host edits immediately. A root-context image (`image notes .`) keeps its checkout bind (the `/project` bind of the checkout) under a `WORKDIR` at `/project`.
+
+A subfolder context (`image api ./api`) is overlaid at its `WORKDIR` even when that is `/project`, so `/project` shows `api/`'s files. Only a `WORKDIR` already at `/project/api`, or beneath it, needs no overlay, and an overlay at `/project` hides the checkout bind there.
+
+A stage that never sets `WORKDIR` still runs from `/`, which cannot be overlaid, so a `dev` boot refuses before any pod starts (one line + `next:`). A build context outside the checkout refuses the same way.
+
+`-F -dev` keeps the image copy and its `WORKDIR`.
 
 `features` declares extra switches and groups. The default base is `{dev} ∪ features.default`, and a group implies its members transitively, so `dev = [mail]` turns `mail` on whenever `dev` is on. `-F/--features` edits that set per command (`-F mail`, `-F +mail`, `-F -dev`, `-F dev,mail`), and `slipfork features` persists the same edits to `.slipfork/features.json`.
 
@@ -146,6 +154,55 @@ next: add 'policy public-read' inside 's3 assets' to enable 'cdn edge'
 A generator is **only** valid as the second argument of `secret`/`var`: token, length and encoding are a secret-material concern, not a config default. `??` takes a deterministic expression, so write `secret(SECRET_KEY, random_string(50))` — never `secret(SECRET_KEY) ?? random_string(50)`, which fails statically. Use `??` for deterministic config such as `var(THIRD_PARTY_API_URL) ?? "https://thirdparty.com"`.
 
 A double-quoted string interpolates with `"${<expr>}"`, so URLs compose without concatenation: `LOGIN_URL = "${self.url}/login"` or `"${self.scheme}://${dom_b.name}/api"`. Secret-tainted values print as `[REDACTED]` and zeroize on drop.
+
+### Service properties
+
+A service's loopback address reaches `env` as `web.host`, `web.port` and `web.url`, where `web` is the service id. `web.host` is `127.0.0.1` and `web.url` is `http://127.0.0.1:<port>`, so a sibling service calls it without a hard-coded port.
+
+`self.url` stays the public `<world>.localhost` URL, and `web.url` never leaves the world.
+
+| Property | Value | In `env` | In `arg` |
+| :--- | :--- | :---: | :---: |
+| `web.host` | `127.0.0.1` | yes | no (runtime) |
+| `web.port` | the declared `port` | yes | yes |
+| `web.url` | `http://127.0.0.1:<port>` | yes | no (runtime) |
+| `web.name` | unchanged | yes | yes |
+
+All three address properties need the service's unconditional `port`. A missing or conditional `port` fails at `Forkfile:line:col` with `next: declare 'port' unconditionally in service 'web'`. An unknown property such as `web.foo` fails at the same location and lists the valid ones: `web.host`, `web.port`, `web.url`, `web.name`.
+
+A fork resolves its own world's copy of the service, so the value always points inside that world.
+
+No readiness wait is added: `web.url` is a literal, so the boot DAG is unchanged. A consumer that calls the API at request time must tolerate an API that is not up yet.
+
+`run:` and hook commands gain no new token, and §7 is unchanged. In a command, `$web.url` is plain shell text, not a Forkfile token: the shell expands `$web` to empty.
+
+A command reads the value through the env var that the `env` entry defines, e.g. `$API_URL`.
+
+```forkfile
+# forkfile: 0.1
+
+image api . {
+  service web {
+    port 8000
+    route /api
+    run: @uv run uvicorn app.main:app --host 0.0.0.0 --port $port
+  }
+}
+
+image frontend ./frontend {
+  env {
+    API_URL = web.url
+  }
+
+  service front {
+    port 3000
+    route /
+    run: node server.js
+  }
+}
+```
+
+Server-side code in `front` reads `API_URL` from its environment and calls the API inside the world. Browsers keep using the public `self.url` and the `/api` route.
 
 ## 6. Ports, routes and domains
 
@@ -203,7 +260,7 @@ on mail {
 - **`before-start when changed(...)`:** hashes inputs against `.slipfork/` stamps, so an unchanged step skips in under 1 ms and the stamps travel into every fork.
 - **`@<tool>` auto-prequels:** `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go` and `@cargo` synthesize one deduplicated `(image, lockfile_dir)` install node.
 - **`@uv` writes the world's env, never the checkout:** the prequel syncs into `envs/<world>/<image>`, bound at `/opt/slipfork/venv`, and pods pin `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`, so they run the image's own Python. A `requires-python` the image cannot satisfy fails setup with one cause line plus `next:`.
-- **`@pnpm` / `@npm` / `@yarn` / `@bun` write the world's `node_modules`, never the checkout's:** in a `dev` world each install syncs into `envs/<world>/<image>.node[.<lockdir>]`, overmounted at `<workdir>/<lockdir>/node_modules` in every pod of that image, so a pod's `pnpm install` never replaces the host's tree and no pod reads a host `node_modules`. A host `pnpm install` is fine and is never read by a pod. The next `up` re-installs in the pods when `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml` (for example `allowBuilds`) or `.npmrc` changes, or when the env's install marker is missing. Pods pin their package-manager caches to the store-level `<store>/cache/node`, never their own `$HOME`. A non-`dev` world binds no checkout, so it gets no overmount.
+- **`@pnpm` / `@npm` / `@yarn` / `@bun` write the world's `node_modules`, never the checkout's:** in a `dev` world each install syncs into `envs/<world>/<image>.node[.<lockdir>]`, overmounted at the in-pod path of `<lockdir>/node_modules` in every pod of that image, so a pod's `pnpm install` never replaces the host's tree and no pod reads a host `node_modules`. A host `pnpm install` is fine and is never read by a pod. The next `up` re-installs in the pods when `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml` (for example `allowBuilds`) or `.npmrc` changes, or when the env's install marker is missing. Pods pin their package-manager caches to the store-level `<store>/cache/node`, never their own `$HOME`. A non-`dev` world binds no checkout, so it gets no overmount.
 - **`@<tool>` means "sync at boot":** the prequel marker belongs inside `on dev`, because it always synthesizes that deduplicated `uv sync` / `pnpm install` node — including dev dependencies. A hook treats `@<tool>` only as that boot-time prequel marker; the hook runner never rewrites it to a direct binary.
 - **Slipfork never rewrites `uv`:** `uv run` executes verbatim, so it syncs per `uv`'s own rules. A non-`dev` world should write `uv run --no-sync …` explicitly in `run:` and in `before-start`/`pre-deploy`/`post-deploy`/`failed-deploy`; `slipfork exec` is passed through untouched too.
 

@@ -9,12 +9,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use slipfork_forkfile::{
-    NODE_CACHE_DIR, NODE_POD_ENV, node_env_name, node_mount_target, node_tool_for_command,
-};
+use slipfork_forkfile::{NODE_CACHE_DIR, NODE_POD_ENV, node_env_name, node_tool_for_command};
 use slipfork_world::{Bind, BindSource, BootStep, PodEnv, StoreLayout, WorldEngine, WorldName};
 
 use super::WorldRuntime;
+use super::dev::{DevMount, host_path, node_target};
 use super::helpers::upsert_env;
 
 /// The fix for a node install pnpm refused because a dependency's build script is not allowed. pnpm
@@ -108,26 +107,34 @@ impl WorldRuntime {
     }
 
     /// The overmounts of `image`'s pods, computed from the plan alone. A non-dev world has none.
-    pub(super) fn node_mounts(&self, image: Option<&str>) -> Vec<NodeMount> {
+    pub(super) fn node_mounts(
+        &self,
+        image: Option<&str>,
+        dev: Option<&DevMount>,
+    ) -> Result<Vec<NodeMount>, String> {
         let Some(image) = image else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        self.node_dirs
-            .iter()
-            .filter(|(owner, _)| owner == image)
-            .map(|(owner, dir)| NodeMount {
-                target: node_mount_target(dir),
+        let mut mounts = Vec::new();
+        for (owner, dir) in self.node_dirs.iter().filter(|(owner, _)| owner == image) {
+            mounts.push(NodeMount {
+                target: node_target(dev, dir)?,
                 env: self
                     .layout
                     .world_env(&self.world, &node_env_name(owner, dir)),
-            })
-            .collect()
+            });
+        }
+        Ok(mounts)
     }
 
     /// The binds `image`'s dev pods get for node: the store-level cache, then one overmount per
     /// install directory. Each env subvolume is created here, and a checkout with no `node_modules`
     /// gets an empty mount point, the only thing this ever adds to the checkout.
-    pub(super) fn node_binds(&self, image: Option<&str>) -> Result<Vec<Bind>, String> {
+    pub(super) fn node_binds(
+        &self,
+        image: Option<&str>,
+        dev: Option<&DevMount>,
+    ) -> Result<Vec<Bind>, String> {
         let Some(image) = image else {
             return Ok(Vec::new());
         };
@@ -147,14 +154,19 @@ impl WorldRuntime {
                 .engine
                 .ensure_env(&self.world, &node_env_name(owner, dir))
                 .map_err(|error| error.to_string())?;
-            let point = self.project.join(dir).join("node_modules");
+            let target = node_target(dev, dir)?;
+            let point = host_path(dev, &self.project, &target).ok_or_else(|| {
+                format!(
+                    "no host directory backs `{target}`\nnext: keep the node install's directory inside the checkout"
+                )
+            })?;
             if fs::symlink_metadata(&point).is_err() {
                 fs::create_dir(&point)
                     .map_err(|error| format!("create `{}`: {error}", point.display()))?;
             }
             binds.push(Bind {
                 source: BindSource::Host(env),
-                destination: node_mount_target(dir),
+                destination: target,
                 read_only: false,
             });
         }

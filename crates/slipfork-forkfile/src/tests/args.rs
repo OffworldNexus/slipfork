@@ -72,7 +72,7 @@ fn an_unknown_service_property_names_the_arg_and_the_valid_properties() {
         "{rendered}"
     );
     assert!(
-        rendered.contains("next: use `web.` followed by one of `port`, `name`"),
+        rendered.contains("next: use `web.` followed by one of `host`, `port`, `url`, `name`"),
         "{rendered}"
     );
 }
@@ -116,9 +116,7 @@ fn a_port_scoped_to_an_on_branch_is_refused_not_silently_dropped() {
         "{rendered}"
     );
     assert!(
-        rendered.contains(
-            "next: declare `port 3000` unconditionally inside `service worker`, or use `worker.name`"
-        ),
+        rendered.contains("next: declare 'port' unconditionally in service 'worker'"),
         "{rendered}"
     );
 }

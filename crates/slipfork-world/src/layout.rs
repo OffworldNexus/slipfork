@@ -11,7 +11,7 @@ mod names;
 #[allow(unused_imports)]
 pub use family::{
     ForkDir, ForkFamily, ProjectScope, checkout_chain, fork_checkout, fork_checkouts, fork_family,
-    fork_under, fork_world_id, project_root,
+    fork_under, fork_world_id, project_dir, project_root,
 };
 pub(crate) use names::validate_name;
 pub use names::{ForkName, WorldName};

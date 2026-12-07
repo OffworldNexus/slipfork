@@ -268,6 +268,9 @@ fn old_style_daemon_server() {
 fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
     let scratch = Scratch::new("journey");
     let root = scratch.path();
+    // A project record without a Forkfile: the verbs reach the daemon, which owns the typed
+    // refusals this journey checks (a bare folder with no project refuses before any daemon).
+    fs::create_dir_all(root.join(".slipfork")).expect("create the project record");
     let state = scratch.state();
     let alpha = copy_binary(root, "slipfork-alpha");
     let beta = copy_binary(root, "slipfork-beta");

@@ -39,26 +39,48 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 
 Resolution is deterministic and happens before any daemon mutation.
 
+### Project root
+
+Every project verb (`up`, `down`, `restart`, `ps`, `exec`, `shell`, `logs`, `env`, `open`, `secret`, `features`, `fork`, and `docker`) acts on one project root, found the way git finds `.git`: the nearest folder at or above the working directory that holds a `Forkfile` or an existing `.slipfork` record.
+
+The working directory wins when it holds one, and a `<project>/.forks/<name>` checkout is its own project, so `slipfork up` inside a fork boots that fork. Every project verb resolves this root once, so no two verbs can disagree about which project a subfolder belongs to.
+
+!!! note "No project above the working directory"
+
+    A project verb with no project above the working directory refuses in one line and names each folder it searched:
+
+    ```text
+    error: no Forkfile in /home/me/notes/api or any parent folder (searched: /home/me/notes/api, /home/me/notes, /home/me, /home, /)
+    next: create a `Forkfile` in your project folder, then run `slipfork up`
+    ```
+
+Four surfaces work without a project, and each says so:
+
+- A named TARGET of `up`, `down`, or `restart`, and `drop <name>` of a fork or root, resolves through the daemon's registry from anywhere, so it works outside any project.
+- `status` lists every world. `ps` scopes to the project, and outside one it reports that no world is here.
+- `doctor` reports the physical working directory and resolves no project.
+- `fmt` and `migrate` are path-relative: they edit the file they name, resolved against the working directory.
+
 | Verb | Usage | No target | Bare target resolution |
 | :--- | :--- | :--- | :--- |
-| `up` | `slipfork up [TARGET] [--no-cache]` | this directory's `Forkfile` | `.forks/<name>` under cwd, then a registered world/fork |
-| `down` | `slipfork down [TARGET]` | this directory's world | `.forks/<name>` under cwd, then a registered world/fork |
-| `restart` | `slipfork restart [TARGET] [-s SERVICE]` | every service here | a live service here, then `.forks/<name>`, then a world/fork |
+| `up` | `slipfork up [TARGET] [--no-cache]` | the project's `Forkfile` | `<project>/.forks/<name>`, then a registered world/fork |
+| `down` | `slipfork down [TARGET]` | the project's world | `<project>/.forks/<name>`, then a registered world/fork |
+| `restart` | `slipfork restart [TARGET] [-s SERVICE]` | every service of the project's world | a live service of the project's world, then `<project>/.forks/<name>`, then a world/fork |
 
 Resolution order for a bare target:
 
-1. **Service of this directory's live world:** `restart` only, matching a declared or live service id.
-2. **Local fork checkout:** `<cwd>/.forks/<TARGET>` when that directory exists.
+1. **Service of the project's live world:** `restart` only, matching a declared or live service id.
+2. **Local fork checkout:** `<project>/.forks/<TARGET>` when that directory exists.
 3. **Registered world or fork:** an exact project match, then a unique registry name.
 
-`restart -s <SERVICE>` / `--service <SERVICE>` always names a service, never a world. A bare target that matches a service in this directory's live world restarts that service; anything else resolves as a world or fork.
+`restart -s <SERVICE>` / `--service <SERVICE>` always names a service, never a world. A bare target that matches a service in the project's live world restarts that service; anything else resolves as a world or fork.
 
-With no target, `restart` restarts every service in this directory's world.
+With no target, `restart` restarts every service in the project's world.
 
 ```mermaid
 flowchart TD
   A["slipfork restart <target>"] --> B{"-s given?"}
-  B -->|yes| S["restart service in cwd world"]
+  B -->|yes| S["restart service in the project's world"]
   B -->|no| C{"live service here?"}
   C -->|yes| S
   C -->|no| D{".forks/<target>?"}
@@ -66,7 +88,7 @@ flowchart TD
   D -->|no| E["registered world/fork, else one error + next:"]
 ```
 
-`up` preflights this directory and a `<cwd>/.forks/<name>` checkout: it compiles that `Forkfile` before contacting the daemon, so an invalid file fails in one line without booting or stopping anything. A registered world or fork is resolved through the daemon's `ps` first.
+`up` preflights the project and a `<project>/.forks/<name>` checkout: it compiles that `Forkfile` before contacting the daemon, so an invalid file fails in one line without booting or stopping anything. A registered world or fork is resolved through the daemon's `ps` first.
 
 !!! warning "Worlds and forks are positional"
 
@@ -195,7 +217,7 @@ A failed `fork` rolls back atomically: it stops its supervisor and pods and drop
 
 `slipfork shell <target>` is the only interactive entry point for every pod (`<target>` required; `clap` exits `2` when omitted). Services and images attach a real PTY `/bin/bash` (`(<world>:<target>) \w$ `) or `/bin/sh`, postgres runs `psql`, valkey runs `valkey-cli`, and `s3` buckets fail closed on stderr with exit `1`.
 
-`slipfork logs [-f] [-a] [target] [--last N]` merges application `service`s by default, `-a` adds images and resources, and naming one target reads `<store>/logs/<world>/<id>.log` even after a failed `up` or `down`. `--last N` tails the last N rendered lines (a followed `-f` implies `--last 20` unless you pass one), and `slipfork doctor` leads with `✓ Ready` or `✗ N issue(s) found` across its four rows `Storage`, `Containers`, `Daemon` and `Domains`. `Storage` judges the current folder and reads the machine's mount table: a `Btrfs mounts:` line lists every writable Btrfs mount (container, overlay and read-only mounts and pseudo filesystems are skipped), capped at five with `· +N more`.
+`slipfork logs [-f] [-a] [target] [--last N]` merges application `service`s by default, `-a` adds images and resources, and naming one target reads `<store>/logs/<world>/<id>.log` even after a failed `up` or `down`. `--last N` tails the last N rendered lines (a followed `-f` implies `--last 20` unless you pass one), and `slipfork doctor` leads with `✓ Ready` or `✗ N issue(s) found` across its four rows `Storage`, `Containers`, `Daemon` and `Domains`. `Storage` judges the current folder and reads the machine's mount table: a `Btrfs mounts:` line lists the Btrfs mounts a project could use (container, overlay, read-only and `/snap` mounts and pseudo filesystems are skipped), capped at five with `· +N more`.
 
 ### Per-step run ids
 
@@ -236,21 +258,34 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 
 | Command | Behaviour |
 | :--- | :--- |
-| `slipfork up [TARGET] [--no-cache]` | Boot this directory, `.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
-| `slipfork down [TARGET]` | Stop this directory's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` deletes it) |
+| `slipfork up [TARGET] [--no-cache]` | Boot the project, `<project>/.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
+| `slipfork down [TARGET]` | Stop the project's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` deletes it) |
 | `slipfork drop <root>` | Delete a root whose checkout is gone, with its forks, Btrfs data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
-| `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service here through the append-only status line |
+| `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service of the project's world through the append-only status line |
 | `slipfork logs [-f] [-a] [-t] [--since <ms>] [--until <ms>] [--last <N>] [targets]...` | Services by default; `-a` adds images and resources; several targets merge in timestamp order; `--last N` tails rendered lines and `-f` implies 20 unless explicit |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one catalog run (`#<id>` accepted) with local wall-clock rows, `│`/`┃` gutters, and one verdict; bare `-r` means `failed` |
 | `slipfork logs --runs` | Borderless `#run_id`, kind, step, status, duration, recorded table of every executed step |
 | `slipfork shell <target>` | Required target: PTY bash/sh, `psql`, `valkey-cli`; refuses `s3` and unknowns |
-| `slipfork exec [service\|image] -- <cmd>` | Ad-hoc command inside the target with a real PTY on a terminal; exit code forwarded |
+| `slipfork exec [target] -- <cmd>` | Ad-hoc command inside `target` (a service or image) with a real PTY on a terminal; exit code forwarded. Omitted `target`: the cwd picks the image (below) |
 
 `slipfork exec` allocates a real kernel PTY whenever stdin and stdout are terminals and `--json` is off; `-i` fails closed without both terminals, and `--no-interactive` keeps a plain pipe. The PTY relay forwards the child's own escapes untouched while Slipfork's own rows obey `NO_COLOR`.
 
+With no target, `slipfork exec -- <cmd>` picks an image by the cwd, and only `image <id> <dir>` build contexts are eligible: a `from` image is never picked, and a context outside the checkout never is. A context matches when it equals the cwd or contains it, compared component-wise on the cwd relative to the project checkout (a cwd under `.forks/<name>/` uses that fork's checkout), so `front` never matches `frontend/` and the longest match wins. A service belongs to the image whose `image` block declares it (`service.image` in the world plan), and a cwd outside any project keeps the existing no-project error.
+
+| Picked image has | Result |
+| :--- | :--- |
+| one service | Execs into that service, as if it were named |
+| no service | Runs as `slipfork exec <image-id> -- <cmd>` does today: a one-off pod from that image |
+| several services | Refuses: one line, then one `next:` line listing the services, comma-separated and sorted |
+| a tie with another image of the same context length | Refuses: one line, then one `next:` line, `run \`slipfork exec <image> -- …\` with one of: …`, listing the tied images sorted |
+| no image matches the cwd | Refuses `no-target`: one line, then one `next:` line listing the valid targets, services then images, each sorted; with zero declared targets, the existing `slipfork status` remedy. With no Forkfile, `no-forkfile` and its create-a-Forkfile remedy |
+
+A not-running service or world gives the same result as naming it today, so `no-world` applies when no world or fork row exists. `slipfork exec web -- <cmd>` is unchanged, `slipfork exec web` without `--` still points to `slipfork shell web`, and `slipfork shell <target>` keeps its required target (§6). Bare `slipfork exec` without `--` keeps its existing usage refusal, and every refusal here is a `--json` error `{"error":{code,message,next}}` using the existing `ambiguous-target` (several services, ties) or `no-target` (no match) code. The match lives in `ExecResolve::pick_by_cwd` (`daemon/lifecycle/stream/cwd.rs`), fed by the build-context field on `ExecDecl` (`daemon/lifecycle/plan/exec.rs`), and the project root comes from `slipfork_world::project_dir`, resolved once in `Session::new`.
+
 ```bash
 slipfork exec api -- uv run ipython               # interactive REPL on a real PTY
-echo 'select 1;' | slipfork exec pg -- psql -tA   # piped stdin still streams
+cd notes && slipfork exec -- uv add 'psycopg[binary]'   # image notes (context .)
+echo 'select 1;' | slipfork shell app_db          # piped stdin still streams into psql
 slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.isatty())'  # False
 ```
 
