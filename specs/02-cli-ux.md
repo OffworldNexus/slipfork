@@ -27,7 +27,7 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 | Failure / refusal | `31` (red) | `✗`, `!`, `error:`, `failed`, `failed at i/n`, `refused` |
 | Keywords | `35` / `38;5;132` | Outer verbs (`image`, `setup`, `start`, `hook`, `RUN`) / inner Dockerfile steps (`from`, `copy`, `run`) |
 | Links & remedies | `1;4;36` / `36` | Primary `.localhost` URLs (`1;4;36`) / copyable `next:` commands (`36`) |
-| Neutral metadata | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│` |
+| Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│` |
 
 ## 1. `clap` surface, completions and manpage
 
@@ -116,7 +116,7 @@ Every world frame is its own block after a blank line, so the header grid pads `
 
 A non-default route mode is the only suffix: `(strip-prefix)`, `(rewrite /v1)` or `(exact)`. `support` holds workers and resources; `--json` keeps `state` (`live`/`stopped`/`broken`), `port`, `started_at_ms`, `url`, `routes` (each `{prefix, port, mode, domain?}`), `orphaned` and `lineage` (immediate parent first, root last).
 
-Every fork is a ledger row: a stopped fork prints as a `○` row exactly like a stopped root, and a running one as a `●` header with the dim `← parent ← root` suffix. Dropping a parent re-parents its forks, so the next `ps` reads `salut ← test1`:
+Every fork is a ledger row: a stopped fork prints as a `○` row exactly like a stopped root, and a running one as a `●` header with the grey (`meta`) `← parent ← root` suffix. Dropping a parent re-parents its forks, so the next `ps` reads `salut ← test1`:
 
 ```text
 ● test1    ~/slproj/test1
@@ -335,7 +335,7 @@ A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Optio
 
 | `Outcome` variant | Icon & SGR | State word & SGR | Contract |
 | :--- | :--- | :--- | :--- |
-| `Ok(Done)` | `✓` green (`32`) for `Built`/`Partial`/`Pulled`/`Ready`/`Running`/`Starting`/`Settled`/`Restarted`/`Stopped`/`Step`; dim `•` (`38;5;244`) for `Declined`; cyan `•` (`36`) for `Finished`; `●` (`32`) on live world headers | `Done::{Built { steps }, Partial { cached, built }, Pulled, Ready, Running, Starting, Settled, Restarted, Stopped, Declined, Finished, Step}` → `built N step(s)`, `cached N · built N`, `pulled`, `ready`, `running`, `starting`, `done`, `restarted`, `stopped`, `up to date`, `finished`, or empty (`Step`) (state words `32`, `stopped` `33`) | Executed work succeeded (`Ok` and `Cached` are the **only** producers of `✓`) |
+| `Ok(Done)` | `✓` green (`32`) for `Built`/`Partial`/`Pulled`/`Ready`/`Running`/`Starting`/`Settled`/`Restarted`/`Stopped`/`Step`; grey (`meta`, `38;5;244`) `•` for `Declined`; cyan `•` (`36`) for `Finished`; `●` (`32`) on live world headers | `Done::{Built { steps }, Partial { cached, built }, Pulled, Ready, Running, Starting, Settled, Restarted, Stopped, Declined, Finished, Step}` → `built N step(s)`, `cached N · built N`, `pulled`, `ready`, `running`, `starting`, `done`, `restarted`, `stopped`, `up to date`, `finished`, or empty (`Step`) (state words `32`, `stopped` `33`) | Executed work succeeded (`Ok` and `Cached` are the **only** producers of `✓`) |
 | `Cached` | `✓` green (`32`) | `cached` green (`32`) | Completed cache hit (`0` steps executed, never `built N`, no `#run_id`) |
 | `Skipped` | `•` neutral (`38;5;244`) | `up to date` green (`32`) | Lease/effect key matched (`0` commands run, no `#run_id`) |
 | `Running` | `⠋..⠏` TTY / 4-frame ASCII spinner / `→` pipe (unstyled) | `running` green (`32`); `starting` yellow (`33`) on booting `ps` pods | In-flight phase row prior to settlement |
