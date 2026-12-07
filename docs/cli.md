@@ -142,12 +142,14 @@ slipfork exec [-i|--no-interactive] [TARGET] -- <CMD>...
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY
 $ echo piped | slipfork exec api -- cat    # piped stdin still streams
 $ slipfork exec web -- uv sync             # web crashed at start: one grey line, then a fresh pod
-$ cd notes && slipfork exec -- uv add 'psycopg[binary]'   # the cwd picks the image
+$ cd notes/api && slipfork exec -- uv add 'psycopg[binary]'   # the cwd picks the image
 ```
 
 ??? note "`exec` without a target uses the folder you run it in"
 
     The longest `image <id> <dir>` build context that holds your current folder picks the image, and a folder beneath it counts. An image with one service enters that service, and an image with no service runs the command in a one-off pod of that image.
+
+    In the tutorial's `notes/` project the `api` image's context is `notes/api`, so run `exec` there: from `notes/` itself no context holds the folder, and the command refuses.
 
     Several services, a tie between images, or a folder no context holds refuse with one line and one `next:` remedy:
 
