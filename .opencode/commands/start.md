@@ -5,6 +5,7 @@ agent: conductor
 
 Start (or resume) the Slipfork autonomous loop now.
 
+0. Register this session as the only loop owner: `mkdir -p .opencode/state && printenv OPENCODE_SESSION_ID > .opencode/state/conductor-session` (the autopilot plugin wakes no other conductor session).
 1. Load skills `dx-first`, `engineering-laws`, `issue-tracker`, `dispatch` and `git-workflow`.
 2. Follow your Boot procedure, then your Main loop, exactly as described in your agent instructions.
 3. Hold the Five Laws: spec-first DX, True Constructor IoC/DI (upward direction challenge instead of hacks), lab-first zero-mock tests, anti-vaporware (nobody builds around a missing input), pre-`1.0` scorched-earth deletion.

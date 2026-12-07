@@ -74,6 +74,11 @@ image api api {
 image front front {
     # the front exists only while dev is on
     on dev {
+        # the API's address inside the world, read by the server load
+        env {
+            API_URL = web.url
+        }
+
         service front {
             port 5173
             route /
@@ -84,7 +89,7 @@ image front front {
 }
 ```
 
-`on dev: stage dev` picks the dev stage, and the `on dev` blocks add the dev-only commands and the front. With dev off, the same file builds prod and runs the image's own command.
+`on dev: stage dev` picks the dev stage, and the `on dev` blocks add the dev-only commands, the front and its `API_URL`. With dev off, the same file builds prod and runs the image's own command.
 
 Your project should now look like. The `.svelte-kit` folder is new: Vite wrote it during part 3's first boot, and the tree lists it too:
 
@@ -146,7 +151,8 @@ notes
     │       ├── route_meta_data.json
     │       └── src
     │           └── routes
-    │               └── $types.d.ts
+    │               ├── $types.d.ts
+    │               └── proxy+page.server.ts
     ├── .vscode
     │   └── extensions.json
     ├── Dockerfile
@@ -157,19 +163,21 @@ notes
     ├── src
     │   ├── app.d.ts
     │   ├── app.html
+    │   ├── env.ts
     │   ├── lib
     │   │   ├── assets
     │   │   │   └── favicon.svg
     │   │   └── index.ts
     │   └── routes
     │       ├── +layout.svelte
+    │       ├── +page.server.ts
     │       └── +page.svelte
     ├── static
     │   └── robots.txt
     ├── tsconfig.json
     └── vite.config.ts
 
-28 directories, 51 files
+28 directories, 54 files
 ```
 
 Boot the dev shape:
@@ -179,33 +187,33 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  26ms
-✓ [2/7] image     front         cached  19ms
-✓ [3/7] resource  pg            ready  1.1s
+✓ [1/7] image     api           cached  20ms
+✓ [2/7] image     front         cached  13ms
+✓ [3/7] resource  pg            ready  582ms
 → [5/7] setup     pnpm install  running
   ┃ ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
 → [4/7] setup     uv sync       running
-  ┃ Resolved 18 packages in 6ms
-  ┃ Checked 17 packages in 0.76ms
-✓ [4/7] setup     uv sync       ready  1.6s
+  ┃ Resolved 18 packages in 4ms
+  ┃ Checked 17 packages in 0.56ms
+✓ [4/7] setup     uv sync       ready  1.1s
   ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [6/7] start     web           running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
   ┃ INFO:     Started reloader process [1] using StatReload
+  │ Already up to date
+  │ Done in 8ms using pnpm v12.26.0
+✓ [5/7] setup     pnpm install  ready  4.1s
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  4.5s
-  │ Already up to date
-  │ Done in 6ms using pnpm v12.26.0
-✓ [5/7] setup     pnpm install  ready  6.2s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.5s
 → [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 3:30:37 PM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2368 ms
+  │ 4:50:51 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2210 ms
   │   ➜  Local:   http://localhost:5173/
   │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.1s
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.8s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -257,16 +265,21 @@ $ slipfork up
   ✓  4/10 workdir  /project  <1ms
   ✓  5/10 from     base  <1ms
   ✓  6/10 workdir  /app  <1ms
-  ✓  7/10 copy     pyproject.toml uv.lock README.md ./  49ms
+    · 7/10 copy  <1ms · cloning
+    · 7/10 copy  23ms · sealing
+    · 7/10 copy  36ms · recording
+    · 7/10 copy  37ms · publishing
+  ✓  7/10 copy     pyproject.toml uv.lock README.md ./  39ms
+    · 8/10 run  <1ms · cloning
   →  8/10 run      uv sync --no-dev --frozen --no-install-project
     ┃ Using CPython 3.14.10 interpreter at: /usr/local/bin/python3
     ┃ Creating virtual environment at: .venv
-    ┃ Downloading psycopg-binary (3.7MiB)
     ┃ Downloading pydantic-core (2.2MiB)
+    ┃ Downloading psycopg-binary (3.7MiB)
     ┃  Downloaded pydantic-core
     ┃  Downloaded psycopg-binary
-    ┃ Prepared 16 packages in 286ms
-    ┃ Installed 16 packages in 119ms
+    ┃ Prepared 16 packages in 276ms
+    ┃ Installed 16 packages in 80ms
     ┃  + annotated-doc==0.0.7
     ┃  + annotated-types==0.8.0
     ┃  + anyio==4.16.0
@@ -283,18 +296,25 @@ $ slipfork up
     ┃  + typing-extensions==4.16.0
     ┃  + typing-inspection==0.4.5
     ┃  + uvicorn==0.56.0
-  ✓  8/10 run      uv sync --no-dev --frozen --no-install-project  1.5s
-  ✓  9/10 copy     . .  38ms
+    · 8/10 run  1.3s · sealing
+    · 8/10 run  1.3s · recording
+    · 8/10 run  1.3s · publishing
+  ✓  8/10 run      uv sync --no-dev --frozen --no-install-project  1.3s
+    · 9/10 copy  <1ms · cloning
+    · 9/10 copy  19ms · sealing
+    · 9/10 copy  31ms · recording
+    · 9/10 copy  32ms · publishing
+  ✓  9/10 copy     . .  33ms
   ✓ 10/10 cmd      uv run --no-sync uvicorn app:api --host 0.0.0.0  <1ms
-✓ [1/4] image     api    cached 7 · built 3  1.7s
-✓ [2/4] image     front  cached  27ms
-✓ [3/4] resource  pg     ready  476ms
+✓ [1/4] image     api    cached 7 · built 3  1.6s
+✓ [2/4] image     front  cached  20ms
+✓ [3/4] resource  pg     ready  522ms
 → [4/4] start     web    running
   ┃ INFO:     Started server process [5]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web    ready  5.9s
+✓ [4/4] start     web    ready  6.2s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -348,33 +368,33 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  28ms
-✓ [2/7] image     front         cached  31ms
-✓ [3/7] resource  pg            ready  666ms
+✓ [1/7] image     api           cached  22ms
+✓ [2/7] image     front         cached  22ms
+✓ [3/7] resource  pg            ready  856ms
 → [5/7] setup     pnpm install  running
   ┃ ! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
 → [4/7] setup     uv sync       running
-  ┃ Resolved 18 packages in 5ms
-  ┃ Checked 17 packages in 0.84ms
-✓ [4/7] setup     uv sync       ready  1.2s
+  ┃ Resolved 18 packages in 6ms
+  ┃ Checked 17 packages in 0.58ms
+✓ [4/7] setup     uv sync       ready  1.4s
   ┃ Downloading the pnpm 12.26.0 binary for linux-x64...
 → [6/7] start     web           running  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000
   ┃ INFO:     Will watch for changes in these directories: ['/project']
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
   ┃ INFO:     Started reloader process [1] using StatReload
-  │ Already up to date
-  │ Done in 6ms using pnpm v12.26.0
-✓ [5/7] setup     pnpm install  ready  4.0s
   ┃ INFO:     Started server process [3]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.5s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.9s
+  │ Already up to date
+  │ Done in 6ms using pnpm v12.26.0
+✓ [5/7] setup     pnpm install  ready  5.3s
 → [7/7] start     front         running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-  │ 3:30:54 PM [vite] (ssr) connected.
-  │   VITE v8.4.1  ready in 2264 ms
+  │ 4:51:10 PM [vite] (ssr) connected.
+  │   VITE v8.4.1  ready in 2405 ms
   │   ➜  Local:   http://localhost:5173/
   │   ➜  Network: http://10.0.2.100:5173/  tap0
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.8s
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.0s
 ✓ Ready -> http://notes.localhost
 ```
 
