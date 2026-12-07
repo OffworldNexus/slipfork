@@ -91,19 +91,19 @@ pub enum Command {
     /// Show every running world as one tree; bare slipfork is this verb.
     Status,
 
-    /// Show only the world or fork rooted in this directory.
+    /// Show only the world or fork of the project folder.
     Ps,
 
     /// Check Btrfs, namespaces, and the crun + :80 runtime.
     Doctor,
 
-    /// Boot from ./Forkfile, or the world/fork named by TARGET.
+    /// Boot the project's Forkfile, or the world/fork named by TARGET.
     ///
     /// Feature flags persist to this world's `.slipfork/features.json` for the next boot; `env`
     /// evaluates them only. `dev` mounts the live checkout at /project; off runs the image's own
     /// ENTRYPOINT/CMD.
     Up {
-        /// World, fork, or .forks/<name> to boot (default: this directory).
+        /// World, fork, or .forks/<name> to boot (default: the project folder).
         #[arg(value_name = "TARGET")]
         target: Option<String>,
         #[command(flatten)]
@@ -113,16 +113,16 @@ pub enum Command {
         no_cache: bool,
     },
 
-    /// Stop this directory's world, or the named world/fork, and every pod in it.
+    /// Stop the project's world, or the named world/fork, and every pod in it.
     Down {
-        /// World or fork to stop (default: this directory's world).
+        /// World or fork to stop (default: the project's world).
         #[arg(value_name = "TARGET")]
         target: Option<String>,
     },
 
     /// Restart a service, world, or fork; -s always means a service.
     Restart {
-        /// Service, world, or fork to restart (default: every service here).
+        /// Service, world, or fork to restart (default: every service of the project's world).
         #[arg(value_name = "TARGET")]
         target: Option<String>,
         /// Service id to restart; always a service, never a world.
@@ -378,7 +378,7 @@ pub enum DockerCommand {
 
     /// Build one `Forkfile` image component, streaming its Dockerfile steps.
     Build {
-        /// Image component id declared in this directory's Forkfile.
+        /// Image component id declared in the project's Forkfile.
         #[arg(value_name = "COMPONENT")]
         component: String,
         /// Build only up to this Dockerfile stage.

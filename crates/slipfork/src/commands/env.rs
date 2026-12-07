@@ -34,6 +34,10 @@ pub struct EnvArgs {
 impl Session {
     /// Prints resolved runtime variables; the daemon only sends values on `--reveal` at a TTY.
     pub fn env(&self, args: &EnvArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         if args.reveal && !self.interactive() {
             return self.report(
                 "reveal-needs-tty",
@@ -49,7 +53,7 @@ impl Session {
             Err(error) => return self.daemon_failure(&error, args.json),
         };
         let params = json!({
-            "project": self.cwd,
+            "project": project,
             "component": args.component,
             "reveal": reveal,
         });
@@ -58,7 +62,7 @@ impl Session {
             params
         } else {
             json!({
-                "project": self.cwd,
+                "project": project,
                 "component": args.component,
                 "reveal": reveal,
                 "features": args.features,

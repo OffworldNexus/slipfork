@@ -13,6 +13,7 @@ mod host;
 mod init;
 mod inputs;
 pub(crate) mod oneoff;
+mod project;
 mod runtime;
 mod supervise;
 mod target;
@@ -21,6 +22,7 @@ mod up;
 pub(crate) use heads::{HEADS_VERSION, ImageHead, WorldHeads};
 pub(crate) use host::HostEnv;
 pub(crate) use inputs::{INGRESS_SCHEME, build_args, image_inputs};
+pub(crate) use project::{NO_PROJECT_NEXT, no_project_message};
 pub(crate) use runtime::capture::RunTarget;
 pub(crate) use runtime::frames::{ADOPTION_NOTE, StepPin, log_frame, note_frame, step_frame};
 pub(crate) use runtime::notes::RunNotes;
@@ -44,7 +46,7 @@ pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
 pub struct UpArgs {
     /// Emit the supervisor's typed events as NDJSON.
     pub json: bool,
-    /// World, fork, or `.forks/<name>` to boot; `None` means this directory.
+    /// World, fork, or `.forks/<name>` to boot; `None` means the project.
     pub target: Option<String>,
     /// Feature edits typed on this invocation; empty means "use the persisted file".
     pub features: Vec<FeatureEdit>,
@@ -59,7 +61,7 @@ pub struct UpArgs {
 /// Parsed `slipfork down [target]` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownArgs {
-    /// World or fork to stop; `None` means this directory's world.
+    /// World or fork to stop; `None` means the project's world.
     pub target: Option<String>,
     /// Emit `{"stopped": true}` instead of the human line.
     pub json: bool,
@@ -68,7 +70,7 @@ pub struct DownArgs {
 /// Parsed `slipfork restart [target] [-s service]` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestartArgs {
-    /// Service, world, or fork to restart; `None` means every service here.
+    /// Service, world, or fork to restart; `None` means every service of the project's world.
     pub target: Option<String>,
     /// Service id to restart; an explicit `-s` always wins over a positional target.
     pub service: Option<String>,

@@ -43,9 +43,9 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 
 | Verb | What it does |
 | :--- | :--- |
-| `slipfork up` | Boot this directory's world, a fork checkout, or a registered one |
+| `slipfork up` | Boot the project's world, a fork checkout, or a registered one |
 | `slipfork down` | Stop a world and every pod in it; data and logs are kept |
-| `slipfork restart` | Restart one service, a world or fork, or every service here |
+| `slipfork restart` | Restart one service, a world or fork, or every service of the project's world |
 
 ```text
 slipfork up [TARGET] [-F FEATURES] [--no-default-features] [--no-cache]
@@ -53,10 +53,10 @@ slipfork down [TARGET]
 slipfork restart [TARGET] [-s SERVICE]
 ```
 
-For `up` and `down`, `TARGET` is this directory's `Forkfile`, a `.forks/<name>` checkout, or a
+For `up` and `down`, `TARGET` is the project's `Forkfile`, a `<project>/.forks/<name>` checkout, or a
 registered world or fork. For `restart` it can also be a service id.
 
-Without a target, `down` stops this directory's world and `restart` restarts every service in it.
+Without a target, `down` stops the project's world and `restart` restarts every service in it.
 
 ??? note "`up --no-cache` rebuilds every image for one run"
 
@@ -106,7 +106,7 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 | Verb | What it does |
 | :--- | :--- |
 | `slipfork status` | Every world as one tree; bare `slipfork` is the same verb |
-| `slipfork ps` | The same tree for this directory's world or fork |
+| `slipfork ps` | The same tree for the project's world or fork |
 | `slipfork open` | Open the world or service URL; prints it when headless |
 | `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains |
 | `slipfork logs` | Merged service logs, or one recorded step run |
@@ -275,15 +275,15 @@ object.
 `up` and `down` take an optional positional target; `restart` takes one target and an optional
 `-s/--service`. Resolution runs in this order:
 
-1. For `restart` only, a declared or live service id in this directory's live world.
-2. `<cwd>/.forks/<TARGET>`, when that checkout exists on disk.
+1. For `restart` only, a declared or live service id in the project's live world.
+2. `<project>/.forks/<TARGET>`, when that checkout exists on disk.
 3. A registered world or fork: exact project match, then a unique registry name.
 
 A live service id wins a name collision for `restart`; `up` and `down` never consider services.
 
 `-s/--service` always names a service, never a world. A bare `restart` target that matches a service
-in this directory's live world restarts that service; anything else resolves as a world or fork.
-With no target, `restart` restarts every service in this directory's world.
+in the project's live world restarts that service; anything else resolves as a world or fork.
+With no target, `restart` restarts every service in the project's world.
 
 ```console
 $ slipfork down feat-auth
@@ -299,7 +299,7 @@ $ slipfork restart acme-shop
 ✓ Restarted acme-shop (4 pods)
 ```
 
-`up` reads and compiles the `Forkfile` of this directory or a `<cwd>/.forks/<name>` checkout before
+`up` reads and compiles the `Forkfile` of the project, the nearest folder at or above the working directory that holds one, or of a `<project>/.forks/<name>` checkout before
 it contacts the daemon, so an invalid file fails in one line without booting or stopping anything. A
 registered world or fork is resolved through the daemon's `ps` first.
 
