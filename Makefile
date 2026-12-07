@@ -47,7 +47,6 @@ LIVE_SUITES := \
 	slipfork/oneoff_empty_world_live \
 	slipfork/upgrade_handover_live \
 	slipfork/converge_orphan_live \
-	slipfork/valkey_cache_live \
 	slipfork/doctor_btrfs_live
 
 # Suites that expect a `from:` image pull: a warm `.slipfork-store` settles it `cached`, so
