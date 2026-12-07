@@ -332,8 +332,8 @@ registered world or fork is resolved through the daemon's `ps` first.
 
 ## Honest status rows
 
-`ps` and `status` never invent pods. A stopped fork that is still on disk gets one grey row and stays
-directly usable with `up` and `drop`:
+`ps` and `status` never invent pods. A stopped fork that is still on disk gets one row with a grey
+`○` and stays directly usable with `up` and `drop`:
 
 ```console
 $ slipfork ps
@@ -357,17 +357,18 @@ orphans. An uncompilable or missing `Forkfile` does the same while live pods sta
 and the next `up` clears it. A stopped fork row works with `slipfork up feat-auth` or
 `slipfork drop feat-auth`.
 
-Stopping the root world never hides its forks: the root row turns grey
-(`○ acme-shop  ~/projects/acme-shop  stopped`), every stopped `.forks/*` sibling prints the same grey
+Stopping the root world never hides its forks: the root row gets a grey `○`
+(`○ acme-shop  ~/projects/acme-shop  stopped`), every stopped `.forks/*` sibling prints the same
 row, and every running fork keeps its `●` header.
 
 Inside `~/projects/acme-shop/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
 
 ## Visual hierarchy
 
-Green marks `running` and `ready`; cyan marks `cached` and `up to date`; yellow marks `built`,
-`pulled` and `orphaned`; bold red marks `failed` and `stopped`. URLs are bold cyan and underlined,
-copyable `next:` commands are cyan, and paths, stopped forks and secondary prose stay grey.
+Green marks `running`, `ready`, `built`, `pulled`, `cached` and `up to date`; yellow
+marks `starting`, `stopped` and `orphaned`; red marks `failed`. URLs are bold cyan and underlined,
+copyable `next:` commands are cyan, and paths, the `○` of a stopped fork and secondary prose stay
+grey.
 
 Columns size to the longest id, so a long target never shears the tree.
 
