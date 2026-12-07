@@ -118,9 +118,11 @@ impl Core {
                 return Err(failure);
             }
         };
-        if let Err(error) =
-            crate::daemon::lease::collect_garbage(&self.host, &prepared.project, Some(&planned.1))
-        {
+        if let Err(error) = crate::daemon::lease::collect_garbage(
+            &self.host,
+            &prepared.project,
+            Some(&planned.lease),
+        ) {
             eprintln!("slipfork daemon: snapshot gc: {error}");
         }
         let boot = json!({

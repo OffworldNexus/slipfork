@@ -792,7 +792,8 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         "native S3 has no pod logs, so `logs -a` never targets a bucket: {all_text:?}"
     );
 
-    // A target-less `exec` refuses every running candidate and exits 1 with one remedy.
+    // A target-less `exec` in a root no image's build context covers refuses with one line and one
+    // `next:` remedy listing the valid targets (services, then images).
     let ambiguous = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .args(["exec", "--", "true"])
         .current_dir(&project)
@@ -803,13 +804,17 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .output()
         .expect("a target-less exec must run");
     assert_eq!(ambiguous.status.code(), Some(1), "{ambiguous:?}");
+    assert!(ambiguous.stdout.is_empty(), "{ambiguous:?}");
     let ambiguous_err = String::from_utf8_lossy(&ambiguous.stderr);
     assert!(
-        ambiguous_err.contains("error: 2 candidates: api, pg"),
+        ambiguous_err.contains(
+            "error: no image's build context holds the project root\nnext: run `slipfork exec <target> -- …` with one of: api, app\n"
+        ),
         "{ambiguous_err:?}"
     );
-    assert!(
-        ambiguous_err.contains("next: pass one of the ids above"),
+    assert_eq!(
+        ambiguous_err.matches("next:").count(),
+        1,
         "{ambiguous_err:?}"
     );
 

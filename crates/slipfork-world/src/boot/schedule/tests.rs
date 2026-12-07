@@ -41,6 +41,7 @@ fn the_plan_frame_precedes_the_first_started_and_lists_every_step() {
             state: BootState::Ready,
             detail: String::new(),
             run_id: None,
+            stamp: None,
         })
     });
     let runtime = tokio::runtime::Builder::new_multi_thread()

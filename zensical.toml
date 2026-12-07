@@ -32,12 +32,15 @@ nav = [
 extra_css = ["brand/brand.css", "stylesheets/extra.css", "stylesheets/asciinema-player.css", "stylesheets/asciinema-cast.css"]
 
 # Classic scripts, no build step. `forkfile-highlight.js` colours a `forkfile`
-# fence and nothing else. The asciinema player (vendored, Apache-2.0, see
-# `javascripts/asciinema-player.LICENSE`) loads before its init script, which
-# mounts every `.asciinema-cast` on the page. All of them load after the theme
-# bundle, including pages `navigation.instant` swaps in.
+# fence and nothing else. `copy-console.js` makes a `console` block copy as its
+# commands, without the `$ ` prompt or the output. The asciinema player
+# (vendored, Apache-2.0, see `javascripts/asciinema-player.LICENSE`) loads
+# before its init script, which mounts every `.asciinema-cast` on the page. All
+# of them load after the theme bundle, including pages `navigation.instant`
+# swaps in.
 extra_javascript = [
   "javascripts/forkfile-highlight.js",
+  "javascripts/copy-console.js",
   "javascripts/asciinema-player.min.js",
   "javascripts/asciinema-init.js",
 ]
@@ -57,6 +60,7 @@ exclude_docs = """
 /brand/mascot-reference.png
 /brand/mascot-side-by-side.png
 /javascripts/forkfile-highlight.check.mjs
+/javascripts/copy-console.check.mjs
 """
 
 [project.theme]

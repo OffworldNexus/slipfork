@@ -37,8 +37,10 @@ fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
     let dev = checked.document.default_features();
     let project = std::path::Path::new("/var/tmp/demo");
     let split = super::DevMount {
+        image: "app".to_owned(),
         workdir: "/app".to_owned(),
         context: std::path::PathBuf::from("/var/tmp/demo"),
+        context_rel: String::new(),
         overlays: vec!["/app".to_owned(), "/srv".to_owned()],
     };
     let binds = super::dev_binds(&dev, project, Some(&split));
@@ -102,6 +104,7 @@ fn resolve_launch(
 ) -> ServiceLaunch {
     let roots = LaunchRoots {
         project,
+        dev: None,
         env,
         workdir: container_workdir,
         rootfs,
@@ -195,6 +198,7 @@ fn a_shebang_interpreter_the_image_lacks_is_named_not_left_to_the_kernel() {
     let rootfs = image_rootfs();
     let roots = LaunchRoots {
         project: project.path(),
+        dev: None,
         env: env.path(),
         workdir: "/project",
         rootfs: rootfs.path(),
@@ -362,6 +366,7 @@ fn a_pnpm_shim_under_an_overmount_resolves_from_the_env_not_the_host() {
     }];
     let roots = LaunchRoots {
         project: project.path(),
+        dev: None,
         env: store.path(),
         workdir: "/project/front",
         rootfs: rootfs.path(),

@@ -21,6 +21,10 @@ pub struct OpenArgs {
 impl Session {
     /// Opens the world or service URL, or prints it on a headless host.
     pub fn open(&self, args: &OpenArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let identities = match WorldIdentities::open(self.host().state_dir.clone()) {
             Ok(identities) => identities,
             Err(error) => {
@@ -32,7 +36,7 @@ impl Session {
                 );
             }
         };
-        let world = match identities.name(&self.cwd, None) {
+        let world = match identities.name(project, None) {
             Ok(world) => world.as_str().to_owned(),
             Err(error) => {
                 return self.report(
@@ -45,7 +49,7 @@ impl Session {
         };
         let base = format!("http://{world}.localhost");
         // No argument selects the world root (`/`), so a multi-route Forkfile never refuses `open`.
-        let candidates = match route_candidates(&self.cwd, &base, args.service.as_deref()) {
+        let candidates = match route_candidates(project, &base, args.service.as_deref()) {
             Ok(candidates) => candidates,
             Err((code, message, next)) => {
                 return self.report(code, &message, &next, args.json);
@@ -118,7 +122,7 @@ fn route_candidates(
         (
             "forkfile",
             format!("cannot read `{}`: {error}", path.display()),
-            "create a Forkfile in this directory, then run `slipfork up`".to_owned(),
+            crate::world::NO_PROJECT_NEXT.to_owned(),
         )
     })?;
     let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {

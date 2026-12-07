@@ -120,6 +120,9 @@ impl WorldRuntime {
         if let Some(annotate) = record_error {
             return Err(BootFailure::new(annotate));
         }
+        if matches!(step.kind, BootKind::Setup | BootKind::Hook) {
+            self.settle(step, &mut done)?;
+        }
         done.run_id = run_id;
         Ok(done)
     }

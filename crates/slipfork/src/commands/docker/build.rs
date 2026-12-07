@@ -243,12 +243,16 @@ impl<'a> ImageStream<'a> {
 impl Session {
     /// Refreshes one OCI reference through the daemon and renders its `Pulled` row.
     pub(super) fn docker_pull(&self, args: &DockerArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let DockerVerb::Pull { reference } = &args.verb else {
             unreachable!("docker_pull is only reachable through DockerVerb::Pull")
         };
         self.relay_image(
             "image.pull",
-            json!({ "project": self.cwd(), "reference": reference }),
+            json!({ "project": project, "reference": reference }),
             args,
             FinalVerb::Pull,
             "check the reference and registry credentials, then retry",
@@ -257,6 +261,10 @@ impl Session {
 
     /// Builds one `Forkfile` image component through the daemon, rendering every step row.
     pub(super) fn docker_build(&self, args: &DockerArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let DockerVerb::Build {
             component,
             target,
@@ -268,7 +276,7 @@ impl Session {
         self.relay_image(
             "image.build",
             json!({
-                "project": self.cwd(),
+                "project": project,
                 "component": component,
                 "target": target,
                 "no_cache": no_cache,

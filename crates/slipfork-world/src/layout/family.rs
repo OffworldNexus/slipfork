@@ -99,6 +99,17 @@ pub fn project_root(cwd: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The project directory every verb acts on for `cwd`, resolved here once for all callers.
+///
+/// This is the nearest [`project_root`], with the `.forks/<name>` checkout containing `cwd`
+/// swapped in: running inside a fork checkout acts on that checkout, exactly as `up` always has.
+/// `None` means no `Forkfile` or `.slipfork` record exists in `cwd` or any of its ancestors.
+#[must_use]
+pub fn project_dir(cwd: &Path) -> Option<PathBuf> {
+    let root = project_root(cwd)?;
+    Some(fork_under(&root, cwd).map_or(root, |(path, _)| path))
+}
+
 /// The deepest `<root>/.forks/<a>[/.forks/<b>…]` checkout containing `cwd`.
 ///
 /// The walk extends the prefix only while a `.forks/<name>` pair exists as a directory and the
@@ -265,12 +276,24 @@ impl ProjectScope {
     ///
     /// The `world` fields are display ids derived from the layout; a registered world's real
     /// identity always comes from its ledger row, never from this path derivation.
+    /// The scope of `cwd`: the project [`project_dir`] resolves for it, classified by
+    /// [`Self::from_project`], or [`Self::None`] outside every project.
     #[must_use]
     pub fn resolve(cwd: &Path) -> Self {
-        let Some(root) = project_root(cwd) else {
-            return Self::None;
-        };
-        if let Some((path, fork)) = fork_under(&root, cwd) {
+        match project_dir(cwd) {
+            Some(project) => Self::from_project(&project),
+            None => Self::None,
+        }
+    }
+
+    /// Classifies a project directory a caller already resolved with [`project_dir`].
+    ///
+    /// No ancestor is searched for a marker here: a `<root>/.forks/<name>` checkout is the fork
+    /// scope, and any other directory is its own root.
+    #[must_use]
+    pub fn from_project(project: &Path) -> Self {
+        if let Some((_, fork)) = fork_checkout(project) {
+            let path = project.to_path_buf();
             let derived = path
                 .parent()
                 .and_then(Path::file_name)
@@ -291,17 +314,17 @@ impl ProjectScope {
                 name: fork.as_str().to_owned(),
             };
         }
-        let (forks, problem) = match fork_checkouts(&root) {
+        let (forks, problem) = match fork_checkouts(project) {
             Ok(forks) => (forks, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
         Self::Root {
-            world: root
+            world: project
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("world")
                 .to_owned(),
-            root,
+            root: project.to_path_buf(),
             forks,
             problem,
         }
@@ -309,167 +332,4 @@ impl ProjectScope {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
-    use tempfile::{Builder, TempDir};
-
-    use crate::error::Error;
-    use crate::layout::{ForkName, StoreLayout, WorldName};
-
-    use super::{checkout_chain, fork_checkout, fork_family, fork_under, project_root};
-
-    /// Real disk scratch space; `/tmp` is RAM-backed and must never hold a family tree.
-    fn scratch(prefix: &str) -> TempDir {
-        Builder::new()
-            .prefix(prefix)
-            .tempdir_in("/var/tmp")
-            .expect("create a disk temp directory")
-    }
-
-    fn root_project(base: &Path, name: &str) -> PathBuf {
-        let root = base.join(name);
-        fs::create_dir_all(&root).expect("create the project root");
-        fs::write(root.join("Forkfile"), "# forkfile: 0.1\n").expect("seed the Forkfile");
-        root
-    }
-
-    fn name(raw: &str) -> ForkName {
-        ForkName::parse(raw).expect("valid fork name")
-    }
-
-    #[test]
-    fn flat_checkout_resolves_the_family_root() {
-        let tmp = scratch("slipfork-layout-flat");
-        let root = root_project(tmp.path(), "a");
-        let checkout = root.join(".forks/f1");
-        fs::create_dir_all(&checkout).expect("create the flat checkout");
-
-        assert_eq!(fork_checkout(&checkout), Some((root.clone(), name("f1"))));
-        assert_eq!(
-            fork_checkout(&root),
-            None,
-            "a plain root is never a checkout"
-        );
-        assert_eq!(project_root(&checkout), Some(root.clone()));
-        assert_eq!(project_root(&root), Some(root.clone()));
-        assert_eq!(
-            StoreLayout::project_fork(&checkout, &name("f2")),
-            root.join(".forks/f2"),
-            "a fork of a fork lands flat beside its parent"
-        );
-
-        let world = WorldName::parse("f1--a").expect("valid world id");
-        let family = fork_family(&checkout, &world).expect("resolve the flat family");
-        assert_eq!(family.root, root);
-        assert_eq!(
-            family.root_world,
-            WorldName::parse("a").expect("root world")
-        );
-        assert_eq!(family.parent, world);
-
-        let root_world = WorldName::parse("a").expect("root world");
-        let family = fork_family(&root, &root_world).expect("resolve at the root");
-        assert_eq!(family.root, root);
-        assert_eq!(family.parent, root_world);
-        assert_eq!(family.root_world, root_world);
-    }
-
-    #[test]
-    fn legacy_nested_tree_climbs_to_the_outermost_root() {
-        let tmp = scratch("slipfork-layout-nested");
-        let root = root_project(tmp.path(), "a");
-        let first = root.join(".forks/f1");
-        let second = first.join(".forks/f2");
-        fs::create_dir_all(second.join("src")).expect("create the legacy nested tree");
-
-        assert_eq!(fork_checkout(&second), Some((root.clone(), name("f2"))));
-        assert_eq!(fork_checkout(&first), Some((root.clone(), name("f1"))));
-        assert_eq!(project_root(&second), Some(root.clone()));
-
-        assert_eq!(
-            fork_under(&root, &second.join("src")),
-            Some((second.clone(), name("f2"))),
-            "fork_under returns the deepest existing checkout"
-        );
-        assert_eq!(
-            fork_under(&root, &first.join("src")),
-            Some((first.clone(), name("f1")))
-        );
-        assert_eq!(fork_under(&root, &root), None);
-
-        let world = WorldName::parse("f2--a").expect("valid world id");
-        let family = fork_family(&second, &world).expect("resolve the nested family");
-        assert_eq!(family.root, root);
-        assert_eq!(
-            family.root_world,
-            WorldName::parse("a").expect("root world")
-        );
-
-        let legacy = WorldName::parse("f2--f1--a").expect("a valid world id string");
-        assert!(
-            matches!(
-                fork_family(&second, &legacy),
-                Err(Error::ForeignFamily { .. })
-            ),
-            "a legacy compounded id never resolves to a new nested family"
-        );
-        let mismatched = WorldName::parse("other--a").expect("valid world id");
-        assert!(
-            matches!(
-                fork_family(&second, &mismatched),
-                Err(Error::ForeignFamily { .. })
-            ),
-            "a foreign world id fails closed with the dedicated error"
-        );
-    }
-
-    #[test]
-    fn checkout_chain_walks_flat_and_legacy_hops_root_first() {
-        let tmp = scratch("slipfork-layout-chain");
-        let root = root_project(tmp.path(), "a");
-        let flat = root.join(".forks/f1");
-        let nested = flat.join(".forks/f2");
-        fs::create_dir_all(&nested).expect("create the legacy nested tree");
-
-        assert_eq!(checkout_chain(&root), vec![(root.clone(), None)]);
-        assert_eq!(
-            checkout_chain(&flat),
-            vec![(root.clone(), None), (flat.clone(), Some(name("f1")))]
-        );
-        assert_eq!(
-            checkout_chain(&nested),
-            vec![
-                (root.clone(), None),
-                (flat.clone(), Some(name("f1"))),
-                (nested.clone(), Some(name("f2"))),
-            ],
-            "a legacy nested tree keeps every hop, root first"
-        );
-        assert_eq!(
-            checkout_chain(&nested.join("src")),
-            vec![(nested.join("src"), None)],
-            "a directory below a checkout is itself a plain project"
-        );
-    }
-
-    #[test]
-    fn fork_names_reserve_the_world_separator() {
-        assert!(ForkName::parse("x--y").is_err());
-        assert!(ForkName::parse("x-y").is_ok());
-        assert!(WorldName::parse("x--y").is_ok(), "world ids keep `--`");
-    }
-
-    #[test]
-    fn a_markerless_root_is_its_own_family() {
-        let tmp = scratch("slipfork-layout-bare");
-        let bare = tmp.path().join("bare");
-        fs::create_dir_all(&bare).expect("create a markerless project");
-        let world = WorldName::parse("bare").expect("valid world");
-        let family = fork_family(&bare, &world).expect("resolve a markerless root");
-        assert_eq!(family.root, bare);
-        assert_eq!(family.root_world, world);
-        assert_eq!(family.parent, world);
-    }
-}
+mod tests;

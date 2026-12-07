@@ -82,7 +82,7 @@ pub use identity::{Account, Identity, IdentityError};
 pub use layout::{
     FORKS_DIR, ForkDir, ForkName, PODS_DIR, PROJECT_STATE_DIR, ProjectScope, STORE_DIR,
     StoreLayout, WorldName, checkout_chain, fork_checkout, fork_checkouts, fork_under,
-    fork_world_id, project_root,
+    fork_world_id, project_dir, project_root,
 };
 pub use ledger::{
     Access, ChainEntry, ConvergeAction, ConvergeInput, ForkLedger, ForkRequest, ForkRow,
