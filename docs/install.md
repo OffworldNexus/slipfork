@@ -17,12 +17,12 @@ $ slipfork doctor
     Check with `findmnt -no FSTYPE -T .`. If it prints `btrfs`, do nothing here — your
     checkout already sits on Btrfs, so continue with [Packages](#packages).
 
-Slipfork needs Btrfs. This recipe creates a Btrfs workspace image for machines whose disk is ext4 or XFS.
+Slipfork needs Btrfs. This recipe creates a Btrfs image file for machines whose disk is ext4 or XFS.
 
-The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet reads `SLIPFORK_WORKSPACE` from your environment, so export it in your profile to pick another directory.
+The mount point is `$WS` (`~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots.
 
 ```bash
-WS="${SLIPFORK_WORKSPACE:-$HOME/slipfork}"   # ← your mount point
+WS="$HOME/slipfork"   # where the Btrfs image is mounted
 IMG="$WS.img"
 
 sudo apt install btrfs-progs                 # Debian/Ubuntu; dnf: btrfs-progs, zypper: btrfsprogs, pacman: btrfs-progs
@@ -47,7 +47,15 @@ sudo systemctl daemon-reload && sudo systemctl enable --now "$UNIT"
 sudo chown "$USER:$(id -gn)" "$WS"
 ```
 
-Grow it later: `truncate -s +64G "$IMG"; sudo losetup -c "$(losetup -j "$IMG" | cut -d: -f1)"; sudo btrfs filesystem resize max "$WS"`.
+!!! warning "Do not run this now"
+
+    Only for later, when the image needs more room. It assumes `$WS` and `$IMG` from the snippet above, in the same shell.
+
+    ```bash
+    truncate -s +64G "$IMG"
+    sudo losetup -c "$(losetup -j "$IMG" | cut -d: -f1)"
+    sudo btrfs filesystem resize max "$WS"
+    ```
 
 Images are sparse and `discard=async` returns freed blocks, so dropping a fork gives the space back.
 
