@@ -20,6 +20,8 @@ use super::core::{Core, World};
 use super::plan;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
+mod cwd;
+
 /// Kinds a plain `exec` may target.
 const ANY: &[PsKind] = &[
     PsKind::Service,
@@ -91,6 +93,7 @@ impl Core {
             _ => ANY,
         };
         let target = params.get("target").and_then(Value::as_str);
+        let cwd = params.get("cwd").and_then(Value::as_str).map(PathBuf::from);
         let argv: Vec<String> = params
             .get("argv")
             .and_then(Value::as_array)
@@ -121,6 +124,12 @@ impl Core {
             project,
             kinds,
         };
+        // No named target: the cwd names the image (or its one service) exactly as naming it would.
+        let picked = match (target, cwd) {
+            (None, Some(cwd)) => Some(resolve.pick_by_cwd(&cwd)?),
+            _ => None,
+        };
+        let target = picked.as_deref().or(target);
         let ids = resolve.running_ids();
         if let Some(target) = target
             && resolve.is_orphan(target)
@@ -375,6 +384,7 @@ mod tests {
                 kind: PsKind::Service,
                 id: "web".to_owned(),
                 image: Some("app".to_owned()),
+                context: None,
             }],
             running: vec!["web".to_owned(), "old".to_owned()],
         };

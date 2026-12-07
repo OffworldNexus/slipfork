@@ -8,10 +8,13 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use slipfork_world::{ResourceKind, WorldPlan, world_plan_with};
+use slipfork_world::{WorldPlan, world_plan_with};
 
-use crate::ps::PsKind;
 use crate::world::features::WorldFeatures;
+
+mod exec;
+
+pub(crate) use exec::{ExecDecl, exec_targets};
 
 /// One planned row: `(kind, name)` exactly as the later frames spell them.
 pub(crate) type PlannedRow = (String, String);
@@ -71,51 +74,6 @@ fn world_plan_for(project: &Path, request: Option<&WorldFeatures>) -> Option<Wor
     .ok()?;
     let features = config.resolve(&checked.document).ok()?;
     world_plan_with(&checked.document, project, &features).ok()
-}
-
-/// One `exec` target the world plan declares: its kind, the id it is addressed by (the pod id a
-/// running service or resource answers to, or the image id), and the image it runs in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExecDecl {
-    pub(crate) kind: PsKind,
-    pub(crate) id: String,
-    /// The enclosing image of a service, the image itself, or `None` for a resource.
-    pub(crate) image: Option<String>,
-}
-
-/// Every `exec` target `project`'s world plan declares: services, then resources, then images,
-/// each in declaration order. That is the order a candidate list has always named them in, so the
-/// `N candidates` text stays the same. Empty when the `Forkfile` does not compile, as
-/// [`world_rows`] is.
-pub(crate) fn exec_targets(project: &Path) -> Vec<ExecDecl> {
-    let Some(plan) = world_plan_for(project, None) else {
-        return Vec::new();
-    };
-    let services = plan.services.iter().map(|service| ExecDecl {
-        kind: PsKind::Service,
-        id: service.id.clone(),
-        image: Some(service.image.clone()),
-    });
-    let resources = plan.resources.iter().map(|resource| ExecDecl {
-        kind: resource_kind(&resource.resource),
-        id: resource.id.clone(),
-        image: None,
-    });
-    let images = plan.images.iter().map(|image| ExecDecl {
-        kind: PsKind::Image,
-        id: image.id.clone(),
-        image: Some(image.id.clone()),
-    });
-    services.chain(resources).chain(images).collect()
-}
-
-/// The `exec` kind a declared backing resource is targeted as.
-fn resource_kind(kind: &ResourceKind) -> PsKind {
-    match kind {
-        ResourceKind::Postgres => PsKind::Postgres,
-        ResourceKind::Valkey => PsKind::Valkey,
-        ResourceKind::S3 => PsKind::S3,
-    }
 }
 
 /// The fork's own prep rows, ahead of the world steps it boots.
@@ -396,39 +354,6 @@ mod tests {
             !WorldFeatures::path(root.path()).exists(),
             "evaluating the fork's plan must never write the parent's features.json"
         );
-    }
-
-    /// The `exec` owner reads the declared images and services with their kind and image, and a
-    /// bad `Forkfile` declares none (the same fail-closed rule as the plan rows).
-    #[test]
-    fn exec_targets_declare_each_image_and_service_with_its_kind_and_image() {
-        let root = tempfile::Builder::new()
-            .prefix("slipfork-plan-exec")
-            .tempdir_in("/var/tmp")
-            .expect("create a disk temp directory");
-        fs::write(
-            root.path().join("Forkfile"),
-            "# forkfile: 0.1\nimage base from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n",
-        )
-        .expect("write a Forkfile");
-        assert_eq!(
-            super::exec_targets(root.path()),
-            vec![
-                super::ExecDecl {
-                    kind: crate::ps::PsKind::Service,
-                    id: "api".to_owned(),
-                    image: Some("base".to_owned()),
-                },
-                super::ExecDecl {
-                    kind: crate::ps::PsKind::Image,
-                    id: "base".to_owned(),
-                    image: Some("base".to_owned()),
-                },
-            ]
-        );
-
-        fs::write(root.path().join("Forkfile"), "not a forkfile\n").expect("write garbage");
-        assert!(super::exec_targets(root.path()).is_empty());
     }
 
     /// M3.133: `drop` is one two-row plan (one row per step); both phase frames are built from
