@@ -24,14 +24,23 @@ flowchart TD
 
 ## The four doctor rows
 
-| Row | Passing detail | Failing detail | Remedy |
-| :--- | :--- | :--- | :--- |
-| `Storage` | `<path> · on Btrfs · instant copy-on-write forks ready` | `<path> · not on Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
-| `Containers` | `crun <ver> · rootless container sandboxing enabled` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry |
-| `Containers` | same | `crun <ver> · rootless container sandboxing blocked by AppArmor` | `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` |
-| `Containers` | same | `crun <ver> · rootless container sandboxing unavailable` | `sudo sysctl -w user.max_user_namespaces=2147483647` |
-| `Daemon` | `running · background user service active` | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service` |
-| `Domains` | `http://*.localhost · local domain routing active` | `http://*.localhost · local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
+| Row | When it fails, it says | Remedy |
+| :--- | :--- | :--- |
+| `Storage` | `<path> · not on Btrfs · instant copy-on-write forks are unavailable` | Move the project onto a Btrfs mount, then `slipfork up` |
+| `Containers` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry |
+| `Containers` | `crun <ver> · … blocked by AppArmor` | Lift the AppArmor restriction (`AppArmor` command below) |
+| `Containers` | `crun <ver> · … sandboxing unavailable` | Raise the limit (`user namespaces` command below) |
+| `Daemon` | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service` |
+| `Domains` | `http://*.localhost · local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
+
+```text
+# AppArmor
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+# user namespaces
+sudo sysctl -w user.max_user_namespaces=2147483647
+```
+
+A passing row reads like the `slipfork doctor` output above, with `✓` instead of `✗`.
 
 `doctor` exits non-zero when any row fails, so it is safe inside a setup script. Its `--json` form
 emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
@@ -69,7 +78,7 @@ emits `{ready, checks:[{name, ok, detail, next?}]}` with the same words.
 | :--- | :--- |
 | `not running · slipfork up starts it automatically` | `systemctl --user enable --now slipfork.service`, then `systemctl --user restart slipfork` |
 | Doctor is green but the URL does not answer | `sudo systemctl enable --now slipfork-ingress.socket`, then `systemctl is-active slipfork-ingress.socket` |
-| `local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
+| `http://*.localhost · local domain routing inactive` | `sudo systemctl enable --now slipfork-ingress.socket` |
 | `Address already in use` on port 80 (OS error) | `sudo ss -ltnp 'sport = :80'` and stop the other server |
 | `Permission denied` binding port 80 (OS error) | `sudo systemctl enable --now slipfork-ingress.socket` |
 | `400` for a host outside `.localhost` | Use `<world>.localhost` or a declared `domain` |
@@ -96,11 +105,16 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then `slipfork up` |
 | `several routes match` | `slipfork open <service>` names the one route you want |
 | `slipfork drop` refuses a dirty fork | `slipfork drop <name> -f` (same as `--force`) discards the checkout |
-| `checkout missing` on a root or fork world | Restore the checkout to keep its data. Otherwise `slipfork drop <world>` deletes its data and rows (a root is refused while it runs; `slipfork down <world>` stops it first; a fork is stopped by `drop` itself) |
+| `checkout missing` on a root or fork world | Restore the checkout to keep its data, or `slipfork drop <world>` to delete it (see the note below) |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
 | `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339. The command exits `2` with an `error:` line and a `next:` line |
 | Logs seem to jump or miss lines | Add `-t` to see each line's timestamp, then narrow with `--since` / `--until` |
+
+!!! note "Dropping a world whose checkout is gone"
+
+    `slipfork drop <world>` deletes its data and rows. A root is refused while it runs, so run
+    `slipfork down <world>` first; `drop` stops a fork itself.
 
 `slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as
 running.
