@@ -14,8 +14,13 @@ $ slipfork doctor
 
 !!! info "Skip this section if your disk is already Btrfs"
 
-    Check with `findmnt -no FSTYPE -T .`. If it prints `btrfs`, do nothing here — your
-    checkout already sits on Btrfs, so continue with [Packages](#packages).
+    Check the filesystem under your checkout:
+
+    ```bash
+    findmnt -no FSTYPE -T .
+    ```
+
+    If it prints `btrfs`, do nothing here — your checkout already sits on Btrfs, so continue with [Packages](#packages).
 
 Slipfork needs Btrfs. This recipe creates a Btrfs image file for machines whose disk is ext4 or XFS.
 
@@ -61,19 +66,47 @@ Images are sparse and `discard=async` returns freed blocks, so dropping a fork g
 
 A fresh Btrfs top level is root-owned, so the final `chown` makes `$WS` writable for `slipfork up` and `doctor`.
 
-Run `slipfork doctor` inside the checkout you will boot. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
+Run the doctor inside the checkout you will boot:
+
+```bash
+slipfork doctor
+```
+
+[Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
 
 ## Packages
 
-The installer adds the signed repository and installs the package. Once the repository is configured, these are the equivalent commands:
+The installer adds the signed repository and installs the package. Once the repository is configured, pick your distro's command:
 
-| Distro | Command |
-| :--- | :--- |
-| Debian, Ubuntu | `sudo apt-get install -y slipfork` |
-| Fedora, RHEL, Rocky, Alma | `sudo dnf install -y slipfork` |
-| openSUSE | `sudo zypper install -y slipfork` |
-| Alpine | `sudo apk add slipfork` |
-| Arch Linux | `sudo pacman -S --needed slipfork` |
+=== "Debian, Ubuntu"
+
+    ```bash
+    sudo apt-get install -y slipfork
+    ```
+
+=== "Fedora, RHEL, Rocky, Alma"
+
+    ```bash
+    sudo dnf install -y slipfork
+    ```
+
+=== "openSUSE"
+
+    ```bash
+    sudo zypper install -y slipfork
+    ```
+
+=== "Alpine"
+
+    ```bash
+    sudo apk add slipfork
+    ```
+
+=== "Arch Linux"
+
+    ```bash
+    sudo pacman -S --needed slipfork
+    ```
 
 Verify with the same two commands on every distro:
 
@@ -158,7 +191,11 @@ $ sudo pacman -Rns slipfork          # Arch
 
 The package removes the binaries and stops the units. Worlds stay in `<btrfs_mount>/.slipfork-store` (with this recipe, `~/slipfork/.slipfork-store`), and local secrets stay under `$XDG_STATE_HOME/slipfork`.
 
-To reclaim the space, run `scripts/purge-store.sh <store>` from a repository checkout.
+To reclaim the space, run the purge script from a repository checkout:
+
+```bash
+scripts/purge-store.sh <store>
+```
 
 ## Where next
 
