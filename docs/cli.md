@@ -256,6 +256,21 @@ slipfork help [COMMAND]
 slipfork version
 ```
 
+`up` keeps Slipfork's directories out of `git status`. When the project is inside a git work tree,
+the boot adds `/.slipfork/` and `/.forks/` to the repository's exclude file.
+
+The exclude file is `.git/info/exclude`, or the shared one for a linked worktree. The boot adds only
+the lines that are missing, and skips any directory your ignore rules already cover.
+
+Slipfork never edits `.gitignore`, and outside git it does nothing.
+
+!!! note "An exclude file that cannot be written"
+
+    The boot still succeeds. It prints one note that names the file and the remedy, on the human boot only; `--json` does not print it.
+
+`drop` removes the project's `.forks/` directory after the last fork is gone. A `.forks/` that
+still holds a fork, or any other entry, stays where it is.
+
 ## Docker-compatible registry verbs
 
 `slipfork docker` is a Docker-shaped CLI over the native OCI engine, not a Docker daemon: there is

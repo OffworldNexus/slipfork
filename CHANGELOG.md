@@ -12,6 +12,14 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `slipfork exec -- <cmd>` works with no target: the folder you run it in picks the image whose build
   context holds it. One service is entered, an image without services gets a one-off pod, and several
   services, a tie, or no match refuse with one `next:`.
+- `up` keeps `.slipfork/` and `.forks/` out of `git status`: inside a git work tree it appends
+  `/.slipfork/` and `/.forks/` to `.git/info/exclude` once, never touches `.gitignore`, and an
+  unwritable exclude file prints one note instead of failing the boot.
+
+### Fixed
+
+- `drop` removes an empty `.forks/` after the last fork is gone, and leaves it while a fork or any
+  other entry remains.
 
 ### Changed
 

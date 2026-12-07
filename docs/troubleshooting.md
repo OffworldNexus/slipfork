@@ -258,6 +258,20 @@ slipfork drop <name> -f        # same as --force
 `slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as
 running.
 
+## `.slipfork/` or `.forks/` in `git status`
+
+A boot inside a git work tree adds both to the repository's exclude file, so they stay out of
+`git status` and `git add -A`. Slipfork never edits `.gitignore`.
+
+!!! tip "Share the rule with your team"
+
+    Add `/.slipfork/` and `/.forks/` to your `.gitignore` yourself, so every clone ignores them too.
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `?? .slipfork/` or `?? .forks/` in `git status` | The project was not in a git work tree at boot, or the exclude file could not be written (the boot printed a note naming it) | Make the named file writable, then run `slipfork down` and `slipfork up` so the boot writes the lines |
+| `.forks/` still exists after `slipfork drop` | Another fork or entry is still inside it | `slipfork ps` lists what remains; the directory goes once it is empty |
+
 ## Remote pairing
 
 0.2.0 has no remote pairing: local `secret()` values do the work, and `slipfork secret list` plus

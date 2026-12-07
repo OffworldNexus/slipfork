@@ -7,6 +7,7 @@ mod adopt;
 mod append;
 mod boot_log;
 mod checkout;
+mod exclude;
 mod heal;
 mod idle;
 mod plan;
@@ -394,7 +395,8 @@ impl Core {
         })?;
         let pods_dir = RuntimePods::world_root(&self.host.runtime_dir, &world);
         let log = boot_log::open(&project, &row.store_root, &world)?;
-        let (log_file, log_path, note) = log.into_parts();
+        let (log_file, log_path, log_note) = log.into_parts();
+        let note = exclude::note(self.vcs.as_ref(), &project, log_note);
         let mut command = Command::new(&self.host.exe);
         command.env_clear().envs(env);
         match &note {
