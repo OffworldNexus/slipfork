@@ -98,7 +98,7 @@ pub(crate) fn log_frame(pin: &StepPin<'_>, stream: &str, line: &str) -> Value {
 /// One `note` frame: engine narration (seal/cache/digest bookkeeping) pinned to its step.
 ///
 /// It is never step output, so no renderer may paint it as a gutter line or write it to a capture;
-/// `-v` shows it as one dim row and nothing else does.
+/// `-v` shows it as one grey (`meta`) row and nothing else does.
 pub(crate) fn note_frame(pin: &StepPin<'_>, text: &str) -> Value {
     let mut frame = json!({
         "event": "note",

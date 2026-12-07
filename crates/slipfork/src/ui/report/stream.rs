@@ -260,7 +260,7 @@ impl StreamRenderer {
         match kind {
             "eof" => {}
             // A captured build instruction row is its own clocked line; the restart divider the
-            // init writes stays a dim one-off and never appears inside a replay.
+            // init writes stays a grey (`meta`) one-off and never appears inside a replay.
             "step" => {
                 let row = ts_ms.map_or_else(
                     || format!("  {line}"),
@@ -279,7 +279,8 @@ impl StreamRenderer {
             "divider" => {
                 self.write(&format!("{}\n", self.renderer.palette().meta(&line)));
             }
-            // A one-off `exec`'s dim line: diagnostic prose on stderr, never the command's stdout.
+            // A one-off `exec`'s grey (`meta`) line: diagnostic prose on stderr, never the
+            // command's stdout.
             "note" => {
                 let _ = self.renderer.write_note(0, &line, &mut std::io::stderr());
             }
@@ -288,7 +289,8 @@ impl StreamRenderer {
                 let _ = self.renderer.emit_notice(StreamKind::Stderr, &line);
             }
             _ if self.layout == Layout::Replay => {
-                // The v3 replay row: 2-space indent, a dim clock in the gutter, then the glyph.
+                // The v3 replay row: 2-space indent, a grey (`meta`) clock in the gutter, then the
+                // glyph.
                 let kind = match stream {
                     "stderr" => StreamKind::Stderr,
                     _ => StreamKind::Stdout,

@@ -66,7 +66,7 @@ const COLUMNS: [Column; 6] = [
 ];
 
 impl ReportRenderer {
-    /// Renders the whole catalog: one dim header row and one row per recorded run.
+    /// Renders the whole catalog: one grey (`meta`) header row and one row per recorded run.
     #[must_use]
     pub fn runs_lines(&self, rows: &[RunRow]) -> Vec<String> {
         let palette = self.palette();
@@ -150,7 +150,7 @@ mod tests {
         ]
     }
 
-    /// The exact legacy bytes: one dim header row and three pixel-straight catalog rows.
+    /// The exact legacy bytes: one grey (`meta`) header row and three pixel-straight catalog rows.
     #[test]
     fn the_catalog_table_keeps_pixel_straight_columns() {
         let lines = renderer(false).runs_lines(&catalog());

@@ -319,7 +319,7 @@ impl Narrative {
         actions
     }
 
-    /// One `note` frame: engine narration, shown as a dim row only under `-v`.
+    /// One `note` frame: engine narration, shown as a grey (`meta`) row only under `-v`.
     pub(super) fn note(&mut self, event: &Value, palette: Palette) -> Vec<Action> {
         let text = event["text"].as_str().unwrap_or_default();
         if !self.verbose || text.is_empty() {

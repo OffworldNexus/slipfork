@@ -144,7 +144,8 @@ impl Palette {
     ///
     /// Its own role on purpose: a masked secret is neither a warning (yellow `33`) nor receded
     /// metadata (`meta` grey 244). Its contrast is about 4.65:1 on black and 4.52:1 on white, so
-    /// it clears the 4.5:1 text threshold on both dark and light terminals. Never SGR `2`. Like every role it is the exact input text when colour is off
+    /// it clears the 4.5:1 text threshold on both dark and light terminals. Never SGR `2`.
+    /// Like every role it is the exact input text when colour is off
     /// (`NO_COLOR`, `TERM=dumb`, a pipe, `--json`).
     #[must_use]
     pub fn redacted(self, text: &str) -> String {
@@ -188,7 +189,7 @@ impl Palette {
         self.tint(text, "32;1")
     }
 
-    /// A diagnostic report's leading failure verdict (`✗ 2 issue(s) found`): bold red, same order.
+    /// A diagnostic report's leading failure verdict (`✗ 2 issue(s) found`): bold red.
     #[must_use]
     pub fn headline_bad(self, text: &str) -> String {
         self.tint(text, "31;1")
@@ -220,8 +221,9 @@ impl Palette {
     /// A lifecycle state word, mapped to the shipped status colours.
     ///
     /// Every settled/reached word (`cached`, `up to date`, `built`, `pulled`, `ready`, `running`,
-    /// `done`) is green; `starting`/`booting`/`stopped`/`orphaned` are yellow; `failed` is red. Cyan
-    /// stays reserved for a copyable `next:` command and primary URLs. `built 6 steps` tints only
+    /// `done`) is green; `starting`/`booting`/`stopped`/`orphaned` are yellow; `failed` is
+    /// red. Cyan stays reserved for a copyable `next:` command and primary URLs. `built 6 steps`
+    /// tints only
     /// the lifecycle word, so the plain step count never becomes a second semantic. An unknown
     /// word stays plain.
     #[must_use]

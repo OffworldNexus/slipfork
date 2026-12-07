@@ -118,7 +118,8 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
         String::from_utf8_lossy(&http.stdout)
     );
 
-    // 3b. A real fork that is stopped stays visible as a dim `○ ... stopped` row from the parent.
+    // 3b. A real fork that is stopped stays visible as a grey (`meta`) `○ ... stopped` row
+    // from the parent.
     let git = |args: &[&str]| {
         Command::new("git")
             .args(args)
@@ -178,7 +179,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
     let human = String::from_utf8(human.stdout).expect("ps is UTF-8");
     assert!(
         human.contains("○ feat-stopped") && human.contains("stopped"),
-        "the stopped fork row must render dim with its name: {human}"
+        "the stopped fork row must render grey (`meta`) with its name: {human}"
     );
     assert!(!human.contains('\u{1b}'), "{human}");
     assert_stopped_rows_have_no_sub_rows(&human);
@@ -187,7 +188,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
         coloured
             .output
             .contains(&format!("\u{1b}[38;5;244m← {world_id}")),
-        "the dim `← parent` lineage suffix must render on a colour TTY: {:?}",
+        "the grey (`meta`) `← parent` lineage suffix must render on a colour TTY: {:?}",
         coloured.output
     );
 
@@ -316,7 +317,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
             && coloured
                 .output
                 .contains(&format!("\u{1b}[38;5;244m← {world_id}")),
-        "the broken row keeps the red `✗` and dim lineage: {:?}",
+        "the broken row keeps the red `✗` and grey (`meta`) lineage: {:?}",
         coloured.output
     );
 

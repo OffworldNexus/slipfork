@@ -214,7 +214,8 @@ fn state_mark(palette: Palette, active: bool) -> String {
     }
 }
 
-/// The persisted edits as one dim summary line (`edits: --no-default-features +mail -dev`).
+/// The persisted edits as one grey (`meta`) summary line
+/// (`edits: --no-default-features +mail -dev`).
 fn summary(config: &WorldFeatures) -> String {
     let mut text = String::from("edits:");
     if config.no_default {
