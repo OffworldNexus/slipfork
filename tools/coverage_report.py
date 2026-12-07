@@ -243,7 +243,11 @@ def _merge(profdata_tool: Path, output: Path, env: dict[str, str]) -> None:
 
 
 def _lcov(cov_tool: Path, profdata: Path, obj: Path, env: dict[str, str]) -> str:
-    """Per-line execution counts for one instrumented object, as lcov text."""
+    """Per-line execution counts for one instrumented object, as lcov text.
+
+    A `live`-gated suite built without the feature compiles to an empty harness with no coverage
+    mapping; `llvm-cov` refuses it with "no coverage data found", which counts as no lines.
+    """
     argv = [
         str(cov_tool),
         "export",
@@ -251,7 +255,13 @@ def _lcov(cov_tool: Path, profdata: Path, obj: Path, env: dict[str, str]) -> str
         f"-instr-profile={profdata}",
         str(obj),
     ]
-    return _capture(argv, env)
+    done = subprocess.run(argv, env=env, text=True, capture_output=True, check=False)
+    if done.returncode != 0 and "no coverage data found" in done.stderr:
+        return ""
+    if done.returncode != 0:
+        tail = (done.stderr or done.stdout).strip().splitlines()[-12:]
+        raise CoverageError(f"{argv[0]} exited {done.returncode}: " + " | ".join(tail))
+    return done.stdout
 
 
 def _same_file(reported: str, wanted: str) -> bool:
