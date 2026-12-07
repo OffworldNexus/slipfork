@@ -42,11 +42,20 @@ impl Core {
         self.connect_pty(&project, plan.pod, plan.argv, cols, rows)
     }
 
-    /// Opens one real PTY for a validated `exec` target; never builds a shell argv.
-    pub(crate) fn open_exec_pty(&mut self, params: &Value) -> Result<PtyLink, Failure> {
-        let ExecTarget { project, pod, argv } = self.resolve_exec(params)?;
+    /// Opens one real PTY inside a resolved `exec` target; never builds a shell argv.
+    pub(super) fn open_exec_pty(
+        &mut self,
+        params: &Value,
+        target: &ExecTarget,
+    ) -> Result<PtyLink, Failure> {
         let (cols, rows) = geometry(params);
-        self.connect_pty(&project, pod, argv, cols, rows)
+        self.connect_pty(
+            &target.project,
+            target.pod.clone(),
+            target.argv.clone(),
+            cols,
+            rows,
+        )
     }
 
     /// The one descriptor handshake: `ExecPty` on `control.sock`, then `recv_fd` for the master.
@@ -148,11 +157,11 @@ impl Core {
                         argv: psql_argv(tty, None),
                     })
                 }
-                PsKind::Redis => {
+                PsKind::Valkey => {
                     ensure_running(service.running, target)?;
                     Ok(ShellPlan {
                         pod: service.id.clone(),
-                        argv: vec!["redis-cli".to_owned()],
+                        argv: vec!["valkey-cli".to_owned()],
                     })
                 }
                 PsKind::Service | PsKind::Image => {
@@ -264,7 +273,7 @@ fn psql_argv(tty: bool, database: Option<&str>) -> Vec<String> {
 
 fn refusal_s3(target: &str, shellable: &[String]) -> Failure {
     let next = if shellable.is_empty() {
-        "slipfork up".to_owned()
+        "slipfork ps".to_owned()
     } else {
         format!("slipfork shell {}", shellable.join(", "))
     };
@@ -276,7 +285,7 @@ fn refusal_s3(target: &str, shellable: &[String]) -> Failure {
 
 fn refusal_unknown(target: &str, shellable: &[String]) -> Failure {
     let next = shellable.first().map_or_else(
-        || "slipfork up".to_owned(),
+        || "slipfork ps".to_owned(),
         |id| format!("slipfork shell {id}"),
     );
     Failure::new(

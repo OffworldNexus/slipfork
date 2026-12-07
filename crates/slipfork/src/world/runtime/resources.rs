@@ -6,22 +6,21 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use slipfork_forkfile::SecretValue;
 use slipfork_world::{
-    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, PostgresTemplate, RedisLauncher,
-    ResourceKind, ResourceNode, S3BucketSpec, S3Credentials, S3WorldConfig, control,
+    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, PostgresTemplate, ResourceKind,
+    ResourceNode, S3BucketSpec, S3Credentials, S3WorldConfig, ValkeyLauncher, control,
 };
 
 use super::WorldRuntime;
 use super::ready::{Ready, Staged};
 use crate::world::supervise::BootSink;
 
-/// Starts one backing resource: native S3, or a launched postgres/redis pod.
+/// Starts one backing resource: native S3, or a launched postgres/valkey pod.
 pub(super) fn start_resource(
     runtime: &WorldRuntime,
     id: &str,
@@ -70,6 +69,7 @@ pub(super) fn start_resource(
             buckets,
         };
         control::configure_s3(runtime.pods_dir(), config).map_err(|error| error.to_string())?;
+        // The S3 endpoint is live without a pod, so it marks the world directly; pods use start_pod.
         runtime.mark_live_world();
         return Ok(Staged {
             state: BootState::Ready,
@@ -80,13 +80,18 @@ pub(super) fn start_resource(
     }
     let reference = node
         .resource
-        .image()
+        .image_for(node.version.as_deref())
         .ok_or_else(|| format!("resource `{id}` has no OCI image"))?;
-    let image = runtime.images.pull(reference, log)?;
-    let rootfs = runtime.clone_rootfs(&image.rootfs, &format!("res-{id}"), true)?;
+    let head = runtime.head_for(&reference)?;
+    let rootfs = runtime.clone_rootfs(&head.rootfs, &format!("res-{id}"), true)?;
+    let facts = ImageFacts {
+        env: head.inherited_env.clone(),
+        entrypoint: head.argv.clone(),
+        cmd: Vec::new(),
+    };
     let ready = match node.resource {
-        ResourceKind::Postgres => stage_postgres(runtime, &node, &rootfs, &image.facts, log)?,
-        ResourceKind::Redis => stage_redis(runtime, &node, &rootfs, &image.facts)?,
+        ResourceKind::Postgres => stage_postgres(runtime, &node, &rootfs, &facts, log)?,
+        ResourceKind::Valkey => stage_valkey(runtime, &node, &rootfs, &facts)?,
         ResourceKind::S3 => unreachable!("the native S3 server has no pod"),
     };
     Ok(Staged {
@@ -126,8 +131,7 @@ fn stage_postgres(
                             tail.pop_front();
                         }
                         tail.push_back(line.to_owned());
-                        let _ = writeln!(init_log, "{line}");
-                        let _ = init_log.flush();
+                        init_log.engine_note(line);
                     })?;
                     if code == 0 {
                         Ok(())
@@ -145,12 +149,10 @@ fn stage_postgres(
                         return;
                     }
                     last_report = Some(Instant::now());
-                    let _ = writeln!(
-                        wait_log,
+                    wait_log.engine_note(&format!(
                         "waiting {:.1}s for another `slipfork up` to finish the golden postgres template",
                         waited.as_secs_f64()
-                    );
-                    let _ = wait_log.flush();
+                    ));
                 },
             )
             .map_err(|error| error.to_string())?;
@@ -174,13 +176,13 @@ fn stage_postgres(
     })
 }
 
-fn stage_redis(
+fn stage_valkey(
     runtime: &WorldRuntime,
     node: &ResourceNode,
     rootfs: &Path,
     facts: &ImageFacts,
 ) -> Result<Ready, String> {
-    let launcher = RedisLauncher::new(runtime.layout.clone(), runtime.world.clone());
+    let launcher = ValkeyLauncher::new(runtime.layout.clone(), runtime.world.clone());
     launcher
         .prepare(&node.id)
         .map_err(|error| error.to_string())?;
@@ -190,8 +192,8 @@ fn stage_redis(
     runtime.launch_pod(&spec)?;
     Ok(Ready::Service {
         pods_dir: runtime.pods_dir().to_path_buf(),
-        port: 6379,
-        label: format!("redis {}", node.id),
+        port: ResourceKind::Valkey.port(),
+        label: format!("valkey {}", node.id),
         service: node.id.clone(),
     })
 }

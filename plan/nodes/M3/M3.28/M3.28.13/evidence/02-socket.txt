@@ -1,2 +1,0 @@
-active
-EXIT=0
