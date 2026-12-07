@@ -111,24 +111,14 @@ impl Session {
                 return ExitCode::FAILURE;
             };
             let (cols, rows) = pty::geometry();
-            let params = json!({
-                "project": project,
-                "target": args.target,
-                "argv": args.argv,
-                "tty": true,
-                "cols": cols,
-                "rows": rows,
-                "select": "any",
-            });
+            let mut params = exec_request(self.cwd(), project, args);
+            params["tty"] = json!(true);
+            params["cols"] = json!(cols);
+            params["rows"] = json!(rows);
             return self.relay_pty(&mut client, "exec", params, args.json);
         }
-        let params = json!({
-            "project": project,
-            "target": args.target,
-            "argv": args.argv,
-            "stdin": !(args.no_interactive && stdin_tty),
-            "select": "any",
-        });
+        let mut params = exec_request(self.cwd(), project, args);
+        params["stdin"] = json!(!(args.no_interactive && stdin_tty));
         self.exec_like("exec", params, args.json, "exec")
     }
 
@@ -208,6 +198,46 @@ impl Session {
     }
 }
 
+/// The `exec` request both paths share, so the daemon sees the same target, argv, and cwd whether
+/// the command runs on a PTY or a pipe. The cwd is what picks the image when no target is named.
+fn exec_request(cwd: &std::path::Path, project: &std::path::Path, args: &ExecArgs) -> Value {
+    json!({
+        "project": project,
+        "target": args.target,
+        "argv": args.argv,
+        "select": "any",
+        "cwd": cwd.to_string_lossy(),
+    })
+}
+
 fn exit_status(code: i64) -> ExitCode {
     ExitCode::from(u8::try_from(code.clamp(0, 255)).unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{ExecArgs, exec_request};
+
+    /// Both paths build their request here, so a pipe carries the cwd the pick needs, like a PTY.
+    #[test]
+    fn the_exec_request_always_carries_the_cwd_the_pick_needs() {
+        let args = ExecArgs {
+            target: None,
+            json: false,
+            argv: vec!["pwd".to_owned()],
+            interactive: false,
+            no_interactive: false,
+        };
+        let request = exec_request(
+            Path::new("/var/tmp/notes/front"),
+            Path::new("/var/tmp/notes"),
+            &args,
+        );
+        assert_eq!(request["cwd"], "/var/tmp/notes/front");
+        assert_eq!(request["project"], "/var/tmp/notes");
+        assert!(request["target"].is_null());
+        assert_eq!(request["select"], "any");
+    }
 }

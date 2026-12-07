@@ -197,9 +197,11 @@ pub enum Command {
 
     /// Run a command inside a pod and forward its exit code.
     Exec {
-        /// Service or image id. A service that is not running (failed, crashed, or stopped), or an
-        /// image id, runs the command in a fresh one-off pod of its image; the service's state is
-        /// never changed.
+        /// Service or image id. Omitted: the cwd picks the image whose `image <id> <dir>` folder
+        /// holds it. That image's one service is entered, or the image itself runs in a one-off pod
+        /// when it declares none. Several services or a tie refuse and list the valid ids. Naming a
+        /// service that is not running (failed, crashed, or stopped), or an image id, runs the command
+        /// in a fresh one-off pod of its image; the service's state is never changed.
         target: Option<String>,
         /// Demand a real PTY; fails closed without an interactive terminal.
         #[arg(short = 'i', long, conflicts_with_all = ["no_interactive", "json"])]
