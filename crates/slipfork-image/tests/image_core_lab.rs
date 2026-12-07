@@ -82,6 +82,8 @@ fn a_real_build_context_hashes_stably_and_honours_dockerignore() {
     fs::write(root.join(".dockerignore"), "*.log\n").expect("write ignore");
     fs::create_dir_all(root.join(".slipfork-store/images/oci/sha256-x")).expect("seed store");
     fs::create_dir_all(root.join(".forks/feat")).expect("seed forks");
+    fs::create_dir_all(root.join(".slipfork")).expect("seed the project state dir");
+    fs::write(root.join(".slipfork/features.json"), "{}\n").expect("seed project state");
 
     let context = BuildContext::load(&root).expect("load the context");
     let paths: Vec<String> = context

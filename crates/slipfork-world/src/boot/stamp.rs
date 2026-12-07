@@ -15,6 +15,7 @@ use slipfork_forkfile::boot::{SetupNode, stamp_of};
 
 use crate::boot::{BootStep, HookPhase};
 use crate::error::{Error, Result};
+use crate::layout::PROJECT_STATE_DIR;
 
 /// The stamp a conditional setup step must match to be skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +84,7 @@ impl StampStore {
     #[must_use]
     pub fn gated(project: &Path, trusted: bool) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: None,
             stale: BTreeSet::new(),
@@ -102,7 +103,7 @@ impl StampStore {
     #[must_use]
     pub fn for_fork(project: &Path, trusted: bool, fork_stamp: Option<WorldStamp>) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: trusted.then_some(fork_stamp).flatten(),
             stale: BTreeSet::new(),

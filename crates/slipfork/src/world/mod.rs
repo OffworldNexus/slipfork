@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use slipfork_forkfile::FeatureEdit;
-use slipfork_world::{ForkLedger, WorldName};
+use slipfork_world::{ForkLedger, PROJECT_STATE_DIR, WorldName};
 
 /// Step wall time in whole milliseconds, clamped for a pathological clock jump.
 pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
@@ -264,7 +264,7 @@ impl<'a> WorldIdentities<'a> {
 
 /// The legacy `<project>/.slipfork/world.json` path; never read as identity.
 fn legacy_record(project: &Path) -> PathBuf {
-    project.join(".slipfork/world.json")
+    project.join(PROJECT_STATE_DIR).join("world.json")
 }
 
 /// Settles a stale `.slipfork/world.json` against the ledger that now owns identity.

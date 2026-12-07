@@ -36,6 +36,8 @@ pub const CACHE_DIR: &str = "cache";
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 /// Project-relative directory holding project snapshots.
 pub const FORKS_DIR: &str = ".forks";
+/// Project-relative directory Slipfork owns for its own state: boot stamps and the uv refresh record.
+pub const PROJECT_STATE_DIR: &str = ".slipfork";
 
 /// Absolute Btrfs store paths owned by Slipfork (`<mount>/.slipfork-store/{images,worlds,pods}`).
 #[derive(Debug, Clone, PartialEq, Eq)]

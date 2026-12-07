@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 
-use super::{FORKS_DIR, StoreLayout, WorldName, project_forks_dir};
+use super::{FORKS_DIR, PROJECT_STATE_DIR, StoreLayout, WorldName, project_forks_dir};
 
 /// One `<project>/.forks/<name>` checkout on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,7 @@ fn fork_hop(path: &Path) -> Option<(PathBuf, super::ForkName)> {
 pub fn project_root(cwd: &Path) -> Option<PathBuf> {
     let mut current = Some(cwd);
     while let Some(dir) = current {
-        let project = dir.join("Forkfile").is_file() || dir.join(".slipfork").is_dir();
+        let project = dir.join("Forkfile").is_file() || dir.join(PROJECT_STATE_DIR).is_dir();
         if project && fork_checkout(dir).is_none() {
             return Some(dir.to_path_buf());
         }

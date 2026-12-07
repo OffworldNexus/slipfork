@@ -16,11 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use slipfork_forkfile::boot::SetupNode;
+use slipfork_world::PROJECT_STATE_DIR;
 
 use super::Parts;
 
-/// Slipfork's own bookkeeping directory: the journal lives beside the stamps.
-const BOOKKEEPING: &str = ".slipfork";
 /// The journal, `<project>/.slipfork/setup-writes.json`.
 const JOURNAL: &str = "setup-writes.json";
 
@@ -84,11 +83,11 @@ fn accepted(planned: &Parts, current: &Parts, writes: &Writes) -> bool {
 }
 
 fn path(project: &Path) -> PathBuf {
-    project.join(BOOKKEEPING).join(JOURNAL)
+    project.join(PROJECT_STATE_DIR).join(JOURNAL)
 }
 
 fn write(project: &Path, writes: &Writes) -> io::Result<()> {
-    fs::create_dir_all(project.join(BOOKKEEPING))?;
+    fs::create_dir_all(project.join(PROJECT_STATE_DIR))?;
     let target = path(project);
     let temporary = target.with_extension("json.tmp");
     let bytes = serde_json::to_vec(writes).map_err(io::Error::other)?;
