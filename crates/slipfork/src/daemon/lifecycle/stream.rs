@@ -112,7 +112,7 @@ impl Core {
         if !self.worlds.contains_key(&key) && self.row_for_project(&project).is_none() {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         }
         let resolve = ExecResolve {
@@ -213,7 +213,7 @@ impl Core {
         let entity = self
             .worlds
             .get(&key_of(project))
-            .ok_or_else(|| Failure::new("no-world", "no world is running in this directory"))?;
+            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))?;
         match entity {
             World::Booting { row, .. } => Err(Failure::new(
                 "world-booting",
@@ -222,7 +222,7 @@ impl Core {
             World::Live { row, .. } => row
                 .pods_dir
                 .clone()
-                .ok_or_else(|| Failure::new("no-world", "no world is running in this directory")),
+                .ok_or_else(|| Failure::new("no-world", "no world is running in this project")),
         }
     }
 }

@@ -316,7 +316,7 @@ impl Core {
         let Some(entity) = self.worlds.get(&key) else {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         };
         let world = match entity {
@@ -338,13 +338,13 @@ impl Core {
         let Some(World::Live { row, .. }) = self.worlds.get(&key) else {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         };
         let Some(pods_dir) = row.pods_dir.clone() else {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         };
         let service = params

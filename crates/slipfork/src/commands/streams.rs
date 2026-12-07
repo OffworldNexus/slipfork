@@ -215,7 +215,7 @@ impl Session {
             Ok(None) => {
                 let _ = self.report(
                     "no-world",
-                    "no world is running in this directory",
+                    "no world is running in this project",
                     "run `slipfork up` first",
                     json,
                 );
