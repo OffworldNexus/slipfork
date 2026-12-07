@@ -259,8 +259,11 @@ def _lcov(cov_tool: Path, profdata: Path, obj: Path, env: dict[str, str]) -> str
     if done.returncode != 0 and "no coverage data found" in done.stderr:
         return ""
     if done.returncode != 0:
-        tail = (done.stderr or done.stdout).strip().splitlines()[-12:]
-        raise CoverageError(f"{argv[0]} exited {done.returncode}: " + " | ".join(tail))
+        last = ((done.stderr or done.stdout).strip().splitlines() or ["no output"])[-1]
+        raise CoverageError(
+            f"llvm-cov export exited {done.returncode} on {obj.name}: {last}; "
+            "next: rm -rf target/cov and rerun `make coverage`"
+        )
     return done.stdout
 
 
