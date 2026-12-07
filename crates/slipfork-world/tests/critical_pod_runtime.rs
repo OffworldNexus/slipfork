@@ -299,13 +299,13 @@ fn require_images(engine: &BtrfsEngine, run: &Path) -> Images {
     let sealed = [
         pull("python:3.13-slim"),
         pull(
-            ResourceKind::Postgres
-                .image()
+            &ResourceKind::Postgres
+                .image_for(None)
                 .expect("postgres:18 has an image"),
         ),
         pull(
-            ResourceKind::Valkey
-                .image()
+            &ResourceKind::Valkey
+                .image_for(None)
                 .expect("valkey/valkey:9 has an image"),
         ),
     ];
