@@ -177,27 +177,6 @@ impl OciPuller {
         parse_config(&bytes, &path).ok()
     }
 
-    /// Streams and verifies `reference`'s layers directly into `slot` (a writable snapshot).
-    ///
-    /// No sealed `images/oci/<digest>` rootfs is installed: the slot becomes the `base`/`external`
-    /// node. A cached config document avoids a second config download; the manifest and blobs are
-    /// fetched through the injected registry client, which re-reads credentials per session.
-    pub fn unpack_into(
-        &self,
-        reference: &ImageReference,
-        slot: &Path,
-        log: &mut StepLog<'_>,
-    ) -> Result<PulledImage> {
-        let mut session = self.client.session(reference);
-        let resolved = session.manifest(self.architecture)?;
-        let digest = resolved.digest.clone();
-        self.layout.remember_ref(&reference.to_string(), &digest);
-        self.layout.ensure()?;
-        let facts = self.image_facts(&mut session, &resolved, log)?;
-        self.unpack(&mut session, &resolved.manifest, slot, log)?;
-        Ok(self.pulled(slot.to_path_buf(), digest, facts, false))
-    }
-
     /// Streams and verifies `reference`'s planned manifest layers directly into `slot`.
     ///
     /// The build plan's digest is authoritative: the reference is pinned to it, so the registry
