@@ -242,9 +242,50 @@ pub struct SetupNode {
     pub patterns: Vec<PathBuf>,
     /// Content hash of `patterns` when the plan was built.
     pub stamp: String,
+    /// Content hash of the manifests beside the lockfile when the plan was built: the inputs a
+    /// lockfile write never moves, so a change to one is never excused as a setup write.
+    pub rest: String,
 }
 
+/// The prefix of every setup node's head part.
+const SETUP_PART: &str = "setup|";
+
 impl SetupNode {
+    /// The head part this node contributes, named by its identity, so a journal entry excuses exactly
+    /// this node.
+    #[must_use]
+    pub fn head_part_key(&self) -> String {
+        format!(
+            "{SETUP_PART}{}|{}|{}",
+            self.image,
+            self.directory.display(),
+            self.command
+        )
+    }
+
+    /// Whether `key` names a setup node's head part (see [`SetupNode::head_part_key`]).
+    #[must_use]
+    pub fn is_setup_part(key: &str) -> bool {
+        key.starts_with(SETUP_PART)
+    }
+
+    /// Whether only this tool's own lockfile moved since the plan: the node is a tool install whose
+    /// sole declared input is that lockfile, and the manifests beside it still hash as planned.
+    #[must_use]
+    pub fn lock_only_moved(&self, root: &Path) -> bool {
+        let [_lockfile] = self.patterns.as_slice() else {
+            return false;
+        };
+        self.tool.is_some()
+            && self.rest
+                == stamp_of(&stamp_inputs(
+                    root,
+                    &self.directory,
+                    self.tool.as_deref(),
+                    &[],
+                ))
+    }
+
     /// Whether every input exists and still hashes to this node's stamp.
     ///
     /// Nodes with no patterns are always due, and a missing or unreadable input
@@ -263,6 +304,18 @@ impl SetupNode {
             return false;
         }
         self.stamp == stamp_of(&inputs)
+    }
+
+    /// This node with its stamp recomputed from the checkout now: the stamp a fresh plan computes
+    /// once the step has run and its lockfile exists. The runtime records this digest, so the next
+    /// plan and any fork cloned from this checkout read the install as current.
+    #[must_use]
+    pub fn settled(&self, root: &Path) -> Self {
+        let inputs = stamp_inputs(root, &self.directory, self.tool.as_deref(), &self.patterns);
+        Self {
+            stamp: stamp_of(&inputs),
+            ..self.clone()
+        }
     }
 }
 
@@ -431,6 +484,12 @@ impl Planner<'_> {
             if !self.seen.insert(key) {
                 continue;
             }
+            let rest = stamp_of(&stamp_inputs(
+                self.root,
+                &directory,
+                tool.map(|tool| tool.name),
+                &[],
+            ));
             self.nodes.push(SetupNode {
                 image: image.to_string(),
                 directory,
@@ -438,6 +497,7 @@ impl Planner<'_> {
                 tool: tool.map(|tool| tool.name.to_string()),
                 patterns,
                 stamp,
+                rest,
             });
         }
     }

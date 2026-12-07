@@ -37,6 +37,7 @@ LIVE_SUITES := \
 	slipfork/uv_dev_live \
 	slipfork/service_props_live \
 	slipfork/node_modules_live \
+	slipfork/setup_lock_live \
 	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \

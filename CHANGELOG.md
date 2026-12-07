@@ -28,6 +28,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   no command output, and a `\` continuation pastes as one command.
 - `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
   shows `api/` at `/project`, so `uv sync` and `pnpm install` find their own manifests.
+- A setup step that writes its own lockfile, such as `pnpm install` creating `front/pnpm-lock.yaml`,
+  no longer fails the first `slipfork up` with `the checkout changed while the world was booting`:
+  the world boots to `✓ Ready`, and the next `up` and `fork` re-run no install. Any other edit to an input the
+  head covers still fails closed while the world boots.
 
 ### Removed
 
