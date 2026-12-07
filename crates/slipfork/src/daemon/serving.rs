@@ -4,21 +4,22 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use serde_json::{Value, json};
 use slipfork_vcs::VcsWorkspace;
 use slipfork_world::{ForkLedger, StatePaths};
 
+use super::door::Door;
 use super::frames::{self, FrameReader, write_frame};
 use super::identity::DaemonIdentity;
 use super::lifecycle::core::Core;
 use super::{
-    Failure, Startup, host, ingress, lifecycle, lock, rpc, socket_path, startup_ledger, wire,
+    Failure, StartMode, Startup, host, ingress, lifecycle, lock, rpc, socket_path, startup_ledger,
+    wire,
 };
 use crate::world::HostEnv;
 use crate::world::elapsed_ms;
@@ -27,7 +28,8 @@ pub(crate) struct Daemon {
     pub(super) core: Mutex<Core>,
     /// Serializes image builds/pulls so `images/refs.json` and `built.json` never race.
     pub(super) image_lock: Mutex<()>,
-    pub(super) socket: PathBuf,
+    /// The front door: `daemon.sock`, bound before converge and served after it.
+    pub(super) door: Door,
     pub(super) state_dir: PathBuf,
     /// This daemon's own binary and version, so a client can refuse a stale daemon.
     pub(super) identity: DaemonIdentity,
@@ -36,9 +38,13 @@ pub(crate) struct Daemon {
 }
 
 impl Daemon {
+    /// Opens the ledger and converges before any request is dispatched. The front door is bound
+    /// before converge, so connects made meanwhile queue in its backlog and are served after it.
     pub(super) fn start(
         host: HostEnv,
         vcs: Arc<dyn VcsWorkspace>,
+        mode: StartMode,
+        term: &'static AtomicBool,
     ) -> Result<Option<Self>, Startup> {
         fs::create_dir_all(&host.state_dir).map_err(|error| {
             Startup::new(
@@ -46,31 +52,59 @@ impl Daemon {
                 "check that the state directory is writable",
             )
         })?;
-        let Some(lock) = lock::acquire(&host.runtime_dir).map_err(|error| {
-            Startup::new(
-                format!("lock `{}`: {error}", host.runtime_dir.display()),
-                "check that XDG_RUNTIME_DIR is writable by this user",
-            )
-        })?
-        else {
-            eprintln!("slipfork daemon: another daemon already holds the runtime lock");
-            return Ok(None);
+        let socket = socket_path(&host);
+        // A successor takes the front door over before it waits for the old daemon's lock.
+        let (lock, handed) = match mode {
+            StartMode::Primary => {
+                let Some(lock) =
+                    lock::acquire(&host.runtime_dir, lock::RUNTIME).map_err(|error| {
+                        Startup::new(
+                            format!("lock `{}`: {error}", host.runtime_dir.display()),
+                            "check that XDG_RUNTIME_DIR is writable by this user",
+                        )
+                    })?
+                else {
+                    eprintln!("slipfork daemon: another daemon already holds the runtime lock");
+                    return Ok(None);
+                };
+                (lock, None)
+            }
+            StartMode::Successor(observed) => {
+                let Some(door) = Door::take_over(&host.runtime_dir, &socket, observed, term)?
+                else {
+                    return Ok(None);
+                };
+                let Some(lock) = door.await_runtime_lock(&host.runtime_dir)? else {
+                    return Ok(None);
+                };
+                (lock, Some(door))
+            }
         };
         // Detach from the invoking terminal; the daemon outlives the CLI that spawned it.
         // SAFETY: `setsid(2)` only moves this process into a fresh session.
         unsafe {
             libc::setsid();
         }
-        let socket = socket_path(&host);
-        let _ = fs::remove_file(&socket);
         let identity = DaemonIdentity::new(&host.exe);
         let state_dir = host.state_dir.clone();
         let env = host.env.clone();
-        let ledger = ForkLedger::open_writer(StatePaths::new(state_dir.clone()), lock)
-            .map_err(startup_ledger)?;
+        let ledger = match ForkLedger::open_writer(StatePaths::new(state_dir.clone()), lock) {
+            Ok(ledger) => ledger,
+            Err(error) => {
+                if let Some(door) = &handed {
+                    door.unlink_if_ours();
+                }
+                return Err(startup_ledger(error));
+            }
+        };
+        let door = match handed {
+            Some(door) => door,
+            None => Door::bind(socket, term)?,
+        };
         let mut core = Core::new(host, vcs, ledger);
-        core.converge().map_err(|failure| {
-            Startup::new(
+        if let Err(failure) = core.converge() {
+            door.unlink_if_ours();
+            return Err(Startup::new(
                 failure
                     .message
                     .lines()
@@ -78,58 +112,37 @@ impl Daemon {
                     .unwrap_or_default()
                     .to_owned(),
                 "fix the reported world state, then retry",
-            )
-        })?;
+            ));
+        }
+        // SIGTERM during converge: a daemon that has not served exits without a drain.
+        if door.stopping() {
+            door.unlink_if_ours();
+            return Ok(None);
+        }
         Ok(Some(Self {
             core: Mutex::new(core),
             image_lock: Mutex::new(()),
-            socket,
+            door,
             state_dir,
             identity,
             env,
         }))
     }
 
-    pub(super) fn serve(&self) -> Result<(), Startup> {
-        let _ = fs::create_dir_all(&self.state_dir);
-        let listener = UnixListener::bind(&self.socket).map_err(|error| {
-            Startup::new(
-                format!("bind `{}`: {error}", self.socket.display()),
-                "remove the stale socket and retry",
-            )
-        })?;
-        fs::set_permissions(&self.socket, fs::Permissions::from_mode(0o600)).map_err(|error| {
-            Startup::new(
-                format!("chmod `{}`: {error}", self.socket.display()),
-                "check ownership of the runtime directory",
-            )
-        })?;
-        thread::scope(|scope| {
-            for incoming in listener.incoming() {
-                match incoming {
-                    Ok(stream) => {
-                        scope.spawn(move || {
-                            if let Err(error) = self.handle_connection(stream) {
-                                if !matches!(
-                                    error.kind(),
-                                    io::ErrorKind::BrokenPipe
-                                        | io::ErrorKind::ConnectionReset
-                                        | io::ErrorKind::UnexpectedEof
-                                ) {
-                                    eprintln!("slipfork daemon: connection ended: {error}");
-                                }
-                            }
-                        });
-                    }
-                    Err(error) => {
-                        if error.kind() != io::ErrorKind::Interrupted {
-                            eprintln!("slipfork daemon: accept failed: {error}");
-                        }
-                    }
+    /// Serves every connection on the front door until the process exits.
+    pub(super) fn serve(&self) {
+        self.door.accept_each(|stream| {
+            if let Err(error) = self.handle_connection(stream) {
+                if !matches!(
+                    error.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::UnexpectedEof
+                ) {
+                    eprintln!("slipfork daemon: connection ended: {error}");
                 }
             }
         });
-        Ok(())
     }
 
     pub(super) fn core(&self) -> Result<std::sync::MutexGuard<'_, Core>, Failure> {
@@ -420,7 +433,7 @@ impl Daemon {
     fn stop_and_unlink(&self) {
         if let Ok(mut core) = self.core.lock() {
             core.stop_all();
-            let _ = fs::remove_file(&self.socket);
+            self.door.unlink_if_ours();
         }
     }
 }

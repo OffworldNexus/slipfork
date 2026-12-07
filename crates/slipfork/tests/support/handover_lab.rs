@@ -4,10 +4,10 @@
 
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -135,8 +135,42 @@ pub fn prepare(project: &Path, store_root: &Path, world: &str, forkfile: &str) {
     fs::write(project.join("Forkfile"), forkfile).expect("write the live Forkfile");
 }
 
-/// One CLI invocation of the exact binary at `exe`, bounded, with both pipes captured.
-pub fn run_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> Output {
+/// One CLI invocation in flight: reader threads drain both pipes while it runs.
+pub struct CliRun {
+    child: Child,
+    stdout: thread::JoinHandle<Vec<u8>>,
+    stderr: thread::JoinHandle<Vec<u8>>,
+}
+
+impl CliRun {
+    /// Waits for the CLI to exit, killing it at `RUN_TIMEOUT`, and returns its output.
+    pub fn wait(self) -> Output {
+        let Self {
+            mut child,
+            stdout,
+            stderr,
+        } = self;
+        let deadline = Instant::now() + RUN_TIMEOUT;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll the CLI") {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                break child.wait().expect("reap the killed CLI");
+            }
+            thread::sleep(Duration::from_millis(25));
+        };
+        Output {
+            status,
+            stdout: stdout.join().expect("stdout reader"),
+            stderr: stderr.join().expect("stderr reader"),
+        }
+    }
+}
+
+/// Starts one CLI invocation of the exact binary at `exe`, with both pipes captured.
+pub fn spawn_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> CliRun {
     let mut child = Command::new(exe)
         .args(args)
         .current_dir(project)
@@ -150,31 +184,72 @@ pub fn run_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> Output
         .expect("the installed slipfork binary must run");
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
-    let out = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let err = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + RUN_TIMEOUT;
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("poll the CLI") {
-            break status;
+    CliRun {
+        child,
+        stdout: thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        }),
+        stderr: thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        }),
+    }
+}
+
+/// One CLI invocation of the exact binary at `exe`, bounded, with both pipes captured.
+pub fn run_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> Output {
+    spawn_as(exe, project, env, args).wait()
+}
+
+/// The `(device, inode)` `daemon.sock` names now, or `None` when nothing is there.
+pub fn socket_inode(env: &LabEnv) -> Option<(u64, u64)> {
+    fs::metadata(env.runtime.join("daemon.sock"))
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+/// The byte length of the isolated daemon log now: lines written after it belong to what follows.
+pub fn log_len(env: &LabEnv) -> u64 {
+    fs::metadata(env.state.join("slipfork/daemon.log")).map_or(0, |metadata| metadata.len())
+}
+
+/// The in-flight count daemon `pid` logged when it began draining, read from the log at `from`.
+pub fn drain_logged(env: &LabEnv, pid: u32, from: u64) -> Option<u64> {
+    let text = fs::read(env.state.join("slipfork/daemon.log")).ok()?;
+    let tail = String::from_utf8_lossy(text.get(usize::try_from(from).ok()?..)?).into_owned();
+    let marker = format!("slipfork daemon: draining (pid {pid}, ");
+    tail.lines().find_map(|line| {
+        let (_, rest) = line.split_once(marker.as_str())?;
+        rest.split_once(" in flight)")?.0.parse::<u64>().ok()
+    })
+}
+
+/// Waits, polling every 5 ms for at most `limit`, until the handover is observably mid-drain: the
+/// successor has published its listener (`daemon.sock` no longer names `before`), and the old daemon
+/// `pid` logged its drain with at least one connection in flight. Returns that in-flight count.
+pub fn await_draining(
+    env: &LabEnv,
+    before: (u64, u64),
+    pid: u32,
+    log_from: u64,
+    limit: Duration,
+) -> Result<u64, String> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let published = socket_inode(env).is_some_and(|now| now != before);
+        let drained = drain_logged(env, pid, log_from);
+        if let Some(in_flight) = drained.filter(|n| *n >= 1).filter(|_| published) {
+            return Ok(in_flight);
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            break child.wait().expect("reap the killed CLI");
+            return Err(format!(
+                "within {limit:?}: listener published: {published}, old daemon (pid {pid}) drain line: {drained:?}"
+            ));
         }
-        thread::sleep(Duration::from_millis(25));
-    };
-    Output {
-        status,
-        stdout: out.join().expect("stdout reader"),
-        stderr: err.join().expect("stderr reader"),
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -196,20 +271,73 @@ pub fn failure_detail(env: &LabEnv, output: &Output) -> String {
 pub fn daemon_request(env: &LabEnv, method: &str) -> serde_json::Value {
     let mut stream =
         UnixStream::connect(env.runtime.join("daemon.sock")).expect("connect the daemon socket");
+    stream
+        .write_all(request_frame(method).as_bytes())
+        .expect("write the request");
+    reply_ok(stream, method)
+}
+
+/// One request frame: `{"v":1,"id","method","params":{}}` and its newline.
+fn request_frame(method: &str) -> String {
     let request = serde_json::json!({
         "v": 1, "id": format!("handover-{method}"), "method": method, "params": {}
     });
-    stream
-        .write_all(format!("{request}\n").as_bytes())
-        .expect("write the request");
+    format!("{request}\n")
+}
+
+/// Reads the one reply line on `stream` and returns its `ok` payload.
+fn reply_ok(stream: UnixStream, method: &str) -> serde_json::Value {
     let mut line = String::new();
     BufReader::new(stream)
         .read_line(&mut line)
         .expect("read the reply");
+    assert!(
+        !line.is_empty(),
+        "`{method}`: the daemon closed the connection with no reply"
+    );
     let reply: serde_json::Value = serde_json::from_str(line.trim()).expect("reply is JSON");
     assert_eq!(reply["v"], 1, "{reply}");
     assert!(reply["error"].is_null(), "`{method}` failed: {reply}");
     reply["ok"].clone()
+}
+
+/// A request whose frame is only half sent. The daemon admits the connection, counts it in flight,
+/// and blocks reading the rest, so a handover's drain waits for it.
+pub struct HeldRequest {
+    stream: UnixStream,
+    method: String,
+    rest: String,
+}
+
+impl HeldRequest {
+    /// Connects to `daemon.sock` and writes the first half of `method`'s frame, with no newline.
+    pub fn open(env: &LabEnv, method: &str) -> Self {
+        let mut stream = UnixStream::connect(env.runtime.join("daemon.sock"))
+            .expect("connect the daemon socket");
+        let frame = request_frame(method);
+        let (first, rest) = frame.split_at(frame.len() / 2);
+        stream
+            .write_all(first.as_bytes())
+            .expect("write the first half of the request");
+        Self {
+            stream,
+            method: method.to_owned(),
+            rest: rest.to_owned(),
+        }
+    }
+
+    /// Sends the rest of the frame, then returns the reply's `ok` payload.
+    pub fn finish(self) -> serde_json::Value {
+        let Self {
+            mut stream,
+            method,
+            rest,
+        } = self;
+        stream
+            .write_all(rest.as_bytes())
+            .expect("write the rest of the request");
+        reply_ok(stream, &method)
+    }
 }
 
 /// The pid of the daemon the socket answers for, from its own `ping`.

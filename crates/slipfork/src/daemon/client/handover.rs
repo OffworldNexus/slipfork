@@ -1,12 +1,16 @@
 //! Hands an older running daemon over to this CLI's build, or refuses with one `next:` when unsafe.
 //!
 //! The old build's typed `shutdown` stops every world it owns, so it is used only when it owns no
-//! live world. With worlds up, the old daemon is signalled instead: each world supervisor is a
-//! session leader of its own and keeps serving, and the new daemon adopts it through converge
-//! (M3.223). Under the packaged unit, its own restart does the same, and only with `KillMode=process`.
+//! live world. With worlds up, the old daemon is signalled instead, and only after a successor
+//! (`__daemon --successor`) has renamed its own socket over `daemon.sock`: the front door names a
+//! live listener at every instant, so connects queue and never refuse. Each world supervisor is a
+//! session leader of its own and keeps serving; the successor adopts it through converge (M3.223).
+//! Under the packaged unit, its own restart does the same, and only with `KillMode=process`. The
+//! typed and unit paths replace the daemon one after the other: they still have a short gap.
 //! A world still booting is never handed over: the refusal names the command to wait with.
 
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Child;
@@ -18,14 +22,19 @@ use serde_json::{Value, json};
 use super::unit;
 use super::{
     ConnectNotice, DaemonClient, DaemonError, POLL_INTERVAL, STARTUP_CEILING, daemon_log,
-    is_absent, wait_for_socket, wait_line_enabled,
+    exit_status, exited_startup, is_absent, wait_for_socket, wait_line_enabled,
 };
+use crate::daemon::door::{Inode, identity_of, takeover_line};
 use crate::daemon::identity::{DaemonIdentity, StaleDaemon, Standing};
-use crate::daemon::spawn::spawn_daemon;
+use crate::daemon::spawn::{spawn_daemon, spawn_successor};
 use crate::world::HostEnv;
 
 /// How long the old daemon may keep answering its socket after it was asked to leave.
 const GONE_BUDGET: Duration = Duration::from_secs(10);
+/// How long a spawned successor may take to rename its socket over `daemon.sock`.
+const RENAME_BUDGET: Duration = Duration::from_secs(10);
+/// How often the handover re-checks `daemon.sock` and the successor child.
+const RENAME_POLL: Duration = Duration::from_millis(5);
 
 /// One world the running daemon reports from `ps`, with the two facts a handover decides on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,31 +164,59 @@ impl DaemonClient {
             },
         )?;
         let socket = self.socket.clone();
-        match exit {
-            Exit::Typed => {
-                let _ = self.call_streaming("shutdown", json!({}), &mut |_| {});
-            }
-            Exit::Signal => signal_term(pid),
-            Exit::Unit => unit::restart()?,
-        }
-        drop(self);
         // The spawn appends to this log; its own `error:`/`next:` pair, if any, lies past `log_from`.
         let (log, log_from) = daemon_log(host);
-        let mut started = None;
-        if exit != Exit::Unit {
-            await_gone(&socket, pid)?;
-            started = Some(spawn_daemon(host)?);
-        }
         let mut stderr = io::stderr();
         let progress = wait_line_enabled(host).then_some(&mut stderr as &mut dyn Write);
-        let fresh = await_current(
-            identity,
-            &socket,
-            started.as_mut(),
-            &log,
-            log_from,
-            progress,
-        )?;
+        let fresh = match exit {
+            Exit::Signal => {
+                // With no socket to observe, no successor can take it over: refuse before spawning.
+                let Some(observed) = identity_of(&socket) else {
+                    return Err(refusal(
+                        format!("`{}` is missing, nothing to hand over", socket.display()),
+                        "slipfork doctor",
+                    ));
+                };
+                drop(self);
+                let mut successor = spawn_successor(host, observed)?;
+                match await_takeover(&mut successor, &socket, observed, &log, log_from)? {
+                    Takeover::Renamed => {
+                        signal_term(pid);
+                        await_current(
+                            identity,
+                            &socket,
+                            Some(&mut successor),
+                            &log,
+                            log_from,
+                            progress,
+                        )?
+                    }
+                    // Another handover signals the old daemon: this CLI only waits for it.
+                    Takeover::Won => {
+                        await_current(identity, &socket, None, &log, log_from, progress)?
+                    }
+                }
+            }
+            Exit::Typed => {
+                let _ = self.call_streaming("shutdown", json!({}), &mut |_| {});
+                drop(self);
+                await_gone(&socket, pid)?;
+                let mut started = spawn_daemon(host)?;
+                await_current(
+                    identity,
+                    &socket,
+                    Some(&mut started),
+                    &log,
+                    log_from,
+                    progress,
+                )?
+            }
+            Exit::Unit => {
+                unit::restart()?;
+                drop(self);
+                await_current(identity, &socket, None, &log, log_from, progress)?
+            }
+        };
         emit(&ConnectNotice::Upgraded {
             from: old,
             to: identity.version(),
@@ -230,6 +267,87 @@ fn await_gone(socket: &Path, pid: u32) -> Result<(), DaemonError> {
         }
         thread::sleep(POLL_INTERVAL);
     }
+}
+
+/// How a successor's takeover of `daemon.sock` ended.
+enum Takeover {
+    /// The successor renamed its socket over `daemon.sock`: the old daemon may now be signalled.
+    Renamed,
+    /// The successor declined: another handover holds the lock and signals the old daemon.
+    Won,
+}
+
+/// Waits until the successor renames its socket over `daemon.sock`, or exits. The child's exit is
+/// read before the path, so a rename made before the exit is never missed. A successor that fails
+/// before it renames reports its own `error:`/`next:` pair, and the old daemon is left running.
+fn await_takeover(
+    successor: &mut Child,
+    socket: &Path,
+    observed: Inode,
+    log: &Path,
+    log_from: u64,
+) -> Result<Takeover, DaemonError> {
+    let pid = successor.id();
+    let deadline = Instant::now() + RENAME_BUDGET;
+    loop {
+        // The exit is read before the marker, so a rename logged before the exit is never missed.
+        let exited = exit_status(successor);
+        if took_over(log, log_from, pid) {
+            return Ok(Takeover::Renamed);
+        }
+        if let Some(status) = exited {
+            return if status.success() {
+                Ok(Takeover::Won)
+            } else {
+                Err(exited_startup(log, log_from, status, socket))
+            };
+        }
+        if Instant::now() >= deadline {
+            // A rename whose marker is not logged yet still names this live successor: keep it.
+            if took_over(log, log_from, pid)
+                || (exit_status(successor).is_none() && renamed_over(socket, observed, pid))
+            {
+                return Ok(Takeover::Renamed);
+            }
+            let _ = successor.kill();
+            let _ = successor.wait();
+            if took_over(log, log_from, pid) || renamed_over(socket, observed, pid) {
+                return Ok(Takeover::Renamed);
+            }
+            let _ = fs::remove_file(socket.with_file_name(format!("daemon.sock.{pid}")));
+            return Err(refusal(
+                format!(
+                    "the new daemon did not take `{}` over within 10 seconds",
+                    socket.display()
+                ),
+                "slipfork doctor",
+            ));
+        }
+        thread::sleep(RENAME_POLL);
+    }
+}
+
+/// Whether `daemon.sock` moved off the inode observed before the spawn while the successor `pid`'s
+/// private `daemon.sock.<pid>` is gone: its rename landed, whether or not its marker is logged yet.
+fn renamed_over(socket: &Path, observed: Inode, pid: u32) -> bool {
+    identity_of(socket).is_some_and(|now| now != observed)
+        && !socket.with_file_name(format!("daemon.sock.{pid}")).exists()
+}
+
+/// Whether the successor `pid` logged its rename after `from`. It logs only after the rename, so the
+/// line names exactly the child this handover spawned.
+fn took_over(log: &Path, from: u64, pid: u32) -> bool {
+    let Ok(mut file) = File::open(log) else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(from)).is_err() {
+        return false;
+    }
+    let mut text = Vec::new();
+    if file.read_to_end(&mut text).is_err() {
+        return false;
+    }
+    String::from_utf8_lossy(&text).contains(&takeover_line(pid))
 }
 
 /// Waits for the daemon this build started to answer as this build. While its child lives the wait

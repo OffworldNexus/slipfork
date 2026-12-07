@@ -144,6 +144,40 @@ flowchart LR
 | `<runtime_dir>/daemon.sock` | CLI / `__ingress` → `__daemon`; `SCM_RIGHTS` passes `:80` client fd (`ingress.accept`, client → daemon) and `/dev/pts/N` master fd (`shell` TTY, daemon → CLI). | Request `{"v":1,"id","method","params"}` → streamed `event` frames (`started`, `log`, `finished`, `up-to-date`, `failed`, `ready`, `stopped`) → final `ok` / `error` (`log` streams `logs -f` / piped `exec`; `BootTui` never prints `log` frames). |
 | `<pods_dir>/control.sock` | `__supervise` / `__daemon` → PID 1 `slipfork-world-init`; `SCM_RIGHTS` returns world-netns stream fd on `Dial` and `crun exec --tty --console-socket` PTY master fd on `ExecPty` (init → daemon). | `ConfigureS3(S3WorldConfig)`, `Dial { port }`, `List`, `Shutdown`, `ExecPty` (`"terminal": true`), `Exec` (piped stdio), `Logs` (live tail over `<store>/logs/<world>/<id>.log`; `__daemon` reads `<store>/logs/<world>/<id>.log` directly when `<pods_dir>` is absent). |
 
+### 4.1 Daemon handover: the front door never refuses
+
+`daemon.sock` never refuses a connect during a daemon swap.
+
+**Rule A, every daemon start.** The daemon takes the runtime lock, opens the ledger writer, and binds `daemon.sock` (`0600`) before `converge`. Connections made during converge wait in the listener backlog and are served once the serve loop starts.
+
+**Rule B, handover of a daemon that owns live worlds (SIGTERM path).** The successor overlaps the old daemon instead of replacing it.
+
+```mermaid
+sequenceDiagram
+  participant Old as daemon (old)
+  participant New as daemon --successor
+  CLI->>New: start with the daemon.sock inode it observed
+  New->>New: take handover lock, bind daemon.sock.PID, rename over daemon.sock
+  CLI->>Old: SIGTERM after rename
+  New->>New: wait up to 15 s for old runtime lock, converge, serve
+```
+
+The successor takes the short `slipfork-handover.lock` and declines quietly unless `daemon.sock` still names the inode its CLI observed. It binds a private `daemon.sock.<pid>` and `rename(2)`s it over `daemon.sock`, so the path names a live listener at every instant.
+
+The successor therefore replaces exactly the inode its CLI saw, so a stale CLI never moves a newer successor's socket. A declined successor's CLI waits for the winner.
+
+Only after the rename does the CLI signal the old daemon. On SIGTERM it stops accepting, serves the connections already queued on its listener, and waits up to 3 s for in-flight connections before it exits.
+
+The successor then waits up to 15 s for the runtime lock, runs converge (adopting the surviving world supervisors), and serves. The same supervisor pids keep answering, and probes through `daemon.sock` keep returning 200.
+
+!!! warning "Not overlapped"
+    An empty daemon handed over by its typed `shutdown`, and the packaged unit restart (`systemctl --user restart slipfork`), still replace the daemon one after the other. They get Rule A only, so a connect inside the short exec-to-bind gap can still be refused.
+
+!!! warning "A successor that fails after its rename"
+    A successor that fails after its rename, such as when converge fails, exits with its own `error:`/`next:` pair and leaves no listener, so connects are refused until the next `slipfork up` starts a daemon.
+
+Proof: the live journey `upgrade_handover_live` probes the world through the front door every 10 ms across a handover. It requires zero refused connects and zero non-200 answers.
+
 ---
 
 ## 5. Composition Roots, Crate Map & Canonical Ports
