@@ -25,25 +25,32 @@ ASSUME_YES=0
 DEVELOP=0
 DEVELOP_REF=""
 
+# Colour is gated per stream: the stdout palette (say()/info() text) exists only
+# when fd 1 is a terminal, the stderr palette (warn()/die()/usage()) only when fd 2 is one, so a pipe
+# or a log redirect never receives SGR codes. NO_COLOR and TERM=dumb win.
 # Never SGR 2 (dim): many terminals render it as the default foreground, which
 # erases the role. Matches crates/slipfork/src/ui/report/palette.rs.
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
     bold=$(printf '\033[1m'); cyan=$(printf '\033[36m')
-    green=$(printf '\033[32m'); red=$(printf '\033[31m'); yellow=$(printf '\033[33m')
-    reset=$(printf '\033[0m')
+    green=$(printf '\033[32m'); reset=$(printf '\033[0m')
 else
-    bold="" cyan="" green="" red="" yellow="" reset=""
+    bold="" cyan="" green="" reset=""
+fi
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+    err_red=$(printf '\033[31m'); err_yellow=$(printf '\033[33m'); err_reset=$(printf '\033[0m')
+else
+    err_red="" err_yellow="" err_reset=""
 fi
 
 say() { printf '%s\n' "$*"; }
 info() { printf '%s%s%s\n' "$cyan" "$*" "$reset"; }
 warn() {
-    printf '%swarning:%s %s\n' "$yellow" "$reset" "$1" >&2
+    printf '%swarning:%s %s\n' "$err_yellow" "$err_reset" "$1" >&2
     shift
     [ "$#" -eq 0 ] || printf '%s\n' "$@" >&2
 }
 die() {
-    printf '%serror:%s %s\n' "$red" "$reset" "$1" >&2
+    printf '%serror:%s %s\n' "$err_red" "$err_reset" "$1" >&2
     printf 'next: %s\n' "$2" >&2
     exit 1
 }
@@ -61,7 +68,7 @@ USAGE
 }
 
 usage() {
-    [ "$#" -eq 0 ] || printf '%serror:%s %s\n' "$red" "$reset" "$1" >&2
+    [ "$#" -eq 0 ] || printf '%serror:%s %s\n' "$err_red" "$err_reset" "$1" >&2
     printf 'next: run --help for the flags\n' >&2
     help >&2
     exit 2
