@@ -13,12 +13,13 @@ use std::fs;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ingress_probe::ingress_exchange;
-use lab_daemons::{LabDaemons, StopOnDrop};
+use lab_daemons::LabDaemons;
 use slipfork_world::{
     BtrfsEngine, LogStore, StoreLayout, WorldEngine, WorldName, fork_world_id, is_btrfs_path,
 };
@@ -126,14 +127,23 @@ print("front ready", flush=True)
 HTTPServer(("127.0.0.1", 3000), Handler).serve_forever()
 "#;
 
-/// The scratch root plus its projects: `Drop` always tears the worlds down and removes the run.
+/// Git identity pinned on every internal `git` call, so the host's own config never decides a commit.
+const GIT_IDENTITY: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "Slipfork Test"),
+    ("GIT_AUTHOR_EMAIL", "test@slipfork.local"),
+    ("GIT_COMMITTER_NAME", "Slipfork Test"),
+    ("GIT_COMMITTER_EMAIL", "test@slipfork.local"),
+];
+
+/// The scratch root plus its projects. `teardown` runs from both the normal path and `Drop`, and
+/// nothing in it may panic: a panic during unwinding aborts the process and hides the real failure.
 struct Run {
     root: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
     salt: u128,
-    daemons: StopOnDrop,
+    daemons: LabDaemons,
 }
 
 impl Run {
@@ -151,7 +161,7 @@ impl Run {
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let runtime = require_tmpfs_runtime_dir();
-        let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
+        let daemons = LabDaemons::new(&runtime, &root.join("state"));
         Self {
             root,
             runtime,
@@ -163,7 +173,8 @@ impl Run {
     }
 
     /// One project directory named after its world. The `RUN echo` line salts the image so no
-    /// earlier run's sealed image answers this one.
+    /// earlier run's sealed image answers this one. The world project is a git repo with one seed
+    /// commit: `fork` switches the copy to a branch, which needs a repository.
     fn project(&self, name: &str, forkfile: &str) -> PathBuf {
         let dir = self.root.join(name);
         fs::create_dir_all(&dir).expect("create project directory");
@@ -175,6 +186,14 @@ impl Run {
         fs::write(dir.join("Forkfile"), forkfile).expect("write Forkfile");
         fs::write(dir.join("api.py"), API_PY).expect("write api.py");
         fs::write(dir.join("front.py"), FRONT_PY).expect("write front.py");
+        if name == WORLD {
+            git(&dir, &["init", "-q"]);
+            git(&dir, &["config", "user.email", "test@slipfork.local"]);
+            git(&dir, &["config", "user.name", "Slipfork Test"]);
+            git(&dir, &["config", "commit.gpgsign", "false"]);
+            git(&dir, &["add", "-A"]);
+            git(&dir, &["commit", "-q", "-m", "seed"]);
+        }
         dir
     }
 
@@ -190,28 +209,56 @@ impl Run {
         command
     }
 
+    /// A verb of the journey itself: a spawn failure here is a real failure, so it panics.
     fn slipfork(&self, dir: &Path, args: &[&str]) -> Output {
         self.command(dir, args)
             .output()
             .expect("the slipfork binary must be runnable")
     }
+
+    /// A cleanup verb: a missing directory or a failed spawn is skipped, never a panic.
+    fn quiet(&self, dir: &Path, args: &[&str]) {
+        if dir.is_dir() {
+            let _ = self.command(dir, args).output();
+        }
+    }
+
+    /// Drops every world this run may have created, straight from the store.
+    fn drop_worlds(&self) {
+        let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
+        let names = [
+            Some(WORLD.to_owned()),
+            fork_id(),
+            Some(UNSET_WORLD.to_owned()),
+        ];
+        for name in names.into_iter().flatten() {
+            if let Ok(world) = WorldName::parse(&name) {
+                let _ = engine.drop_world(&world);
+            }
+        }
+    }
+
+    /// Stops the journey's worlds through the CLI while the daemon answers, drops their store
+    /// entries, then stops the daemons. Every step is isolated so none can unwind out of `Drop`.
+    fn teardown(&self) {
+        if self.runtime.join("daemon.sock").exists() {
+            let project = self.root.join(WORLD);
+            cleanup("drop the fork", || {
+                self.quiet(&project, &["drop", FORK, "-f"]);
+            });
+            for name in [WORLD, UNSET_WORLD] {
+                let dir = self.root.join(name);
+                cleanup("down", || self.quiet(&dir, &["down"]));
+            }
+        }
+        cleanup("drop the worlds", || self.drop_worlds());
+        cleanup("stop the daemons", || self.daemons.stop());
+    }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
-        // `drop` removes the fork's checkout and sealed subvolumes; `down` then stops what is left.
-        let _ = self.slipfork(&self.root.join(WORLD), &["drop", FORK, "-f"]);
-        for name in [WORLD, UNSET_WORLD] {
-            let _ = self.slipfork(&self.root.join(name), &["down"]);
-        }
-        let fork = fork_id();
-        let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
-        for name in [WORLD, fork.as_str(), UNSET_WORLD] {
-            if let Ok(world) = WorldName::parse(name) {
-                let _ = engine.drop_world(&world);
-            }
-        }
-        self.daemons.0.stop();
+        self.teardown();
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::remove_dir_all(&self.runtime);
     }
@@ -236,11 +283,11 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
     );
     let root_stamp = stamp_of(&root);
 
-    // The fork's front sees the same literal, but its `web` is the fork's own process in the fork's
-    // own network namespace, so the stamp it fetches cannot be the root's.
+    // `fork` switches the copy to a branch of the same name, which must exist at HEAD first.
+    git(&project, &["branch", "-f", FORK]);
     let fork = run.slipfork(&project, &["fork", FORK]);
     assert!(fork.status.success(), "`fork` failed:\n{}", text(&fork));
-    let fork_world = fork_id();
+    let fork_world = fork_id().expect("valid world and fork names");
     let forked = await_api(&run.runtime, &fork_world);
     assert!(
         forked.contains(&format!("API_URL={SERVICE_URL}\n")),
@@ -276,6 +323,10 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
         !unset.join("hook.txt").exists(),
         "the refused hook must never have run"
     );
+
+    // The normal path tears down first, then fails the test if any of the lab's processes survive.
+    run.teardown();
+    run.daemons.assert_none_left();
 }
 
 /// Polls the front through the ingress until it has fetched a live API answer, then returns the
@@ -311,11 +362,28 @@ fn stamp_of(response: &str) -> String {
 }
 
 /// The world id the fork boots under, `<fork>--<world>`, which its ingress host names.
-fn fork_id() -> String {
-    fork_world_id(WORLD, FORK)
-        .expect("valid world and fork names")
-        .as_str()
-        .to_owned()
+fn fork_id() -> Option<String> {
+    fork_world_id(WORLD, FORK).map(|world| world.as_str().to_owned())
+}
+
+/// Runs one cleanup step. A panic inside it is reported and contained, so nothing unwinds out of
+/// `Drop`: a panic during unwinding aborts the process and hides the journey's real failure.
+fn cleanup(label: &str, step: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(step)).is_err() {
+        eprintln!("journey cleanup: {label} panicked; continuing");
+    }
+}
+
+/// One `git` call in `dir` with the identity pinned, so the host's own config never decides a commit.
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new(require_tool("git"))
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .envs(GIT_IDENTITY)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
 }
 
 fn text(output: &Output) -> String {
@@ -374,7 +442,7 @@ fn require_tool(name: &str) -> PathBuf {
         }
     }
     panic!(
-        "fail closed: `{name}` is not on PATH.\nnext: install {name} (crun, util-linux) and re-run"
+        "fail closed: `{name}` is not on PATH.\nnext: install {name} (crun, util-linux, git) and re-run"
     );
 }
 
