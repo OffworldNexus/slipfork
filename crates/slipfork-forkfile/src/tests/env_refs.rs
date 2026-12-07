@@ -1,8 +1,4 @@
 use super::*;
-use std::process::Command;
-
-/// Pod variables the real-shell tests bind: `SLIPFORK_ENV_K` carries the value under test.
-const VALUES: [&str; 2] = ["a b;x", "x y;echo INJECTED"];
 
 #[test]
 fn env_refs_lower_each_site_into_one_shell_word() {
@@ -74,23 +70,6 @@ fn env_refs_login_shell_c_flag_is_a_nested_script_too() {
     );
 }
 
-/// Runs a lowered command under `/bin/sh -c` with `SLIPFORK_ENV_K` set to `value`, returning stdout.
-fn run_lowered(command: &str, value: &str) -> String {
-    let lowered = EnvRefs::lower(command);
-    let output = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(&lowered.text)
-        .env(EnvRefs::pod_name("K"), value)
-        .output()
-        .expect("/bin/sh must run");
-    assert!(
-        output.status.success(),
-        "{command}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("stdout is UTF-8")
-}
-
 #[test]
 fn env_refs_wrapped_nested_script_quotes_the_reference_for_the_inner_shell() {
     let env = EnvRefs::lower(r#"env A=1 sh -c "printf '%s|' $env.K""#);
@@ -105,6 +84,29 @@ fn env_refs_wrapped_nested_script_quotes_the_reference_for_the_inner_shell() {
     );
 }
 
+/// Pod variables the real-shell tests bind: `SLIPFORK_ENV_K` carries the value under test.
+#[cfg(unix)]
+const VALUES: [&str; 2] = ["a b;x", "x y;echo INJECTED"];
+
+/// Runs a lowered command under `/bin/sh -c` with `SLIPFORK_ENV_K` set to `value`, returning stdout.
+#[cfg(unix)]
+fn run_lowered(command: &str, value: &str) -> String {
+    let lowered = EnvRefs::lower(command);
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&lowered.text)
+        .env(EnvRefs::pod_name("K"), value)
+        .output()
+        .expect("/bin/sh must run");
+    assert!(
+        output.status.success(),
+        "{command}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("stdout is UTF-8")
+}
+
+#[cfg(unix)]
 #[test]
 fn env_refs_wrapped_nested_script_is_one_word_in_a_real_shell() {
     for value in VALUES {
@@ -113,12 +115,13 @@ fn env_refs_wrapped_nested_script_is_one_word_in_a_real_shell() {
             format!("{value}|")
         );
         assert_eq!(
-            run_lowered(r#"timeout 5 sh -c "printf '%s|' $env.K""#, value),
+            run_lowered(r#"command sh -c "printf '%s|' $env.K""#, value),
             format!("{value}|")
         );
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn env_refs_direct_site_is_one_word_in_a_real_shell() {
     for value in VALUES {
@@ -130,6 +133,7 @@ fn env_refs_direct_site_is_one_word_in_a_real_shell() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn env_refs_nested_double_script_is_one_word_in_a_real_shell() {
     for value in VALUES {
@@ -140,6 +144,7 @@ fn env_refs_nested_double_script_is_one_word_in_a_real_shell() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn env_refs_nested_single_script_is_one_word_in_a_real_shell() {
     for value in VALUES {
@@ -150,6 +155,7 @@ fn env_refs_nested_single_script_is_one_word_in_a_real_shell() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn env_refs_nested_site_inside_inner_quotes_is_one_word_in_a_real_shell() {
     for value in VALUES {
