@@ -84,7 +84,7 @@ fn write_failure(error: &io::Error) -> ExitCode {
         format!("failed to write output: {error}"),
         "check that stdout is writable",
     )
-    .human(Palette::new(false), false)
+    .human(Palette::new(false))
     {
         eprintln!("{line}");
     }

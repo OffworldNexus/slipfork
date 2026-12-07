@@ -356,7 +356,13 @@ A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Optio
 
 !!! warning "Impossible states enforced by types"
 
-    `Row` has no `icon` or `state: String` field, and `Done::built_or_cached(executed)` maps `0` executed steps (`cache_misses == 0`) to `Outcome::Cached` (`✓ … cached`) and `n >= 1` to `Outcome::Ok(Done::Built { steps: NonZeroUsize })` (`✓ … built N step(s)`). A mixed image settles as `Outcome::Ok(Done::Partial { cached, built })` and renders `cached N · built M`; a `ps`/`status` health row uses `Outcome::Problem` (`!`). Each step settles through `StepSettlement` (`Completed { done, duration, run_id } | Cached { duration } | Skipped { duration } | Failed(FailureFacts)`), and `FailureFacts { code, kind, phase, target, at, exit_code, run_id, reason, runtime, next }` constructs one CLI `Failure` that drives **both** the `Palette`-styled stderr failure lines (`✗ <VERB> <target> failed (exit N)` / `error: <reason>`, `-v` `  runtime: …`, and one `next: <cyan command>`) **and** `--json`'s `{"error":{code,message,next}}`.
+    `Row` has no `icon` or `state: String` field, and `Done::built_or_cached(executed)` maps `0` executed steps (`cache_misses == 0`) to `Outcome::Cached` (`✓ … cached`) and `n >= 1` to `Outcome::Ok(Done::Built { steps: NonZeroUsize })` (`✓ … built N step(s)`).
+
+    A mixed image settles as `Outcome::Ok(Done::Partial { cached, built })` and renders `cached N · built M`; a `ps`/`status` health row uses `Outcome::Problem` (`!`).
+
+    Each step settles through `StepSettlement` (`Completed { done, duration, run_id } | Cached { duration } | Skipped { duration } | Failed(FailureFacts)`).
+
+    `FailureFacts { code, kind, phase, target, at, exit_code, run_id, reason, next }` projects the boot pane's failure block through `FailureFacts::boot_lines`: one `Palette`-styled `✗ <VERB> <target> failed (exit N)` verdict, the `-v`-only grey `  runtime: <plumbing>` row, and one indented `next: <cyan command>`. `--json` failures stay `{"error":{code,message,next}}`.
 
 ### 9.3 Injected local wall clock (`WallZone`)
 
