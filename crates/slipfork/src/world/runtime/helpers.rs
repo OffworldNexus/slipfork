@@ -9,7 +9,7 @@ use super::rootfs::{is_file_in_rootfs, shim_exists};
 use slipfork_forkfile::{DirectBin, FeatureSet, UV_PROJECT_VENV, direct_bin};
 use slipfork_world::{Bind, BindSource, BootFailure, PodEnv};
 
-use super::dev::DevMount;
+use super::dev::{DevMount, host_path, strip_dir};
 use super::nodes::{NodeMount, overmount_backing, overmount_bin_backing};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -33,7 +33,8 @@ pub(super) fn project_binds(features: &FeatureSet, project: &Path) -> Vec<Bind> 
 
 /// The binds a `dev` pod gets: the checkout at `/project` plus every Dockerfile destination the
 /// stage's live context must overlay (`WORKDIR`, whole-context `COPY` destination). `/` is never
-/// a bind target.
+/// a bind target. A subfolder overlay at `/project` shadows the checkout bind at that same path on
+/// purpose: the overlays come after the checkout bind in the list, so they stack on top of it.
 pub(super) fn dev_binds(
     features: &FeatureSet,
     project: &Path,
@@ -116,6 +117,8 @@ pub(super) fn upsert_env(env: &mut Vec<PodEnv>, entries: Vec<PodEnv>) {
 pub(super) struct LaunchRoots<'a> {
     /// The host checkout the `/project` bind exposes.
     pub(super) project: &'a Path,
+    /// This image's live mount, when its pods get one: the build context that backs its `WORKDIR`.
+    pub(super) dev: Option<&'a DevMount>,
     /// The host venv subvolume of this image, bound at [`UV_PROJECT_VENV`] inside the pod.
     pub(super) env: &'a Path,
     /// The container workdir the command runs in.
@@ -182,17 +185,7 @@ fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf
         return Some(roots.env.join(rest));
     }
     let rest = strip_dir(container_path, roots.workdir)?;
-    host_workdir(roots.project, roots.workdir).map(|dir| dir.join(rest))
-}
-
-/// `path` under `dir`, as a relative remainder (`""` for `dir` itself); `None` for a sibling.
-fn strip_dir<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
-    let rest = path.strip_prefix(dir)?;
-    if rest.is_empty() {
-        Some("")
-    } else {
-        rest.strip_prefix('/')
-    }
+    host_path(roots.dev, roots.project, roots.workdir).map(|dir| dir.join(rest))
 }
 
 /// The shebang interpreter of `shim` when the image cannot run it, so a missing interpreter is
@@ -224,15 +217,6 @@ fn missing_shebang_interpreter(roots: &LaunchRoots<'_>, shim: &Path) -> Option<S
     (!present).then(|| interpreter.to_owned())
 }
 
-/// Maps `workdir` back to the host project directory that the `/project` bind exposes.
-fn host_workdir(project: &Path, container_workdir: &str) -> Option<PathBuf> {
-    match container_workdir.strip_prefix("/project/") {
-        Some(rest) if !rest.is_empty() => Some(project.join(rest)),
-        _ if container_workdir == "/project" => Some(project.to_path_buf()),
-        _ => None,
-    }
-}
-
 /// The host directory that holds `direct`'s shims. A `uv` run reads only the image's venv
 /// subvolume, never the checkout's `.venv`; other tools read their directory under the workdir.
 fn host_bin_dir(roots: &LaunchRoots<'_>, direct: &DirectBin<'_>) -> Option<PathBuf> {
@@ -242,7 +226,7 @@ fn host_bin_dir(roots: &LaunchRoots<'_>, direct: &DirectBin<'_>) -> Option<PathB
     if let Some(host) = overmount_bin_backing(roots.nodes, &direct.bin_dir(roots.workdir)) {
         return Some(host);
     }
-    host_workdir(roots.project, roots.workdir).map(|dir| dir.join(direct.exec.bin_dir))
+    host_path(roots.dev, roots.project, roots.workdir).map(|dir| dir.join(direct.exec.bin_dir))
 }
 
 /// Rewrites `@uv run <bin> …` / `@pnpm exec <bin> …` to the installed binary when it exists.

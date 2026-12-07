@@ -20,7 +20,8 @@ fn scratch() -> PathBuf {
         .as_nanos();
     let root =
         PathBuf::from("/var/tmp").join(format!("slipfork-fork-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(root.join("demo")).expect("create the scratch project");
+    // The `.slipfork` record makes `demo` a project, so the daemon's own remedies are reached.
+    fs::create_dir_all(root.join("demo/.slipfork")).expect("create the scratch project");
     root
 }
 

@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_forkfile::{Diagnostic, FeatureEdit, FeatureSet};
+use slipfork_world::PROJECT_STATE_DIR;
 
-/// The persisted file, relative to the project root.
-pub const FEATURES_FILE: &str = ".slipfork/features.json";
+/// The persisted file name, inside the project's state directory.
+const FEATURES_FILE: &str = "features.json";
 
 /// The file-format version this binary writes and accepts.
 const VERSION: u32 = 1;
@@ -61,7 +62,7 @@ impl WorldFeatures {
     /// `<project>/.slipfork/features.json`.
     #[must_use]
     pub fn path(project: &Path) -> PathBuf {
-        project.join(FEATURES_FILE)
+        project.join(PROJECT_STATE_DIR).join(FEATURES_FILE)
     }
 
     /// The one actionable remedy for an unreadable or malformed file.

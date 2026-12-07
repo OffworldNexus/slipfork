@@ -9,7 +9,7 @@ use slipfork_world::{ForkLedger, WorldName};
 
 use crate::ps::{PsReply, PsWorld};
 
-use super::WorldIdentities;
+use super::{NO_PROJECT_NEXT, WorldIdentities, no_project_message};
 
 /// One resolved verb target: the project to act on and the world it records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,32 +43,46 @@ impl TargetError {
 /// The resolver over this invocation's working directory and the daemon's `ps` reply.
 #[derive(Debug, Clone, Copy)]
 pub struct Targets<'a> {
+    /// The working directory, named by the one refusal when no project encloses it.
     cwd: &'a Path,
+    /// The project bare targets resolve against; `None` outside every project.
+    project: Option<&'a Path>,
     reply: &'a PsReply,
     /// The daemonless ledger reader; identity never comes from a stale record on disk.
     ledger: Option<&'a ForkLedger>,
 }
 
 impl<'a> Targets<'a> {
-    /// Builds a resolver from the injected working directory, typed `ps` reply, and ledger.
+    /// Builds a resolver from the resolved project, typed `ps` reply, and ledger.
     #[must_use]
-    pub fn new(cwd: &'a Path, reply: &'a PsReply, ledger: Option<&'a ForkLedger>) -> Self {
-        Self { cwd, reply, ledger }
+    pub fn new(
+        cwd: &'a Path,
+        project: Option<&'a Path>,
+        reply: &'a PsReply,
+        ledger: Option<&'a ForkLedger>,
+    ) -> Self {
+        Self {
+            cwd,
+            project,
+            reply,
+            ledger,
+        }
     }
 
-    /// Resolves a target that lives entirely under this directory: `None` means `cwd`, and
-    /// `<cwd>/.forks/<target>` is read straight from disk. Returns `None` when the daemon's
-    /// registry is required to resolve a non-local world or fork name.
+    /// Resolves a target that lives entirely under the project: `None` means the project itself,
+    /// and `<project>/.forks/<target>` is read straight from disk. Returns `None` when there is no
+    /// project, or when the daemon's registry is required to resolve a non-local world or fork.
     #[must_use]
     pub fn resolve_local(&self, target: Option<&str>) -> Option<Result<Resolved, TargetError>> {
+        let project = self.project?;
         match target {
-            None => Some(self.world_for(self.cwd).map(|world| Resolved {
-                project: self.cwd.to_path_buf(),
+            None => Some(self.world_for(project).map(|world| Resolved {
+                project: project.to_path_buf(),
                 world,
                 service: None,
             })),
             Some(target) if is_plain_name(target) => {
-                let fork = self.cwd.join(slipfork_world::FORKS_DIR).join(target);
+                let fork = project.join(slipfork_world::FORKS_DIR).join(target);
                 if !fork.is_dir() {
                     return None;
                 }
@@ -92,7 +106,13 @@ impl<'a> Targets<'a> {
         if let Some(local) = self.resolve_local(target) {
             return local;
         }
-        let target = target.expect("a local target always resolves above");
+        // A bare verb always has a project: callers refuse its absence before they resolve.
+        let Some(target) = target else {
+            return Err(TargetError {
+                message: no_project_message(self.cwd),
+                next: NO_PROJECT_NEXT,
+            });
+        };
         match find(self.reply, target).as_slice() {
             [] => Err(TargetError::new(format!(
                 "no world or fork named `{target}` here"
@@ -133,7 +153,7 @@ impl<'a> Targets<'a> {
             && let Some(id) = live_service(world, target)
         {
             return Ok(Resolved {
-                project: self.cwd.to_path_buf(),
+                project: world.project.clone(),
                 world: WorldName::parse(&world.world)
                     .map_err(|error| TargetError::new(error.to_string()))?,
                 service: Some(id),
@@ -151,9 +171,10 @@ impl<'a> Targets<'a> {
             .map_err(TargetError::new)
     }
 
-    /// The registered world or fork whose project is exactly `cwd`.
+    /// The registered world or fork whose project is exactly this project.
     fn live_world_here(&self) -> Option<&'a PsWorld> {
-        find_project(&self.reply.worlds, self.cwd)
+        self.project
+            .and_then(|project| find_project(&self.reply.worlds, project))
     }
 }
 
@@ -260,7 +281,7 @@ mod tests {
         )
         .expect("write world record");
         let reply = PsReply::default();
-        let resolved = Targets::new(&demo, &reply, None)
+        let resolved = Targets::new(&demo, Some(&demo), &reply, None)
             .resolve(None)
             .expect("a daemonless directory resolves without a ledger row");
         assert_eq!(resolved.project, demo);
@@ -283,7 +304,7 @@ mod tests {
         let fork = parent.join(".forks").join("feat-auth");
         fs::create_dir_all(&fork).expect("create the fork checkout");
         let reply = PsReply::default();
-        let resolved = Targets::new(&parent, &reply, None)
+        let resolved = Targets::new(&parent, Some(&parent), &reply, None)
             .resolve(Some("feat-auth"))
             .expect("a .forks checkout resolves without a daemon row");
         assert_eq!(resolved.project, fork);
@@ -302,7 +323,7 @@ mod tests {
             .forks
             .push(world(&fork, "feat-auth--demo", Some("feat-auth")));
         reply.worlds.push(parent);
-        let targets = Targets::new(root.path(), &reply, None);
+        let targets = Targets::new(root.path(), Some(root.path()), &reply, None);
         let by_world = targets.resolve(Some("demo")).expect("registered world");
         assert_eq!(by_world.project, demo);
         assert_eq!(by_world.world.as_str(), "demo");
@@ -321,7 +342,7 @@ mod tests {
         let mut reply = PsReply::default();
         reply.worlds.push(world(&demo, "demo", None));
         reply.worlds.push(world(&fork, "other", None));
-        let targets = Targets::new(&demo, &reply, None);
+        let targets = Targets::new(&demo, Some(&demo), &reply, None);
         let inferred = targets
             .resolve_restart(Some("api"), None)
             .expect("a service id of the live world resolves");
@@ -351,7 +372,7 @@ mod tests {
             ));
             reply.worlds.push(parent_row);
         }
-        let error = Targets::new(root.path(), &reply, None)
+        let error = Targets::new(root.path(), Some(root.path()), &reply, None)
             .resolve(Some("feat-auth"))
             .expect_err("two same-named forks must be refused");
         assert!(error.message.contains("is ambiguous"), "{}", error.message);
@@ -376,13 +397,13 @@ mod tests {
     fn an_unknown_target_names_the_missing_world_and_the_one_remedy() {
         let root = temp("slipfork-target-missing");
         let reply = PsReply::default();
-        let error = Targets::new(root.path(), &reply, None)
+        let error = Targets::new(root.path(), Some(root.path()), &reply, None)
             .resolve(Some("ghost"))
             .expect_err("an unknown target must fail closed");
         assert_eq!(error.message, "no world or fork named `ghost` here");
         assert_eq!(error.next, "run `slipfork ps`");
         assert!(
-            Targets::new(root.path(), &reply, None)
+            Targets::new(root.path(), Some(root.path()), &reply, None)
                 .resolve(Some("../escape"))
                 .is_err(),
             "a path-escaping target must never resolve a directory"

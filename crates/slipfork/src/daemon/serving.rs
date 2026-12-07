@@ -349,7 +349,7 @@ impl Daemon {
         let host = { self.core()?.host_for(&project) };
         let desired = crate::daemon::lease::prepare(&host, &project, &world, origin.as_ref())
             .ok()
-            .map(|(head, _)| head);
+            .map(|planned| planned.head);
         // Disk decides the idle gate too: a deleted `uv` env re-syncs even on a matching head.
         let envs_ready =
             desired.is_some() && lifecycle::up::setup_envs_ready(&host, &project, &world);

@@ -59,8 +59,8 @@ starts, with a `Forkfile:<line>:<col>` caret span naming the token.
 `/project`. Declare only extra switches, and let groups imply their members: `dev = [mail]` turns
 `mail` on whenever `dev` is on. Drop `dev` per command with `-F -dev` or `--no-default-features`.
 
-With `dev`, the image's live checkout is mounted at the stage's `WORKDIR`, so `slipfork exec` and
-`slipfork shell <target>` see your edits immediately. An explicit `WORKDIR` under `/project` keeps that mount.
+With `dev`, the image's live build context is mounted at the stage's `WORKDIR`, so `slipfork exec` and
+`slipfork shell <target>` see your edits immediately. A root-context image keeps the checkout bind under a `/project` `WORKDIR`; a subfolder context (`image api ./api`) is mounted at its `WORKDIR` even when that is `/project`.
 
 The mount shows your checkout's **host** ownership and modes. A service with a strict writability
 check refuses a group-writable tree, so run this in the checkout when that happens:
@@ -109,7 +109,7 @@ image frontend ./front {
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull an OCI image over HTTPS |
 | `dockerfile <path>` / `stage <name>` / `workdir <path>` | Overrides inside the block |
 | `arg KEY = <expr>` | Build-time only; `secret(...)` is rejected statically |
-| `service web { port 3000 }` | Exposes the running `web.port` and `web.name` to `arg` |
+| `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads `web.host` and `web.url` (see *Service addresses*) |
 
 This excerpt is also plain text: `app` in `run:` is a placeholder for your own binary.
 
@@ -154,6 +154,8 @@ Top-level resources and named child resources share one flat, globally unique sy
 | `s3 uploads` | Private: anonymous `GET` answers `403` | `uploads.url`, `.endpoint`, `.bucket`, `.access_key`, `.secret_key` |
 | <code>s3 assets {<br>  policy public-read<br>  cdn edge<br>}</code> | `public-read` bucket plus a cloud CDN binding | bucket properties + the CDN's `.domain` and `.url` |
 | `domain main` | Primary host only: `<world>.localhost` | `main.name` (bare hostname) |
+
+A `valkey` resource's `.url` is a `redis://` URL: the RESP protocol every Valkey client speaks.
 
 A plain `s3` bucket is `policy private` by default: anonymous `GET`/`HEAD` answer `403`.
 
@@ -204,6 +206,57 @@ A generator is valid **only** as that second argument. `??` is a deterministic f
 `secret(SECRET_KEY, random_string(50))` is right and `secret(SECRET_KEY) ?? random_string(50)` is
 rejected. Double-quoted strings interpolate with `"${<expr>}"`, so compose URLs instead of
 concatenating. Secret-tainted values print as `[REDACTED]`.
+
+### Service addresses
+
+A service's loopback address reaches `env` as three properties: `web.host`, `web.port` and `web.url`, where `web` is the service id. `web.url` is `http://127.0.0.1:<port>`, so a sibling service calls its API without a hard-coded port.
+
+```forkfile
+# forkfile: 0.1
+
+image app . {
+    env {
+        API_URL = web.url
+    }
+
+    service web {
+        port 8000
+        route /api
+        run: python3 api.py --port $port
+    }
+
+    service front {
+        port 3000
+        route /
+        run: node server.js
+    }
+}
+```
+
+`front` reads `API_URL` from its environment and calls the API inside the world, while browsers keep using the public `self.url` and the `/api` route.
+
+| Property | Value | In `env` | In `arg` |
+| :--- | :--- | :---: | :---: |
+| `web.host` | `127.0.0.1` | yes | no |
+| `web.port` | the port the service runs on (an active `on` override of `port` applies) | yes | yes |
+| `web.url` | `http://127.0.0.1:<port>` | yes | no |
+| `web.name` | unchanged | yes | yes |
+
+The service needs an unconditional `port`. Without one, the file fails at `Forkfile:line:col` with `next: declare 'port' unconditionally in service 'web'`.
+
+An unknown property such as `web.foo` fails at the same place and lists the valid ones: `web.host`, `web.port`, `web.url` and `web.name`.
+
+An `arg` that names `web.host` or `web.url` fails with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
+
+!!! info "A fork reads its own world"
+
+    A fork resolves its own world's copy of the service, so `web.url` always points inside that world. `self.url` stays the public `<world>.localhost` URL.
+
+!!! warning "There is no readiness wait"
+
+    `web.url` is a literal value, so the boot does not wait for the API to answer. A consumer that calls it must tolerate an API that is not up yet.
+
+There is no `$web.url` token in `run:` or hook commands. A command reads the value through its env var, such as `$API_URL` in a shell.
 
 ## Services, ports and routes
 

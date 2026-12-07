@@ -3981,16 +3981,16 @@ fn stale_world_record_loses_to_the_ledger_identity() {
     assert!(down.status.success(), "down: {}", stderr(&down));
 }
 
-// `$env.DOCS_ORIGIN` reaches a setup hook and a service `run:` as one shell word each; the hook
-// and the service each write the value they received so the journey reads it back from disk.
+// `$env.DOCS_ORIGIN` reaches a setup hook and a service `run:` as one shell word each, both nested
+// in `sh -c "…"` and direct. Each writes the value it received so the journey reads it back.
 const ENV_REF_FORKFILE: &str = r#"# forkfile: 0.1
 image app . {
   dockerfile Dockerfile
-  before-start: sh -c "printf %s $env.DOCS_ORIGIN > hook.txt"
+  before-start: sh -c "printf %s $env.DOCS_ORIGIN > hook.txt"; printf %s $env.DOCS_ORIGIN > hook-direct.txt
   service api {
     port 8000
     route /
-    run: sh -c "printf %s $env.DOCS_ORIGIN > svc.txt; exec python3 -m http.server 8000"
+    run: sh -c "printf %s $env.DOCS_ORIGIN > svc.txt"; printf %s $env.DOCS_ORIGIN > svc-direct.txt; exec python3 -m http.server 8000
   }
 }
 "#;
@@ -4005,24 +4005,29 @@ fn env_refs_expand_in_hooks_and_run_and_fail_closed_when_unset() {
     require_userns(&unshare);
     require_registry_egress();
 
-    let origin = "http://docs.localhost:8123";
+    // A space and a `;` prove the value reaches each command as one word, never split or re-parsed.
+    let value = "a b;x";
     let good = journey.project("envref", ENV_REF_FORKFILE);
-    let up = journey.slipfork_host_env(&good, &["up"], "DOCS_ORIGIN", Some(origin));
+    let up = journey.slipfork_host_env(&good, &["up"], "DOCS_ORIGIN", Some(value));
     assert!(
         up.status.success(),
         "{}",
         up_failure(&journey.store_root, "`up` with DOCS_ORIGIN set failed", &up)
     );
-    assert_eq!(
-        fs::read_to_string(good.join("hook.txt")).expect("the before-start hook wrote hook.txt"),
-        origin,
-        "the hook must see the host value of $env.DOCS_ORIGIN"
-    );
-    assert_eq!(
-        fs::read_to_string(good.join("svc.txt")).expect("the service wrote svc.txt"),
-        origin,
-        "the service run must see the host value of $env.DOCS_ORIGIN"
-    );
+    for (file, who) in [
+        ("hook.txt", "the nested before-start"),
+        ("hook-direct.txt", "the direct before-start"),
+        ("svc.txt", "the nested service run"),
+        ("svc-direct.txt", "the direct service run"),
+    ] {
+        let written =
+            fs::read(good.join(file)).unwrap_or_else(|err| panic!("{who} wrote {file}: {err}"));
+        assert_eq!(
+            written,
+            value.as_bytes(),
+            "{who} must receive the host value of $env.DOCS_ORIGIN byte for byte"
+        );
+    }
     let down = journey.slipfork(&good, &["down"]);
     assert!(down.status.success(), "{}", stderr(&down));
 

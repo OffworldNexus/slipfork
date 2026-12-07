@@ -34,7 +34,9 @@ on:
 
 concurrency:
   group: packages-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a PR supersedes the older rehearsal; tag, nightly and manual
+  # runs are never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -307,7 +309,9 @@ jobs:
   lsp:
     name: 'slipfork-lsp archive (${{ matrix.platform }}/${{ matrix.arch }})'
     runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 30
+    # A started darwin leg takes under 5 minutes (max observed 287 s), so 15 fails a
+    # hang fast; a leg that never gets a runner is cancelled by GitHub itself.
+    timeout-minutes: ${{ matrix.platform == 'darwin' && 15 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -325,14 +329,17 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # darwin/aarch64 builds on macos-15, the arm64 pool CI already certifies
-          # (ci.yml). macos-26 was tried first: its arm64 pool cancelled the leg at
-          # 15m with no runner ever assigned (the job was "not acquired by Runner of
-          # type hosted"; M3.244), which blocked release artifacts.
+          # darwin/aarch64 is cross-compiled on the Intel pool: this leg only builds
+          # and packages the archive, and the arm64 pools (macos-15, macos-26) left
+          # legs with no runner after ~15m ("not acquired by Runner of type hosted";
+          # #92) while the Intel pool never did. The arm64 binary cannot run here, so
+          # `exec_check: static` swaps the run-it step for a `lipo`/mode check; the
+          # tests that execute arm64 code stay on an arm64 runner in ci.yml.
           - platform: darwin
             arch: aarch64
             triple: aarch64-apple-darwin
-            runs_on: macos-15
+            runs_on: macos-15-intel
+            exec_check: static
           - platform: windows
             arch: x86_64
             triple: x86_64-pc-windows-msvc
@@ -353,13 +360,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: choco install make zip -y --no-progress
+      # `rust-toolchain.toml` pins a toolchain that cargo uses in the checkout, while
+      # the action above installs the target on `stable`: add it to the pinned one.
+      - name: Add the cross target to the pinned toolchain
+        if: matrix.exec_check == 'static'
+        shell: bash
+        run: rustup target add ${{ matrix.triple }}
       - name: Build the Zed asset
         shell: bash
         run: make lsp-assets LSP_TARGET=${{ matrix.triple }}
       # The archive is what Zed downloads, so run the binary out of the archive
       # itself: a missing executable bit or a bad top-level directory fails here.
       - name: Run the language server from the archive (Unix)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && matrix.exec_check != 'static'
         shell: bash
         run: |
           set -euo pipefail
@@ -367,6 +380,21 @@ jobs:
           mkdir -p dist/check
           tar -xzf "dist/$name.tar.gz" -C dist/check
           "dist/check/$name/slipfork-lsp" --version
+      # Cross-built on the Intel pool, so the binary cannot run here: check what
+      # Zed will download without executing it (arm64 Mach-O, executable bit set,
+      # right top-level directory).
+      - name: Inspect the cross-built archive (darwin/aarch64)
+        if: matrix.exec_check == 'static'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=slipfork-lsp-${{ matrix.platform }}-${{ matrix.arch }}
+          mkdir -p dist/check
+          tar -xzf "dist/$name.tar.gz" -C dist/check
+          bin="dist/check/$name/slipfork-lsp"
+          test -x "$bin"
+          lipo -info "$bin" | tee /dev/stderr | grep -q 'arm64$'
+          file "$bin"
       - name: Run the language server from the archive (Windows)
         if: runner.os == 'Windows'
         shell: bash

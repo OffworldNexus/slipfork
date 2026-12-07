@@ -89,6 +89,10 @@ export class Autopilot {
     const dir = info.location?.directory;
     if (dir && !String(dir).startsWith(this.root)) return;
     if ((await this.flag()) !== "on") return;
+    // Exactly one conductor owns the loop: the session `/start` registered. Any other conductor
+    // session (an older loop, a forked chat) is never woken, so two hierarchies cannot run at once.
+    const owner = await readFile(join(this.stateDir, "conductor-session"), "utf8").then((s) => s.trim(), () => "");
+    if (owner && owner !== sessionID) return;
 
     const t = this.trackers.get(sessionID) ?? { idleWithoutProgress: 0, lastMarker: "", failures: 0 };
     const marker = await this.progressMarker();

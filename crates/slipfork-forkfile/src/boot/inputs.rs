@@ -87,6 +87,91 @@ mod tests {
         );
     }
 
+    /// The node the planner records for a tool install over `patterns`, with its plan-time digests.
+    fn planned_node(root: &Path, tool: Option<&str>, patterns: Vec<PathBuf>) -> SetupNode {
+        let front = Path::new("front");
+        SetupNode {
+            image: "app".to_owned(),
+            directory: front.to_path_buf(),
+            command: "pnpm install".to_owned(),
+            tool: tool.map(str::to_owned),
+            stamp: stamp_of(&stamp_inputs(root, front, tool, &patterns)),
+            rest: stamp_of(&stamp_inputs(root, front, tool, &[])),
+            patterns,
+        }
+    }
+
+    fn lab(prefix: &str) -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(crate::scratch_base())
+            .expect("disk-backed root")
+    }
+
+    /// A tool install whose lockfile alone was rewritten is proved lock-only; a plain manifest edit
+    /// mid-step, or a node that is not a tool, is not.
+    #[test]
+    fn only_a_tools_own_lockfile_may_move_mid_step() {
+        let dir = lab("slipfork-lock-only-");
+        let root = dir.path();
+        fs::create_dir_all(root.join("front")).expect("front dir");
+        fs::write(root.join("front/package.json"), b"{}").expect("manifest");
+        let lock = PathBuf::from("front/pnpm-lock.yaml");
+        let install = planned_node(root, Some("pnpm"), vec![lock.clone()]);
+        fs::write(root.join(&lock), b"lock v1").expect("the install writes its lockfile");
+        assert!(
+            install.lock_only_moved(root),
+            "a lockfile write alone is proved"
+        );
+        assert!(
+            !planned_node(root, None, vec![lock]).lock_only_moved(root),
+            "a node that is not a tool install is never proved"
+        );
+    }
+
+    /// A manifest edit made while the install runs is not the lockfile's write: not proved.
+    #[test]
+    fn a_manifest_edit_mid_step_is_not_proved_lock_only() {
+        let dir = lab("slipfork-lock-manifest-");
+        let root = dir.path();
+        fs::create_dir_all(root.join("front")).expect("front dir");
+        fs::write(root.join("front/package.json"), b"{}").expect("manifest");
+        let install = planned_node(
+            root,
+            Some("pnpm"),
+            vec![PathBuf::from("front/pnpm-lock.yaml")],
+        );
+        fs::write(root.join("front/package.json"), b"{\"a\":1}").expect("edit the manifest");
+        fs::write(root.join("front/pnpm-lock.yaml"), b"lock v1").expect("the install writes");
+        assert!(
+            !install.lock_only_moved(root),
+            "a manifest edit mid-step is never excused"
+        );
+    }
+
+    /// A `when changed(...)` input beside the lockfile makes the node more than its lockfile: an edit
+    /// to that input, even with a lockfile write, is not proved lock-only.
+    #[test]
+    fn a_when_changed_input_edit_is_not_proved_lock_only() {
+        let dir = lab("slipfork-lock-extra-");
+        let root = dir.path();
+        fs::create_dir_all(root.join("front")).expect("front dir");
+        let install = planned_node(
+            root,
+            Some("pnpm"),
+            vec![
+                PathBuf::from("front/pnpm-lock.yaml"),
+                PathBuf::from("front/notes.txt"),
+            ],
+        );
+        fs::write(root.join("front/notes.txt"), b"user input").expect("the user's input");
+        fs::write(root.join("front/pnpm-lock.yaml"), b"lock v1").expect("the install writes");
+        assert!(
+            !install.lock_only_moved(root),
+            "a `when changed` input is never excused"
+        );
+    }
+
     /// Editing only `pnpm-workspace.yaml` (its `allowBuilds`) or only `.npmrc` must stale a recorded
     /// node stamp, whether the file is created or changed, because pnpm reads both beside the lockfile
     /// and the pod's install result depends on them. An unrelated file in the same directory must not.
@@ -110,6 +195,7 @@ mod tests {
             tool: Some("pnpm".to_owned()),
             patterns: lock.clone(),
             stamp: stamp_of(&stamp_inputs(root, front, Some("pnpm"), &lock)),
+            rest: stamp_of(&stamp_inputs(root, front, Some("pnpm"), &[])),
         };
 
         let unrelated = record(root);

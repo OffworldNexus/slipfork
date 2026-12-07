@@ -1,4 +1,5 @@
-//! The desired head: the canonical spec digest every `up` compares against the leased head.
+//! The desired head: the canonical spec digest every `up` compares against the leased head, and the
+//! named parts that digest is built from.
 
 use std::fs;
 use std::io;
@@ -9,11 +10,12 @@ use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_world::{NodeKey, WorldName, WorldPlan, plan_epoch};
 
-use super::Head;
+use super::{Head, Parts};
 use crate::daemon::Failure;
 
 /// Hashes the canonical `Forkfile`, the resolved features, the compiled world plan, and every
-/// image's `Dockerfile` + copied-context digest into one lowercase hex sha256.
+/// image's `Dockerfile` + copied-context digest into one lowercase hex sha256. The same inputs are
+/// also returned as named parts, so a boot can tell which input moved.
 ///
 /// # Errors
 ///
@@ -33,11 +35,15 @@ pub(super) fn spec_head(
         "slipfork-world-head-v1\0world={}\0epoch={world_epoch}\0canonical={canonical}\0",
         world.as_str()
     );
+    let mut parts = Parts::new();
+    parts.insert("epoch".to_owned(), world_epoch.clone());
+    parts.insert("canonical".to_owned(), canonical.clone());
     for (image, digest) in &inputs {
         seed.push_str(&format!("image|{image}|{digest}\n"));
+        parts.insert(format!("image|{image}"), digest.clone());
     }
     // A checkout's `uv.lock` / `pyproject.toml` are not image inputs, but a host `uv add` must
-    // still move the head: otherwise `up` takes the idle path and the pods never re-sync.
+    // still move the head, so `up` reconciles instead of taking the Idle path.
     for node in &slipfork_forkfile::boot_plan_with(doc, project, features).nodes {
         seed.push_str(&format!(
             "setup|{}|{}|{}|{}\n",
@@ -46,6 +52,7 @@ pub(super) fn spec_head(
             node.command,
             node.stamp
         ));
+        parts.insert(node.head_part_key(), node.stamp.clone());
         // `uv sync` also reads the workspace manifest beside `uv.lock`: a host edit to it moves the
         // head, so `up` reconciles instead of taking the Idle path.
         if node.tool.as_deref() == Some("uv") {
@@ -67,6 +74,7 @@ pub(super) fn spec_head(
             let digest =
                 slipfork_forkfile::boot::stamp_of(&[(PathBuf::from("pyproject.toml"), bytes)]);
             seed.push_str(&format!("manifest|{}|{digest}\n", node.directory.display()));
+            parts.insert(format!("manifest|{}", node.directory.display()), digest);
         }
     }
     let spec = hex::encode(Sha256::digest(seed.as_bytes()));
@@ -74,5 +82,6 @@ pub(super) fn spec_head(
         head: NodeKey::world(&[], &spec),
         spec,
         world_epoch,
+        parts,
     })
 }
