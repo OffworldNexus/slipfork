@@ -4,13 +4,22 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::lab_daemons::exact_runtime_daemon;
 
+/// How long a fixture may take to exec before `observe` fails it.
+const EXEC_DEADLINE: Duration = Duration::from_secs(10);
+/// The pause between `/proc` polls while a fixture is still pre-exec.
+const EXEC_POLL: Duration = Duration::from_millis(10);
+
 /// A live `__daemon`-argv process group holding `XDG_RUNTIME_DIR=<runtime>`. Its `sleep` child
 /// shares the group, so drop signals the whole group and leaves nothing behind.
-struct Fixture(Child);
+struct Fixture {
+    child: Child,
+    runtime: PathBuf,
+}
 
 impl Fixture {
     fn spawn(runtime: &Path) -> Self {
@@ -20,11 +29,29 @@ impl Fixture {
             .process_group(0)
             .spawn()
             .expect("spawn a real process standing in for a daemon");
-        Self(child)
+        Self {
+            child,
+            runtime: runtime.to_path_buf(),
+        }
     }
 
     fn pid(&self) -> u32 {
-        self.0.id()
+        self.child.id()
+    }
+
+    /// Whether `/proc` shows this fixture after its exec: `__daemon` in its argv and its own
+    /// `XDG_RUNTIME_DIR=<runtime>` as a whole environment entry. Before exec, `/proc` still shows
+    /// the forked test binary, so this is false.
+    fn exec_visible(&self) -> bool {
+        let pid = self.pid();
+        let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let environ = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        let mut wanted = b"XDG_RUNTIME_DIR=".to_vec();
+        wanted.extend_from_slice(self.runtime.as_os_str().as_encoded_bytes());
+        String::from_utf8_lossy(&cmdline).contains("__daemon")
+            && environ
+                .split(|byte| *byte == 0)
+                .any(|entry| entry == wanted.as_slice())
     }
 }
 
@@ -37,21 +64,38 @@ impl Drop for Fixture {
                 libc::kill(-pgid, libc::SIGTERM);
             }
         }
-        let _ = self.0.wait();
+        let _ = self.child.wait();
     }
 }
 
-/// The `(pid, cmdline, environ)` triples `daemon_pid` reads from `/proc`, for live fixtures.
+/// The `(pid, cmdline, environ)` triples `daemon_pid` reads from `/proc`, for live fixtures. Each
+/// fixture is read only after it has exec'd, so the triples are the daemon's, not the forked test
+/// binary's.
 fn observe(fixtures: &[&Fixture]) -> Vec<(u32, Vec<u8>, Vec<u8>)> {
     fixtures
         .iter()
         .map(|fixture| {
+            await_exec(fixture);
             let pid = fixture.pid();
             let cmdline = fs::read(format!("/proc/{pid}/cmdline")).expect("read the argv");
             let environ = fs::read(format!("/proc/{pid}/environ")).expect("read the environ");
             (pid, cmdline, environ)
         })
         .collect()
+}
+
+/// Polls `/proc` until `fixture` has exec'd, failing with a named message after `EXEC_DEADLINE`.
+fn await_exec(fixture: &Fixture) {
+    let deadline = Instant::now() + EXEC_DEADLINE;
+    while !fixture.exec_visible() {
+        let pid = fixture.pid();
+        let runtime = fixture.runtime.display();
+        assert!(
+            Instant::now() < deadline,
+            "fixture pid {pid} never exec'd within {EXEC_DEADLINE:?}: /proc/{pid}/cmdline must show `__daemon` and /proc/{pid}/environ must show XDG_RUNTIME_DIR={runtime}"
+        );
+        thread::sleep(EXEC_POLL);
+    }
 }
 
 fn unique_runtime() -> PathBuf {

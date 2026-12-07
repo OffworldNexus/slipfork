@@ -18,6 +18,11 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
   says to rename it to `valkey`.
 
+### Fixed
+
+- `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
+  nested `sh -c "…"`, with no word-splitting or re-parsing.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

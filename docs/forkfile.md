@@ -155,6 +155,8 @@ Top-level resources and named child resources share one flat, globally unique sy
 | <code>s3 assets {<br>  policy public-read<br>  cdn edge<br>}</code> | `public-read` bucket plus a cloud CDN binding | bucket properties + the CDN's `.domain` and `.url` |
 | `domain main` | Primary host only: `<world>.localhost` | `main.name` (bare hostname) |
 
+A `valkey` resource's `.url` is a `redis://` URL: the RESP protocol every Valkey client speaks.
+
 A plain `s3` bucket is `policy private` by default: anonymous `GET`/`HEAD` answer `403`.
 
 Every `s3` bucket serves at `http://<bucket>.<world>.localhost`; a fork serves it at
