@@ -75,6 +75,20 @@ pub(super) fn check_value(
             false
         }
         ExprKind::Property { base, prop } => {
+            if mode == ValueMode::Build
+                && symbols
+                    .get(base)
+                    .is_some_and(|symbol| symbol.kind.is_runtime_address(prop))
+            {
+                diags.push(Diagnostic::new(
+                    expr.span,
+                    format!(
+                        "`{base}.{prop}` exists only at runtime, so a build-time `arg` cannot read it"
+                    ),
+                    "use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port",
+                ));
+                return false;
+            }
             let tainted = property_taint(base, prop, expr.span, symbols, diags);
             if tainted && mode == ValueMode::Build {
                 reject_secret(expr.span, diags);
@@ -222,13 +236,11 @@ fn property_taint(
         ));
         return false;
     }
-    if symbol.kind == super::SymbolKind::Service && prop == "port" && symbol.port.is_none() {
+    if symbol.kind.needs_unconditional_port(prop) && symbol.port.is_none() {
         diags.push(Diagnostic::new(
             span,
             format!("service `{base}` has no unconditional `port`"),
-            format!(
-                "declare `port 3000` unconditionally inside `service {base}`, or use `{base}.name`"
-            ),
+            format!("declare 'port' unconditionally in service '{base}'"),
         ));
         return false;
     }

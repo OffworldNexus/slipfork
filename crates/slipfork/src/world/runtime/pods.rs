@@ -160,7 +160,7 @@ impl WorldRuntime {
                 .map_err(|error| error.to_string())?;
             binds.push(env_bind(&env));
         }
-        binds.extend(self.node_binds(image)?);
+        binds.extend(self.node_binds(image, dev)?);
         Ok(binds)
     }
 

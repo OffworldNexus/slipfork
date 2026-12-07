@@ -6,10 +6,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use super::{FORKS_DIR, project_forks_dir};
-
-/// The per-project state directory Slipfork keeps beside the checkout.
-const PROJECT_STATE_DIR: &str = ".slipfork";
+use super::{FORKS_DIR, PROJECT_STATE_DIR, project_forks_dir};
 
 /// The project-root entries `up` keeps out of git: the state directory and the fork trees.
 pub const PROJECT_EXCLUDES: [&str; 2] = [PROJECT_STATE_DIR, FORKS_DIR];

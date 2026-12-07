@@ -14,7 +14,7 @@ pub use project_files::{PROJECT_EXCLUDES, remove_empty_forks_dir};
 #[allow(unused_imports)]
 pub use family::{
     ForkDir, ForkFamily, ProjectScope, checkout_chain, fork_checkout, fork_checkouts, fork_family,
-    fork_under, fork_world_id, project_root,
+    fork_under, fork_world_id, project_dir, project_root,
 };
 pub(crate) use names::validate_name;
 pub use names::{ForkName, WorldName};
@@ -39,6 +39,8 @@ pub const CACHE_DIR: &str = "cache";
 pub const SNAPSHOTS_DIR: &str = "snapshots";
 /// Project-relative directory holding project snapshots.
 pub const FORKS_DIR: &str = ".forks";
+/// Project-relative directory Slipfork owns for its own state: boot stamps and the uv refresh record.
+pub const PROJECT_STATE_DIR: &str = ".slipfork";
 
 /// Absolute Btrfs store paths owned by Slipfork (`<mount>/.slipfork-store/{images,worlds,pods}`).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -101,7 +101,9 @@ impl Palette {
         self.tint(text, "1")
     }
 
-    /// Secondary metadata (counters, timings, timestamps, gutters): neutral 256-colour 244.
+    /// The one role for every secondary note and receded content: counters, timings, timestamps,
+    /// paths, gutters, inactive (`○`) marks and rows, lineage, and connect-path notices. Neutral
+    /// 256-colour 244.
     ///
     /// Never SGR `2`: many terminals render dim as the default foreground, erasing the role.
     #[must_use]
@@ -137,10 +139,16 @@ impl Palette {
         self.tint(text, "1")
     }
 
-    /// A redacted secret: dim yellow.
+    /// The masked value of a set secret (`[REDACTED]` in `secret list` and `env`): a dedicated
+    /// violet, 256-colour 98 (`#875fd7`).
+    ///
+    /// Its own role on purpose: a masked secret is neither a warning (yellow `33`) nor receded
+    /// metadata (`meta` grey 244). Its contrast is about 4.65:1 on black and 4.52:1 on white, so
+    /// it clears the 4.5:1 text threshold on both dark and light terminals. Never SGR `2`. Like every role it is the exact input text when colour is off
+    /// (`NO_COLOR`, `TERM=dumb`, a pipe, `--json`).
     #[must_use]
     pub fn redacted(self, text: &str) -> String {
-        self.tint(text, "2;33")
+        self.tint(text, "38;5;98")
     }
 
     /// A command a human can copy: bold green.
@@ -184,12 +192,6 @@ impl Palette {
     #[must_use]
     pub fn headline_bad(self, text: &str) -> String {
         self.tint(text, "31;1")
-    }
-
-    /// Receded, inactive content (`○`, a disabled feature's status).
-    #[must_use]
-    pub fn dim(self, text: &str) -> String {
-        self.tint(text, "2")
     }
 
     /// A copyable `next:` command: cyan, never bold, because it is runnable not primary.
@@ -260,7 +262,8 @@ impl Palette {
     /// The `logs -r` header row.
     ///
     /// `#id` bold, verb magenta, target bold, command neutral (omitted when it equals the
-    /// target), started dim. The caller formats the started clock so `ui` stays below `commands`.
+    /// target), started in `meta`. The caller formats the started clock so `ui` stays below
+    /// `commands`.
     #[must_use]
     pub fn header_line(
         self,
@@ -284,7 +287,7 @@ impl Palette {
         fields.join("  ")
     }
 
-    /// The capture gutter glyph for one wire stream: stdout `│` dim, stderr `┃` yellow.
+    /// The capture gutter glyph for one wire stream: stdout `│` in `meta`, stderr `┃` yellow.
     ///
     /// The glyphs differ only by weight, so `NO_COLOR` and a pipe keep the streams unambiguous
     /// with zero escapes and no words.
@@ -355,9 +358,10 @@ mod tests {
         assert_eq!(palette.ok("x"), "\u{1b}[32mx\u{1b}[0m");
         assert_eq!(palette.ready("x"), "\u{1b}[1;32mx\u{1b}[0m");
         assert_eq!(palette.error_bold("x"), "\u{1b}[1;31mx\u{1b}[0m");
-        assert_eq!(palette.dim("x"), "\u{1b}[2mx\u{1b}[0m");
+        assert_eq!(palette.meta("x"), "\u{1b}[38;5;244mx\u{1b}[0m");
         assert_eq!(palette.next("x"), "\u{1b}[36mx\u{1b}[0m");
         assert_eq!(palette.warn("x"), "\u{1b}[33mx\u{1b}[0m");
+        assert_eq!(palette.redacted("x"), "\u{1b}[38;5;98mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Header, "x"), "\u{1b}[1mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Added, "x"), "\u{1b}[32mx\u{1b}[0m");
         assert_eq!(palette.diff(DiffRole::Removed, "x"), "\u{1b}[31mx\u{1b}[0m");
@@ -371,13 +375,30 @@ mod tests {
             plain.ok("x"),
             plain.ready("x"),
             plain.error_bold("x"),
-            plain.dim("x"),
+            plain.meta("x"),
+            plain.redacted("x"),
             plain.next("x"),
             plain.diff(DiffRole::Added, "x"),
         ] {
             assert!(line.ends_with('x'), "{line:?}");
             assert!(!line.contains('\u{1b}'), "{line:?}");
         }
+    }
+
+    #[test]
+    fn the_secondary_role_is_one_grey_and_never_sgr_two() {
+        assert!(!Palette::new(true).meta("x").contains("\u{1b}[2m"));
+        assert_eq!(Palette::new(false).meta("○"), "○");
+    }
+
+    #[test]
+    fn the_redacted_role_is_its_own_hue_and_never_sgr_two() {
+        let redacted = Palette::new(true).redacted("x");
+        assert_eq!(redacted, "\u{1b}[38;5;98mx\u{1b}[0m");
+        assert!(
+            !redacted.contains("[2m") && !redacted.contains("[2;"),
+            "{redacted:?}"
+        );
     }
 
     #[test]

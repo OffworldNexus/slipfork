@@ -6,6 +6,7 @@ mod commands;
 mod env_refs;
 mod format;
 mod parser;
+mod service_addresses;
 
 const SAMPLE: &str = r#"# forkfile: 0.1
 

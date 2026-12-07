@@ -188,6 +188,7 @@ fn drop_keeps_refusing_a_root_with_a_checkout() {
     let _lab = lab();
     let scratch = Scratch::new(&plain_base());
     let root = scratch.root().to_path_buf();
+    fs::create_dir_all(root.join(".slipfork")).expect("the project record");
     let present = root.join("a/hello");
     checkout(&present);
     register_root_at(
@@ -214,6 +215,7 @@ fn drop_removes_a_root_whose_checkout_is_gone() {
     let _lab = lab();
     let scratch = Scratch::new(&plain_base());
     let root = scratch.root().to_path_buf();
+    fs::create_dir_all(root.join(".slipfork")).expect("the project record");
     dead_hello(&scratch);
 
     let drop = run(&root, &root, &["drop", "hello"]);

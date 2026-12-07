@@ -14,15 +14,20 @@ $ slipfork doctor
 
 !!! info "Skip this section if your disk is already Btrfs"
 
-    Check with `findmnt -no FSTYPE -T .`. If it prints `btrfs`, do nothing here — your
-    checkout already sits on Btrfs, so continue with [Packages](#packages).
+    Check the filesystem under your checkout:
 
-Slipfork needs Btrfs. This recipe creates a Btrfs workspace image for machines whose disk is ext4 or XFS.
+    ```bash
+    findmnt -no FSTYPE -T .
+    ```
 
-The mount point is `$WS` (default `~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots. The snippet reads `SLIPFORK_WORKSPACE` from your environment, so export it in your profile to pick another directory.
+    If it prints `btrfs`, do nothing here — your checkout already sits on Btrfs, so continue with [Packages](#packages).
+
+Slipfork needs Btrfs. This recipe creates a Btrfs image file for machines whose disk is ext4 or XFS.
+
+The mount point is `$WS` (`~/slipfork`), and a systemd `.mount` unit keeps it mounted across reboots.
 
 ```bash
-WS="${SLIPFORK_WORKSPACE:-$HOME/slipfork}"   # ← your mount point
+WS="$HOME/slipfork"   # where the Btrfs image is mounted
 IMG="$WS.img"
 
 sudo apt install btrfs-progs                 # Debian/Ubuntu; dnf: btrfs-progs, zypper: btrfsprogs, pacman: btrfs-progs
@@ -47,25 +52,61 @@ sudo systemctl daemon-reload && sudo systemctl enable --now "$UNIT"
 sudo chown "$USER:$(id -gn)" "$WS"
 ```
 
-Grow it later: `truncate -s +64G "$IMG"; sudo losetup -c "$(losetup -j "$IMG" | cut -d: -f1)"; sudo btrfs filesystem resize max "$WS"`.
+!!! warning "Do not run this now"
+
+    Only for later, when the image needs more room. It assumes `$WS` and `$IMG` from the snippet above, in the same shell.
+
+    ```bash
+    truncate -s +64G "$IMG"
+    sudo losetup -c "$(losetup -j "$IMG" | cut -d: -f1)"
+    sudo btrfs filesystem resize max "$WS"
+    ```
 
 Images are sparse and `discard=async` returns freed blocks, so dropping a fork gives the space back.
 
 A fresh Btrfs top level is root-owned, so the final `chown` makes `$WS` writable for `slipfork up` and `doctor`.
 
-Run `slipfork doctor` inside the checkout you will boot. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
+Run the doctor inside the checkout you will boot:
+
+```bash
+slipfork doctor
+```
+
+Storage passes only when that folder is itself on Btrfs; its `Btrfs mounts:` line lists the other mounts you can `cd` into. [Troubleshooting](troubleshooting.md) maps each failed row to its remedy.
 
 ## Packages
 
-The installer adds the signed repository and installs the package. Once the repository is configured, these are the equivalent commands:
+The installer adds the signed repository and installs the package. Once the repository is configured, pick your distro's command:
 
-| Distro | Command |
-| :--- | :--- |
-| Debian, Ubuntu | `sudo apt-get install -y slipfork` |
-| Fedora, RHEL, Rocky, Alma | `sudo dnf install -y slipfork` |
-| openSUSE | `sudo zypper install -y slipfork` |
-| Alpine | `sudo apk add slipfork` |
-| Arch Linux | `sudo pacman -S --needed slipfork` |
+=== "Debian, Ubuntu"
+
+    ```bash
+    sudo apt-get install -y slipfork
+    ```
+
+=== "Fedora, RHEL, Rocky, Alma"
+
+    ```bash
+    sudo dnf install -y slipfork
+    ```
+
+=== "openSUSE"
+
+    ```bash
+    sudo zypper install -y slipfork
+    ```
+
+=== "Alpine"
+
+    ```bash
+    sudo apk add slipfork
+    ```
+
+=== "Arch Linux"
+
+    ```bash
+    sudo pacman -S --needed slipfork
+    ```
 
 Verify with the same two commands on every distro:
 
@@ -123,8 +164,12 @@ slipfork up
 ```
 
 The old daemon stops and the new one starts. Your running worlds keep serving: each world's
-supervisor outlives the daemon, so the new daemon adopts it. The process and the URL stay the same,
-with no reboot.
+supervisor outlives the daemon, so the new daemon adopts it.
+
+The process and the URL stay the same, with no reboot. Requests to a running world queue at the
+front door during the swap rather than fail, so its URL keeps answering.
+
+An empty daemon's handover and the packaged unit's restart still have a short gap.
 
 !!! info "A world still booting"
 
@@ -150,7 +195,11 @@ $ sudo pacman -Rns slipfork          # Arch
 
 The package removes the binaries and stops the units. Worlds stay in `<btrfs_mount>/.slipfork-store` (with this recipe, `~/slipfork/.slipfork-store`), and local secrets stay under `$XDG_STATE_HOME/slipfork`.
 
-To reclaim the space, run `scripts/purge-store.sh <store>` from a repository checkout.
+To reclaim the space, run the purge script from a repository checkout:
+
+```bash
+scripts/purge-store.sh <store>
+```
 
 ## Where next
 

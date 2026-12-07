@@ -69,31 +69,7 @@ impl ForkLab {
             )
         };
         let test_root = PathBuf::from(test_root);
-        if let Err(source) = fs::create_dir_all(&test_root) {
-            fail_closed(&format!(
-                "cannot create `{}`: {source}\nnext: sudo chown -R \"$(id -u):$(id -g)\" {}",
-                test_root.display(),
-                test_root.display()
-            ));
-        }
-        assert_eq!(
-            fs_magic(&test_root),
-            BTRFS_SUPER_MAGIC,
-            "fail closed: `{}` is not Btrfs.\nnext: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test",
-            test_root.display()
-        );
-        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else {
-            fail_closed("XDG_RUNTIME_DIR is unset.\nnext: export XDG_RUNTIME_DIR=/run/user/<uid>");
-        };
-        assert_eq!(
-            fs_magic(&runtime),
-            TMPFS_MAGIC,
-            "fail closed: `{}` is not tmpfs.\nnext: export XDG_RUNTIME_DIR=/run/user/<uid>",
-            runtime.display()
-        );
-        for tool in ["crun", "unshare", "git"] {
-            let _ = require_tool(tool);
-        }
+        let runtime = require_btrfs_and_tmpfs(&test_root);
         require_registry_egress();
         let store_root = mount_store_for(&test_root);
         let name = WorldName::parse(world).expect("valid world");

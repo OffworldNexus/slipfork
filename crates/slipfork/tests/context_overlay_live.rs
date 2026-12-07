@@ -1,0 +1,322 @@
+//! Live (real Btrfs, real `crun` pods, real uv and pnpm) proof that a subfolder build context is the
+//! pod's `/project`. `image api ./api` and `image front ./front` both declare `WORKDIR /project`, so
+//! each pod shows its own context there: `api/`'s `pyproject.toml` for `uv sync`, `front/`'s
+//! `package.json` for `pnpm install`. Before the overlay, `/project` was the whole checkout, which has
+//! no manifest at its root, so both installs failed.
+//!
+//! The host's `front/node_modules` and `api/.venv` must come through `up` exactly as they were found.
+//!
+//! Nothing is mocked. Every missing host capability fails closed with a remedy instead of skipping.
+
+#![cfg(feature = "live")]
+
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use lab_daemons::{LabDaemons, StopOnDrop};
+use live_lab::{
+    expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr,
+    stdout,
+};
+use slipfork_forkfile::node_env_name;
+use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName};
+
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+
+const WORLD: &str = "ctxoverlay";
+const API: &str = "api";
+const FRONT: &str = "front";
+
+// `WORKDIR /project` is the overlay target; uv comes from pip, as in `uv_dev_live`.
+const API_DOCKERFILE: &str = "FROM python:3.14-slim\n\nRUN pip install uv\n\nWORKDIR /project\n";
+// corepack provides the pnpm the lockfile names.
+const FRONT_DOCKERFILE: &str = "FROM node:22-slim\n\nRUN corepack enable\n\nWORKDIR /project\n";
+
+// The api service is portless: its `@uv run` setup is the `uv sync` that must find
+// `/project/pyproject.toml`. The front service is the tutorial's frontend.
+const FORKFILE: &str = "# forkfile: 0.1\n\nimage api ./api {\n    service api {\n        run: @uv run python -m http.server 8000 --bind 127.0.0.1\n    }\n}\n\nimage front ./front {\n    service front {\n        port 5173\n        route /\n\n        run: @pnpm exec vite dev --host 0.0.0.0 --port $port\n    }\n}\n";
+
+const PYPROJECT: &str = "[project]\nname = \"api\"\nversion = \"0.1.0\"\nrequires-python = \">=3.12\"\ndependencies = []\n";
+const UV_LOCK: &str = "version = 1\nrevision = 5\nrequires-python = \">=3.12\"\n\n[[package]]\nname = \"api\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n";
+
+// pnpm 12 blocks a dependency's install script (vite's esbuild) until the workspace allows it.
+const PNPM_WORKSPACE: &str = "allowBuilds:\n  esbuild: true\n";
+
+const INDEX_HTML: &str = "<!doctype html>\n<title>slipfork context overlay</title>\n";
+
+/// The `front/package.json`. Its `packageManager` pin names the host's pnpm, so the pod's corepack
+/// installs the same pnpm that wrote the lockfile.
+fn front_manifest(pnpm_version: &str) -> String {
+    format!(
+        "{{\n  \"name\": \"front\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"packageManager\": \"pnpm@{pnpm_version}\",\n  \"scripts\": {{ \"dev\": \"vite dev\" }},\n  \"devDependencies\": {{ \"vite\": \"^6.0.0\" }}\n}}\n"
+    )
+}
+
+/// The scratch root plus its projects: `Drop` always tears the world down and removes the run.
+struct Run {
+    root: PathBuf,
+    project: PathBuf,
+    runtime: PathBuf,
+    data_home: PathBuf,
+    store_root: PathBuf,
+    daemons: StopOnDrop,
+}
+
+impl Run {
+    fn new() -> Self {
+        let root = live_run_root("ctxoverlay");
+        let data_home = root.join("data");
+        let store_root = expected_store_root(&root, &data_home);
+        let project = root.join(WORLD);
+        fs::create_dir_all(&project).expect("create project directory");
+        let runtime = require_tmpfs_runtime_dir(
+            &format!("co-{}", std::process::id()),
+            Some(format!("slipfork/pods/{WORLD}--{API}/control.sock").as_str()),
+        );
+        let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
+        Self {
+            runtime,
+            root,
+            project,
+            data_home,
+            store_root,
+            daemons,
+        }
+    }
+
+    /// Writes the two subfolder projects under one root Forkfile, then commits them as the seed.
+    fn write_project(&self, pnpm_version: &str) {
+        let api = self.project.join(API);
+        let front = self.project.join(FRONT);
+        fs::create_dir_all(&api).expect("create api directory");
+        fs::create_dir_all(&front).expect("create front directory");
+        fs::write(self.project.join("Forkfile"), FORKFILE).expect("write Forkfile");
+        fs::write(api.join("Dockerfile"), API_DOCKERFILE).expect("write api Dockerfile");
+        fs::write(api.join("pyproject.toml"), PYPROJECT).expect("write pyproject.toml");
+        fs::write(api.join("uv.lock"), UV_LOCK).expect("write uv.lock");
+        fs::write(front.join("Dockerfile"), FRONT_DOCKERFILE).expect("write front Dockerfile");
+        fs::write(front.join("index.html"), INDEX_HTML).expect("write index.html");
+        fs::write(front.join("pnpm-workspace.yaml"), PNPM_WORKSPACE)
+            .expect("write pnpm-workspace.yaml");
+        fs::write(front.join("package.json"), front_manifest(pnpm_version))
+            .expect("write package.json");
+        init_git(&self.project);
+    }
+
+    fn slipfork(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_slipfork"))
+            .args(args)
+            .current_dir(&self.project)
+            .env("NO_COLOR", "1")
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("XDG_DATA_HOME", &self.data_home)
+            .output()
+            .expect("the slipfork binary must be runnable")
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = self.slipfork(&["down"]);
+        if let Ok(world) = WorldName::parse(WORLD) {
+            let _ = BtrfsEngine::new(StoreLayout::at(&self.store_root)).drop_world(&world);
+        }
+        self.daemons.0.stop();
+        let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.runtime);
+    }
+}
+
+/// Runs the host's pnpm in `dir`; a failed host command fails the test with its output.
+fn host_pnpm(pnpm: &Path, dir: &Path, args: &[&str]) -> Output {
+    let output = Command::new(pnpm)
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run the host pnpm");
+    assert!(
+        output.status.success(),
+        "fail closed: host `pnpm {}` failed.\n{}{}\nnext: fix the host install and re-run",
+        args.join(" "),
+        stdout(&output),
+        stderr(&output)
+    );
+    output
+}
+
+fn assert_ready(up: &Output, when: &str) {
+    assert!(
+        up.status.success() && stdout(up).contains("Ready"),
+        "`slipfork up` {when} must reach Ready:\n{}{}",
+        stdout(up),
+        stderr(up)
+    );
+}
+
+/// The entries of `/project` as one pod of `image` sees it.
+fn project_entries(run: &Run, image: &str) -> Vec<String> {
+    let output = run.slipfork(&["exec", image, "--", "sh", "-c", "ls -a /project"]);
+    assert!(
+        output.status.success(),
+        "`slipfork exec {image}` must list /project:\n{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    stdout(&output)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn lists(entries: &[String], name: &str) -> bool {
+    entries.iter().any(|entry| entry == name)
+}
+
+/// `up` boots both subfolder contexts. Each pod's `/project` is its own context: the uv pod syncs
+/// `api/pyproject.toml` into the world-owned venv, and the pnpm pod installs `front/package.json`
+/// into the world-owned `node_modules`, while the host's `front/node_modules` and `api/.venv` keep
+/// their inodes and files.
+#[test]
+fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
+    let run = Run::new();
+    let pnpm = require_tool("pnpm");
+    let uv = require_tool("uv");
+    let version = String::from_utf8_lossy(&host_pnpm(&pnpm, &run.project, &["--version"]).stdout)
+        .trim()
+        .to_owned();
+    run.write_project(&version);
+
+    // The host's own installs, which `up` must leave alone.
+    let front = run.project.join(FRONT);
+    host_pnpm(&pnpm, &front, &["install"]);
+    let host_modules = front.join("node_modules");
+    let host_marker = host_modules.join(".modules.yaml");
+    assert!(
+        host_marker.is_file(),
+        "the host install must leave `front/node_modules` with pnpm's marker"
+    );
+    let modules_inode = fs::metadata(&host_modules)
+        .expect("stat host node_modules")
+        .ino();
+    let marker_mtime = fs::metadata(&host_marker)
+        .and_then(|meta| meta.modified())
+        .expect("stat the host marker");
+
+    let api = run.project.join(API);
+    let create = Command::new(&uv)
+        .args(["venv", ".venv"])
+        .current_dir(&api)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run host uv venv");
+    assert!(
+        create.status.success(),
+        "fail closed: host `uv venv .venv` failed.\n{}{}\nnext: install a host Python for uv and re-run",
+        stdout(&create),
+        stderr(&create)
+    );
+    let venv = api.join(".venv");
+    fs::write(venv.join("slipfork-sentinel"), b"host\n").expect("write sentinel");
+    let venv_inode = fs::metadata(&venv).expect("stat .venv").ino();
+
+    let up = run.slipfork(&["up"]);
+    assert_ready(&up, "with two subfolder contexts");
+
+    // Each pod's `/project` is its own context, not the whole checkout.
+    let api_entries = project_entries(&run, API);
+    for own in ["pyproject.toml", "uv.lock", "Dockerfile"] {
+        assert!(
+            lists(&api_entries, own),
+            "the api pod's /project must hold `{own}`; saw {api_entries:?}"
+        );
+    }
+    for foreign in [FRONT, "Forkfile", "package.json"] {
+        assert!(
+            !lists(&api_entries, foreign),
+            "the api pod's /project must not show `{foreign}`; saw {api_entries:?}"
+        );
+    }
+    let front_entries = project_entries(&run, FRONT);
+    for own in ["package.json", "pnpm-lock.yaml", "index.html"] {
+        assert!(
+            lists(&front_entries, own),
+            "the front pod's /project must hold `{own}`; saw {front_entries:?}"
+        );
+    }
+    for foreign in [API, "Forkfile", "pyproject.toml"] {
+        assert!(
+            !lists(&front_entries, foreign),
+            "the front pod's /project must not show `{foreign}`; saw {front_entries:?}"
+        );
+    }
+
+    // The installs ran in the pods against their own context, into the world-owned envs.
+    let layout = StoreLayout::at(&run.store_root);
+    let world = WorldName::parse(WORLD).expect("world name");
+    let uv_env = layout.world_env(&world, API);
+    assert!(
+        fs::symlink_metadata(uv_env.join("bin/python")).is_ok(),
+        "`uv sync` must build the venv `{}` from /project/pyproject.toml.\n{}{}",
+        uv_env.display(),
+        stdout(&up),
+        stderr(&up)
+    );
+    let node_env = layout.world_env(&world, &node_env_name(FRONT, FRONT));
+    assert!(
+        node_env.join(".modules.yaml").is_file(),
+        "`pnpm install` must install into `{}` from /project/package.json.\n{}{}",
+        node_env.display(),
+        stdout(&up),
+        stderr(&up)
+    );
+    let pod_modules = run.slipfork(&[
+        "exec",
+        FRONT,
+        "--",
+        "sh",
+        "-c",
+        "test -f /project/node_modules/.modules.yaml",
+    ]);
+    assert!(
+        pod_modules.status.success(),
+        "the front pod must see its own node_modules at /project/node_modules:\n{}{}",
+        stdout(&pod_modules),
+        stderr(&pod_modules)
+    );
+
+    // The host's directories are exactly as the host left them.
+    assert_eq!(
+        fs::metadata(&host_modules)
+            .expect("stat host node_modules after up")
+            .ino(),
+        modules_inode,
+        "a pod replaced the host's `front/node_modules`"
+    );
+    assert_eq!(
+        fs::metadata(&host_marker)
+            .and_then(|meta| meta.modified())
+            .expect("stat the host marker after up"),
+        marker_mtime,
+        "a pod rewrote the host's `front/node_modules/.modules.yaml`"
+    );
+    assert_eq!(
+        fs::metadata(&venv).expect("stat .venv after up").ino(),
+        venv_inode,
+        "a pod re-created the host's `api/.venv`"
+    );
+    assert!(
+        venv.join("slipfork-sentinel").is_file(),
+        "a pod removed files from the host's `api/.venv`"
+    );
+    run.daemons.0.assert_none_left();
+}

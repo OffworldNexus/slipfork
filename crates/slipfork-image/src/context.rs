@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use slipfork_world::{FORKS_DIR, PROJECT_STATE_DIR, STORE_DIR};
 
 use crate::digest::hex;
 use crate::error::{Error, Result};
@@ -154,7 +155,7 @@ impl BuildContext {
             .components()
             .next()
             .and_then(|first| first.as_os_str().to_str())
-            .is_some_and(|first| matches!(first, ".slipfork" | ".slipfork-store" | ".forks"));
+            .is_some_and(|first| matches!(first, PROJECT_STATE_DIR | STORE_DIR | FORKS_DIR));
         // `.git` is build-tool state, never user input, so it is excluded at any depth.
         let vcs = relative
             .components()

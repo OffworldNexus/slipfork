@@ -235,6 +235,7 @@ impl Staged {
             state: self.state,
             detail: self.detail,
             run_id: None,
+            stamp: None,
         })
     }
 }

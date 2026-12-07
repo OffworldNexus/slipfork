@@ -7,6 +7,7 @@
 mod boot;
 mod client;
 mod converge;
+mod door;
 mod frames;
 mod handoff;
 mod host;
@@ -24,11 +25,14 @@ mod view;
 mod wire;
 
 pub use client::{DaemonClient, DaemonError};
+pub(crate) use door::install_term_handler;
 pub(crate) use serving::Daemon;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use slipfork_vcs::VcsWorkspace;
@@ -62,6 +66,7 @@ impl Failure {
 }
 
 /// One daemon startup failure; the CLI prints exactly one `next:` line.
+#[derive(Debug)]
 struct Startup {
     message: String,
     next: String,
@@ -85,16 +90,50 @@ pub fn socket_path(host: &HostEnv) -> PathBuf {
     host.runtime_dir.join("daemon.sock")
 }
 
+/// How this `__daemon` process starts: as the primary, or as the successor of a running daemon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartMode {
+    /// Takes the runtime lock, then binds `daemon.sock` once its ledger is open.
+    Primary,
+    /// A handover's spawn (`__daemon --successor <dev>:<ino>`): takes `daemon.sock` over by rename,
+    /// but only while it still names the `(dev, ino)` the CLI observed.
+    Successor((u64, u64)),
+}
+
+impl StartMode {
+    /// Reads the hidden `--successor <dev>:<ino>` flag, which only a handover's spawn passes. A
+    /// missing or malformed inode names no socket, so the successor declines.
+    #[must_use]
+    pub fn from_args(args: &[OsString]) -> Self {
+        let Some(at) = args.iter().position(|arg| arg == "--successor") else {
+            return Self::Primary;
+        };
+        let observed = args
+            .get(at + 1)
+            .and_then(|arg| arg.to_str())
+            .and_then(parse_inode)
+            .unwrap_or((0, 0));
+        Self::Successor(observed)
+    }
+}
+
+fn parse_inode(text: &str) -> Option<(u64, u64)> {
+    let (dev, ino) = text.split_once(':')?;
+    Some((dev.parse().ok()?, ino.parse().ok()?))
+}
+
 /// Runs the daemon in this process; returns only when startup fails.
-pub fn run(host: HostEnv, vcs: Arc<dyn VcsWorkspace>) -> ExitCode {
-    match Daemon::start(host, vcs) {
-        Ok(Some(daemon)) => match daemon.serve() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(startup) => {
-                report(&startup);
-                ExitCode::FAILURE
-            }
-        },
+pub fn run(
+    host: HostEnv,
+    vcs: Arc<dyn VcsWorkspace>,
+    mode: StartMode,
+    term: &'static AtomicBool,
+) -> ExitCode {
+    match Daemon::start(host, vcs, mode, term) {
+        Ok(Some(daemon)) => {
+            daemon.serve();
+            ExitCode::SUCCESS
+        }
         Ok(None) => ExitCode::SUCCESS,
         Err(startup) => {
             report(&startup);

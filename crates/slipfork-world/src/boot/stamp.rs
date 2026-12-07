@@ -15,6 +15,7 @@ use slipfork_forkfile::boot::{SetupNode, stamp_of};
 
 use crate::boot::{BootStep, HookPhase};
 use crate::error::{Error, Result};
+use crate::layout::PROJECT_STATE_DIR;
 
 /// The stamp a conditional setup step must match to be skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +24,22 @@ pub struct StepStamp {
     pub key: String,
     /// Content digest written after a successful run.
     pub digest: String,
+    /// The node whose inputs the digest covers; a finished step re-reads them to settle its stamp.
+    pub node: SetupNode,
+}
+
+impl StepStamp {
+    /// This stamp as the checkout holds it once the step has run: the digest a fresh plan computes
+    /// from the inputs now on disk, such as the lockfile the install just wrote.
+    #[must_use]
+    pub fn settled(&self, project: &Path) -> Self {
+        let node = self.node.settled(project);
+        Self {
+            key: self.key.clone(),
+            digest: node.stamp.clone(),
+            node,
+        }
+    }
 }
 
 /// Stable `.slipfork/setup-<digest>.stamp` name, hashed with the compiler's own `stamp_of`.
@@ -67,7 +84,7 @@ impl StampStore {
     #[must_use]
     pub fn gated(project: &Path, trusted: bool) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: None,
             stale: BTreeSet::new(),
@@ -86,7 +103,7 @@ impl StampStore {
     #[must_use]
     pub fn for_fork(project: &Path, trusted: bool, fork_stamp: Option<WorldStamp>) -> Self {
         Self {
-            root: project.join(".slipfork"),
+            root: project.join(PROJECT_STATE_DIR),
             trusted,
             fork_stamp: trusted.then_some(fork_stamp).flatten(),
             stale: BTreeSet::new(),
@@ -136,6 +153,10 @@ impl StampStore {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use slipfork_forkfile::boot::SetupNode;
+
     use super::{StampStore, StepStamp};
 
     /// A uv stamp whose digest matches on disk is still refused once the env it guards is found
@@ -146,6 +167,15 @@ mod tests {
         let stamp = StepStamp {
             key: "setup-deadbeef.stamp".to_owned(),
             digest: "0123456789abcdef".to_owned(),
+            node: SetupNode {
+                image: "app".to_owned(),
+                directory: PathBuf::from("front"),
+                command: "pnpm install".to_owned(),
+                tool: Some("pnpm".to_owned()),
+                patterns: vec![PathBuf::from("front/pnpm-lock.yaml")],
+                stamp: "0123456789abcdef".to_owned(),
+                rest: "0123456789abcdef".to_owned(),
+            },
         };
         StampStore::gated(project.path(), true)
             .record(&stamp)

@@ -33,16 +33,21 @@ LIVE_SUITES := \
 	slipfork/critical_registry_live \
 	slipfork/logs_colour_live \
 	slipfork/logs_last_live \
+	slipfork/project_root_live \
 	slipfork/uv_dev_live \
+	slipfork/service_props_live \
 	slipfork/node_modules_live \
+	slipfork/setup_lock_live \
 	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
 	slipfork/critical_oneoff_live \
+	slipfork/exec_cwd_live \
+	slipfork/context_overlay_live \
 	slipfork/oneoff_empty_world_live \
 	slipfork/upgrade_handover_live \
 	slipfork/converge_orphan_live \
-	slipfork/valkey_cache_live \
+	slipfork/doctor_btrfs_live \
 	slipfork/forks_exclude_live
 
 # Suites that expect a `from:` image pull: a warm `.slipfork-store` settles it `cached`, so
@@ -111,12 +116,14 @@ test-tools:
 # `docs/javascripts/` but `exclude_docs` keeps it off the published site); the
 # honesty gate last proves every published `slipfork <verb>` exists in `--help`.
 FORKFILE_CHECK := docs/javascripts/forkfile-highlight.check.mjs
+COPY_CONSOLE_CHECK := docs/javascripts/copy-console.check.mjs
 FORKFILE_CHECK_RUN ?= $(shell command -v node 2>/dev/null || command -v bun 2>/dev/null)
 
 docs-check:
 	$(UVX) zensical build --strict
 	@test -n "$(FORKFILE_CHECK_RUN)" || { echo "docs-check: node or bun is missing; next: install Node.js to run $(FORKFILE_CHECK)" >&2; exit 1; }
 	@$(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK) || { echo "docs-check: forkfile highlighting regressed; next: $(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK)" >&2; exit 1; }
+	@$(FORKFILE_CHECK_RUN) $(COPY_CONSOLE_CHECK) || { echo "docs-check: console copy regressed; next: $(FORKFILE_CHECK_RUN) $(COPY_CONSOLE_CHECK)" >&2; exit 1; }
 	$(UV) run --no-project tools/check_docs_honesty.py
 
 $(SLIPFORK_BIN):

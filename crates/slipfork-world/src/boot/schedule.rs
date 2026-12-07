@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use super::{BootGraph, BootKind, BootStep, StampStore, WorldPlan};
+use super::{BootGraph, BootKind, BootStep, StampStore, StepStamp, WorldPlan};
 use crate::error::{Error, Result};
 
 /// The contract state of one boot node, appended to every finished or failed row.
@@ -54,6 +54,9 @@ pub struct StepOutcome {
     pub detail: String,
     /// Minted run id when the step actually executed work; `None` for a cache hit.
     pub run_id: Option<String>,
+    /// The stamp the checkout holds once this step finished, when the step changed its inputs (a
+    /// lockfile it wrote). `None` keeps the planned stamp.
+    pub stamp: Option<StepStamp>,
 }
 
 /// A step failure carrying the `Forkfile` line of the owning declaration.
@@ -429,7 +432,9 @@ impl BootScheduler {
         });
         match (*self.execute)(index, step) {
             Ok(done) => {
-                if let Some(stamp) = &step.stamp
+                // The checkout's settled stamp wins: a step that wrote its own inputs records the
+                // digest a fresh plan now computes, not the one planned before it ran.
+                if let Some(stamp) = done.stamp.as_ref().or(step.stamp.as_ref())
                     && let Err(error) = self.stamps.record(stamp)
                 {
                     return Err(BootFailure::new(error.to_string()));
