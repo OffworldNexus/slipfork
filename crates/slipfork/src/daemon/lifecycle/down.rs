@@ -43,7 +43,7 @@ impl Core {
             let Some(row) = self.row_for_project(&project) else {
                 return Err(Failure::new(
                     "no-world",
-                    "no world is running in this directory",
+                    "no world is running in this project",
                 ));
             };
             // Only a settled row settles without a stop: a `live`/`booting` row keeps its teardown
@@ -69,7 +69,7 @@ impl Core {
                 WorldState::Stopped | WorldState::Creating | WorldState::Deleting => {
                     return Err(Failure::new(
                         "no-world",
-                        "no world is running in this directory",
+                        "no world is running in this project",
                     ));
                 }
             }
@@ -77,7 +77,7 @@ impl Core {
         let Some(world) = self.worlds.get(&key) else {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         };
         if let World::Booting { row, .. } = world {
@@ -194,7 +194,7 @@ impl Core {
         let Some(world) = self.worlds.remove(key) else {
             return Err(Failure::new(
                 "no-world",
-                "no world is running in this directory",
+                "no world is running in this project",
             ));
         };
         let id = world.row().id;

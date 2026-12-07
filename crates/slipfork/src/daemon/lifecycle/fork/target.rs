@@ -72,7 +72,7 @@ impl Core {
                 let Some(pods_dir) = row.pods_dir.clone() else {
                     return Err(Failure::new(
                         "no-world",
-                        "no world is running in this directory",
+                        "no world is running in this project",
                     ));
                 };
                 (row.world_name.clone(), pods_dir)
@@ -86,7 +86,7 @@ impl Core {
             None => {
                 return Err(Failure::new(
                     "no-world",
-                    "no world is running in this directory",
+                    "no world is running in this project",
                 ));
             }
         };

@@ -103,6 +103,11 @@ fn exec_remedies_without_a_running_world_name_the_right_next_step() {
     assert_eq!(json_pick.status.code(), Some(1), "{json_pick:?}");
     let stdout = String::from_utf8_lossy(&json_pick.stdout);
     assert!(stdout.contains("\"code\":\"no-world\""), "{stdout}");
+    assert!(
+        stdout.contains("no world is running in this project"),
+        "the refusal names the project, not the directory: {stdout}"
+    );
+    assert!(!stdout.contains("this directory"), "{stdout}");
 
     shutdown(&root);
     let _ = fs::remove_dir_all(&root);
