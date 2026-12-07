@@ -21,7 +21,8 @@ fn mountinfo_unescapes_octal_and_picks_the_longest_containing_mount() {
 50 29 0:35 / /var/lib/slipfork2 rw,noatime - btrfs /dev/sdb rw
 55 29 0:41 / /mnt/my\\040drive\\134data rw,relatime - btrfs /dev/sdc rw
 ";
-    let mounts = slipfork::mounts::parse_mountinfo(SAMPLE);
+    let entries = slipfork::mounts::parse_mount_entries(SAMPLE);
+    let mounts: Vec<PathBuf> = entries.iter().map(|entry| entry.point.clone()).collect();
     assert_eq!(
         mounts,
         vec![
@@ -31,7 +32,7 @@ fn mountinfo_unescapes_octal_and_picks_the_longest_containing_mount() {
             PathBuf::from(r"/mnt/my drive\data"),
         ]
     );
-    let mount = |project: &str| slipfork::mounts::mount_for(&mounts, Path::new(project));
+    let mount = |project: &str| slipfork::mounts::mount_for(&entries, Path::new(project));
     assert_eq!(
         mount("/var/lib/slipfork/t/fork-live-1/demo"),
         Path::new("/var/lib/slipfork")

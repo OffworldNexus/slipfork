@@ -1,9 +1,10 @@
-//! `slipfork doctor`: four plain-English host rows and one verdict.
+//! `slipfork doctor`: four plain-English host rows, the writable Btrfs mounts, and one verdict.
 //!
 //! Probing lives in the composition-root adapter ([`probe`]); this module only renders the rows,
 //! their remedies, and the machine-readable object. User copy never names kernel or socket jargon.
 
 pub mod probe;
+mod workspace;
 
 use std::process::ExitCode;
 
@@ -57,7 +58,7 @@ pub fn run(
     json: bool,
     renderer: &ReportRenderer,
 ) -> ExitCode {
-    let doctor = Doctor::probe(host, cwd);
+    let doctor = Doctor::probe(host, cwd, probe::writable);
     let ready = doctor.is_ready();
     if json {
         let checks: Vec<_> = doctor
@@ -72,10 +73,23 @@ pub fn run(
                 }),
             })
             .collect();
-        let status = renderer.json_exit(&json!({ "ready": ready, "checks": checks }));
+        let btrfs_mounts: Vec<String> = doctor
+            .mounts
+            .points()
+            .iter()
+            .map(|point| point.display().to_string())
+            .collect();
+        let status = renderer.json_exit(&json!({
+            "ready": ready,
+            "cwd_ok": doctor.storage.ok,
+            "btrfs_mounts": btrfs_mounts,
+            "checks": checks,
+        }));
         return if ready { status } else { ExitCode::FAILURE };
     }
     let palette = Palette::new(renderer.color());
+    let widths = widths(&doctor);
+    let table = Table::new(&CHECK).indent("  ");
     let mut lines = Vec::new();
     if ready {
         lines.push(palette.headline_ok("✓ Ready"));
@@ -83,32 +97,41 @@ pub fn run(
         let failed = doctor.checks().iter().filter(|check| !check.ok).count();
         lines.push(palette.headline_bad(&format!("✗ {failed} issue(s) found")));
     }
-    let separator = palette.meta("·");
-    let widths = widths(&doctor);
-    let table = Table::new(&CHECK).indent("  ");
-    for check in doctor.checks() {
-        let mark = if check.ok {
-            palette.icon_ok()
-        } else {
-            palette.icon_bad()
-        };
-        let detail = check
-            .parts
-            .iter()
-            .map(|part| part.render(&palette))
-            .collect::<Vec<_>>()
-            .join(&format!(" {separator} "));
-        lines.push(table.line(&widths, &[mark, check.name.to_owned(), detail]));
-        if let Some(next) = &check.next {
-            lines.push(format!(
-                "     {} {}",
-                palette.kind("next:"),
-                palette.command(next)
-            ));
-        }
+    lines.push(check_row(&doctor.storage, palette, &table, &widths));
+    // The writable Btrfs list is printed under the Storage row, before that row's remedy.
+    lines.extend(doctor.mounts.line(palette, host.home.as_deref()));
+    lines.extend(next_line(&doctor.storage, palette));
+    for check in [&doctor.containers, &doctor.daemon, &doctor.domains] {
+        lines.push(check_row(check, palette, &table, &widths));
+        lines.extend(next_line(check, palette));
     }
     let status = renderer.emit_lines_exit(lines);
     if ready { status } else { ExitCode::FAILURE }
+}
+
+/// One table row: the mark, the plain-English row name, and the styled evidence.
+fn check_row(check: &Check, palette: Palette, table: &Table, widths: &ColumnWidths) -> String {
+    let mark = if check.ok {
+        palette.icon_ok()
+    } else {
+        palette.icon_bad()
+    };
+    let separator = palette.meta("·");
+    let detail = check
+        .parts
+        .iter()
+        .map(|part| part.render(&palette))
+        .collect::<Vec<_>>()
+        .join(&format!(" {separator} "));
+    table.line(widths, &[mark, check.name.to_owned(), detail])
+}
+
+/// The remedy line under a failing row.
+fn next_line(check: &Check, palette: Palette) -> Option<String> {
+    check
+        .next
+        .as_ref()
+        .map(|next| format!("     {} {}", palette.kind("next:"), palette.command(next)))
 }
 
 /// The three doctor columns: mark, plain-English row name, evidence.
@@ -140,6 +163,7 @@ impl Doctor {
 
 #[cfg(test)]
 mod tests {
+    use super::workspace::BtrfsMounts;
     use super::{CHECK, Check, Doctor, Part, widths};
     use crate::ui::report::Palette;
     use crate::ui::report::Table;
@@ -150,8 +174,8 @@ mod tests {
                 "Storage",
                 true,
                 vec![
-                    Part::Bold("Btrfs".to_owned()),
-                    Part::Meta("on ~/demo".to_owned()),
+                    Part::Bold("on Btrfs".to_owned()),
+                    Part::Meta("this folder works".to_owned()),
                 ],
                 None,
             ),
@@ -176,6 +200,7 @@ mod tests {
                 vec![Part::Url("http://*.localhost".to_owned())],
                 None,
             ),
+            mounts: BtrfsMounts::default(),
         }
     }
 
