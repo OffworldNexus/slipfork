@@ -8,10 +8,10 @@
 //! Nothing here is mocked: both builds are real processes, and the daemon, supervisor, and world are
 //! the shipped ones.
 //!
-//! The first journey upgrades while the world serves: a probe polls its URL throughout, the world's
-//! supervisor pid must not change, and `up` prints one `upgraded daemon <A> -> <B>` line. The second
-//! journey upgrades an empty daemon, which is shut down over its socket. The lab is opt-in: without
-//! `SLIPFORK_TEST_ROOT` on Btrfs the test fails closed with the exact remedy.
+//! The first journey upgrades while the world serves: a probe polls its URL every 50 ms throughout,
+//! and the zero-gap rule holds: no connect is refused and no probe answers other than `200`. The
+//! second journey upgrades an empty daemon, which is shut down over its socket. The lab is opt-in:
+//! without `SLIPFORK_TEST_ROOT` on Btrfs the test fails closed with the exact remedy.
 
 #[allow(dead_code)]
 #[path = "support/lab_daemons.rs"]
@@ -34,11 +34,7 @@ use handover_lab::{
 mod swap_probe;
 use std::fs;
 use std::time::{Duration, Instant, SystemTime};
-use swap_probe::{Probe, Prober, judge_window, wait_for_200};
-
-/// The front door may refuse connects only inside the daemon swap window, and the window may last
-/// at most this long (the lead's bound for M3.235; the zero-gap design is M3.246).
-const SWAP_WINDOW_BOUND_MS: u64 = 2_000;
+use swap_probe::{Probe, Prober, require_clean, wait_for_200};
 
 const HANDOVER_FORKFILE: &str = r#"# forkfile: 0.1
 image box from python:3.13-slim {
@@ -134,25 +130,12 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         "exactly one handover line: {}",
         String::from_utf8_lossy(&upgrade.stderr)
     );
-    // The swap window: front-door refusals are allowed only before the first 200 after them, that
-    // end must come within the bound, and every probe after it must be 200.
-    let window = match judge_window(&verdict.samples, SWAP_WINDOW_BOUND_MS) {
-        Ok(window) => window,
-        Err(error) => panic!(
-            "the swap window broke the rule: {error}; {} probes, first ten: {:?}",
-            verdict.samples.len(),
-            verdict.samples.iter().take(10).collect::<Vec<_>>()
-        ),
-    };
+    // The zero-gap rule: the front door never refuses a connect, and every probe through the swap
+    // answers 200.
+    require_clean(&verdict.samples)
+        .unwrap_or_else(|error| panic!("the front door broke the zero-gap rule: {error}"));
     eprintln!(
-        "swap window: start 0 ms, first front-door refusal {}, window end {} ms, width {} ms, \
-         {} refused probe(s) inside it, {} probes in all",
-        window
-            .first_refusal_ms
-            .map_or_else(|| "none".to_owned(), |at| format!("{at} ms")),
-        window.end_ms,
-        window.end_ms,
-        window.refused,
+        "front door: {} probes through the swap, zero refused, zero non-200",
         verdict.samples.len()
     );
 
@@ -220,75 +203,4 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         wait_until(|| !running(daemon_b), Duration::from_secs(10)),
         "the empty build-B daemon (pid {daemon_b}) exited"
     );
-}
-
-fn refused() -> Probe {
-    Probe::FrontDoorRefused("connect daemon.sock: Connection refused".to_owned())
-}
-
-/// The window judge, proven on hand-made probe timelines: it runs without the droplet.
-#[test]
-fn a_run_without_refusals_has_no_window() {
-    let samples = vec![(0, Probe::Ok200), (50, Probe::Ok200)];
-    let window = judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect("a clean run passes");
-    assert_eq!(window.first_refusal_ms, None);
-    assert_eq!(window.end_ms, 0);
-    assert_eq!(window.refused, 0);
-}
-
-#[test]
-fn refusals_inside_the_bound_then_200_pass_and_are_measured() {
-    let samples = vec![
-        (0, Probe::Ok200),
-        (54, refused()),
-        (105, refused()),
-        (160, Probe::Ok200),
-        (210, Probe::Ok200),
-    ];
-    let window =
-        judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect("refusals inside the window pass");
-    assert_eq!(window.first_refusal_ms, Some(54));
-    assert_eq!(window.end_ms, 160);
-    assert_eq!(window.refused, 2);
-}
-
-#[test]
-fn a_window_longer_than_the_bound_fails() {
-    let samples = vec![(0, Probe::Ok200), (60, refused()), (2_500, Probe::Ok200)];
-    let error = judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect_err("over the bound");
-    assert!(error.contains("over the 2000 ms bound"), "{error}");
-}
-
-#[test]
-fn a_refusal_after_the_window_fails() {
-    // The first 200 after the first refusal ends the window at 110 ms; a later refusal is a failure.
-    let samples = vec![
-        (0, Probe::Ok200),
-        (60, refused()),
-        (110, Probe::Ok200),
-        (160, refused()),
-        (210, Probe::Ok200),
-    ];
-    let error = judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect_err("after the window");
-    assert!(error.contains("is after the window"), "{error}");
-}
-
-#[test]
-fn any_other_failure_fails_even_inside_the_window() {
-    let samples = vec![
-        (0, Probe::Ok200),
-        (60, refused()),
-        (110, Probe::Failed("answered \"HTTP/1.1 502\"".to_owned())),
-        (160, Probe::Ok200),
-    ];
-    let error =
-        judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect_err("a 502 is never the window");
-    assert!(error.contains("failed outside the window rule"), "{error}");
-}
-
-#[test]
-fn a_front_door_that_never_answers_200_again_fails() {
-    let samples = vec![(0, Probe::Ok200), (60, refused())];
-    let error = judge_window(&samples, SWAP_WINDOW_BOUND_MS).expect_err("no end");
-    assert!(error.contains("never answered 200"), "{error}");
 }

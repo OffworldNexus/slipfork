@@ -4,6 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::process::{Child, Command, Stdio};
 
 use super::client::DaemonError;
+use super::door::Inode;
 use crate::world::HostEnv;
 
 /// Starts this very binary's daemon detached, logging to `<state_dir>/daemon.log`.
@@ -11,6 +12,17 @@ use crate::world::HostEnv;
 /// The spawned daemon *is* `host.exe`, so its `ping` identity always matches the client's. The
 /// returned child lets the caller watch whether the daemon is still alive while it binds.
 pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<Child, DaemonError> {
+    start_child(host, &["__daemon"])
+}
+
+/// Starts this binary as the successor that takes `daemon.sock` over from the running daemon. The
+/// successor takes it only while `daemon.sock` still names `observed`, the inode this CLI saw.
+pub(crate) fn spawn_successor(host: &HostEnv, observed: Inode) -> Result<Child, DaemonError> {
+    let observed = format!("{}:{}", observed.0, observed.1);
+    start_child(host, &["__daemon", "--successor", observed.as_str()])
+}
+
+fn start_child(host: &HostEnv, args: &[&str]) -> Result<Child, DaemonError> {
     fs::create_dir_all(&host.runtime_dir).map_err(|error| {
         DaemonError::new(
             "daemon-unavailable",
@@ -35,7 +47,7 @@ pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<Child, DaemonError> {
             )
         })?;
     Command::new(&host.exe)
-        .arg("__daemon")
+        .args(args)
         // A vanished cwd must never outlive the CLI that auto-spawned the daemon.
         .current_dir("/")
         .stdin(Stdio::null())
@@ -45,7 +57,7 @@ pub(crate) fn spawn_daemon(host: &HostEnv) -> Result<Child, DaemonError> {
         .map_err(|error| {
             DaemonError::new(
                 "daemon-unavailable",
-                format!("start `slipfork __daemon`: {error}"),
+                format!("start `slipfork {}`: {error}", args.join(" ")),
             )
         })
 }

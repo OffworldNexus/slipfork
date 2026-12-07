@@ -12,6 +12,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
+- Upgrading the daemon no longer refuses connections to running worlds: the new daemon takes over
+  the front door before the old one exits, so requests queue instead of failing.
 
 ### Removed
 

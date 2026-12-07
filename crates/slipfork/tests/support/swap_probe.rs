@@ -1,5 +1,5 @@
-//! The swap-window probe for `upgrade_handover_live`. Every probe goes through the daemon's ingress
-//! and is classified as `200`, a front-door refusal, or any other failure. The window rule is a
+//! The front-door probe for `upgrade_handover_live`. Every probe goes through the daemon's ingress
+//! and is classified as `200`, a front-door refusal, or any other failure. The zero-gap rule is a
 //! pure function over the probe timeline, so it is proven locally without the droplet.
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use crate::ingress_probe::{ExchangeError, ingress_exchange_checked};
 pub enum Probe {
     /// The world answered `200`.
     Ok200,
-    /// The front door (`daemon.sock`) refused or had no socket: legal only inside the swap window.
+    /// The front door (`daemon.sock`) refused or had no socket: never legal during a handover.
     FrontDoorRefused(String),
     /// Any other answer or failure: never legal.
     Failed(String),
@@ -59,83 +59,29 @@ pub fn wait_for_200(env: &LabEnv, world: &str, limit: Duration) -> Probe {
     }
 }
 
-/// The swap window one handover measured, in milliseconds from the handover's start (offset 0,
-/// taken just before `up` launches, so the measured width is an upper bound on the real gap).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Window {
-    /// Offset of the first refused probe; `None` when the front door never refused.
-    pub first_refusal_ms: Option<u64>,
-    /// Offset of the first `200` after the first refusal: the window's end. `0` without refusals.
-    pub end_ms: u64,
-    /// Refused probes inside the window.
-    pub refused: usize,
-}
-
-/// Judges one run's probes against the swap-window rule, as a pure function.
-///
-/// Refusals of the front door are allowed only before the window's end, the first `200` after the
-/// first refusal. That end must fall within `budget_ms` of the handover's start, every probe at or
-/// after it must answer `200`, and any probe that failed any other way fails the run.
-///
-/// # Errors
-///
-/// Names the first rule a probe broke.
-pub fn judge_window(samples: &[(u64, Probe)], budget_ms: u64) -> Result<Window, String> {
-    if let Some((at, probe)) = samples
-        .iter()
-        .find(|(_, probe)| matches!(probe, Probe::Failed(_)))
-    {
-        return Err(format!(
-            "probe at {at} ms failed outside the window rule: {probe:?}"
-        ));
-    }
-    let Some(first_refusal) = samples
-        .iter()
-        .find(|(_, probe)| matches!(probe, Probe::FrontDoorRefused(_)))
-        .map(|(at, _)| *at)
-    else {
-        return Ok(Window {
-            first_refusal_ms: None,
-            end_ms: 0,
-            refused: 0,
-        });
-    };
-    let Some(end) = samples
-        .iter()
-        .find(|(at, probe)| *at > first_refusal && *probe == Probe::Ok200)
-        .map(|(at, _)| *at)
-    else {
-        return Err(format!(
-            "the front door refused at {first_refusal} ms and never answered 200 after it"
-        ));
-    };
-    if end > budget_ms {
-        return Err(format!(
-            "the swap window ended at {end} ms, over the {budget_ms} ms bound"
-        ));
-    }
-    if let Some((at, probe)) = samples
-        .iter()
-        .find(|(at, probe)| *at >= end && *probe != Probe::Ok200)
-    {
-        return Err(format!(
-            "probe at {at} ms is after the window (ended at {end} ms) and was not 200: {probe:?}"
-        ));
-    }
-    let refused = samples
-        .iter()
-        .filter(|(at, probe)| *at < end && matches!(probe, Probe::FrontDoorRefused(_)))
-        .count();
-    Ok(Window {
-        first_refusal_ms: Some(first_refusal),
-        end_ms: end,
-        refused,
-    })
-}
-
 /// Every probe a handover run made, with its offset from the handover's start, in order.
 pub struct Verdict {
     pub samples: Vec<(u64, Probe)>,
+}
+
+/// The zero-gap rule, as a pure function: every probe of the timeline must answer `200`. A refused
+/// connect, a non-200 answer, and any other failure all break it.
+///
+/// # Errors
+///
+/// Names the first probe that was not `200`, with the sample count and the first ten samples.
+pub fn require_clean(samples: &[(u64, Probe)]) -> Result<(), String> {
+    if samples.is_empty() {
+        return Err("no probe was made, so nothing shows the front door stayed up".to_owned());
+    }
+    match samples.iter().find(|(_, probe)| *probe != Probe::Ok200) {
+        None => Ok(()),
+        Some((at, probe)) => Err(format!(
+            "probe at {at} ms was not 200: {probe:?}; {} probes, first ten: {:?}",
+            samples.len(),
+            samples.iter().take(10).collect::<Vec<_>>()
+        )),
+    }
 }
 
 /// Probes the world's URL through the ingress on a thread until stopped; offsets count from
@@ -169,5 +115,27 @@ impl Prober {
     pub fn finish(self) -> Verdict {
         self.stop.store(true, Ordering::SeqCst);
         self.handle.join().expect("the probe thread")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Probe, require_clean};
+
+    /// The zero-gap rule fails on one refused connect, and the failure names its offset.
+    #[test]
+    fn one_refused_probe_fails_the_zero_gap_rule() {
+        let clean = vec![(0, Probe::Ok200), (50, Probe::Ok200)];
+        assert_eq!(require_clean(&clean), Ok(()));
+        let refused = vec![
+            (0, Probe::Ok200),
+            (
+                50,
+                Probe::FrontDoorRefused("connect daemon.sock: Connection refused".to_owned()),
+            ),
+            (100, Probe::Ok200),
+        ];
+        let error = require_clean(&refused).expect_err("a refused connect fails the rule");
+        assert!(error.contains("probe at 50 ms was not 200"), "{error}");
     }
 }
