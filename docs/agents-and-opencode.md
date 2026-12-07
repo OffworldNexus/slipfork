@@ -96,8 +96,20 @@ the mount fix, and a dirty checkout is refused until you add `-f` to `slipfork d
 | Symptom | Next |
 | :--- | :--- |
 | Plugin warns it found no `slipfork` binary | Install Slipfork, or set the `binary` option |
-| A fork checkout has no running world | Run `slipfork up <name>` to boot it |
-| CLI failure with no decoded remedy | Run `slipfork doctor` |
+| A fork checkout has no running world | Boot it by name (block below) |
+| CLI failure with no decoded remedy | Run the doctor (block below) |
+
+**No running world.** Boot the fork by its name.
+
+```bash
+slipfork up <name>
+```
+
+**No decoded remedy.** The doctor names the failing row and its remedy.
+
+```bash
+slipfork doctor
+```
 
 !!! info "One plugin, many sessions"
 
