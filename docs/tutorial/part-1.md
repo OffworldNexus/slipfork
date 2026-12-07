@@ -106,6 +106,20 @@ image api api {
 
 The `image api api` block builds the Dockerfile in `api/`, and `service web` is the one process the world runs. The `@uv` step runs once before the boot command, so a new dependency needs a restart, not a rebuild.
 
+!!! info "Why `@uv` and not just `uv`?"
+
+    The `@` is what turns on Slipfork's managed install. Boot shows it as its own `setup uv sync` row, which you will see in a moment, and the step gives you this:
+
+    * It installs from `uv.lock` into the world's own environment, never into your `.venv` ([part 2](part-2.md) explains why).
+    * It runs once per image, so every service on that image shares it.
+    * It is stamped: an unchanged lockfile shows `up to date` and costs almost nothing, and a changed one re-runs only that step.
+    * A fork starts with the install already done ([part 5](part-5.md) shows the `up to date` row).
+    * `@uv run uvicorn` then starts the program straight from that environment.
+
+    A plain `uv run` still works in a `run:` line, but it is just a command, with no managed install step and no stamp.
+
+    The `@` is not specific to uv. Slipfork manages `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go` and `@cargo` the same way, and part 3 uses `@pnpm` for the front.
+
 Your project should now look like:
 
 ```text
