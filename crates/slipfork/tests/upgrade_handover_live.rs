@@ -27,8 +27,9 @@ mod ingress_probe;
 #[path = "support/handover_lab.rs"]
 mod handover_lab;
 use handover_lab::{
-    Builds, Guard, HeldRequest, LabEnv, daemon_pid, daemon_request, failure_detail, handover_lines,
-    install, prepare, run_as, running, store_for, test_root, unique_suffix, wait_until, world_row,
+    Builds, Guard, HeldRequest, LabEnv, await_draining, daemon_pid, daemon_request, failure_detail,
+    handover_lines, install, log_len, prepare, run_as, running, socket_inode, spawn_as, store_for,
+    test_root, unique_suffix, wait_until, world_row,
 };
 
 #[allow(dead_code)]
@@ -118,7 +119,32 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
     // The handover's start is the epoch: every probe offset counts from just before `up` launches.
     let epoch = Instant::now();
     let probe = Prober::start(&env, &world, epoch);
-    let upgrade = run_as(&installed, &project, &env, &["up"]);
+    let rename_from =
+        socket_inode(&env).expect("daemon.sock names the running daemon before the upgrade");
+    let log_from = log_len(&env);
+    let upgrade = spawn_as(&installed, &project, &env, &["up"]);
+    // The held ping is finished only once the old daemon is observably draining with it in flight:
+    // the successor has published its listener, and the old daemon logged its drain.
+    let in_flight = await_draining(
+        &env,
+        rename_from,
+        daemon_a,
+        log_from,
+        Duration::from_secs(10),
+    )
+    .unwrap_or_else(|error| panic!("the handover never reached the old daemon's drain: {error}"));
+    eprintln!("old daemon draining with {in_flight} connection(s) in flight");
+    let drained = held.finish();
+    assert_eq!(
+        drained["version"], builds.version_a,
+        "the draining old daemon answers the held ping"
+    );
+    assert_eq!(
+        drained["pid"].as_u64(),
+        Some(u64::from(daemon_a)),
+        "the held ping is answered by the old daemon pid {daemon_a}"
+    );
+    let upgrade = upgrade.wait();
     let verdict = probe.finish();
     assert!(
         upgrade.status.success(),
@@ -142,19 +168,6 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
     eprintln!(
         "front door: {} probes through the swap, zero refused, zero non-200",
         verdict.samples.len()
-    );
-
-    // The held ping finishes after `up` returned. Only the old daemon can answer it, and it does so
-    // while draining: a default SIGTERM would have killed it with no reply.
-    let drained = held.finish();
-    assert_eq!(
-        drained["version"], builds.version_a,
-        "the draining old daemon answers the held ping"
-    );
-    assert_eq!(
-        drained["pid"].as_u64(),
-        Some(u64::from(daemon_a)),
-        "the held ping is answered by the old daemon pid {daemon_a}"
     );
 
     // The new daemon is build B, the old one is gone, and the world kept its supervisor.

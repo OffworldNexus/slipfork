@@ -244,6 +244,11 @@ impl Door {
                 }
             }
             self.admit_queued(&admit);
+            eprintln!(
+                "slipfork daemon: draining (pid {}, {} in flight)",
+                std::process::id(),
+                self.in_flight.load(Ordering::SeqCst)
+            );
             self.await_drain();
             self.unlink_if_ours();
             std::process::exit(0);
