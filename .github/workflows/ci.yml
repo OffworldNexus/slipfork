@@ -170,8 +170,8 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # macos-26, not macos-15: the macos-15 arm64 pool left 9 of ~100 legs with
-          # no runner (cancelled after ~15m, #92); the Intel pool never did.
+          # This leg executes arm64 code, so it needs an arm64 runner (the archive
+          # build in packages.yml cross-compiles on the Intel pool instead, #92).
           # macos-14 is not provisioned for this repository.
           - platform: darwin
             arch: aarch64
