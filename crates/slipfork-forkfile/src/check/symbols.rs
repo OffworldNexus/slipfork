@@ -54,9 +54,21 @@ impl SymbolKind {
             Self::S3 => Some(&["url", "endpoint", "bucket", "access_key", "secret_key"]),
             Self::Cdn => Some(&["domain", "url"]),
             Self::Domain => Some(&["name"]),
-            Self::Service => Some(&["port", "name"]),
+            Self::Service => Some(&["host", "port", "url", "name"]),
             Self::Image => None,
         }
+    }
+
+    /// Whether `property` exists only while the world runs, so a build-time `arg` can never read it.
+    #[must_use]
+    pub fn is_runtime_address(self, property: &str) -> bool {
+        self == Self::Service && matches!(property, "host" | "url")
+    }
+
+    /// Whether reading `property` needs the symbol's unconditional `port`.
+    #[must_use]
+    pub fn needs_unconditional_port(self, property: &str) -> bool {
+        self == Self::Service && matches!(property, "host" | "port" | "url")
     }
 
     /// The typed value type of a property on this symbol.
@@ -69,7 +81,8 @@ impl SymbolKind {
             | (Self::Valkey, "url" | "host")
             | (Self::S3, "url" | "endpoint" | "bucket" | "access_key" | "secret_key")
             | (Self::Cdn, "domain" | "url")
-            | (Self::Domain | Self::Service, "name") => Some("string"),
+            | (Self::Domain | Self::Service, "name")
+            | (Self::Service, "host" | "url") => Some("string"),
             _ => None,
         }
     }

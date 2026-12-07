@@ -5,18 +5,43 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
+  `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
+
 ### Changed
 
+- Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
+  `up`, `down`, `ps`, `exec`, `logs`, `env`, `open`, `secret`, `fork`, `drop`, and `docker build`
+  use the nearest ancestor `Forkfile`. A `Forkfile` in the current folder still wins, and outside
+  every project the error names the folders searched.
 - The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
   and `.port` properties and an optional `version` that defaults to `9`. The pod runs
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
 
+### Fixed
+
+- On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
+  no command output, and a `\` continuation pastes as one command.
+- `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
+  shows `api/` at `/project`, so `uv sync` and `pnpm install` find their own manifests.
+- A setup step that writes its own lockfile, such as `pnpm install` creating `front/pnpm-lock.yaml`,
+  no longer fails the first `slipfork up` with `the checkout changed while the world was booting`:
+  the world boots to `✓ Ready`, and the next `up` and `fork` re-run no install. Any other edit to an input the
+  head covers still fails closed while the world boots.
+
 ### Removed
 
 - The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
   says to rename it to `valkey`.
+
+### Fixed
+
+- `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
+  nested `sh -c "…"`, with no word-splitting or re-parsing.
 
 ## [0.2.0] - 2026-11-29
 

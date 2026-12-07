@@ -12,7 +12,7 @@ use crate::boot::ColumnSource;
 use crate::daemon::{DaemonClient, DaemonError};
 use crate::ui::report::{Failure, Report, ReportRenderer, StreamKind, WallZone};
 use crate::ui::{Terminal, UiMode};
-use crate::world::HostEnv;
+use crate::world::{HostEnv, NO_PROJECT_NEXT, no_project_message};
 use crate::{doctor, status};
 
 pub(crate) use crate::ui::report::emit_stdout as emit;
@@ -44,6 +44,8 @@ pub use timeparse::{parse_since, parse_until};
 #[derive(Debug, Clone)]
 pub struct Session {
     cwd: PathBuf,
+    /// The project every verb acts on, resolved once from `cwd` when the session is built.
+    project: Option<PathBuf>,
     terminal: Terminal,
     columns: ColumnSource,
     host: HostEnv,
@@ -55,6 +57,27 @@ impl Session {
     #[must_use]
     pub(crate) fn cwd(&self) -> &std::path::Path {
         &self.cwd
+    }
+
+    /// The project every verb acts on, or `None` outside every project.
+    #[must_use]
+    pub(crate) fn project(&self) -> Option<&std::path::Path> {
+        self.project.as_deref()
+    }
+
+    /// The resolved project, or the one `forkfile` refusal when no project encloses the cwd.
+    pub(crate) fn require_project(&self, json: bool) -> Result<&std::path::Path, ExitCode> {
+        self.project().ok_or_else(|| self.no_project(json))
+    }
+
+    /// The one refusal for a project verb run outside every project.
+    pub(crate) fn no_project(&self, json: bool) -> ExitCode {
+        self.report(
+            "forkfile",
+            &no_project_message(&self.cwd),
+            NO_PROJECT_NEXT,
+            json,
+        )
     }
 
     /// The host state resolved once by the composition root.
@@ -73,8 +96,10 @@ impl Session {
         host: HostEnv,
         wall: WallZone,
     ) -> Self {
+        let project = slipfork_world::project_dir(&cwd);
         Self {
             cwd,
+            project,
             terminal,
             columns,
             host,
@@ -138,7 +163,7 @@ impl Session {
         self.render_status(json, verbose, false)
     }
 
-    /// Renders only this directory's world or fork.
+    /// Renders only the project's world or fork.
     pub fn ps(&self, json: bool, verbose: bool) -> ExitCode {
         self.render_status(json, verbose, true)
     }
@@ -192,9 +217,13 @@ impl Session {
         };
         let other_worlds = !reply.worlds.is_empty();
         let reply = if scoped {
-            // The `.forks` layout is resolved exactly once here, in the composition root: the
-            // renderer only ever receives the resulting value struct.
-            status::scope(&reply, &slipfork_world::ProjectScope::resolve(&self.cwd))
+            // The session resolved its project once; this only classifies that project's layout,
+            // so the renderer only ever receives the resulting value struct.
+            let scope = self.project().map_or(
+                slipfork_world::ProjectScope::None,
+                slipfork_world::ProjectScope::from_project,
+            );
+            status::scope(&reply, &scope)
         } else {
             reply
         };
@@ -238,7 +267,7 @@ impl Session {
     /// The one refusal renderer for `env`/`secret` control-plane failures.
     fn env_failure(&self, error: &DaemonError, json: bool) -> ExitCode {
         let next = match error.code.as_str() {
-            "no-forkfile" => "create a Forkfile in this directory, then run `slipfork up`",
+            "no-forkfile" => NO_PROJECT_NEXT,
             "invalid-forkfile" => "fix the Forkfile, then retry",
             "unknown-component" => "run `slipfork env` to list this Forkfile's components",
             "unknown-secret" => "run `slipfork secret list` to see declared keys",
