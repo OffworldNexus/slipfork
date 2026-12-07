@@ -94,6 +94,16 @@ impl WorldStamp {
 /// matched input-file Merkle digest.
 #[must_use]
 pub fn step_digest(step: &BootStep) -> Option<String> {
+    step_digest_with(
+        step,
+        step.stamp
+            .as_ref()
+            .map(|conditional| conditional.digest.as_str()),
+    )
+}
+
+/// The digest of one setup/hook step over the conditional-input digest it is given.
+fn step_digest_with(step: &BootStep, conditional: Option<&str>) -> Option<String> {
     if !matches!(step.kind, BootKind::Setup | BootKind::Hook) {
         return None;
     }
@@ -108,9 +118,7 @@ pub fn step_digest(step: &BootStep) -> Option<String> {
         ),
         (
             PathBuf::from("inputs"),
-            step.stamp
-                .as_ref()
-                .map(|conditional| conditional.digest.as_bytes().to_vec()),
+            conditional.map(|digest| digest.as_bytes().to_vec()),
         ),
     ];
     Some(stamp_of(&inputs))

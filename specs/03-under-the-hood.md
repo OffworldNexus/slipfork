@@ -340,6 +340,10 @@ A `Lease` is the durable record of what one world runs; it lives inside the worl
 
 `head` is always the `world` key derived from the lease's own `spec` and entries. It therefore equals the desired head exactly when every entry is current, and any partial update recomputes it.
 
+A setup step that installs an `@<tool>` (`uv sync`, `pnpm install`, …) may write its own lockfile into the checkout. The supervisor journals that node's settled stamp when the step exits 0 and its lockfile alone moved.
+
+The boot then adopts the head the checkout has, and the step's stamp records the same post-step state, so the next `up` and `fork` re-run nothing. Any other edit to an input the head covers, such as a `Forkfile`, a manifest, an image context, or a journaled lockfile edited after its step, fails closed with `checkout-drift`: the boot stops and `up` names the retry.
+
 | Who | Does what with the lease & world stamps |
 | :--- | :--- |
 | `__daemon` | Computes every key, hands `WorldHeads` to `__supervise`, writes `<world>/.slipfork-lease.json` atomically at `ready`, and reads `lease.head` for the Idle check. |

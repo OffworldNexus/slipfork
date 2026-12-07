@@ -1,18 +1,16 @@
 //! Setup/hook pods and long-lived service pods, staged with zero supervisor lock held.
 
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use slipfork_forkfile::{PrequelTool, uv_interpreter_mismatch};
-use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, Stream, WorldName};
+use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, StepOutcome, Stream};
 
 use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
 use super::nodes::node_build_remedy;
 use super::ready::{Ready, Staged};
-use crate::daemon::lease;
 use crate::world::supervise::BootSink;
 
 /// The fix for a `requires-python` the image's own Python cannot satisfy; pods never download one.
@@ -58,21 +56,6 @@ fn visible_tail(tail: Vec<String>, is_uv_install: bool) -> Vec<String> {
         .filter(|line| !(is_uv_install && hints.hides(line)))
         .map(|line| crate::ui::strip(&line).into_owned())
         .collect()
-}
-
-/// Records the lock-only refresh a successful uv step earned. Without a baseline, or when the final
-/// snapshot cannot be taken, the record is cleared so the boot refuses on any drift.
-fn record_uv_refresh(project: &Path, world: &WorldName, before: Option<&lease::refresh::Snapshot>) {
-    let Some(before) = before else {
-        lease::refresh::clear(project);
-        return;
-    };
-    match lease::refresh::snapshot(project, world) {
-        Ok(after) => {
-            lease::refresh::record(project, before, &after);
-        }
-        Err(_) => lease::refresh::clear(project),
-    }
 }
 
 impl WorldRuntime {
@@ -133,11 +116,6 @@ impl WorldRuntime {
         // Setup and hook pods run to completion over `control.sock` with their pipes attached, so
         // independent nodes never stall behind a long `pre-deploy` seed.
         let is_uv_install = PrequelTool::lookup("uv").is_some_and(|tool| tool.install == command);
-        // A `uv sync` may rewrite the checkout's `uv.lock`; the step's start is the baseline that
-        // proves whether that write was its only change.
-        let uv_before = is_uv_install
-            .then(|| lease::refresh::snapshot(&self.project, &self.world).ok())
-            .flatten();
         let mut uv_hints = UvHintBlock::default();
         let mut tail: VecDeque<String> = VecDeque::new();
         let code = self
@@ -154,9 +132,6 @@ impl WorldRuntime {
             })
             .map_err(|error| BootFailure::new(error.to_string()))?;
         if code == 0 {
-            if is_uv_install {
-                record_uv_refresh(&self.project, &self.world, uv_before.as_ref());
-            }
             Ok("ok".to_owned())
         } else {
             // A command that printed nothing still leaves one real line in its run capture, so a
@@ -184,6 +159,34 @@ impl WorldRuntime {
             };
             Err(failure.with_exit_code(code))
         }
+    }
+
+    /// Journals the lockfiles a successful `@<tool>` install may have written, then names the stamp
+    /// the checkout now holds. A fresh plan computes that digest, so the next `up` and `fork` re-run
+    /// nothing. The digests come from the forkfile owner; this runtime only hands them on.
+    pub(super) fn settle(
+        &self,
+        step: &BootStep,
+        done: &mut StepOutcome,
+    ) -> Result<(), BootFailure> {
+        let Some(stamp) = &step.stamp else {
+            return Ok(());
+        };
+        let settled = stamp.settled(&self.project);
+        // Only a tool install whose lockfile alone moved is excused. Anything else journals nothing,
+        // so the boot's head check refuses it.
+        if stamp.node.tool.is_some() && stamp.node.lock_only_moved(&self.project) {
+            self.setup_writes
+                .note(stamp.node.head_part_key(), settled.digest.clone())
+                .map_err(|cause| {
+                    BootFailure::with_remedy(
+                        format!("cannot journal the setup step `{}`: {cause}", step.label),
+                        "next: delete the checkout's `.slipfork/setup-writes.json`, then retry `slipfork up`",
+                    )
+                })?;
+        }
+        done.stamp = Some(settled);
+        Ok(())
     }
 
     pub(super) fn start_service(

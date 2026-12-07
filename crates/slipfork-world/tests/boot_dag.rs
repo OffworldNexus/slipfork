@@ -74,6 +74,7 @@ fn done(detail: &str) -> StepOutcome {
         state: BootState::Ready,
         detail: detail.to_owned(),
         run_id: None,
+        stamp: None,
     }
 }
 
@@ -236,6 +237,15 @@ fn epoch_pair_gates_stamp_reuse() {
     let digest = StepStamp {
         key: "setup-x.stamp".to_owned(),
         digest: "digest".to_owned(),
+        node: slipfork_forkfile::boot::SetupNode {
+            image: "app".to_owned(),
+            directory: PathBuf::from("project"),
+            command: "pnpm install".to_owned(),
+            tool: Some("pnpm".to_owned()),
+            patterns: Vec::new(),
+            stamp: "digest".to_owned(),
+            rest: "digest".to_owned(),
+        },
     };
     let trusted = StampStore::gated(&project, true);
     trusted.record(&digest).expect("record a trusted stamp");
