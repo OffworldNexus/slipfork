@@ -113,18 +113,24 @@ impl Session {
                 lines.push(palette.label(component));
             }
             for (key, info) in rows {
-                let value = display(info);
-                let shown = if is_secret(info) && info["set"].as_bool() == Some(true) {
-                    palette.redacted(&value)
-                } else if value == "<unset>" {
-                    palette.meta(&value)
-                } else {
-                    palette.value(&value)
-                };
+                let shown = cell(palette, info);
                 lines.push(table.line(&widths, &[palette.key(key), palette.meta("="), shown]));
             }
         }
         self.renderer().emit_lines_exit(lines)
+    }
+}
+
+/// One value cell: `redacted` only for a masked secret, never for a value the caller revealed.
+fn cell(palette: Palette, info: &Value) -> String {
+    let value = display(info);
+    let masked = info.get("value").is_none_or(Value::is_null);
+    if is_secret(info) && masked && info["set"].as_bool() == Some(true) {
+        palette.redacted(&value)
+    } else if value == "<unset>" {
+        palette.meta(&value)
+    } else {
+        palette.value(&value)
     }
 }
 
@@ -149,7 +155,10 @@ fn display(info: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::table;
+    use serde_json::json;
+
+    use super::{cell, table};
+    use crate::ui::report::Palette;
 
     #[test]
     fn env_key_values_share_one_key_column() {
@@ -173,5 +182,20 @@ mod tests {
             lines[1].find('='),
             "one separator column: {lines:?}"
         );
+    }
+
+    #[test]
+    fn only_a_masked_secret_wears_the_redacted_role() {
+        let color = Palette::new(true);
+        let masked = json!({ "secret": true, "set": true, "value": null });
+        assert_eq!(cell(color, &masked), "\u{1b}[38;5;98m[REDACTED]\u{1b}[0m");
+        let revealed = json!({ "secret": true, "set": true, "value": "hunter2" });
+        assert_eq!(cell(color, &revealed), "\u{1b}[1mhunter2\u{1b}[0m");
+        let unset = json!({ "secret": true, "set": false, "value": null });
+        assert_eq!(cell(color, &unset), "\u{1b}[38;5;244m<unset>\u{1b}[0m");
+        let plain = Palette::new(false);
+        for info in [&masked, &revealed, &unset] {
+            assert!(!cell(plain, info).contains('\u{1b}'));
+        }
     }
 }

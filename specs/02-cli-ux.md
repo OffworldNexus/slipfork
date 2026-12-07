@@ -28,6 +28,9 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 | Keywords | `35` / `38;5;132` | Outer verbs (`image`, `setup`, `start`, `hook`, `RUN`) / inner Dockerfile steps (`from`, `copy`, `run`) |
 | Links & remedies | `1;4;36` / `36` | Primary `.localhost` URLs (`1;4;36`) / copyable `next:` commands (`36`) |
 | Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│` |
+| Redacted (`redacted`) | `38;5;98` (never `2`) | The masked `[REDACTED]` value of a set secret in `slipfork secret list` and `slipfork env`; a value revealed with `--reveal` is plain bold |
+
+The `redacted` role is its own violet so a masked secret never reads as a warning (`33` yellow) or as receded metadata (`38;5;244` grey), and its contrast (`#875fd7`) is about 4.65:1 on black and 4.52:1 on white, clearing the 4.5:1 text threshold on both. Like every role it emits zero escapes under `NO_COLOR`, `TERM=dumb`, a non-TTY pipe, and `--json`.
 
 ## 1. `clap` surface, completions and manpage
 
