@@ -13,6 +13,11 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   say Valkey.
 - The URL scheme stays `redis://`, the RESP wire protocol every client speaks.
 
+### Fixed
+
+- On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
+  no command output, and a `\` continuation pastes as one command.
+
 ### Removed
 
 - The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line

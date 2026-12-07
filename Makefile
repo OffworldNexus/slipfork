@@ -110,12 +110,14 @@ test-tools:
 # `docs/javascripts/` but `exclude_docs` keeps it off the published site); the
 # honesty gate last proves every published `slipfork <verb>` exists in `--help`.
 FORKFILE_CHECK := docs/javascripts/forkfile-highlight.check.mjs
+COPY_CONSOLE_CHECK := docs/javascripts/copy-console.check.mjs
 FORKFILE_CHECK_RUN ?= $(shell command -v node 2>/dev/null || command -v bun 2>/dev/null)
 
 docs-check:
 	$(UVX) zensical build --strict
 	@test -n "$(FORKFILE_CHECK_RUN)" || { echo "docs-check: node or bun is missing; next: install Node.js to run $(FORKFILE_CHECK)" >&2; exit 1; }
 	@$(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK) || { echo "docs-check: forkfile highlighting regressed; next: $(FORKFILE_CHECK_RUN) $(FORKFILE_CHECK)" >&2; exit 1; }
+	@$(FORKFILE_CHECK_RUN) $(COPY_CONSOLE_CHECK) || { echo "docs-check: console copy regressed; next: $(FORKFILE_CHECK_RUN) $(COPY_CONSOLE_CHECK)" >&2; exit 1; }
 	$(UV) run --no-project tools/check_docs_honesty.py
 
 $(SLIPFORK_BIN):
