@@ -22,6 +22,11 @@ image frontend . {
 /// Every runtime `env` entry under default features, keyed by its name; a value that does not
 /// evaluate is absent.
 fn runtime_env(source: &str) -> BTreeMap<String, String> {
+    runtime_env_groups(source).into_values().flatten().collect()
+}
+
+/// Every runtime `env` group under default features, keyed by its component.
+fn runtime_env_groups(source: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     let doc = parse(source).expect("parses");
     check(&doc).expect("checks");
     let secret =
@@ -32,8 +37,14 @@ fn runtime_env(source: &str) -> BTreeMap<String, String> {
         var: &var,
     };
     doc.eval_all_env_with("acme", "http", &resolvers)
-        .into_values()
-        .flat_map(|group| group.into_iter().map(|(key, (value, _))| (key, value)))
+        .into_iter()
+        .map(|(component, group)| {
+            let values = group
+                .into_iter()
+                .map(|(key, (value, _))| (key, value))
+                .collect();
+            (component, values)
+        })
         .collect()
 }
 
@@ -48,6 +59,36 @@ fn a_service_address_reaches_env_for_its_unconditional_port() {
     assert_eq!(env_value(ENV_ADDRESSES, "API_URL"), "http://127.0.0.1:3000");
     assert_eq!(env_value(ENV_ADDRESSES, "API_HOST"), "127.0.0.1");
     assert_eq!(env_value(ENV_ADDRESSES, "API_PORT"), "3000");
+}
+
+/// The `specs/01-forkfile.md` §5 "Service properties" example, verbatim.
+const SPEC_CROSS_IMAGE: &str = r#"# forkfile: 0.1
+
+image api . {
+  service web {
+    port 8000
+    route /api
+    run: @uv run uvicorn app.main:app --host 0.0.0.0 --port $port
+  }
+}
+
+image frontend ./frontend {
+  env {
+    API_URL = web.url
+  }
+
+  service front {
+    port 3000
+    route /
+    run: node server.js
+  }
+}
+"#;
+
+#[test]
+fn a_service_address_crosses_images_because_services_share_one_namespace() {
+    let groups = runtime_env_groups(SPEC_CROSS_IMAGE);
+    assert_eq!(groups["frontend"]["API_URL"], "http://127.0.0.1:8000");
 }
 
 #[test]
