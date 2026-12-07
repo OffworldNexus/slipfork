@@ -170,12 +170,13 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # macos-14, not macos-15: the macos-15 arm64 pool left 9 of ~100 legs with
+          # macos-26, not macos-15: the macos-15 arm64 pool left 9 of ~100 legs with
           # no runner (cancelled after ~15m, #92); the Intel pool never did.
+          # macos-14 is not provisioned for this repository.
           - platform: darwin
             arch: aarch64
             triple: aarch64-apple-darwin
-            runs_on: macos-14
+            runs_on: macos-26
           - platform: windows
             arch: x86_64
             triple: x86_64-pc-windows-msvc
