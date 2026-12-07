@@ -136,6 +136,14 @@ fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
         stdout.contains("○ test1") && stdout.contains("← bonjour ← test1"),
         "{stdout}"
     );
+    // Inside a fork checkout, `ps` prints that one row under its canonical `<fork>--<root>` id.
+    let inside = isolated_in(&root, &project.join(".forks/salut"), &["ps"]);
+    assert!(inside.status.success(), "{inside:?}");
+    let inside = String::from_utf8(inside.stdout).expect("ps is UTF-8");
+    assert!(
+        inside.starts_with("○ salut--test1  ") && inside.lines().count() == 1,
+        "{inside}"
+    );
     let json = isolated(&root, &["status", "--json"]);
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("status --json parses");
     assert_eq!(parsed["worlds"][0]["world"], "test1");

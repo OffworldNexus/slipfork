@@ -172,6 +172,8 @@ A same-name checkout's `up` retires a dead row whose store is absent and boots f
 
 A project root keeps its whole family visible after `slipfork down`: the root row becomes `○ demo  ~/demo  stopped`, every stopped `.forks/*` sibling prints the same row, and every running fork keeps its `●` header. Inside `~/demo/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
 
+Inside `~/demo/.forks/feat-auth`, that one row prints the canonical world id `feat-auth--demo`, not the bare checkout name, because no parent header sits above it.
+
 `orphaned` (yellow) appears only after a successful recompile that no longer declares a live pod, and the next `up` clears it. Bare `slipfork` is `status`; with nothing running it prints `○ No worlds running` and exits `0`.
 
 ## 4. `up` reconciliation and the append-only status line

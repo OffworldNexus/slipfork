@@ -16,6 +16,9 @@ pub struct Options {
     pub verbose: bool,
     /// `$HOME`, used to shorten project paths to `~/…`.
     pub home: Option<PathBuf>,
+    /// Print every row under its canonical world id (`<fork>--<root>`) instead of the bare fork
+    /// name, for a `ps` scoped to one fork.
+    pub world_ids: bool,
 }
 
 impl Options {
@@ -26,7 +29,15 @@ impl Options {
             color,
             verbose: false,
             home: None,
+            world_ids: false,
         }
+    }
+
+    /// Prints rows under their canonical world ids, as a fork-scoped `ps` does.
+    #[must_use]
+    pub fn with_world_ids(mut self, world_ids: bool) -> Self {
+        self.world_ids = world_ids;
+        self
     }
 
     /// Sets the home directory used for path shortening.
@@ -53,9 +64,15 @@ pub fn parse(value: &Value) -> Result<PsReply, String> {
     serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
 
-/// The fork's own name, or the world id for a top-level world.
+/// The fork's own name under its parent's header, or the world id for a top-level world.
+///
+/// A `ps` scoped to one fork has no parent header above its row, so it prints the canonical
+/// `<fork>--<root>` world id the daemon (or the scope) already carries.
 #[must_use]
-pub fn display_name(world: &PsWorld) -> &str {
+pub fn display_name<'a>(world: &'a PsWorld, options: &Options) -> &'a str {
+    if options.world_ids {
+        return &world.world;
+    }
     world.fork.as_deref().unwrap_or(&world.world)
 }
 

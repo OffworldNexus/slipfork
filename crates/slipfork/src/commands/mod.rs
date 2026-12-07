@@ -216,16 +216,18 @@ impl Session {
             }
         };
         let other_worlds = !reply.worlds.is_empty();
-        let reply = if scoped {
-            // The session resolved its project once; this only classifies that project's layout,
-            // so the renderer only ever receives the resulting value struct.
-            let scope = self.project().map_or(
+        // The session resolved its project once; this only classifies that project's layout, so
+        // the renderer only ever receives the resulting value struct.
+        let scope = scoped.then(|| {
+            self.project().map_or(
                 slipfork_world::ProjectScope::None,
                 slipfork_world::ProjectScope::from_project,
-            );
-            status::scope(&reply, &scope)
-        } else {
-            reply
+            )
+        });
+        let in_fork = matches!(scope, Some(slipfork_world::ProjectScope::Fork { .. }));
+        let reply = match &scope {
+            Some(scope) => status::scope(&reply, scope),
+            None => reply,
         };
         if json {
             return match serde_json::to_string(&reply) {
@@ -244,7 +246,8 @@ impl Session {
         }
         let options = status::Options::new(self.color())
             .with_home(self.host.home.clone())
-            .with_verbose(verbose);
+            .with_verbose(verbose)
+            .with_world_ids(in_fork);
         let text = status::render(&reply, &options);
         self.renderer().emit_text_exit(StreamKind::Stdout, &text)
     }

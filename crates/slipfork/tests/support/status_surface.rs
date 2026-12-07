@@ -70,9 +70,14 @@ pub fn scratch(prefix: &str) -> PathBuf {
 }
 
 pub fn isolated(root: &Path, args: &[&str]) -> Output {
+    isolated_in(root, root, args)
+}
+
+/// Like [`isolated`], but runs from `cwd` instead of the scratch `root`.
+pub fn isolated_in(root: &Path, cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .args(args)
-        .current_dir(root)
+        .current_dir(cwd)
         .env("HOME", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_RUNTIME_DIR", root.join("run"))

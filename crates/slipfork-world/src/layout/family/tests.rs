@@ -60,7 +60,10 @@ fn project_dir_is_the_nearest_marker_or_the_fork_checkout_above_cwd() {
         "a fork checkout is its own project"
     );
     match ProjectScope::resolve(&inside) {
-        ProjectScope::Fork { path, .. } => assert_eq!(path, checkout),
+        ProjectScope::Fork { path, world, .. } => {
+            assert_eq!(path, checkout);
+            assert_eq!(world, "f1--notes", "the family root names the fork's world");
+        }
         other => panic!("expected the fork checkout, got {other:?}"),
     }
 
