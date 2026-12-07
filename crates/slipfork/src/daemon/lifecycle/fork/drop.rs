@@ -98,7 +98,7 @@ impl Core {
         // fork is accepted here only when its checkout sits under this project's family root.
         match self
             .ledger
-            .resolve(&slipfork_world::ProjectScope::resolve(project), name)
+            .resolve(&slipfork_world::ProjectScope::from_project(project), name)
         {
             Ok(Some(resolved))
                 if resolved.fork.is_none()
