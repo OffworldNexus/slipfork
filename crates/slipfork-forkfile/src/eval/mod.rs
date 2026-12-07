@@ -50,12 +50,6 @@ impl Forkfile {
         out
     }
 
-    /// Declared top-level app `domain <id>` names active under default features.
-    #[must_use]
-    pub fn app_domains(&self) -> Vec<&str> {
-        self.app_domains_with(&self.default_features())
-    }
-
     /// The first declared app `domain <id>` enabled by `features`; it **is** the primary authority.
     #[must_use]
     pub fn primary_domain_with(&self, features: &FeatureSet) -> Option<&str> {
@@ -97,17 +91,6 @@ impl Forkfile {
         args
     }
 
-    /// Evaluates build-time `arg` bindings for `image_id` in `world` under default features.
-    #[must_use]
-    pub fn eval_image_args(
-        &self,
-        world: &str,
-        scheme: &str,
-        image_id: &str,
-    ) -> BTreeMap<String, String> {
-        self.eval_image_args_with(world, scheme, image_id, &self.default_features())
-    }
-
     /// Evaluates target `stage <name>` for `image_id` under `features`, when active.
     #[must_use]
     pub fn eval_image_stage_with(&self, image_id: &str, features: &FeatureSet) -> Option<String> {
@@ -115,12 +98,6 @@ impl Forkfile {
         let mut stage = None;
         collect_image_stage(&image.body.items, features, &mut stage);
         stage
-    }
-
-    /// Evaluates target `stage <name>` for `image_id` under default features, when active.
-    #[must_use]
-    pub fn eval_image_stage(&self, image_id: &str) -> Option<String> {
-        self.eval_image_stage_with(image_id, &self.default_features())
     }
 
     /// Evaluates every runtime `env` variable for every component under `features`.

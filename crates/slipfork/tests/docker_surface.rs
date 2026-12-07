@@ -253,29 +253,6 @@ fn assert_no_ansi(label: &str, text: &str) {
     );
 }
 
-/// Visible text with every CSI sequence removed, so column starts are measured like a terminal.
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch != '\u{1b}' {
-            out.push(ch);
-            continue;
-        }
-        if chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
-        } else {
-            chars.next();
-        }
-    }
-    out
-}
-
 fn login_args(host: &str, json: bool) -> Vec<&str> {
     let mut args = vec![
         "docker",
@@ -567,7 +544,10 @@ fn bearer_login_is_0600_and_a_wrong_password_never_reaches_disk_or_a_stream() {
     .max()
     .expect("one host width");
     let username_column = host_width + 2;
-    let stripped: Vec<String> = list_text.lines().map(strip_ansi).collect();
+    let stripped: Vec<String> = list_text
+        .lines()
+        .map(|line| console::strip_ansi_codes(line).into_owned())
+        .collect();
     let header = stripped
         .iter()
         .find(|line| line.trim_start().starts_with("HOST"))
@@ -680,7 +660,7 @@ fn help_advertises_the_no_cache_flag_on_up_and_docker_build() {
 
     let up = lab.run(&["up", "--help"], None);
     assert!(up.status.success(), "{}", text(&up));
-    let up_help = strip_ansi(&text(&up));
+    let up_help = console::strip_ansi_codes(&text(&up)).into_owned();
     assert!(
         up_help.contains("--no-cache"),
         "`up --help` must advertise the rebuild flag: {up_help}"
@@ -693,7 +673,7 @@ fn help_advertises_the_no_cache_flag_on_up_and_docker_build() {
         !build_raw.contains('\u{1b}') && !build_raw.contains('\r'),
         "help stays plain under NO_COLOR: {build_raw:?}"
     );
-    let build_help = strip_ansi(&build_raw);
+    let build_help = console::strip_ansi_codes(&build_raw);
     assert!(
         build_help.contains("--no-cache"),
         "`docker build --help` must advertise the rebuild flag: {build_help}"

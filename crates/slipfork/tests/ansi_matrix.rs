@@ -351,7 +351,7 @@ fn assert_append_only(output: &str, cols: usize) {
                     index = start;
                     continue;
                 }
-                let width = console::measure_text_width(&strip_ansi(line));
+                let width = console::measure_text_width(&console::strip_ansi_codes(line));
                 assert!(
                     width <= cols,
                     "a status frame must fit the {cols}-column terminal ({width}): {line:?}"
@@ -377,25 +377,6 @@ fn assert_append_only(output: &str, cols: usize) {
         }
         index += 1;
     }
-}
-
-/// Visible width after dropping every CSI/SGR sequence.
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 #[test]
@@ -451,7 +432,7 @@ fn vt_grid_prompt_survives_up_restart_down_and_fork() {
             run.output
         );
         if args[0] == "up" {
-            let plain = strip_ansi(&run.output).replace('\r', "");
+            let plain = console::strip_ansi_codes(&run.output).replace('\r', "");
             assert!(
                 plain.contains("error:"),
                 "`slipfork up` must reach a typed error: {plain:?}"

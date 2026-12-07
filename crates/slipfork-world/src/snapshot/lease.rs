@@ -92,14 +92,6 @@ impl Lease {
         self.head == self.derived_head()
     }
 
-    /// Whether `slot`'s effect already ran for this exact key.
-    #[must_use]
-    pub fn effect_current(&self, slot: &str, key: &NodeKey) -> bool {
-        self.effects
-            .get(slot)
-            .is_some_and(|entry| entry.key == *key)
-    }
-
     /// The image and seed keys gc must never sweep.
     #[must_use]
     pub fn gc_mark(&self) -> BTreeSet<NodeKey> {
@@ -211,11 +203,8 @@ mod tests {
     }
 
     #[test]
-    fn effect_current_and_gc_mark() {
+    fn gc_mark_keeps_seeds_and_every_entry_image() {
         let lease = lease();
-        let effect_key = lease.effects["backend:setup#1"].key;
-        assert!(lease.effect_current("backend:setup#1", &effect_key));
-        assert!(!lease.effect_current("backend:setup#1", &image()));
         let marked = lease.gc_mark();
         assert!(marked.contains(&lease.seeds[0]));
         assert!(marked.contains(&image()));

@@ -28,24 +28,6 @@ fn image_row(index: usize, total: usize, outcome: Outcome, millis: u64) -> Row {
     )
 }
 
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 #[test]
 fn the_build_end_row_carries_outer_slot_steps_and_time() {
     let widths = OuterWidths {
@@ -383,7 +365,7 @@ fn golden_two_level_rows_pin_every_styled_and_no_color_byte() {
         "{plain_rows:?}"
     );
     for (styled_row, plain_row) in styled_rows.iter().zip(plain_rows.iter()) {
-        assert_eq!(strip_ansi(styled_row), *plain_row);
+        assert_eq!(crate::ui::strip(styled_row), *plain_row);
         assert!(
             styled_row.contains("\u{1b}[38;5;244m"),
             "every styled row keeps a neutral counter/timing cell: {styled_row:?}"
@@ -401,8 +383,8 @@ fn golden_two_level_rows_pin_every_styled_and_no_color_byte() {
         inner_settled.settled_row(0, plain),
         inner_running.failed_row(plain),
         inner_running.anchor_row(plain),
-        strip_ansi(&inner_running.live_row('⠸', 1200, 200, styled)),
-        strip_ansi(&inner_settled.settled_row(0, styled)),
+        crate::ui::strip(&inner_running.live_row('⠸', 1200, 200, styled)).into_owned(),
+        crate::ui::strip(&inner_settled.settled_row(0, styled)).into_owned(),
     ] {
         assert!(!inner.contains('['), "inner row carried `[`: {inner:?}");
         assert!(

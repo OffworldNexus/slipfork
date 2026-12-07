@@ -18,7 +18,6 @@ pub struct OsppEndpoint {
     host: String,
     port: u16,
     path: String,
-    secure: bool,
 }
 
 impl OsppEndpoint {
@@ -62,7 +61,6 @@ impl OsppEndpoint {
             } else {
                 parsed.path().to_owned()
             },
-            secure,
         })
     }
 
@@ -84,11 +82,6 @@ impl OsppEndpoint {
     /// Absolute request path.
     pub fn path(&self) -> &str {
         &self.path
-    }
-
-    /// Whether the transport is TLS.
-    pub const fn is_secure(&self) -> bool {
-        self.secure
     }
 }
 
@@ -123,13 +116,11 @@ mod tests {
     #[test]
     fn accepts_wss_and_loopback_ws() {
         let secure = OsppEndpoint::parse("wss://ci.example.com/ospp/v1").expect("wss");
-        assert!(secure.is_secure());
         assert_eq!(secure.host(), "ci.example.com");
         assert_eq!(secure.port(), 443);
         assert_eq!(secure.path(), "/ospp/v1");
 
         let local = OsppEndpoint::parse("ws://127.0.0.1:9090/_ospp/v1").expect("ws loopback");
-        assert!(!local.is_secure());
         assert_eq!(local.port(), 9090);
     }
 
