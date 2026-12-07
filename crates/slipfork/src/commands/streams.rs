@@ -64,6 +64,10 @@ pub(crate) fn install_sigint() {
 impl Session {
     /// `slipfork logs [-f] [-a] [service]`.
     pub fn logs(&self, args: &LogsArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         install_sigint();
         let last = match args.last.as_deref() {
             Some(raw) => match parse_last(raw) {
@@ -90,7 +94,7 @@ impl Session {
             return ExitCode::FAILURE;
         };
         let params = json!({
-            "project": self.cwd(),
+            "project": project,
             "follow": args.follow,
             "all": args.all,
             "targets": args.targets,
@@ -114,11 +118,15 @@ impl Session {
 
     /// `slipfork logs --runs`: every recorded step run for this world, newest last.
     fn logs_runs(&self, args: &LogsArgs) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let renderer = self.renderer();
         let Some(mut client) = self.existing_daemon(args.json) else {
             return ExitCode::FAILURE;
         };
-        let params = json!({ "project": self.cwd(), "runs": true });
+        let params = json!({ "project": project, "runs": true });
         let mut records: Vec<RunRow> = Vec::new();
         let mut catalog: Vec<Value> = Vec::new();
         let mut skipped = 0_usize;
@@ -173,11 +181,15 @@ impl Session {
 
     /// `slipfork logs -r <id>`: replay one recorded step run through the indexed reader.
     fn logs_run(&self, args: &LogsArgs, run: &str, last: Option<usize>) -> ExitCode {
+        let project = match self.require_project(args.json) {
+            Ok(project) => project,
+            Err(code) => return code,
+        };
         let Some(mut client) = self.existing_daemon(args.json) else {
             return ExitCode::FAILURE;
         };
         let params = json!({
-            "project": self.cwd(),
+            "project": project,
             "run": run,
             "follow": false,
             "since_ms": args.since_ms,

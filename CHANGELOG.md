@@ -7,6 +7,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Changed
 
+- Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
+  `up`, `down`, `ps`, `exec`, `logs`, `env`, `open`, `secret`, `fork`, `drop`, and `docker build`
+  use the nearest ancestor `Forkfile`. A `Forkfile` in the current folder still wins, and outside
+  every project the error names the folders searched.
 - The cache resource is Valkey. `valkey <id>` replaces `redis <id>` with the same `.url`, `.host`,
   and `.port` properties and an optional `version` that defaults to `9`. The pod runs
   `valkey-server` from the `valkey/valkey` image, and `exec`, `shell`, `ps`, `status`, and `logs`

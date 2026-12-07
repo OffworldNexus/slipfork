@@ -42,11 +42,11 @@ Every verb accepts `-v` (adds supervisor pid and resource detail) and `--json`. 
 | Command | Behaviour |
 | :--- | :--- |
 | `slipfork status` | Every world as one tree, running or stopped; bare `slipfork` is the same verb |
-| `slipfork ps` | The same tree scoped to this directory's world or fork |
-| `slipfork up [TARGET] [-F FEATURES] [--no-default-features] [--no-cache]` | Boot this directory's `Forkfile`, a `.forks/<name>` checkout, or a registered world/fork; `--no-cache` rebuilds every image instead of reusing sealed stamps |
-| `slipfork down [TARGET]` | Stop this directory's world, or the named world/fork, and every pod in it; data and logs are kept. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept, and `drop` deletes it. A gone fork whose store is absent is removed; a gone fork whose store still exists is kept, marked stopped, with `next: slipfork drop <fork>` |
+| `slipfork ps` | The same tree scoped to the current project's world or fork |
+| `slipfork up [TARGET] [-F FEATURES] [--no-default-features] [--no-cache]` | Boot the current project's `Forkfile`, a `<project>/.forks/<name>` checkout, or a registered world/fork; `--no-cache` rebuilds every image instead of reusing sealed stamps |
+| `slipfork down [TARGET]` | Stop the current project's world, or the named world/fork, and every pod in it; data and logs are kept. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept, and `drop` deletes it. A gone fork whose store is absent is removed; a gone fork whose store still exists is kept, marked stopped, with `next: slipfork drop <fork>` |
 | `slipfork drop <ROOT\|FORK>` | Delete a fork with its data and row (a live fork is stopped first; a dirty fork is refused unless `-f`). Delete a root whose checkout is gone, with its forks, data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
-| `slipfork restart [TARGET] [-s SERVICE]` | Restart a service, a world/fork, or every service here |
+| `slipfork restart [TARGET] [-s SERVICE]` | Restart a service, a world/fork, or every service of the project's world |
 | `slipfork fork [NAME] [-F FEATURES] [--no-default-features]` | Snapshot code and world data, boot the fork on its own URL; `NAME` defaults to the checkout's git branch |
 | `slipfork drop <NAME> [-f]` | Stop a fork and delete its snapshots; `-f` (`--force`) discards uncommitted changes in the fork checkout |
 | `slipfork logs [-f] [-a] [-t] [--since <TIME>] [--until <TIME>] [--last <N>] [TARGETS]...` | Merged service logs; `-a` adds postgres, valkey, and s3 resource pods; several targets merge in time order |
@@ -140,15 +140,15 @@ appears only when the build is a pure pulled base. Both `docker pull --json` and
 `up` and `down` take an optional positional target; `restart` takes one target and an optional
 `-s/--service`. Resolution runs in this order:
 
-1. For `restart` only, a declared or live service id in this directory's live world.
-2. `<cwd>/.forks/<TARGET>`, when that checkout exists on disk.
+1. For `restart` only, a declared or live service id in the project's live world.
+2. `<project>/.forks/<TARGET>`, when that checkout exists on disk.
 3. A registered world or fork: exact project match, then a unique registry name.
 
 A live service id wins a name collision for `restart`; `up` and `down` never consider services.
 
 `-s/--service` always names a service, never a world. A bare `restart` target that matches a service
-in this directory's live world restarts that service; anything else resolves as a world or fork.
-With no target, `restart` restarts every service in this directory's world.
+in the project's live world restarts that service; anything else resolves as a world or fork.
+With no target, `restart` restarts every service in the project's world.
 
 ```console
 $ slipfork down feat-auth
@@ -164,7 +164,7 @@ $ slipfork restart acme-shop
 ✓ Restarted acme-shop (4 pods)
 ```
 
-`up` reads and compiles the `Forkfile` of this directory or a `<cwd>/.forks/<name>` checkout before
+`up` reads and compiles the `Forkfile` of the project, the nearest folder at or above the working directory that holds one, or of a `<project>/.forks/<name>` checkout before
 it contacts the daemon, so an invalid file fails in one line without booting or stopping anything. A
 registered world or fork is resolved through the daemon's `ps` first.
 

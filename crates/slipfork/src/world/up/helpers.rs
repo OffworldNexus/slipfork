@@ -27,7 +27,7 @@ impl Session {
                 return Err(self.report(
                     "forkfile",
                     &format!("cannot read `{}`: {error}", path.display()),
-                    "create a `Forkfile` in this directory, then run `slipfork up`",
+                    crate::world::NO_PROJECT_NEXT,
                     json,
                 ));
             }
