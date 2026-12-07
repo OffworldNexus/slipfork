@@ -163,10 +163,18 @@ Slipfork has **five explicit composition roots** and **zero** ambient OS/env pro
 | `slipfork-image` | `NativeImageBuilder`, `BuildPlanner`, `OciPuller`, `DockerfileExecutor` | `BaseImageBuilder` → `NativeImageBuilder` |
 | `slipfork-ingress` | `IngressRouter`, `HttpRelay` (`httparse` raw byte/WS proxy) | — |
 | `slipfork-ospp` | `WsOsppClient`, `FileSecretVault`, `DeviceIdentity`, `DumpReader` | `OsppClient` → `WsOsppClient`, `SecretVault` → `FileSecretVault` |
-| `slipfork-vcs` | `GitWorkspace` | `VcsWorkspace` → `GitWorkspace` |
+| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`) → `GitWorkspace` |
 | `slipfork-lsp` | `LspServer` | — |
 
 The canonical port set is strictly `WorldEngine`, `BaseImageBuilder`, `SecretVault`, `OsppClient`, and `VcsWorkspace` — zero single-impl mock traits sit beside them. The `<= 500`-line ceiling applies strictly to production modules (`crates/*/src/**/*.rs`); cohesive integration journeys under `crates/*/tests/**` (including the protected `critical_*` suites) are exempt so each workflow runs in one lab lifecycle.
+
+`VcsWorkspace::ensure_excludes(project, entries)` is the one write Slipfork makes to a repository's ignore configuration. `up` passes the project layout's excluded directories (`.slipfork/`, `.forks/`, owned by `slipfork-world`); the vcs crate names no directory itself.
+
+- Writes only the repository's exclude file (`git rev-parse --git-path info/exclude`, shared by linked worktrees, creating `info/` if absent), never `.gitignore`.
+- Anchors each entry at the repository root as `/<prefix><name>/`, so a project below the root excludes only its own directories.
+- Appends only missing lines: an entry already listed in that file or ignored by any ignore file (`git check-ignore`) is skipped. Returns `Added(lines)`, `Unchanged`, or `NotInRepo`.
+- Outside a git work tree it returns `NotInRepo`; on a host without `git` it writes nothing and `up` ignores the `Unavailable` error.
+- An exclude file that cannot be opened for append, or read for any reason other than missing, returns `VcsError::ExcludeFile` and is left as it was. `up` shows it as one boot note with a `next:` remedy and never fails the boot.
 
 `OciPuller` receives one injected `RegistryCredentials` store handle whose paths the composition root
 resolves once (`<config>/slipfork/registries.json` at mode `0600`, plus Docker's read-only per-host
