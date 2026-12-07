@@ -17,6 +17,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
   no command output, and a `\` continuation pastes as one command.
+- `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
+  shows `api/` at `/project`, so `uv sync` and `pnpm install` find their own manifests.
 
 ### Removed
 

@@ -59,8 +59,8 @@ starts, with a `Forkfile:<line>:<col>` caret span naming the token.
 `/project`. Declare only extra switches, and let groups imply their members: `dev = [mail]` turns
 `mail` on whenever `dev` is on. Drop `dev` per command with `-F -dev` or `--no-default-features`.
 
-With `dev`, the image's live checkout is mounted at the stage's `WORKDIR`, so `slipfork exec` and
-`slipfork shell <target>` see your edits immediately. An explicit `WORKDIR` under `/project` keeps that mount.
+With `dev`, the image's live build context is mounted at the stage's `WORKDIR`, so `slipfork exec` and
+`slipfork shell <target>` see your edits immediately. A root-context image keeps the checkout bind under a `/project` `WORKDIR`; a subfolder context (`image api ./api`) is mounted at its `WORKDIR` even when that is `/project`.
 
 The mount shows your checkout's **host** ownership and modes. A service with a strict writability
 check refuses a group-writable tree, so run this in the checkout when that happens:
