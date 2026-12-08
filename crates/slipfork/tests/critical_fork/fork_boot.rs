@@ -193,11 +193,12 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         "feat-auth--demo",
     );
     println!(
-        "measured spawn -> fork first 200: {:?}",
-        fork_started.elapsed()
+        "measured spawn -> fork first 200: {:?} (snapshot_ms={})",
+        fork_started.elapsed(),
+        fork_reply["snapshot_ms"]
     );
 
-    // Warm-up + three samples. Slipfork's own CoW snapshot is `< 500ms` per sample; the honest
+    // Warm-up + three samples. Each sample reports `snapshot_ms` and asserts the fork is a CoW subvolume; the honest
     // end-to-end gate for the 8-pod spawn-to-first-200 is `< 8.0s` (measured `~5.5s` median on the
     // 4-vCPU droplet) giving 2-vCPU GitHub Actions loop-Btrfs headroom now that the
     // `@uv run`/`@pnpm exec` wrappers are gone. Every sample waits for its 200.
