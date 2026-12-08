@@ -8,8 +8,6 @@ use serde::Serialize;
 
 use super::Palette;
 use super::palette::Verdict;
-use crate::ui::elapsed_text;
-
 use super::row::FailureFacts;
 
 /// Splits an embedded `next: <remedy>` line out of a daemon message.
@@ -30,7 +28,7 @@ pub fn split_remedy(message: &str) -> (String, Option<String>) {
     (lines.join("\n"), remedy)
 }
 
-/// One CLI failure: the stable code, the human message, the one remedy, and optional typed facts.
+/// One CLI failure: the stable code, the human message, and the one remedy.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Failure {
     /// The stable machine code (`ingress-bind`, `usage`, …).
@@ -39,8 +37,6 @@ pub struct Failure {
     pub message: String,
     /// The one `next:` remedy.
     pub next: String,
-    /// Typed settlement facts, when a step produced them.
-    pub facts: Option<FailureFacts>,
     /// Optional typed details inside the `--json` `error` object (`fmt`/`migrate` paths).
     pub details: Option<serde_json::Value>,
 }
@@ -62,7 +58,6 @@ impl Failure {
             code: code.into().trim().to_owned(),
             message: message.into().trim().to_owned(),
             next,
-            facts: None,
             details: None,
         }
     }
@@ -86,31 +81,6 @@ impl Failure {
     ) -> Self {
         let (message, embedded) = split_remedy(&message.into());
         Self::new(code, message, embedded.unwrap_or_else(|| next.into()))
-    }
-
-    /// Builds the one failure a settled step reports, keeping its typed facts.
-    #[must_use]
-    pub fn from_facts(facts: FailureFacts) -> Self {
-        let mut subject = facts.kind.clone();
-        if let Some(target) = facts.target.as_deref().filter(|target| !target.is_empty()) {
-            subject.push(' ');
-            subject.push_str(target);
-        }
-        let mut message = format!("✗ {subject} failed");
-        if let Some(exit_code) = facts.exit_code {
-            message.push_str(&format!(" (exit {exit_code})"));
-        }
-        if !facts.reason.is_empty() {
-            message.push('\n');
-            message.push_str(&facts.reason);
-        }
-        Self {
-            code: facts.code.clone(),
-            message,
-            next: facts.next.clone(),
-            facts: Some(facts),
-            details: None,
-        }
     }
 
     /// The exact `{"error":{"code","message","next"}}` object `--json` emits.
@@ -139,7 +109,7 @@ impl Failure {
 
     /// The exact stderr lines a human reads: `error:` body plus exactly one `next:` remedy.
     #[must_use]
-    pub fn human(&self, palette: Palette, verbose: bool) -> Vec<String> {
+    pub fn human(&self, palette: Palette) -> Vec<String> {
         let mut lines = self.message.lines().filter(|line| !line.trim().is_empty());
         let first = lines.next().unwrap_or("the command failed");
         let mut rows = Vec::new();
@@ -158,12 +128,6 @@ impl Failure {
             for line in lines {
                 rows.push(palette.error(line));
             }
-        }
-        if verbose && let Some(runtime) = self.facts.as_ref().and_then(|facts| facts.runtime_ms) {
-            rows.push(format!(
-                "  runtime: {}",
-                palette.meta(&elapsed_text(runtime))
-            ));
         }
         let next = self.next.lines().next().unwrap_or_default().trim();
         if !next.is_empty() {
@@ -237,7 +201,7 @@ mod tests {
             "build `api` failed at `RUN apt-get update`: expired metadata",
             "slipfork logs -r 3f9c21",
         )
-        .human(Palette::new(false), false);
+        .human(Palette::new(false));
         assert_eq!(
             rows,
             vec![
@@ -255,7 +219,7 @@ mod tests {
             "cannot bind 127.0.0.1:80",
             "use another port",
         )
-        .human(Palette::new(true), false);
+        .human(Palette::new(true));
         assert_eq!(
             rows,
             vec![
@@ -273,7 +237,7 @@ mod tests {
                 "✗ RUN api failed (exit 3)",
                 "slipfork logs -r abc123"
             )
-            .human(Palette::new(false), false),
+            .human(Palette::new(false)),
             vec![
                 "✗ RUN api failed (exit 3)".to_owned(),
                 "next: slipfork logs -r abc123".to_owned(),
@@ -290,7 +254,7 @@ mod tests {
         );
         assert_eq!(failure.next, "inspect `host.boot.log`");
         assert_eq!(
-            failure.human(Palette::new(false), false),
+            failure.human(Palette::new(false)),
             vec![
                 "error: the supervisor exited".to_owned(),
                 "next: inspect `host.boot.log`".to_owned(),
@@ -309,6 +273,26 @@ mod tests {
         assert_eq!(
             value["error"]["message"],
             "the supervisor exited\ninspect `host.boot.log`"
+        );
+    }
+
+    #[test]
+    fn the_json_projection_drops_the_typed_glyph_and_keeps_the_body() {
+        let value = Failure::new(
+            "build",
+            "✗ RUN api failed (exit 3)\nno such file",
+            "slipfork logs -r abc123",
+        )
+        .json();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "error": {
+                    "code": "build",
+                    "message": "RUN api failed (exit 3)\nno such file",
+                    "next": "slipfork logs -r abc123",
+                }
+            })
         );
     }
 
@@ -332,7 +316,7 @@ mod tests {
         );
     }
 
-    fn facts(runtime_ms: Option<u64>) -> FailureFacts {
+    fn facts() -> FailureFacts {
         FailureFacts {
             code: "build".to_owned(),
             kind: "RUN".to_owned(),
@@ -342,48 +326,13 @@ mod tests {
             exit_code: Some(3),
             run_id: Some("abc123".to_owned()),
             reason: "no such file".to_owned(),
-            runtime_ms,
             next: "slipfork logs -r abc123".to_owned(),
         }
     }
 
     #[test]
-    fn from_facts_renders_the_glyph_exit_and_reason() {
-        let failure = Failure::from_facts(facts(Some(1_200)));
-        assert_eq!(
-            failure.human(Palette::new(false), false),
-            vec![
-                "✗ RUN api failed (exit 3)".to_owned(),
-                "no such file".to_owned(),
-                "next: slipfork logs -r abc123".to_owned(),
-            ]
-        );
-        assert_eq!(
-            failure.json()["error"]["message"],
-            "RUN api failed (exit 3)\nno such file",
-            "the json projection drops the typed glyph and keeps the body"
-        );
-        assert_eq!(failure.json()["error"]["code"], "build");
-        assert_eq!(failure.json()["error"]["next"], "slipfork logs -r abc123");
-    }
-
-    #[test]
-    fn verbose_adds_exactly_one_runtime_line_before_the_remedy() {
-        let failure = Failure::from_facts(facts(Some(1_200)));
-        let plain = failure.human(Palette::new(false), false);
-        let verbose = failure.human(Palette::new(false), true);
-        assert_eq!(verbose.len(), plain.len() + 1, "{verbose:?}");
-        let runtime = verbose
-            .iter()
-            .position(|line| line.starts_with("  runtime: "))
-            .expect("the verbose detail line");
-        assert_eq!(runtime, verbose.len() - 2, "runtime sits before next:");
-        assert_eq!(verbose.last(), plain.last(), "same one remedy line");
-    }
-
-    #[test]
     fn boot_lines_project_one_verdict_and_one_indented_next() {
-        let rows = facts(None).boot_lines("RUN", None, false, false, Palette::new(false));
+        let rows = facts().boot_lines("RUN", None, false, false, Palette::new(false));
         assert_eq!(
             rows,
             vec![
@@ -402,7 +351,7 @@ mod tests {
 
     #[test]
     fn boot_lines_add_the_dim_runtime_row_before_the_remedy_only_under_verbose() {
-        let rows = facts(None).boot_lines(
+        let rows = facts().boot_lines(
             "RUN",
             Some("apt-get install -y blastit"),
             false,
@@ -417,7 +366,7 @@ mod tests {
                 "  next: slipfork logs -r abc123".to_owned(),
             ]
         );
-        let plain = facts(None).boot_lines(
+        let plain = facts().boot_lines(
             "RUN",
             Some("apt-get install -y blastit"),
             false,
@@ -432,7 +381,7 @@ mod tests {
 
     #[test]
     fn boot_lines_color_the_verdict_red_and_the_remedy_cyan() {
-        let rows = facts(None).boot_lines("RUN", None, false, false, Palette::new(true));
+        let rows = facts().boot_lines("RUN", None, false, false, Palette::new(true));
         assert!(rows[0].contains("\u{1b}[31m✗"), "{rows:?}");
         assert!(rows[0].contains("\u{1b}[31mfailed"), "{rows:?}");
         assert!(
@@ -447,7 +396,7 @@ mod tests {
 
     #[test]
     fn boot_lines_a_step_less_failure_carries_its_reason_on_the_verdict() {
-        let mut facts = facts(None);
+        let mut facts = facts();
         facts.exit_code = None;
         facts.reason = "Dockerfile:2: instruction appears before any `FROM`".to_owned();
         let rows = facts.boot_lines("image", None, true, false, Palette::new(false));
@@ -472,7 +421,6 @@ mod tests {
             exit_code: None,
             run_id: None,
             reason: String::new(),
-            runtime_ms: None,
             next: String::new(),
         };
         assert_eq!(

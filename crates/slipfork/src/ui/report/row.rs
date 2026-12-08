@@ -404,8 +404,6 @@ pub struct FailureFacts {
     pub run_id: Option<String>,
     /// The one-line reason.
     pub reason: String,
-    /// Wall time in milliseconds.
-    pub runtime_ms: Option<u64>,
     /// The one `next:` remedy.
     pub next: String,
 }
@@ -450,9 +448,6 @@ impl FailureFacts {
                         .map(str::to_owned)
                 })
                 .unwrap_or_default(),
-            runtime_ms: event["runtime_ms"]
-                .as_u64()
-                .or_else(|| event["elapsed_ms"].as_u64()),
             // The owner's remedy beats the generic replay: `next:` names the one real fix.
             next: event["next"]
                 .as_str()

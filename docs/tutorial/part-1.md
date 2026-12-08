@@ -106,6 +106,20 @@ image api api {
 
 The `image api api` block builds the Dockerfile in `api/`, and `service web` is the one process the world runs. The `@uv` step runs once before the boot command, so a new dependency needs a restart, not a rebuild.
 
+!!! info "Why `@uv` and not just `uv`?"
+
+    The `@` is what turns on Slipfork's managed install. Boot shows it as its own `setup uv sync` row, which you will see in a moment, and the step gives you this:
+
+    * It installs from `uv.lock` into the world's own environment, never into your `.venv` ([part 2](part-2.md) explains why).
+    * It runs once per image, so every service on that image shares it.
+    * It is stamped: an unchanged lockfile shows `up to date` and costs almost nothing, and a changed one re-runs only that step.
+    * A fork starts with the install already done ([part 5](part-5.md) shows the `up to date` row).
+    * `@uv run uvicorn` then starts the program straight from that environment.
+
+    A plain `uv run` still works in a `run:` line, but it is just a command, with no managed install step and no stamp.
+
+    The `@` is not specific to uv. Slipfork manages `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go` and `@cargo` the same way, and part 3 uses `@pnpm` for the front.
+
 Your project should now look like:
 
 ```text
@@ -144,17 +158,17 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/3] image  api      cached  29ms
+✓ [1/3] image  api      cached  13ms
 → [2/3] setup  uv sync  running
   ┃ Using CPython 3.14.10 interpreter at: /usr/local/bin/python3.14
   ┃ Creating virtual environment at: /opt/slipfork/venv
-  ┃ Resolved 15 packages in 3ms
+  ┃ Resolved 15 packages in 4ms
   ┃    Building api @ file:///project
   ┃       Built api @ file:///project
   ┃ Downloading pydantic-core (2.2MiB)
   ┃  Downloaded pydantic-core
-  ┃ Prepared 15 packages in 243ms
-  ┃ Installed 15 packages in 73ms
+  ┃ Prepared 15 packages in 224ms
+  ┃ Installed 15 packages in 164ms
   ┃  + annotated-doc==0.0.7
   ┃  + annotated-types==0.8.0
   ┃  + anyio==4.16.0
@@ -170,13 +184,13 @@ $ slipfork up
   ┃  + typing-extensions==4.16.0
   ┃  + typing-inspection==0.4.5
   ┃  + uvicorn==0.56.0
-✓ [2/3] setup  uv sync  ready  1.4s
+✓ [2/3] setup  uv sync  ready  1.3s
 → [3/3] start  web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ INFO:     Started server process [1]
   ┃ INFO:     Waiting for application startup.
   ┃ INFO:     Application startup complete.
   ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.3s
+✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.5s
 ✓ Ready -> http://notes.localhost
 ```
 

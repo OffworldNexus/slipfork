@@ -148,7 +148,7 @@ pub(crate) fn step_frame(image: &str, event: &StepEvent<'_>) -> Value {
 /// Adds the typed facts a failure envelope needs: the instruction that ran, its source line, the
 /// child exit code, exactly one `next:`, and the `-v`-only plumbing kept out of `message`.
 ///
-/// [`FailureFacts::from_event`] derives `target`, `at`, the run id, and the runtime from this same
+/// [`FailureFacts::from_event`] derives `target`, `at`, and the run id from this same
 /// frame once; this function only merges the store-derived phase, reason, and exit code, then
 /// writes the envelope back.
 pub(crate) fn failure_facts(
@@ -297,7 +297,6 @@ mod tests {
                 "exit_code": 3,
                 "run_id": "abc123",
                 "reason": "",
-                "runtime_ms": 1200,
                 "next": "slipfork logs -r abc123",
             })
         );
