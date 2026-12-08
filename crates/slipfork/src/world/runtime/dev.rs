@@ -54,21 +54,23 @@ impl DevMount {
     /// The in-pod `node_modules` of the install whose lockfile sits in `lockdir`, a
     /// checkout-relative directory (`.` for the root).
     ///
-    /// A lockfile inside a subfolder context follows the context into the pod. A root context keeps
-    /// the checkout path on purpose: its checkout bind already is the context, and the overlay rule
-    /// never touches it. A lockfile above a subfolder context keeps its checkout path while no
-    /// overlay hides that path; when one does, the install would land inside the context, so it is
-    /// refused with a remedy.
+    /// A lockfile inside the context follows the context into the pod: at the overlaid `WORKDIR`
+    /// when an overlay shows the context there (`/app` for a root context), at the checkout path
+    /// otherwise. Every lockfile of a root context sits inside it. A lockfile above a subfolder
+    /// context keeps its checkout path while no overlay hides that path; when one does, the install
+    /// would land inside the context, so it is refused with a remedy.
     fn pod_node_target(&self, lockdir: &str) -> Result<String, String> {
         let checkout = node_mount_target(lockdir);
-        if self.context_rel.is_empty() {
-            return Ok(checkout);
-        }
         let dir = match lockdir.trim_matches('/') {
             "." => "",
             dir => dir,
         };
-        if let Some(inside) = strip_dir(dir, &self.context_rel) {
+        let inside = if self.context_rel.is_empty() {
+            Some(dir)
+        } else {
+            strip_dir(dir, &self.context_rel)
+        };
+        if let Some(inside) = inside {
             let base = self.context_at();
             let dir = if inside.is_empty() {
                 base
@@ -101,12 +103,10 @@ pub(super) fn node_target(dev: Option<&DevMount>, lockdir: &str) -> Result<Strin
 }
 
 /// The host directory a pod path resolves to, when this pod has one. An overlay backs its
-/// destination and everything beneath it with the live context; the checkout bind backs `/project`
-/// for the rest. A root context maps the checkout alone, on purpose: its checkout bind is the
-/// context, and no overlay is ever consulted for it, so a root-context pod keeps exactly the mapping
-/// it always had.
+/// destination and everything beneath it with the live context (a root context's overlays sit beside
+/// `/project`, never over it); the checkout bind backs `/project` for the rest.
 pub(super) fn host_path(dev: Option<&DevMount>, project: &Path, pod: &str) -> Option<PathBuf> {
-    if let Some(mount) = dev.filter(|mount| !mount.context_rel.is_empty())
+    if let Some(mount) = dev
         && let Some(inside) = mount.overlays.iter().find_map(|dest| strip_dir(pod, dest))
     {
         return Some(under(&mount.context, inside));

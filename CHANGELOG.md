@@ -22,6 +22,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   other entry remains.
 - `slipfork ps` inside a fork prints the row as `<fork>--<root>`, the world id, not the bare
   checkout name.
+- A dev image built from the project root whose Dockerfile sets `WORKDIR /app` installs its
+  `node_modules` into the world, like every other dev image, instead of letting the pod's `pnpm
+  install` rewrite your checkout's `node_modules`.
 
 ### Changed
 
