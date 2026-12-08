@@ -62,10 +62,17 @@ Each `image` declares a rootfs and encloses the `service`s and hooks that run in
 | Form | Meaning |
 | :--- | :--- |
 | `image api . { ... }` | Build `<dir>/Dockerfile` natively |
+| `image api { ... }` | Build `./api`, the folder named after the id; that folder is the default `workdir`; a missing folder is refused statically, before any pod starts |
 | `image api ./backend { ... }` | Build in `./backend`; that directory is the default `workdir` |
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull OCI layers over HTTPS |
 | `arg KEY = <expr>` | Build-time value; `secret(...)` is rejected statically |
 | `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads them (see §5) |
+
+With no folder, `image <id> { ... }` builds `./<id>`, the folder named after the id relative to the Forkfile's directory, with no fallback or search. An id never contains `/` or `..`, so `./<id>` is always a direct child of the Forkfile's directory.
+
+A missing `./<id>`, or a file at that path, is refused statically, before any pod starts, on the `<id>` token with `Forkfile:<line>:<col>` and one `next:` line: `next: create ./<id>, or name the folder: image <id> <dir> {`. `slipfork fmt` keeps the implicit form.
+
+The folder test runs wherever the project directory is known, so every command that opens a project refuses a missing folder; `slipfork fmt` and `slipfork features` only read the file and never refuse a missing folder. A folder without a `Dockerfile` is not refused here; it fails at build exactly as `image api .` does.
 
 `arg` expressions read the same flat symbol namespace as `env`, so a service's running port flows straight into the `Dockerfile`:
 
@@ -99,7 +106,7 @@ A service's `port` must be declared unconditionally in its body; a `port` inside
 
 With `dev`, a Dockerfile-built image overlays its live build context at the target stage's effective `WORKDIR` and at any distinct whole-context `COPY`/`ADD` destination, so `slipfork exec` and `slipfork shell <target>` see host edits immediately. A root-context image (`image notes .`) keeps its checkout bind (the `/project` bind of the checkout) under a `WORKDIR` at `/project`.
 
-A subfolder context (`image api ./api`) is overlaid at its `WORKDIR` even when that is `/project`, so `/project` shows `api/`'s files. Only a `WORKDIR` already at `/project/api`, or beneath it, needs no overlay, and an overlay at `/project` hides the checkout bind there.
+The overlay always uses the resolved context: a subfolder context (`image api ./api`, or the implicit `image api`, which resolves to `./api`) is overlaid at its `WORKDIR` even when that is `/project`, so `/project` shows `api/`'s files. Only a `WORKDIR` already at `/project/api`, or beneath it, needs no overlay, and an overlay at `/project` hides the checkout bind there.
 
 A stage that never sets `WORKDIR` still runs from `/`, which cannot be overlaid, so a `dev` boot refuses before any pod starts (one line + `next:`). A build context outside the checkout refuses the same way.
 

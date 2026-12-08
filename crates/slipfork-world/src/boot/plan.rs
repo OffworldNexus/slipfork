@@ -68,11 +68,11 @@ impl PlanBuilder<'_> {
             TopItem::Image(image) => {
                 self.images.push(ImageNode {
                     id: image.id.clone(),
-                    directory: image_directory(image),
+                    directory: image.context_dir(),
                     dockerfile: image_dockerfile(image),
                     from: match &image.source {
                         ImageSource::From(reference) => Some(reference.clone()),
-                        ImageSource::Dir(_) => None,
+                        ImageSource::Dir(_) | ImageSource::Implicit => None,
                     },
                     line: image.span.line(),
                 });
@@ -254,12 +254,6 @@ fn collect_service_run<'a>(
         ServiceItem::Run(hook) => *run = Some(hook),
         _ => {}
     });
-}
-fn image_directory(image: &Image) -> PathBuf {
-    match &image.source {
-        ImageSource::Dir(directory) => PathBuf::from(directory),
-        ImageSource::From(_) => PathBuf::from("."),
-    }
 }
 fn image_dockerfile(image: &Image) -> Option<PathBuf> {
     image.body.items.iter().find_map(|item| match item {

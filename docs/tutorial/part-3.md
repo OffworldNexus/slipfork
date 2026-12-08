@@ -66,7 +66,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image api api {
+image api {
     use env common
 
     service web {
@@ -79,7 +79,7 @@ image api api {
     }
 }
 
-image front front {
+image front {
     # the API's address inside the world; the server load reads it at runtime
     env {
         API_URL = web.url

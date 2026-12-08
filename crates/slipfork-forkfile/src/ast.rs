@@ -216,8 +216,12 @@ ast_eq!(Image { id, source, body });
 /// The image rootfs source.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImageSource {
+    /// `image <id> <dir> { ... }`: the build context is the declared folder.
     Dir(String),
+    /// `image <id> from <ref> { ... }`: OCI layers pulled over HTTPS.
     From(String),
+    /// `image <id> { ... }`: the build context is `./<id>`, with no fallback or search.
+    Implicit,
 }
 
 /// A declaration inside an `image` block.

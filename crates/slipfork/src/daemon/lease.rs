@@ -127,14 +127,18 @@ pub(crate) fn compile(project: &Path) -> Result<(Forkfile, FeatureSet, WorldPlan
             ),
         )
     })?;
-    let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
+    let checked = slipfork_forkfile::compile_in(&source, project).map_err(|diagnostics| {
         let diagnostic = diagnostics.first();
         Failure::new(
             "invalid-forkfile",
             format!(
-                "Forkfile:{}: {}\nnext: fix the first error, then retry `slipfork up`",
+                "Forkfile:{}:{}: {}\nnext: {}",
                 diagnostic.map_or(0, |item| item.span.line()),
-                diagnostic.map_or("the Forkfile is invalid", |item| item.message.as_str())
+                diagnostic.map_or(0, |item| item.span.col()),
+                diagnostic.map_or("the Forkfile is invalid", |item| item.message.as_str()),
+                diagnostic.map_or("fix the Forkfile, then retry `slipfork up`", |item| item
+                    .next
+                    .as_str())
             ),
         )
     })?;

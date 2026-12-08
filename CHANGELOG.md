@@ -15,6 +15,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `up` keeps `.slipfork/` and `.forks/` out of `git status`: inside a git work tree it appends
   `/.slipfork/` and `/.forks/` to `.git/info/exclude` once, never touches `.gitignore`, and an
   unwritable exclude file prints one note instead of failing the boot.
+- `image <id> { ... }` with no folder now builds `./<id>`; a missing or non-directory `./<id>` is
+  refused with `Forkfile:line:col` and a `next:` line. `image api .` and `image api ./backend` are
+  unchanged. `up` and `open` errors on an invalid `Forkfile` now show the column and the diagnostic's
+  own `next:`.
 
 ### Fixed
 

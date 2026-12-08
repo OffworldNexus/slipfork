@@ -73,6 +73,15 @@ pub fn compile(source: &str) -> Result<CheckedForkfile, Diagnostics> {
     check(&document).map_err(|(_, diagnostics)| diagnostics)
 }
 
+/// [`compile`] plus the folder test: every implicit `image <id>` needs `./<id>` to be a folder under
+/// `project`. Callers that know the project directory use this, so a missing folder refuses before
+/// any pod starts; [`compile`], `fmt`, and `features` never read the disk.
+pub fn compile_in(source: &str, project: &std::path::Path) -> Result<CheckedForkfile, Diagnostics> {
+    let checked = compile(source)?;
+    image::refuse_missing_folders(&checked.document, project)?;
+    Ok(checked)
+}
+
 /// Renders a parsed document canonically.
 #[must_use]
 pub fn format(doc: &Forkfile) -> String {

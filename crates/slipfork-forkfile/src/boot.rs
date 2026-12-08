@@ -399,10 +399,7 @@ struct Planner<'a> {
 
 impl Planner<'_> {
     fn image(&mut self, image: &Image) {
-        let directory = match &image.source {
-            ImageSource::Dir(dir) => clean(Path::new(dir)),
-            ImageSource::From(_) => PathBuf::from("."),
-        };
+        let directory = clean(&image.context_dir());
         self.image_items(&image.id, &directory, &image.body.items);
     }
 
@@ -534,7 +531,7 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
     }
 }
 
-fn clean(path: &Path) -> PathBuf {
+pub(crate) fn clean(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
