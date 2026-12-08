@@ -53,7 +53,7 @@ permissions:
     resource: "git push origin --delete ci/*"
     effect: allow
   - action: shell
-    resource: "git push origin --delete ci/* *"
+    resource: "git push origin --delete ci/* ?*"
     effect: deny
   - action: shell
     resource: "gh repo edit --description *"
