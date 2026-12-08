@@ -161,7 +161,7 @@ When state cannot be honest, `ps` names the one real problem instead of inventin
 
 A `!` row sits directly under its world header, live pods keep their `running` rows, and no `orphaned` row is fabricated. A stopped fork row is directly usable with `slipfork up <fork>` or `slipfork drop <fork>`.
 
-A root whose checkout is gone is settled by its store, and only `drop` deletes data:
+A root whose checkout is gone is settled by its store, and only `drop` and `gc` (§5) delete data:
 
 - **Store absent:** `slipfork down <world>` removes the row and prints `✓ Removed <world> (checkout and store gone)`.
 - **Store still on Btrfs:** `slipfork down <world>` stops it, keeps the row and its data, and prints `next: restore the checkout, or run \`slipfork drop <world>\` to delete it and its data`.
@@ -218,6 +218,55 @@ A failed `fork` rolls back atomically: it stops its supervisor and pods and drop
 
 `drop` is a single-node splice: in `salut ← bonjour ← test1`, dropping `bonjour` re-parents `salut` onto `test1` in the same transaction, so the next `ps` reads `salut ← test1`, `merci ← salut ← test1` keeps serving `200 OK`, and only `bonjour`'s subvolumes are destroyed.
 
+### `gc`: sweep every gone-checkout world and the unused image cache
+
+`slipfork gc [--dry-run]` is `drop` in bulk plus a cache sweep, so one command clears what a deleted checkout left behind (the `! checkout missing` rows of §3).
+
+```text
+$ slipfork gc --dry-run
+• would delete worlds (2)
+  ○ feat-auth   fork  ~/demo/.forks/feat-auth  checkout missing
+  ○ old-demo    root  ~/old-demo               checkout missing, 1 fork
+• would clear image nodes (14)
+  #3f9c21a07b44  step  RUN pnpm install
+  …
+• would restart cold (1)
+  ○ api-old     root  ~/api-old                stopped, its image nodes are cleared
+• kept (1)
+  ● api  running
+✓ Dry run: 2 worlds and 14 image nodes would go; nothing was changed
+  next: slipfork gc
+
+$ slipfork gc
+✓ [1/2] worlds  deleted 2 (3 rows, forks and data)  0.9s
+✓ [2/2] nodes   cleared 14  0.4s
+✓ Collected 2 worlds and 14 image nodes
+```
+
+!!! warning "`gc` deletes data and never asks"
+    Run `slipfork gc --dry-run` first: it is the only safety valve, because `gc` never prompts, on a TTY or not.
+
+**Worlds.** `gc` deletes the data, pods and ledger rows of every stopped (or broken) fork or root whose checkout is gone, by the same code and the same refusals as `drop`.
+
+- **Never touched:** a running world, a root with an active fork or a fork whose checkout still exists, a fork whose checkout lives outside its gone root, and a family on an unusable store (not Btrfs, unreadable, or its disk unmounted). Each is listed under `kept` with its reason, and `gc` goes on with the rest.
+- **Not `drop`'s job:** a root or fork that still has a checkout is never a candidate, so `gc` has no `-f` and never discards uncommitted work.
+- **Same result as `down`:** a stopped row whose store is wholly absent is forgotten with nothing to delete.
+
+**Image nodes.** `gc` then clears every `<store>/snapshots/` node no running world uses, with zero grace instead of the `24h` window of §6.3.
+
+!!! info "A stopped world with a checkout restarts cold"
+    Its image and seed nodes are cleared too, so its next `up` rebuilds them. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, says so, and still deletes the worlds.
+
+**Rows.** Every phase streams as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. `--dry-run` prints no `[step/total]` rows: it lists worlds and image nodes in two separate sections, then `kept`, then one `✓ Dry run:` verdict, and touches no row, subvolume, pod directory, lease or node.
+
+**Output rules.**
+
+- **No colour off a TTY:** `NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[`; `running` is green, `checkout missing` yellow, node keys are the dimmed 12-char digest, and the table widths are measured from the visible text.
+- **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`.
+- **`--json`:** pure JSON, no ANSI, `{"dry_run":bool,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}],"nodes":[{"key","kind"}],"cold":["<world>"],"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes_skipped":bool,"elapsed_ms":N}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
+- **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
+- **Remedies:** a store refusal prints one `next:` line per `drop`; a lock-skipped sweep prints `next: slipfork gc` once the boot ends.
+
 ## 6. Unified real-PTY `shell`, `logs`, `doctor` and the daily verbs
 
 `slipfork shell <target>` is the only interactive entry point for every pod (`<target>` required; `clap` exits `2` when omitted). Services and images attach a real PTY `/bin/bash` (`(<world>:<target>) \w$ `) or `/bin/sh`, postgres runs `psql`, valkey runs `valkey-cli`, and `s3` buckets fail closed on stderr with exit `1`.
@@ -264,8 +313,9 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | Command | Behaviour |
 | :--- | :--- |
 | `slipfork up [TARGET] [--no-cache]` | Boot the project, `<project>/.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
-| `slipfork down [TARGET]` | Stop the project's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` deletes it) |
+| `slipfork down [TARGET]` | Stop the project's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` or `gc` deletes it) |
 | `slipfork drop <root>` | Delete a root whose checkout is gone, with its forks, Btrfs data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
+| `slipfork gc [--dry-run]` | Delete every stopped gone-checkout world as `drop` would, then clear image nodes no running world uses (§5); `--dry-run` lists both and changes nothing |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service of the project's world through the append-only status line |
 | `slipfork logs [-f] [-a] [-t] [--since <ms>] [--until <ms>] [--last <N>] [targets]...` | Services by default; `-a` adds images and resources; several targets merge in timestamp order; `--last N` tails rendered lines and `-f` implies 20 unless explicit |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one catalog run (`#<id>` accepted) with local wall-clock rows, `│`/`┃` gutters, and one verdict; bare `-r` means `failed` |
@@ -303,8 +353,8 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 ## 7. Terminal gate split and `--json`
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
-- **Plan frame:** `up`, `restart`, `fork`, `down`, and `drop` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
+- **Plan frame:** `up`, `restart`, `fork`, `down`, `drop`, and `gc` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs
@@ -336,7 +386,7 @@ flowchart LR
 
 ### 9.1 Vocabulary: `Report`, `Row`, and `Outcome`
 
-A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Option<String> }`, where `Verdict` pairs `Outcome::Ok` with a closed `VerdictKind::{Ready, Forked, Restarted, Stopped, Dropped, Built, Pulled, Set, Unset, LoggedIn}` (green `32`) or `Outcome::Failed`/`Refused` with `Failure`, and each `Section` pairs an optional header with ordered `Entry` items (`Row`, `Stream { indent, stream, line, ts_ms }`, non-`-v` `Notice { stream, text }`, or `-v` `Note(String)`). Each `Row` carries `{ level, counter, keyword, target, state: Outcome, command, timing, id }` (`level` is `Outer` `[i/n]`, `Inner` indented `n/N` substep without target, or `Tree` branch); **both `icon` and the state word/SGR derive strictly from `Outcome`**, never a free string:
+A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Option<String> }`, where `Verdict` pairs `Outcome::Ok` with a closed `VerdictKind::{Ready, Forked, Restarted, Stopped, Dropped, Collected, Built, Pulled, Set, Unset, LoggedIn}` (green `32`) or `Outcome::Failed`/`Refused` with `Failure`, and each `Section` pairs an optional header with ordered `Entry` items (`Row`, `Stream { indent, stream, line, ts_ms }`, non-`-v` `Notice { stream, text }`, or `-v` `Note(String)`). Each `Row` carries `{ level, counter, keyword, target, state: Outcome, command, timing, id }` (`level` is `Outer` `[i/n]`, `Inner` indented `n/N` substep without target, or `Tree` branch); **both `icon` and the state word/SGR derive strictly from `Outcome`**, never a free string:
 
 | `Outcome` variant | Icon & SGR | State word & SGR | Contract |
 | :--- | :--- | :--- | :--- |
