@@ -50,7 +50,9 @@ def glob(pat, val):
     rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pat)
     if re.fullmatch(rx, val, re.DOTALL):
         return True
-    return pat.endswith(" *") and val == pat[:-2]
+    # a trailing " *" makes the arguments optional, and the `*` before it still matches, so
+    # `git push origin --delete ci/* *` also matches the bare `git push origin --delete ci/x`
+    return pat.endswith(" *") and glob(pat[:-2], val)
 
 
 user_config = Path.home() / ".config/opencode/opencode.json"
@@ -164,7 +166,14 @@ CASES = {
         ("gh repo edit --add-topic btrfs", A),
         ("gh issue close 10 --reason completed", A),
         ("echo on > .opencode/state/AUTOPILOT", A),
+        ("git push origin --delete ci/92-archive-probe", A),
         ("git push origin --delete ci/x develop", D),
+        ("git push origin --delete ci/x --force", D),
+        ("git push origin --delete develop", D),
+        ("git push origin --delete main", D),
+        ("git push origin --delete release/0.2.0", D),
+        ("git push origin --delete 42-fork-gc", D),
+        ("git push origin --delete cix", D),
         ("git push -u origin release/0.3.0 -f", D),
         ("git push -u origin release/0.3.0 --force", D),
         ("git branch -D develop", D),
