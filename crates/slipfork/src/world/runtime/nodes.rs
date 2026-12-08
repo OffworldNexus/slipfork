@@ -13,7 +13,7 @@ use slipfork_forkfile::{NODE_CACHE_DIR, NODE_POD_ENV, node_env_name, node_tool_f
 use slipfork_world::{Bind, BindSource, BootStep, PodEnv, StoreLayout, WorldEngine, WorldName};
 
 use super::WorldRuntime;
-use super::dev::{DevMount, host_path, node_target};
+use super::dev::{DevMount, node_target, overmount_point};
 use super::helpers::upsert_env;
 
 /// The fix for a node install pnpm refused because a dependency's build script is not allowed. pnpm
@@ -155,15 +155,7 @@ impl WorldRuntime {
                 .ensure_env(&self.world, &node_env_name(owner, dir))
                 .map_err(|error| error.to_string())?;
             let target = node_target(dev, dir)?;
-            let point = host_path(dev, &self.project, &target).ok_or_else(|| {
-                format!(
-                    "no host directory backs `{target}`\nnext: keep the node install's directory inside the checkout"
-                )
-            })?;
-            if fs::symlink_metadata(&point).is_err() {
-                fs::create_dir(&point)
-                    .map_err(|error| format!("create `{}`: {error}", point.display()))?;
-            }
+            overmount_point(dev, &self.project, &target)?;
             binds.push(Bind {
                 source: BindSource::Host(env),
                 destination: target,

@@ -149,6 +149,21 @@ fn a_root_context_keeps_the_checkout_path_while_no_overlay_moves_it() {
     );
 }
 
+/// The context's `.venv` is masked wherever a pod can reach it: at every overlay, and at the
+/// checkout path unless an overlay hides it. No dev mount masks nothing.
+#[test]
+fn the_context_venv_is_masked_at_every_path_a_pod_can_reach_it() {
+    let hidden = mount("/project", "api", "/var/tmp/demo/api", &["/project"]);
+    assert_eq!(hidden.venv_targets(), ["/project/.venv"]);
+    let exposed = mount("/project/api", "api", "/var/tmp/demo/api", &[]);
+    assert_eq!(exposed.venv_targets(), ["/project/api/.venv"]);
+    let app = mount("/app", "", "/var/tmp/demo", &["/app"]);
+    assert_eq!(app.venv_targets(), ["/app/.venv", "/project/.venv"]);
+    let root = mount("/project", "", "/var/tmp/demo", &[]);
+    assert_eq!(root.venv_targets(), ["/project/.venv"]);
+    assert!(super::venv_targets(None).is_empty());
+}
+
 /// A pod path maps to the context it shows, or to the checkout beneath the bind; a root context
 /// maps only the checkout, exactly as it always did.
 #[test]

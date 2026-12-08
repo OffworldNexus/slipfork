@@ -4,14 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use slipfork_forkfile::{EnvRefs, PrequelTool};
+use slipfork_forkfile::{EnvRefs, PrequelTool, UV_PROJECT_VENV};
 use slipfork_world::{
     Bind, BootFailure, BootStep, Dirtiness, PodEnv, PodSpec, Stream, WorldEngine, control,
     write_bundle,
 };
 
 use super::WorldRuntime;
-use super::dev::DevMount;
+use super::dev::{DevMount, overmount_point, venv_targets};
 use super::helpers::{dev_binds, env_bind, merge_env, upsert_env};
 use super::nodes::node_env_ready;
 use super::rootfs::venv_python_ready;
@@ -158,7 +158,11 @@ impl WorldRuntime {
                 .engine
                 .ensure_env(&self.world, image)
                 .map_err(|error| error.to_string())?;
-            binds.push(env_bind(&env));
+            binds.push(env_bind(&env, UV_PROJECT_VENV));
+            for target in venv_targets(dev) {
+                overmount_point(dev, &self.project, &target)?;
+                binds.push(env_bind(&env, &target));
+            }
         }
         binds.extend(self.node_binds(image, dev)?);
         Ok(binds)

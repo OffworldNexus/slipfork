@@ -51,6 +51,20 @@ impl DevMount {
         }
     }
 
+    /// The in-pod paths that show the live context's own `.venv`: under every overlay, plus under
+    /// the checkout bind's path for the context unless an overlay hides that path.
+    fn venv_targets(&self) -> Vec<String> {
+        let exposed = self.exposed();
+        let mut roots = self.overlays.clone();
+        if !roots.iter().any(|dest| strip_dir(&exposed, dest).is_some()) {
+            roots.push(exposed);
+        }
+        roots
+            .into_iter()
+            .map(|root| format!("{root}/.venv"))
+            .collect()
+    }
+
     /// The in-pod `node_modules` of the install whose lockfile sits in `lockdir`, a
     /// checkout-relative directory (`.` for the root).
     ///
@@ -100,6 +114,46 @@ pub(super) fn node_target(dev: Option<&DevMount>, lockdir: &str) -> Result<Strin
         || Ok(node_mount_target(lockdir)),
         |mount| mount.pod_node_target(lockdir),
     )
+}
+
+/// Every in-pod path the live context's `.venv` shows at, or none without a dev mount: a pod's own
+/// env is bound over each so it never reads or writes the host's.
+pub(super) fn venv_targets(dev: Option<&DevMount>) -> Vec<String> {
+    dev.map(DevMount::venv_targets).unwrap_or_default()
+}
+
+/// The host directory an overmount at the in-pod path `pod` covers, created empty when the checkout
+/// has none. Fails when no host directory backs `pod` at all.
+pub(super) fn overmount_point(
+    dev: Option<&DevMount>,
+    project: &Path,
+    pod: &str,
+) -> Result<PathBuf, String> {
+    let point = host_path(dev, project, pod).ok_or_else(|| {
+        format!("no host directory backs `{pod}`\nnext: keep the directory inside the checkout")
+    })?;
+    ensure_mount_point(&point)?;
+    Ok(point)
+}
+
+/// Makes sure `point` is a real directory a bind can cover, creating an empty one when the checkout
+/// has none: the only thing an overmount ever adds to the checkout. A symlink is refused even when
+/// it points at a directory.
+fn ensure_mount_point(point: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(point) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "`{}` is a symlink, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
+            point.display()
+        )),
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(format!(
+            "`{}` is not a directory, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
+            point.display()
+        )),
+        Err(_) => {
+            fs::create_dir(point).map_err(|error| format!("create `{}`: {error}", point.display()))
+        }
+    }
 }
 
 /// The host directory a pod path resolves to, when this pod has one. An overlay backs its
