@@ -18,9 +18,11 @@ use super::super::Failure;
 use super::super::rpc::key_of;
 use super::core::{Core, World};
 use super::plan;
+use super::pty::shell_argv;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
 mod cwd;
+use cwd::PickVerb;
 
 /// Kinds a plain `exec` may target.
 const ANY: &[PsKind] = &[
@@ -115,15 +117,10 @@ impl Core {
                 "no world is running in this project",
             ));
         }
-        let resolve = ExecResolve {
-            declared: plan::exec_targets(&project),
-            running: self.running_pods(&project)?,
-            project,
-            kinds,
-        };
+        let resolve = self.exec_resolve(project, kinds)?;
         // No named target: the cwd names the image (or its one service) exactly as naming it would.
         let picked = match (target, cwd) {
-            (None, Some(cwd)) => Some(resolve.pick_by_cwd(&cwd)?),
+            (None, Some(cwd)) => Some(resolve.pick_by_cwd(&cwd, PickVerb::Exec)?),
             _ => None,
         };
         let target = picked.as_deref().or(target);
@@ -148,6 +145,21 @@ impl Core {
             pod,
             argv,
         }))
+    }
+
+    /// The one lookup both verbs resolve against: the verb's kinds, the world plan's declared
+    /// targets, and the pods the live world runs. A world that answers nothing is refused here.
+    fn exec_resolve(
+        &self,
+        project: PathBuf,
+        kinds: &'static [PsKind],
+    ) -> Result<ExecResolve, Failure> {
+        Ok(ExecResolve {
+            declared: plan::exec_targets(&project),
+            running: self.running_pods(&project)?,
+            project,
+            kinds,
+        })
     }
 
     /// Opens the world stream for one resolved live `exec` target; the caller pumps stdin.
@@ -175,19 +187,60 @@ impl Core {
         Ok((client, stdin))
     }
 
-    /// Resolves one `shell` target into the `exec` payload the daemon relays for a piped stdio.
+    /// Resolves one `shell` request into the `exec` payload that runs it: the named target, or the
+    /// target the cwd picks. The payload carries the shell argv, so `exec` relays it on a PTY or a
+    /// pipe, and a one-off pod runs it when the pick is an image with no service.
     pub(crate) fn shell_exec_params(&mut self, params: &Value) -> Result<Value, Failure> {
         let project = project_param(params)?;
-        let target = target_param(params)?;
         let tty = params.get("tty").and_then(Value::as_bool).unwrap_or(false);
-        let plan = self.shell_plan(&project, target, tty)?;
-        Ok(json!({
-            "project": project,
-            "target": plan.pod,
-            "argv": plan.argv,
-            "stdin": true,
-            "select": "any",
-        }))
+        let mut exec = match params.get("target").and_then(Value::as_str) {
+            Some(target) => {
+                let plan = self.shell_plan(&project, target, tty)?;
+                shell_request(&project, plan.pod, plan.argv)
+            }
+            None => self.shell_by_cwd(project, params, tty)?,
+        };
+        for key in ["tty", "cols", "rows"] {
+            if let Some(value) = params.get(key) {
+                exec[key] = value.clone();
+            }
+        }
+        Ok(exec)
+    }
+
+    /// `shell` with no target: the cwd picks the image exactly as `exec` does. A declared service is
+    /// shelled into as if it were named; an image with no service runs its shell in a one-off pod.
+    fn shell_by_cwd(
+        &mut self,
+        project: PathBuf,
+        params: &Value,
+        tty: bool,
+    ) -> Result<Value, Failure> {
+        let cwd = params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                Failure::new("bad-params", "`cwd` is required when no target is named")
+            })?;
+        let resolve = self.exec_resolve(project, ANY)?;
+        let picked = resolve.pick_by_cwd(&cwd, PickVerb::Shell)?;
+        if resolve.is_service(&picked) {
+            let plan = self.shell_plan(&resolve.project, &picked, tty)?;
+            return Ok(shell_request(&resolve.project, plan.pod, plan.argv));
+        }
+        let world = self.shell_world_name(&resolve.project)?;
+        let argv = shell_argv(&world, &picked, tty);
+        Ok(shell_request(&resolve.project, picked, argv))
+    }
+
+    /// The name of the world a one-off `shell` runs in, which its prompt shows.
+    fn shell_world_name(&mut self, project: &Path) -> Result<String, Failure> {
+        let reply = self.ps()?;
+        world_rows(&reply, project)
+            .next()
+            .map(|world| world.world.clone())
+            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))
     }
 
     /// The ids of the pods the live world's control socket reports running. A booting or absent
@@ -258,6 +311,13 @@ impl ExecResolve {
             }
         }
         ids
+    }
+
+    /// Whether `id` is a declared service, which `shell` attaches to rather than one-off-runs.
+    fn is_service(&self, id: &str) -> bool {
+        self.declared
+            .iter()
+            .any(|decl| decl.kind == PsKind::Service && decl.id == id)
     }
 
     /// A running pod whose id no declared target answers to: the Forkfile dropped its service.
@@ -341,11 +401,15 @@ pub(super) fn project_param(params: &Value) -> Result<PathBuf, Failure> {
         .ok_or_else(|| Failure::new("bad-params", "`project` is required"))
 }
 
-pub(super) fn target_param(params: &Value) -> Result<&str, Failure> {
-    params
-        .get("target")
-        .and_then(Value::as_str)
-        .ok_or_else(|| Failure::new("bad-params", "`target` is required"))
+/// The `exec` payload one `shell` runs: the project, the pod that answers, and the argv it runs.
+fn shell_request(project: &Path, target: String, argv: Vec<String>) -> Value {
+    json!({
+        "project": project,
+        "target": target,
+        "argv": argv,
+        "select": "any",
+        "stdin": true,
+    })
 }
 
 /// The world matching `project`, plus its forks.

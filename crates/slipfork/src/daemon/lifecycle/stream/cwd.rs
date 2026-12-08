@@ -1,4 +1,4 @@
-//! `exec` with no target: the image whose build context holds the cwd names the target.
+//! `exec` and `shell` with no target: the image whose build context holds the cwd names the target.
 //!
 //! The match is pure and component-wise over the cwd's folder under the project checkout, so the
 //! context `front` holds `front/src` and never `frontend`, and the longest context wins. Only an
@@ -15,14 +15,31 @@ use crate::daemon::lifecycle::plan::ExecDecl;
 use crate::ps::PsKind;
 use crate::world::NO_PROJECT_NEXT;
 
+/// The verb a cwd pick refuses for, so each `next:` names the form that verb takes a target in.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PickVerb {
+    Exec,
+    Shell,
+}
+
+impl PickVerb {
+    /// The invocation that names `slot` (`<service>`, `<image>`, or `<target>`) for this verb.
+    fn invocation(self, slot: &str) -> String {
+        match self {
+            Self::Exec => format!("slipfork exec {slot} -- …"),
+            Self::Shell => format!("slipfork shell {slot}"),
+        }
+    }
+}
+
 impl ExecResolve {
-    /// The target id the cwd picks when `exec` names none: the matched image's one service, or the
+    /// The target id the cwd picks when `verb` names none: the matched image's one service, or the
     /// image itself when it declares no service. Several services, a tie, and no match refuse.
-    pub(super) fn pick_by_cwd(&self, cwd: &Path) -> Result<String, Failure> {
+    pub(super) fn pick_by_cwd(&self, cwd: &Path, verb: PickVerb) -> Result<String, Failure> {
         // `project_dir` always returns an ancestor of the cwd, so a cwd outside the checkout is not
-        // reachable from `exec`; it takes the in-project miss's shape rather than an absolute path.
+        // reachable from these verbs; it takes the in-project miss's shape rather than an absolute path.
         let Ok(relative) = cwd.strip_prefix(&self.project) else {
-            return Err(self.no_match(Path::new("")));
+            return Err(self.no_match(Path::new(""), verb));
         };
         let folder = normal_parts(relative);
         let mut depth = 0;
@@ -45,7 +62,7 @@ impl ExecResolve {
             }
         }
         let image = match matches.as_slice() {
-            [] => return Err(self.no_match(relative)),
+            [] => return Err(self.no_match(relative, verb)),
             [only] => *only,
             tied => {
                 let images = sorted(tied.iter().map(|decl| decl.id.clone()).collect());
@@ -53,7 +70,8 @@ impl ExecResolve {
                     "ambiguous-target",
                     "several images share the build context of this folder",
                     &format!(
-                        "run `slipfork exec <image> -- …` with one of: {}",
+                        "run `{}` with one of: {}",
+                        verb.invocation("<image>"),
                         images.join(", ")
                     ),
                 ));
@@ -77,7 +95,8 @@ impl ExecResolve {
                     image.id
                 ),
                 &format!(
-                    "run `slipfork exec <service> -- …` with one of: {}",
+                    "run `{}` with one of: {}",
+                    verb.invocation("<service>"),
                     services.join(", ")
                 ),
             )),
@@ -86,7 +105,7 @@ impl ExecResolve {
 
     /// The refusal for a cwd no image's build context holds: the valid targets, services then
     /// images, each sorted. A project without a `Forkfile` names the missing file's remedy instead.
-    fn no_match(&self, here: &Path) -> Failure {
+    fn no_match(&self, here: &Path, verb: PickVerb) -> Failure {
         if !self.project.join("Forkfile").is_file() {
             return refusal(
                 "no-forkfile",
@@ -111,7 +130,8 @@ impl ExecResolve {
             "run `slipfork status` to inspect the world".to_owned()
         } else {
             format!(
-                "run `slipfork exec <target> -- …` with one of: {}",
+                "run `{}` with one of: {}",
+                verb.invocation("<target>"),
                 targets.join(", ")
             )
         };
@@ -159,6 +179,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::super::{ANY, ExecResolve};
+    use super::PickVerb;
     use crate::daemon::lifecycle::plan::ExecDecl;
     use crate::ps::PsKind;
     use crate::world::NO_PROJECT_NEXT;
@@ -214,7 +235,11 @@ mod tests {
                 image("frontend", Some("frontend")),
             ],
         );
-        let at = |folder: &str| resolve.pick_by_cwd(&dir.path().join(folder)).ok();
+        let at = |folder: &str| {
+            resolve
+                .pick_by_cwd(&dir.path().join(folder), PickVerb::Exec)
+                .ok()
+        };
         assert_eq!(at("front/src").as_deref(), Some("front"));
         assert_eq!(at("frontend").as_deref(), Some("frontend"));
         assert_eq!(at("fronts").as_deref(), Some("root"));
@@ -227,9 +252,38 @@ mod tests {
         let dir = project(true);
         let resolve = resolve_over(dir.path(), vec![image("base", None)]);
         let error = resolve
-            .pick_by_cwd(dir.path())
+            .pick_by_cwd(dir.path(), PickVerb::Exec)
             .expect_err("no folder picks a from image");
         assert_eq!(error.code, "no-target");
+    }
+
+    /// A resource is never a cwd pick: a folder named like one still refuses, and only images count.
+    #[test]
+    fn a_resource_is_never_picked_by_a_folder() {
+        let dir = project(true);
+        let resolve = resolve_over(
+            dir.path(),
+            vec![
+                image("front", Some("front")),
+                ExecDecl {
+                    kind: PsKind::Postgres,
+                    id: "app_db".to_owned(),
+                    image: None,
+                    context: None,
+                },
+            ],
+        );
+        let error = resolve
+            .pick_by_cwd(&dir.path().join("app_db"), PickVerb::Shell)
+            .expect_err("a folder named like a resource picks nothing");
+        assert_eq!(error.code, "no-target");
+        assert!(
+            error
+                .message
+                .ends_with("\nnext: run `slipfork shell <target>` with one of: front"),
+            "the resource is not among the valid targets: {}",
+            error.message
+        );
     }
 
     /// Two images at the same longest context refuse: one line, then the sorted image list.
@@ -241,7 +295,7 @@ mod tests {
             vec![image("right", Some("tie")), image("left", Some("tie"))],
         );
         let error = resolve
-            .pick_by_cwd(&dir.path().join("tie"))
+            .pick_by_cwd(&dir.path().join("tie"), PickVerb::Exec)
             .expect_err("a tie refuses");
         assert_eq!(error.code, "ambiguous-target");
         assert_eq!(error.message.lines().count(), 2, "{}", error.message);
@@ -249,6 +303,26 @@ mod tests {
             error
                 .message
                 .ends_with("\nnext: run `slipfork exec <image> -- …` with one of: left, right"),
+            "{}",
+            error.message
+        );
+    }
+
+    /// `shell` names its refusals in its own form: `slipfork shell <image>`, never `-- …`.
+    #[test]
+    fn a_shell_tie_names_the_shell_form() {
+        let dir = project(true);
+        let resolve = resolve_over(
+            dir.path(),
+            vec![image("right", Some("tie")), image("left", Some("tie"))],
+        );
+        let error = resolve
+            .pick_by_cwd(&dir.path().join("tie"), PickVerb::Shell)
+            .expect_err("a tie refuses");
+        assert!(
+            error
+                .message
+                .ends_with("\nnext: run `slipfork shell <image>` with one of: left, right"),
             "{}",
             error.message
         );
@@ -269,7 +343,7 @@ mod tests {
             ],
         );
         let error = resolve
-            .pick_by_cwd(&dir.path().join("multi"))
+            .pick_by_cwd(&dir.path().join("multi"), PickVerb::Exec)
             .expect_err("several services refuse");
         assert_eq!(error.code, "ambiguous-target");
         assert!(
@@ -279,9 +353,19 @@ mod tests {
             "{}",
             error.message
         );
+        let shell = resolve
+            .pick_by_cwd(&dir.path().join("multi"), PickVerb::Shell)
+            .expect_err("several services refuse for shell too");
+        assert!(
+            shell
+                .message
+                .ends_with("\nnext: run `slipfork shell <service>` with one of: one, two"),
+            "{}",
+            shell.message
+        );
         assert_eq!(
             resolve
-                .pick_by_cwd(&dir.path().join("front"))
+                .pick_by_cwd(&dir.path().join("front"), PickVerb::Shell)
                 .ok()
                 .as_deref(),
             Some("web")
@@ -295,7 +379,7 @@ mod tests {
         let resolve = resolve_over(dir.path(), vec![image("jobs", Some("jobs"))]);
         assert_eq!(
             resolve
-                .pick_by_cwd(&dir.path().join("jobs"))
+                .pick_by_cwd(&dir.path().join("jobs"), PickVerb::Shell)
                 .ok()
                 .as_deref(),
             Some("jobs")
@@ -316,7 +400,7 @@ mod tests {
             ],
         );
         let error = resolve
-            .pick_by_cwd(dir.path())
+            .pick_by_cwd(dir.path(), PickVerb::Exec)
             .expect_err("the root is in no context");
         assert_eq!(error.code, "no-target");
         assert!(
@@ -326,6 +410,16 @@ mod tests {
             "{}",
             error.message
         );
+        let shell = resolve
+            .pick_by_cwd(dir.path(), PickVerb::Shell)
+            .expect_err("the root is in no context for shell too");
+        assert!(
+            shell.message.ends_with(
+                "\nnext: run `slipfork shell <target>` with one of: api, web, base, front"
+            ),
+            "{}",
+            shell.message
+        );
     }
 
     /// Without a `Forkfile` there is no image to pick: the existing no-Forkfile remedy answers.
@@ -334,7 +428,7 @@ mod tests {
         let dir = project(false);
         let resolve = resolve_over(dir.path(), vec![image("front", Some("front"))]);
         let error = resolve
-            .pick_by_cwd(dir.path())
+            .pick_by_cwd(dir.path(), PickVerb::Exec)
             .expect_err("no Forkfile means no pick");
         assert_eq!(error.code, "no-forkfile");
         assert!(

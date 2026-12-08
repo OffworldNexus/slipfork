@@ -189,7 +189,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | Symptom | Remedy |
 | :--- | :--- |
 | `the slipfork daemon did not answer at …` (then `see daemon.log`) | Enable the user service and restart it (the Daemon blocks above) |
-| `` error: `shell` is missing a required argument: `<target>` `` | Name a target; `shell` never runs without one (block below) |
+| `` error: no image's build context holds the project root `` | Run `shell` or `exec` from a folder inside an image's build context, or name the target (block below) |
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then run the doctor (block below) |
 | `the running daemon is … (…); this CLI is …` from `status` or `logs` | Boot again: the boot hands the older daemon over to this build |
 | `upgraded daemon <old> -> <new>` after `slipfork up` | Nothing: this CLI replaced the older daemon and your worlds kept serving |
@@ -214,9 +214,10 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 slipfork doctor
 ```
 
-**Name a target.** `shell` never runs without one.
+**Run it from an image's folder, or name the target.** A folder no build context holds refuses, and a database or cache always takes its name.
 
 ```bash
+cd backend && slipfork shell   # a folder inside the image's build context
 slipfork shell <target>        # a service, image, database or cache name
 ```
 

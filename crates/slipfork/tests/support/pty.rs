@@ -53,15 +53,42 @@ pub struct PtyRun {
     pub screen: Screen,
 }
 
+/// Keystrokes the harness types into the PTY once `ready` holds on the live transcript, so a shell
+/// the child starts can run a probe and exit without a second harness.
+pub struct Typing<'a> {
+    /// Names the milestone in the timeout message, e.g. the `(notes:api)` prompt.
+    pub what: &'a str,
+    /// Tested against the raw transcript, escapes included, on every poll.
+    pub ready: &'a dyn Fn(&str) -> bool,
+    /// The bytes written to the master once the milestone holds, e.g. `"exit\n"`.
+    pub keys: &'a str,
+}
+
 /// Runs `command` under a fresh 120×40 `openpty`, optionally seeding a shell prompt line.
 ///
 /// `seed` is `(0-based row, text)`; the prompt is placed before the child starts, and a `DSR`
 /// response reports the emulator's real cursor so the pane sees the prompt's row. `resize`, when
 /// given, sends `SIGWINCH` once its milestone is on screen and fails the run if it never appears.
 pub fn run(
+    command: Command,
+    seed: Option<(usize, &'static str)>,
+    resize: Option<ResizeWhen<'_>>,
+) -> PtyRun {
+    drive(command, seed, resize, None)
+}
+
+/// Runs `command` under a fresh PTY and types `typing.keys` once `typing.ready` holds, so an
+/// interactive child (a pod's shell, say) reaches a clean exit that the run then reports.
+pub fn run_typing(command: Command, typing: Typing<'_>) -> PtyRun {
+    drive(command, None, None, Some(typing))
+}
+
+/// The one PTY driver behind [`run`] and [`run_typing`].
+fn drive(
     mut command: Command,
     seed: Option<(usize, &'static str)>,
     resize: Option<ResizeWhen<'_>>,
+    typing: Option<Typing<'_>>,
 ) -> PtyRun {
     let mut master = 0;
     let mut slave = 0;
@@ -87,6 +114,9 @@ pub fn run(
     // SAFETY: `master` is owned here and closed when `File` drops.
     let master = unsafe { fs::File::from_raw_fd(master) };
     let master_fd = master.as_raw_fd();
+    let keys = typing
+        .as_ref()
+        .map(|_| master.try_clone().expect("clone the PTY master for typing"));
     command
         .stdin(Stdio::from(slave.try_clone().expect("clone PTY slave")))
         .stdout(Stdio::from(slave.try_clone().expect("clone PTY slave")))
@@ -174,8 +204,13 @@ pub fn run(
         }
         screen
     });
+    if let (Some(typing), Some(mut keys)) = (typing, keys) {
+        await_milestone(&mut child, &transcript, typing.what, typing.ready);
+        let _ = keys.write_all(typing.keys.as_bytes());
+        let _ = keys.flush();
+    }
     if let Some(resize) = resize {
-        await_milestone(&mut child, &transcript, &resize);
+        await_milestone(&mut child, &transcript, resize.what, resize.ready);
         let size = libc::winsize {
             ws_row: resize.rows,
             ws_col: resize.cols,
@@ -201,7 +236,8 @@ pub fn run(
 fn await_milestone(
     child: &mut std::process::Child,
     transcript: &Mutex<Vec<u8>>,
-    resize: &ResizeWhen<'_>,
+    what: &str,
+    ready: &dyn Fn(&str) -> bool,
 ) {
     let deadline = Instant::now() + RESIZE_DEADLINE;
     loop {
@@ -209,7 +245,7 @@ fn await_milestone(
             let bytes = transcript.lock().expect("transcript lock");
             String::from_utf8_lossy(&bytes).into_owned()
         };
-        if (resize.ready)(&text) {
+        if ready(&text) {
             return;
         }
         if Instant::now() >= deadline {
@@ -226,9 +262,9 @@ fn await_milestone(
                 .take(400)
                 .collect();
             panic!(
-                "timed out after {}s waiting for {} before the resize; last status frame: {last_frame:?}",
+                "timed out after {}s waiting for {} before continuing; last status frame: {last_frame:?}",
                 RESIZE_DEADLINE.as_secs(),
-                resize.what
+                what
             );
         }
         thread::sleep(RESIZE_POLL);
