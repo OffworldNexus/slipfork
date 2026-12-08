@@ -347,17 +347,21 @@ registered world or fork is resolved through the daemon's `ps` first.
 
 ## Honest status rows
 
-`ps` and `status` never invent pods. A stopped fork that is still on disk gets one row with a grey
-`○` and stays directly usable with `up` and `drop`:
+`ps` and `status` never invent pods. A stopped fork that is still on disk keeps its grey `○` row, with its declared postgres and each `database` under it, and stays directly usable with `up` and `drop`:
 
 ```console
 $ slipfork ps
 ● acme-shop  ~/projects/acme-shop
-  http://acme-shop.localhost
-    /api  -> web      service              running
-  support
-    pg      postgres 18   running
-  ○ feat-auth  ~/projects/acme-shop/.forks/feat-auth  stopped
+  ├─ http://acme-shop.localhost
+  │  └─ /api  ->  web  running
+  └─ support
+     └─ postgres 18  pg  running
+        └─ app_db
+
+○ feat-auth  ~/projects/acme-shop/.forks/feat-auth  stopped  ← acme-shop
+  └─ support
+     └─ postgres 18  pg  stopped
+        └─ app_db
 ```
 
 A registered world whose checkout vanished names the one real problem instead of showing fake
