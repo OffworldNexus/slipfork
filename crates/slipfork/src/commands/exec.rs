@@ -2,9 +2,11 @@
 //!
 //! A terminal gets the world's `/dev/pts/N` master through [`Session::relay_pty`], shared by both
 //! verbs; a pipe, `--no-interactive`, or `--json` stays on typed `event` frames. The CLI never
-//! builds argv: the daemon resolves targets against its live roster.
+//! builds argv: the daemon resolves targets against its live roster, and the cwd sent with every
+//! request is what picks the image when no target is named.
 
 use std::os::fd::AsRawFd;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering;
 
@@ -19,8 +21,8 @@ use crate::ui::report::StreamRenderer;
 /// Parsed `shell` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetArgs {
-    /// Required service, image, postgres, database, or valkey id.
-    pub target: String,
+    /// Service, image, postgres, database, or valkey id. `None` lets the cwd pick the image.
+    pub target: Option<String>,
     /// Emit events and a final `{"exit":n}` instead of human output.
     pub json: bool,
 }
@@ -41,7 +43,8 @@ pub struct ExecArgs {
 }
 
 impl Session {
-    /// `slipfork shell <target>`: a real PTY on a terminal, a plain pipe otherwise.
+    /// `slipfork shell [target]`: a real PTY on a terminal, a plain pipe otherwise. Without a
+    /// target the cwd picks the image, exactly as `exec` does.
     pub fn shell(&self, args: &TargetArgs) -> ExitCode {
         let project = match self.require_project(args.json) {
             Ok(project) => project,
@@ -51,22 +54,15 @@ impl Session {
         let Some(mut client) = self.existing_daemon(args.json) else {
             return ExitCode::FAILURE;
         };
+        let mut params = target_request(self.cwd(), project, args.target.as_deref());
         if !args.json && self.interactive() && self.stdin_is_terminal() {
             let (cols, rows) = pty::geometry();
-            let params = json!({
-                "project": project,
-                "target": args.target,
-                "tty": true,
-                "cols": cols,
-                "rows": rows,
-            });
+            params["tty"] = json!(true);
+            params["cols"] = json!(cols);
+            params["rows"] = json!(rows);
             return self.relay_pty(&mut client, "shell", params, args.json);
         }
-        let params = json!({
-            "project": project,
-            "target": args.target,
-            "tty": false,
-        });
+        params["tty"] = json!(false);
         let mut renderer = StreamRenderer::verbatim(self.renderer());
         let stdin = std::io::stdin();
         let input_fd = stdin.as_raw_fd();
@@ -198,16 +194,23 @@ impl Session {
     }
 }
 
-/// The `exec` request both paths share, so the daemon sees the same target, argv, and cwd whether
-/// the command runs on a PTY or a pipe. The cwd is what picks the image when no target is named.
-fn exec_request(cwd: &std::path::Path, project: &std::path::Path, args: &ExecArgs) -> Value {
+/// The request fields `shell` and `exec` share: the project, the named target (or none), and the
+/// cwd, which is what picks the image when no target is named.
+fn target_request(cwd: &Path, project: &Path, target: Option<&str>) -> Value {
     json!({
         "project": project,
-        "target": args.target,
-        "argv": args.argv,
-        "select": "any",
+        "target": target,
         "cwd": cwd.to_string_lossy(),
     })
+}
+
+/// The `exec` request both paths share, so the daemon sees the same target, argv, and cwd whether
+/// the command runs on a PTY or a pipe.
+fn exec_request(cwd: &Path, project: &Path, args: &ExecArgs) -> Value {
+    let mut request = target_request(cwd, project, args.target.as_deref());
+    request["argv"] = json!(args.argv);
+    request["select"] = json!("any");
+    request
 }
 
 fn exit_status(code: i64) -> ExitCode {
@@ -218,7 +221,7 @@ fn exit_status(code: i64) -> ExitCode {
 mod tests {
     use std::path::Path;
 
-    use super::{ExecArgs, exec_request};
+    use super::{ExecArgs, exec_request, target_request};
 
     /// Both paths build their request here, so a pipe carries the cwd the pick needs, like a PTY.
     #[test]
@@ -239,5 +242,18 @@ mod tests {
         assert_eq!(request["project"], "/var/tmp/notes");
         assert!(request["target"].is_null());
         assert_eq!(request["select"], "any");
+    }
+
+    /// `shell` with no target sends the same cwd the pick reads, and a null target; no argv.
+    #[test]
+    fn the_shell_request_carries_the_cwd_without_a_target() {
+        let request = target_request(
+            Path::new("/var/tmp/notes/front"),
+            Path::new("/var/tmp/notes"),
+            None,
+        );
+        assert_eq!(request["cwd"], "/var/tmp/notes/front");
+        assert!(request["target"].is_null());
+        assert!(request.get("argv").is_none());
     }
 }

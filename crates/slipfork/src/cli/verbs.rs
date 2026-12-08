@@ -190,15 +190,16 @@ pub enum Command {
 
     /// Attach a real PTY: bash/sh, psql, or valkey-cli for one declared target.
     Shell {
-        /// Service, image, postgres, database, or valkey id.
+        /// Service, image, postgres, database, or valkey id. Omitted: the cwd picks the image the
+        /// way `exec` does, entering its one service or running a one-off pod when it has none.
         #[arg(value_name = "TARGET")]
-        target: String,
+        target: Option<String>,
     },
 
     /// Run a command inside a pod and forward its exit code.
     Exec {
-        /// Service or image id. Omitted: the cwd picks the image whose `image <id> <dir>` folder
-        /// holds it. That image's one service is entered, or the image itself runs in a one-off pod
+        /// Service or image id. Omitted: the cwd picks the image whose build context holds it (the
+        /// `<dir>` of `image <id> <dir>`, or `./<id>` for `image <id> { … }`). That image's one service is entered, or the image itself runs in a one-off pod
         /// when it declares none. Several services or a tie refuse and list the valid ids. Naming a
         /// service that is not running (failed, crashed, or stopped), or an image id, runs the command
         /// in a fresh one-off pod of its image; the service's state is never changed.

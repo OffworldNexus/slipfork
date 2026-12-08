@@ -242,17 +242,18 @@ pub(super) fn body() {
         "the moved world's URL must answer: {response}"
     );
 
-    // `shell` without a target names it instead of printing an empty required-arguments list.
+    // `shell` without a target picks by the cwd: the moved checkout's `from` image covers no folder,
+    // so it refuses with one remedy naming the valid targets (the checkout's own services).
     let shell = run(&new_project, &env, &["shell"]);
-    assert_eq!(shell.status.code(), Some(2), "{shell:?}");
+    assert_eq!(shell.status.code(), Some(1), "{shell:?}");
     let stderr = String::from_utf8_lossy(&shell.stderr);
     assert!(
-        stderr.contains("`<target>`"),
-        "the refusal names the missing argument: {stderr}"
+        stderr.contains("no image's build context holds the project root"),
+        "the refusal names the uncovered checkout: {stderr}"
     );
     assert!(
-        stderr.contains("run `slipfork shell <service|resource>`"),
-        "the refusal carries one shell remedy: {stderr}"
+        stderr.contains("\nnext: run `slipfork shell <target>` with one of: web, box"),
+        "the refusal names the valid shell targets: {stderr}"
     );
     assert_eq!(
         stderr.matches("next:").count(),

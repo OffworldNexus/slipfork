@@ -818,6 +818,8 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         "{ambiguous_err:?}"
     );
 
+    // A target-less `shell` picks by the same cwd as `exec`: the root in no context refuses with the
+    // `shell` form of the one remedy, listing the same valid targets.
     let missing = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("shell")
         .current_dir(&project)
@@ -827,20 +829,19 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .stdin(Stdio::null())
         .output()
         .expect("a target-less shell must run");
-    assert_eq!(missing.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(missing.stdout.is_empty(), "{missing:?}");
+    let missing_err = String::from_utf8_lossy(&missing.stderr);
     assert!(
-        stderr.contains("required argument") && stderr.contains("<target>"),
-        "a missing target names the argument: {stderr}"
-    );
-    assert!(
-        stderr.contains("run `slipfork shell <service|resource>`"),
-        "a missing target carries the shell remedy: {stderr}"
+        missing_err.contains(
+            "error: no image's build context holds the project root\nnext: run `slipfork shell <target>` with one of: api, app\n"
+        ),
+        "{missing_err:?}"
     );
     assert_eq!(
-        stderr.matches("next:").count(),
+        missing_err.matches("next:").count(),
         1,
-        "a usage error carries exactly one remedy: {stderr}"
+        "a refusal carries exactly one remedy: {missing_err:?}"
     );
 
     // Two concurrent clients get coherent ping/ps replies.

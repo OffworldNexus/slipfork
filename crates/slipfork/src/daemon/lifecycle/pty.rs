@@ -1,8 +1,8 @@
 //! Real-PTY world links: `shell` argv plans and the `ExecPty` descriptor handshake.
 //!
 //! Both `shell` and `exec` end at the same [`Core::connect_pty`]: one `ExecPty` request on the
-//! world's `control.sock`, one `SCM_RIGHTS` master back. `exec` reuses [`Core::resolve_exec`], so
-//! target validation is identical on the PTY and pipe paths.
+//! world's `control.sock`, one `SCM_RIGHTS` master back. `shell` becomes an `exec` payload first
+//! (`Core::shell_exec_params`), so target validation is identical on the PTY and pipe paths.
 
 use std::io::Write;
 use std::os::fd::OwnedFd;
@@ -15,7 +15,7 @@ use slipfork_world::control::{PROTOCOL_VERSION, Request, control_socket_path, en
 
 use super::super::Failure;
 use super::core::Core;
-use super::stream::{ExecTarget, SHELLABLE, project_param, target_param, world_rows};
+use super::stream::{ExecTarget, SHELLABLE, world_rows};
 use crate::ps::PsKind;
 
 /// A connected world PTY: the control socket that carries resize/final frames and the master fd.
@@ -33,15 +33,6 @@ pub(super) struct ShellPlan {
 }
 
 impl Core {
-    /// Opens one real PTY inside a resolved `shell` target.
-    pub(crate) fn open_pty(&mut self, params: &Value) -> Result<PtyLink, Failure> {
-        let project = project_param(params)?;
-        let target = target_param(params)?;
-        let (cols, rows) = geometry(params);
-        let plan = self.shell_plan(&project, target, true)?;
-        self.connect_pty(&project, plan.pod, plan.argv, cols, rows)
-    }
-
     /// Opens one real PTY inside a resolved `exec` target; never builds a shell argv.
     pub(super) fn open_exec_pty(
         &mut self,
@@ -239,7 +230,8 @@ fn ensure_running(running: bool, target: &str) -> Result<(), Failure> {
     }
 }
 
-fn shell_argv(world: &str, target: &str, tty: bool) -> Vec<String> {
+/// The argv a shell runs: bash or sh with the `(<world>:<target>)` prompt on a terminal.
+pub(super) fn shell_argv(world: &str, target: &str, tty: bool) -> Vec<String> {
     let script = if tty {
         format!(
             "export PS1='({world}:{target}) \\w$ '; \

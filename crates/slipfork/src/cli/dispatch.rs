@@ -295,7 +295,6 @@ fn missing_argument(error: &clap::Error, argv: &[OsString], renderer: &ReportRen
         _ => "a required argument was not provided".to_owned(),
     };
     let next = match verb.as_deref() {
-        Some("shell") => "run `slipfork shell <service|resource>`".to_owned(),
         Some(verb) => format!("run `slipfork {verb} --help` to see the required arguments"),
         None => USAGE_NEXT.to_owned(),
     };
@@ -356,17 +355,15 @@ fn usage_failure(error: clap::Error, argv: &[OsString], renderer: &ReportRendere
 
 #[cfg(test)]
 mod tests {
-    use clap::{CommandFactory, error::ErrorKind};
+    use clap::CommandFactory;
 
-    use super::{Cli, missing_arguments};
+    use super::Cli;
 
-    /// The missing placeholder comes from clap's typed context, never re-parsed render text.
+    /// A bare `shell` parses: its target is optional, and the cwd picks the image when it is omitted.
     #[test]
-    fn a_missing_target_is_named_from_the_typed_context() {
-        let error = Cli::command()
+    fn a_bare_shell_parses_with_no_target() {
+        Cli::command()
             .try_get_matches_from(["slipfork", "shell"])
-            .expect_err("`shell` requires a target");
-        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-        assert_eq!(missing_arguments(&error).as_deref(), Some("<target>"));
+            .expect("`shell` takes an optional target");
     }
 }
