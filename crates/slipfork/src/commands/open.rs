@@ -125,12 +125,19 @@ fn route_candidates(
             crate::world::NO_PROJECT_NEXT.to_owned(),
         )
     })?;
-    let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
+    let checked = slipfork_forkfile::compile_in(&source, cwd).map_err(|diagnostics| {
         (
             "forkfile",
             diagnostics.first().map_or_else(
                 || "invalid Forkfile".to_owned(),
-                |item| format!("Forkfile:{}: {}", item.span.line(), item.message),
+                |item| {
+                    format!(
+                        "Forkfile:{}:{}: {}",
+                        item.span.line(),
+                        item.span.col(),
+                        item.message
+                    )
+                },
             ),
             diagnostics
                 .first()

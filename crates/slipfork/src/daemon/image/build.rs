@@ -9,7 +9,7 @@ use std::fs;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use slipfork_forkfile::compile;
+use slipfork_forkfile::compile_in;
 use slipfork_image::{
     BuildArgs, BuildEvent, BuildRequest, Cache, NativeImageBuilder, StepLog,
     planned_instruction_width,
@@ -63,14 +63,15 @@ pub(crate) fn build(
             ));
         }
     };
-    let checked = compile(&source).map_err(|diagnostics| {
+    let checked = compile_in(&source, &request.project).map_err(|diagnostics| {
         let diagnostic = diagnostics.first();
         let message = diagnostic.map_or_else(
             || "the Forkfile is invalid".to_owned(),
             |diagnostic| {
                 format!(
-                    "Forkfile:{}: {}",
+                    "Forkfile:{}:{}: {}",
                     diagnostic.span.line(),
+                    diagnostic.span.col(),
                     diagnostic.message
                 )
             },

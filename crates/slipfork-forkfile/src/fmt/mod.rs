@@ -244,11 +244,12 @@ fn render_top(renderer: &mut Renderer, item: &TopItem) {
 }
 
 fn render_image(renderer: &mut Renderer, image: &Image) {
-    let source = match &image.source {
-        ImageSource::Dir(dir) => dir.clone(),
-        ImageSource::From(reference) => format!("from {reference}"),
+    let header = match &image.source {
+        ImageSource::Dir(dir) => format!("image {} {dir} {{", image.id),
+        ImageSource::From(reference) => format!("image {} from {reference} {{", image.id),
+        ImageSource::Implicit => format!("image {} {{", image.id),
     };
-    renderer.line(&format!("image {} {} {{", image.id, source));
+    renderer.line(&header);
     renderer.indented(|renderer| render_block(renderer, &image.body, render_image_item));
     renderer.line("}");
 }

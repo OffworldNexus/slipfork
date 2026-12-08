@@ -32,7 +32,7 @@ impl Session {
                 ));
             }
         };
-        let checked = match slipfork_forkfile::compile(&source) {
+        let checked = match slipfork_forkfile::compile_in(&source, project) {
             Ok(checked) => checked,
             Err(diagnostics) => return Err(self.forkfile_failure(&diagnostics, json)),
         };

@@ -85,7 +85,7 @@ fn unknown_property_caret_lands_on_the_property() {
 }
 #[test]
 fn missing_image_dir_uses_the_specific_remedy() {
-    let rendered = expect_render("# forkfile: 0.1\n\nimage backend {\n}\n");
+    let rendered = expect_render("# forkfile: 0.1\n\nimage backend\n}\n");
     assert!(
         rendered.contains("expected an image directory or `from <ref>`"),
         "{rendered}"
