@@ -29,6 +29,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - A dev image built from the project root whose Dockerfile sets `WORKDIR /app` installs its
   `node_modules` into the world, like every other dev image, instead of letting the pod's `pnpm
   install` rewrite your checkout's `node_modules`.
+- A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
+  `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
 
 ### Changed
 

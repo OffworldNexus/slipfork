@@ -51,6 +51,20 @@ impl DevMount {
         }
     }
 
+    /// The in-pod paths that show the live context's own `.venv`: under every overlay, plus under
+    /// the checkout bind's path for the context unless an overlay hides that path.
+    fn venv_targets(&self) -> Vec<String> {
+        let exposed = self.exposed();
+        let mut roots = self.overlays.clone();
+        if !roots.iter().any(|dest| strip_dir(&exposed, dest).is_some()) {
+            roots.push(exposed);
+        }
+        roots
+            .into_iter()
+            .map(|root| format!("{root}/.venv"))
+            .collect()
+    }
+
     /// The in-pod `node_modules` of the install whose lockfile sits in `lockdir`, a
     /// checkout-relative directory (`.` for the root).
     ///
@@ -100,6 +114,62 @@ pub(super) fn node_target(dev: Option<&DevMount>, lockdir: &str) -> Result<Strin
         || Ok(node_mount_target(lockdir)),
         |mount| mount.pod_node_target(lockdir),
     )
+}
+
+/// Every in-pod path the live context's `.venv` shows at, or none without a dev mount: a pod's own
+/// env is bound over each so it never reads or writes the host's.
+pub(super) fn venv_targets(dev: Option<&DevMount>) -> Vec<String> {
+    dev.map(DevMount::venv_targets).unwrap_or_default()
+}
+
+/// The host directory an overmount at the in-pod path `pod` covers, created empty when the checkout
+/// has none. Fails when no host directory backs `pod` at all.
+pub(super) fn overmount_point(
+    dev: Option<&DevMount>,
+    project: &Path,
+    pod: &str,
+) -> Result<PathBuf, String> {
+    let point = backing_point(dev, project, pod)?;
+    if !mount_point_present(&point)? {
+        fs::create_dir(&point).map_err(|error| format!("create `{}`: {error}", point.display()))?;
+    }
+    Ok(point)
+}
+
+/// The host directory a venv mask at the in-pod path `pod` covers, or `None` when the checkout has no
+/// `.venv` there. Nothing is ever created: a missing `.venv` is simply not masked. Fails when `pod`
+/// has no host directory, or when what sits there is a symlink or a file.
+pub(super) fn existing_mount_point(
+    dev: Option<&DevMount>,
+    project: &Path,
+    pod: &str,
+) -> Result<Option<PathBuf>, String> {
+    let point = backing_point(dev, project, pod)?;
+    Ok(mount_point_present(&point)?.then_some(point))
+}
+
+fn backing_point(dev: Option<&DevMount>, project: &Path, pod: &str) -> Result<PathBuf, String> {
+    host_path(dev, project, pod).ok_or_else(|| {
+        format!("no host directory backs `{pod}`\nnext: keep the directory inside the checkout")
+    })
+}
+
+/// Whether `point` is already a real directory a bind can cover: `false` when nothing is there. A
+/// symlink is refused even when it points at a directory, and so is anything else that is not one.
+fn mount_point_present(point: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(point) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "`{}` is a symlink, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
+            point.display()
+        )),
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(format!(
+            "`{}` is not a directory, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
+            point.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("inspect `{}`: {error}", point.display())),
+    }
 }
 
 /// The host directory a pod path resolves to, when this pod has one. An overlay backs its

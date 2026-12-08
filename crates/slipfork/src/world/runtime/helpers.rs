@@ -9,7 +9,7 @@ use super::rootfs::{is_file_in_rootfs, shim_exists};
 use slipfork_forkfile::{DirectBin, FeatureSet, UV_PROJECT_VENV, direct_bin};
 use slipfork_world::{Bind, BindSource, BootFailure, PodEnv};
 
-use super::dev::{DevMount, host_path, strip_dir};
+use super::dev::{DevMount, host_path, strip_dir, venv_targets};
 use super::nodes::{NodeMount, overmount_backing, overmount_bin_backing};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -53,12 +53,13 @@ pub(super) fn dev_binds(
     binds
 }
 
-/// The bind of one world-owned `uv` venv subvolume at [`UV_PROJECT_VENV`]. Read-write, and only
-/// ever the `envs/<world>/<image>` subvolume: a pod never reaches the checkout's `.venv`.
-pub(super) fn env_bind(env: &Path) -> Bind {
+/// The bind of one world-owned `uv` venv subvolume at `destination`: [`UV_PROJECT_VENV`], or the
+/// live context's own `.venv` it masks. Read-write, and only ever the `envs/<world>/<image>`
+/// subvolume: a pod never reaches the checkout's `.venv`.
+pub(super) fn env_bind(env: &Path, destination: &str) -> Bind {
     Bind {
         source: BindSource::Host(env.to_path_buf()),
-        destination: UV_PROJECT_VENV.to_owned(),
+        destination: destination.to_owned(),
         read_only: false,
     }
 }
@@ -176,12 +177,17 @@ impl ServiceLaunch {
 }
 
 /// The host path that backs `container_path` in this launch: the venv subvolume for everything
-/// under [`UV_PROJECT_VENV`], the checkout for the workdir. Any other path is the image's own.
+/// under [`UV_PROJECT_VENV`] or the live context's masked `.venv`, the checkout for the workdir.
+/// Any other path is the image's own.
 fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf> {
     if let Some(host) = overmount_backing(roots.nodes, container_path) {
         return Some(host);
     }
-    if let Some(rest) = strip_dir(container_path, UV_PROJECT_VENV) {
+    let masked = venv_targets(roots.dev);
+    if let Some(rest) = std::iter::once(UV_PROJECT_VENV)
+        .chain(masked.iter().map(String::as_str))
+        .find_map(|venv| strip_dir(container_path, venv))
+    {
         return Some(roots.env.join(rest));
     }
     let rest = strip_dir(container_path, roots.workdir)?;

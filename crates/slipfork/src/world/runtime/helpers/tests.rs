@@ -67,7 +67,7 @@ fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
 #[test]
 fn the_pod_venv_binds_the_world_subvolume_and_never_the_checkout() {
     let env = std::path::Path::new("/var/tmp/store/envs/w/dev");
-    let bind = env_bind(env);
+    let bind = env_bind(env, "/opt/slipfork/venv");
     assert_eq!(bind.destination, "/opt/slipfork/venv");
     assert!(!bind.read_only, "pods re-sync the venv in place");
     let BindSource::Host(source) = &bind.source else {

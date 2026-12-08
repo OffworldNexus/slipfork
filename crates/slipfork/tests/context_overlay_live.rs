@@ -246,6 +246,40 @@ fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
             "the api pod's /project must not show `{foreign}`; saw {api_entries:?}"
         );
     }
+    // The pod's `/project/.venv` is the world-owned env, never the host's interpreter: the host's
+    // sentinel is invisible, and a write from the pod lands in the env while the host's is untouched.
+    let venv_probe = run.slipfork(&[
+        "exec",
+        API,
+        "--",
+        "sh",
+        "-c",
+        "ls -a /project/.venv; touch /project/.venv/pod-probe && echo wrote-pod-probe",
+    ]);
+    let seen = stdout(&venv_probe);
+    assert!(
+        venv_probe.status.success() && seen.contains("wrote-pod-probe"),
+        "the api pod could not list or write /project/.venv:\n{seen}{}",
+        stderr(&venv_probe)
+    );
+    assert!(
+        !seen.contains("slipfork-sentinel"),
+        "the api pod reads the host's api/.venv at /project/.venv:\n{seen}{}",
+        stderr(&venv_probe)
+    );
+    assert!(
+        !venv.join("pod-probe").exists(),
+        "the api pod wrote the host's api/.venv through /project/.venv:\n{seen}{}",
+        stderr(&venv_probe)
+    );
+    let layout = StoreLayout::at(&run.store_root);
+    let world = WorldName::parse(WORLD).expect("world name");
+    assert!(
+        layout.world_env(&world, API).join("pod-probe").exists(),
+        "a pod write to /project/.venv must land in the world-owned env:\n{seen}{}",
+        stderr(&venv_probe)
+    );
+
     let front_entries = project_entries(&run, FRONT);
     for own in ["package.json", "pnpm-lock.yaml", "index.html"] {
         assert!(
@@ -261,8 +295,6 @@ fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
     }
 
     // The installs ran in the pods against their own context, into the world-owned envs.
-    let layout = StoreLayout::at(&run.store_root);
-    let world = WorldName::parse(WORLD).expect("world name");
     let uv_env = layout.world_env(&world, API);
     assert!(
         fs::symlink_metadata(uv_env.join("bin/python")).is_ok(),
