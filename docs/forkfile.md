@@ -105,11 +105,14 @@ image frontend ./front {
 | Form | Meaning |
 | :--- | :--- |
 | `image api . { ... }` | Build `./Dockerfile` natively on Btrfs |
+| `image api { ... }` | Build `./api`, the folder named after the id; that folder is the default `workdir` |
 | `image frontend ./front { ... }` | Build in `./front`; `front` is the default `workdir` |
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull an OCI image over HTTPS |
 | `dockerfile <path>` / `stage <name>` / `workdir <path>` | Overrides inside the block |
 | `arg KEY = <expr>` | Build-time only; `secret(...)` is rejected statically |
 | `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads `web.host` and `web.url` (see *Service addresses*) |
+
+`image api { ... }` builds `./api` with no fallback search. A missing `./api`, or a file at that path, is refused before any pod starts with `next: create ./api, or name the folder: image api <dir> {`.
 
 This excerpt is also plain text: `app` in `run:` is a placeholder for your own binary.
 

@@ -90,7 +90,7 @@ A world is one running copy of your project: its services, databases and domains
 # forkfile: 0.1
 
 # an image named api, built from the Dockerfile in the api folder
-image api api {
+image api {
     # a service is one process; web is its id
     service web {
         # the public port; the boot command reads it as $port
@@ -104,7 +104,7 @@ image api api {
 }
 ```
 
-The `image api api` block builds the Dockerfile in `api/`, and `service web` is the one process the world runs. The `@uv` step runs once before the boot command, so a new dependency needs a restart, not a rebuild.
+The `image api` block builds the Dockerfile in `api/`, and `service web` is the one process the world runs. The `@uv` step runs once before the boot command, so a new dependency needs a restart, not a rebuild.
 
 !!! info "Why `@uv` and not just `uv`?"
 

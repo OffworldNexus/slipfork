@@ -57,7 +57,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image api api {
+image api {
     use env common
     # with dev on, the dev stage builds; with it off, the last stage (prod) builds
     on dev: stage dev
@@ -71,7 +71,7 @@ image api api {
     }
 }
 
-image front front {
+image front {
     # the front exists only while dev is on
     on dev {
         # the API's address inside the world, read by the server load

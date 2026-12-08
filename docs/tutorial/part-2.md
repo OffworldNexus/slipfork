@@ -21,7 +21,7 @@ env common {
     DATABASE_URL = app_db.url
 }
 
-image api api {
+image api {
     # attach the env group to this image's services
     use env common
 
