@@ -11,7 +11,7 @@ use slipfork_world::{
 };
 
 use super::WorldRuntime;
-use super::dev::{DevMount, overmount_point, venv_targets};
+use super::dev::{DevMount, existing_mount_point, venv_targets};
 use super::helpers::{dev_binds, env_bind, merge_env, upsert_env};
 use super::nodes::node_env_ready;
 use super::rootfs::venv_python_ready;
@@ -160,8 +160,9 @@ impl WorldRuntime {
                 .map_err(|error| error.to_string())?;
             binds.push(env_bind(&env, UV_PROJECT_VENV));
             for target in venv_targets(dev) {
-                overmount_point(dev, &self.project, &target)?;
-                binds.push(env_bind(&env, &target));
+                if existing_mount_point(dev, &self.project, &target)?.is_some() {
+                    binds.push(env_bind(&env, &target));
+                }
             }
         }
         binds.extend(self.node_binds(image, dev)?);

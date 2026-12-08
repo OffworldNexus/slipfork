@@ -129,30 +129,46 @@ pub(super) fn overmount_point(
     project: &Path,
     pod: &str,
 ) -> Result<PathBuf, String> {
-    let point = host_path(dev, project, pod).ok_or_else(|| {
-        format!("no host directory backs `{pod}`\nnext: keep the directory inside the checkout")
-    })?;
-    ensure_mount_point(&point)?;
+    let point = backing_point(dev, project, pod)?;
+    if !mount_point_present(&point)? {
+        fs::create_dir(&point).map_err(|error| format!("create `{}`: {error}", point.display()))?;
+    }
     Ok(point)
 }
 
-/// Makes sure `point` is a real directory a bind can cover, creating an empty one when the checkout
-/// has none: the only thing an overmount ever adds to the checkout. A symlink is refused even when
-/// it points at a directory.
-fn ensure_mount_point(point: &Path) -> Result<(), String> {
+/// The host directory a venv mask at the in-pod path `pod` covers, or `None` when the checkout has no
+/// `.venv` there. Nothing is ever created: a missing `.venv` is simply not masked. Fails when `pod`
+/// has no host directory, or when what sits there is a symlink or a file.
+pub(super) fn existing_mount_point(
+    dev: Option<&DevMount>,
+    project: &Path,
+    pod: &str,
+) -> Result<Option<PathBuf>, String> {
+    let point = backing_point(dev, project, pod)?;
+    Ok(mount_point_present(&point)?.then_some(point))
+}
+
+fn backing_point(dev: Option<&DevMount>, project: &Path, pod: &str) -> Result<PathBuf, String> {
+    host_path(dev, project, pod).ok_or_else(|| {
+        format!("no host directory backs `{pod}`\nnext: keep the directory inside the checkout")
+    })
+}
+
+/// Whether `point` is already a real directory a bind can cover: `false` when nothing is there. A
+/// symlink is refused even when it points at a directory, and so is anything else that is not one.
+fn mount_point_present(point: &Path) -> Result<bool, String> {
     match fs::symlink_metadata(point) {
         Ok(meta) if meta.file_type().is_symlink() => Err(format!(
             "`{}` is a symlink, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
             point.display()
         )),
-        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.is_dir() => Ok(true),
         Ok(_) => Err(format!(
             "`{}` is not a directory, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
             point.display()
         )),
-        Err(_) => {
-            fs::create_dir(point).map_err(|error| format!("create `{}`: {error}", point.display()))
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("inspect `{}`: {error}", point.display())),
     }
 }
 

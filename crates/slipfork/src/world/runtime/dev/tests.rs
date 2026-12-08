@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use super::{DevMount, host_path, overlay_destinations, relative_context};
+use std::fs;
+
+use super::{DevMount, existing_mount_point, host_path, overlay_destinations, relative_context};
 
 fn mount(workdir: &str, rel: &str, context: &str, overlays: &[&str]) -> DevMount {
     DevMount {
@@ -10,6 +12,50 @@ fn mount(workdir: &str, rel: &str, context: &str, overlays: &[&str]) -> DevMount
         context_rel: rel.to_owned(),
         overlays: overlays.iter().map(|dest| (*dest).to_owned()).collect(),
     }
+}
+
+/// A venv mask binds only over a `.venv` the checkout already has: absent makes nothing, a real
+/// directory is covered, and a symlink or a file is refused with a remedy.
+#[test]
+fn an_existing_venv_mask_is_never_created_in_the_checkout() {
+    let root = tempfile::Builder::new()
+        .prefix("venv-mask")
+        .tempdir_in("/var/tmp")
+        .expect("tempdir under /var/tmp");
+    let project = root.path();
+    let venv = project.join(".venv");
+    let dev = mount("/app", "", &project.display().to_string(), &["/app"]);
+    let pod = "/app/.venv";
+
+    assert_eq!(existing_mount_point(Some(&dev), project, pod), Ok(None));
+    assert!(
+        fs::symlink_metadata(&venv).is_err(),
+        "an absent .venv must not be created"
+    );
+
+    fs::create_dir(&venv).expect("real .venv");
+    assert_eq!(
+        existing_mount_point(Some(&dev), project, pod),
+        Ok(Some(venv.clone()))
+    );
+
+    fs::remove_dir(&venv).expect("remove .venv");
+    std::os::unix::fs::symlink(project, &venv).expect("symlink .venv");
+    let error =
+        existing_mount_point(Some(&dev), project, pod).expect_err("a symlink .venv is refused");
+    assert!(
+        error.contains("symlink") && error.contains("next:"),
+        "{error}"
+    );
+
+    fs::remove_file(&venv).expect("remove symlink");
+    fs::write(&venv, b"not a dir").expect("file .venv");
+    let error =
+        existing_mount_point(Some(&dev), project, pod).expect_err("a file .venv is refused");
+    assert!(
+        error.contains("not a directory") && error.contains("next:"),
+        "{error}"
+    );
 }
 
 /// A root context's checkout bind already shows `/project`, so only paths beside it overlay.
