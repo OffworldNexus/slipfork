@@ -56,6 +56,66 @@ permissions:
     resource: "git push origin --delete ci/* ?*"
     effect: deny
   - action: shell
+    resource: "git tag --list*"
+    effect: allow
+  - action: shell
+    resource: "git tag -l *"
+    effect: allow
+  - action: shell
+    resource: "git ls-remote --tags origin*"
+    effect: allow
+  - action: shell
+    resource: "git tag *--delete*"
+    effect: deny
+  - action: shell
+    resource: "git tag *--force*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -d*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -f*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -a*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -s*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -m*"
+    effect: deny
+  - action: shell
+    resource: "git tag * -u*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf .worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf .worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/*-target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf *..*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *$*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *`*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf * ?*"
+    effect: deny
+  - action: shell
     resource: "gh repo edit --description *"
     effect: allow
   - action: shell
@@ -242,3 +302,6 @@ Publishing is tag-driven (`packages.yml` on `v*` tags): the owner merges the rel
   scheduled pass), and a tight brief.
 - Shell discipline (`AGENTS.md`): one `git commit`, `git push`, `gh pr` or `merge-pr` per call; PR,
   issue and commit text written to a file first; literal paths in destructive commands.
+- Write that text with the file-write tool into `.opencode/state/`, never a `cat <<EOF` heredoc:
+  the matcher can read a denied command named inside the body (a force push, a recursive delete)
+  as a command you are running.

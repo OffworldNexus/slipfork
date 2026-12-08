@@ -20,6 +20,57 @@ permissions:
   - action: shell
     resource: "gh pr comment*"
     effect: allow
+  - action: shell
+    resource: "gh pr close *"
+    effect: allow
+  - action: shell
+    resource: "gh pr reopen *"
+    effect: allow
+  - action: shell
+    resource: "gh pr close *--delete-branch*"
+    effect: deny
+  - action: shell
+    resource: "gh pr close * -d*"
+    effect: deny
+  - action: shell
+    resource: "gh pr edit *--base*"
+    effect: deny
+  - action: shell
+    resource: "gh pr edit * -B*"
+    effect: deny
+  - action: shell
+    resource: "gh workflow run * --ref ci/*"
+    effect: allow
+  - action: shell
+    resource: "gh workflow run * --ref ci/* ?*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf .worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf .worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/*-target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf *..*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *$*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *`*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf * ?*"
+    effect: deny
   - action: subagent
     resource: "*"
     effect: deny
@@ -154,6 +205,10 @@ separate calls to find the denied one and check it against `AGENTS.md` (shell di
 legitimate command (pushing your own branch, committing, opening your PR) is still denied, do not
 look for another route: finish everything else and report `BLOCKER: denied: <exact command>`; the
 conductor runs that step and files the harness bug.
+
+Write commit messages, PR and issue bodies with the file-write tool into `.opencode/state/` (or
+`/tmp/opencode/`), never with a `cat <<EOF` heredoc: the matcher can read a denied command named
+inside a heredoc body (a force push, a recursive delete) as a command you are running.
 
 ## Escalation ladder
 

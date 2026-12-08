@@ -142,8 +142,10 @@ and the recurring dead-code / owner-intent curation pass.
 - **Shell Discipline (permissions are checked per command):** A `Permission denied: shell` error
   names one denied subcommand, never "the shell": split the call and retry the parts separately,
   then report the exact denied command. Run each `git commit`, `git push`, `gh pr ...` and
-  `merge-pr` as its own call; write commit messages and PR/issue bodies to a file (or a heredoc)
-  and pass `-F <file>` / `--body-file`; use literal paths in `rm`, `git -C` and `cd`. Never work
+  `merge-pr` as its own call; write commit messages and PR/issue bodies with the file-write tool
+  into `.opencode/state/` (gitignored) or `/tmp/opencode/`, never a `cat <<EOF` heredoc (the
+  matcher can read a denied command named inside the body as a command to run), and pass
+  `-F <file>` / `--body-file`; use literal paths in `rm`, `git -C` and `cd`. Never work
   around a denied command by another route (API calls, other tools): report it. After any
   permission edit, `uv run --no-project .opencode/bin/check-permissions.py` must pass.
 

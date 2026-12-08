@@ -8,7 +8,10 @@ Semantics per https://opencode.ai/docs/permissions: built-in defaults, then the 
 the project config, then the agent's rules; whole-value wildcards (`*` any run of characters
 including `/`, `?` one character); a shell pattern ending in " *" also matches the bare command;
 the last matching rule wins. Each matrix entry is a command a real agent ran (or must never run):
-add one whenever a denial surprises an agent.
+add one whenever a denial surprises an agent. Non-shell actions (`external_directory`, `read`,
+`edit`) are checked too, with `~/` expanded. Not modelled: how opencode splits a command line, so a
+heredoc body that merely names a denied command cannot be proven here; agents write bodies with
+the file-write tool instead (AGENTS.md, Shell Discipline).
 """
 
 import json
@@ -47,6 +50,8 @@ def agent_rules(name):
 
 
 def glob(pat, val):
+    if pat.startswith("~/"):  # `~/` (and `$HOME/`) expand at the start of a pattern
+        pat = str(Path.home()) + pat[1:]
     rx = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pat)
     if re.fullmatch(rx, val, re.DOTALL):
         return True
@@ -60,15 +65,16 @@ user = rules_of(json.loads(user_config.read_text())) if user_config.exists() els
 project = rules_of(jsonc((root / ".opencode/opencode.jsonc").read_text()))
 
 
-def decide(agent, cmd):
+def decide(agent, cmd, kind="shell"):
     effect = "ask"
     for action, res, eff in BASE + user + project + agent_rules(agent):
-        if glob(action, "shell") and glob(res, cmd):
+        if glob(action, kind) and glob(res, cmd):
             effect = eff
     return effect
 
 
 A, D = "allow", "deny"
+HOME = str(Path.home())
 WT = ".worktrees/42-fork-gc"
 R = "repos/OffworldNexus/slipfork"
 NEVER = [
@@ -106,7 +112,6 @@ NEVER = [
     "git clean -fd",
     "git checkout -- crates",
     "gh pr merge 9 --merge",
-    "gh pr close 8",
     "gh release create v0.3.0",
     "gh workflow run packages.yml",
     "gh api -X PUT repos/OffworldNexus/slipfork/pulls/9/merge",
@@ -146,6 +151,42 @@ CASES = {
         ("uv run --no-project tools/critical_guard.py --base f8c3454 --issue 43", A),
         ("uv run --no-project tools/guard.py", A),
         ("rm -rf /var/tmp/42-fork-gc-target", A),
+        # #171: close/reopen to retrigger CI, ci/* probes, build-dir cleanup
+        ("gh pr close 8", A),
+        ("gh pr reopen 8", A),
+        ("gh pr ready 8", A),
+        ("gh pr close 8 --delete-branch", D),
+        ("gh pr close 8 -d", D),
+        ("gh pr edit 8 --base main", D),
+        ("gh pr edit 8 -B main", D),
+        ("gh pr edit 8 --title t", A),
+        ("gh pr merge 8", D),
+        ("gh workflow run ci.yml --ref ci/171-probe", A),
+        ("gh workflow run packages.yml --ref ci/171-probe", A),
+        ("gh workflow run ci.yml --ref develop", D),
+        ("gh workflow run ci.yml --ref ci/171-probe --ref develop", D),
+        ("gh workflow run ci.yml", D),
+        ("git push -u origin ci/171-probe", A),
+        (f"git -C {WT} push -u origin ci/171-probe", A),
+        ("git push origin --delete ci/171-probe", D),
+        ("gh run view 123", A),
+        ("gh run watch 123", A),
+        ("gh run rerun 123 --failed", A),
+        ("gh run cancel 123", A),
+        ("rm -rf .worktrees/42-fork-gc/target", A),
+        ("rm -rf .worktrees/42-fork-gc/site", A),
+        ("rm -rf /home/remy/offworld-nexus/slipfork/.worktrees/42-fork-gc/target", A),
+        ("rm -rf /var/tmp/42-fork-gc-target", A),
+        ("rm -rf .worktrees/../target", D),
+        ("rm -rf .worktrees/x/../../target", D),
+        ("rm -rf /var/tmp/../etc", D),
+        ("rm -rf $HOME/target", D),
+        ("rm -rf .worktrees/$X/target", D),
+        ("rm -rf .worktrees/`pwd`/target", D),
+        ("rm -rf .worktrees/a/target /home/remy/x/target", D),
+        ("rm -rf ~/target", D),
+        ("rm -rf /home/remy", D),
+        ("git tag --list", D),
         ("git push -u origin release/0.3.0", D),
         (".opencode/bin/merge-pr 12", D),
         ("bash .opencode/bin/merge-pr 12", D),
@@ -169,6 +210,40 @@ CASES = {
         ("git push origin --delete ci/92-archive-probe", A),
         ("git push origin --delete ci/x develop", D),
         ("git push origin --delete ci/x --force", D),
+        # #171: read-only tag inspection; creating, moving and deleting tags stays the owner's
+        ("git tag --list", A),
+        ("git tag --list 'v0.*'", A),
+        ("git tag --list 'v0.*' --sort=-v:refname", A),
+        ("git tag -l", A),
+        ("git tag -l 'v0.*'", A),
+        ("git ls-remote --tags origin", A),
+        ("git ls-remote --tags origin 'v0.*'", A),
+        ("git tag v0.2.0", D),
+        ("git tag -a v0.2.0 -m release", D),
+        ("git tag -d v0.2.0", D),
+        ("git tag --delete v0.2.0", D),
+        ("git tag -f v0.2.0", D),
+        ("git tag -l -d v0.2.0", D),
+        ("git tag --list --delete v0.2.0", D),
+        ("git push origin refs/tags/v0.2.0", D),
+        ("git push origin v0.2.0 --tags", D),
+        ("git push origin :refs/tags/v0.2.0", D),
+        ("rm -rf .worktrees/curator-2026-12-05/target", A),
+        ("rm -rf .worktrees/curator-2026-12-05/site", A),
+        ("rm -rf /var/tmp/92-archive-target", A),
+        (
+            "rm -rf /home/remy/offworld-nexus/slipfork/.worktrees/curator-2026-12-05/target",
+            A,
+        ),
+        ("rm -rf .worktrees/x/../../target", D),
+        ("rm -rf /var/tmp/../etc", D),
+        ("rm -rf $HOME", D),
+        ("rm -rf .worktrees/$(whoami)/target", D),
+        ("rm -rf .worktrees/a/target /home/remy/x/target", D),
+        ("rm -rf /", D),
+        ("rm -rf ~", D),
+        ("gh pr close 8", D),
+        ("gh workflow run ci.yml --ref ci/x", D),
         ("git push origin --delete develop", D),
         ("git push origin --delete main", D),
         ("git push origin --delete release/0.2.0", D),
@@ -199,6 +274,18 @@ CASES = {
         ("uv run --no-project tools/coverage_report.py", A),
         ("gh run list --status failure", A),
         ("rm -rf /var/tmp/curator-target", A),
+        ("rm -rf .worktrees/curator-2026-12-05/target", A),
+        ("rm -rf .worktrees/curator-2026-12-05/site", A),
+        (
+            "rm -rf /home/remy/offworld-nexus/slipfork/.worktrees/curator-2026-12-05/target",
+            A,
+        ),
+        ("rm -rf .worktrees/x/../../target", D),
+        ("rm -rf .worktrees/$X/target", D),
+        ("rm -rf /var/tmp/../etc", D),
+        ("rm -rf /", D),
+        ("rm -rf ~", D),
+        ("git tag --list", D),
         ("gh pr merge 12", D),
         (".opencode/bin/merge-pr 12", D),
         ("git push origin develop", D),
@@ -257,7 +344,57 @@ CASES = {
     ],
 }
 
+SCRATCH = "/tmp/claude-1000/-home-remy-offworld-nexus-slipfork/5e4ee706/scratchpad"
+# (action, path, want) for every agent in PATH_AGENTS: external reads, scratch, secrets (#171)
+PATH_AGENTS = ["conductor", "lead", "planner", "writer"]
+PATHS = [
+    ("external_directory", f"{HOME}/niji/ces-2027", A),
+    ("external_directory", f"{HOME}/niji/ces-2027/.github/workflows/ci.yml", A),
+    ("external_directory", f"{HOME}/offworld-nexus/blastit/README.md", A),
+    ("external_directory", f"{HOME}/offworld-nexus/some-sibling/ci.yml", A),
+    ("external_directory", f"{SCRATCH}/issue.md", A),
+    ("external_directory", "/tmp/opencode/issue.md", A),
+    ("external_directory", "/var/tmp/42-fork-gc-target/x", A),
+    ("external_directory", HOME, D),
+    ("external_directory", f"{HOME}/.ssh/id_ed25519", D),
+    ("external_directory", f"{HOME}/.aws/credentials", D),
+    ("external_directory", f"{HOME}/.config/opencode/opencode.json", D),
+    ("external_directory", f"{HOME}/.gnupg/pubring.kbx", D),
+    ("external_directory", f"{HOME}/Documents/notes.md", D),
+    ("external_directory", "/tmp/other/x", D),
+    ("read", f"{HOME}/niji/ces-2027/.env", D),
+    ("read", f"{HOME}/niji/ces-2027/certs/server.pem", D),
+    ("read", f"{HOME}/niji/ces-2027/certs/server.key", D),
+    ("read", f"{HOME}/offworld-nexus/x/.ssh/id_rsa", D),
+    ("read", f"{HOME}/niji/ces-2027/.github/workflows/ci.yml", A),
+    ("read", f"{HOME}/niji/ces-2027/.env.example", A),
+    ("edit", f"{HOME}/niji/ces-2027/.github/workflows/ci.yml", D),
+    ("edit", f"{HOME}/offworld-nexus/blastit/README.md", D),
+    ("edit", f"{HOME}/offworld-nexus/some-sibling/ci.yml", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/state/body.md", A),
+]
+WRITER_PATHS = [  # planner has `edit *` denied; everyone else may edit the checkout and worktrees
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/171-permissions/AGENTS.md", A),
+]
+PLANNER_PATHS = [
+    ("edit", f"{SCRATCH}/issue.md", A),
+    ("edit", "/tmp/opencode/issue.md", A),
+    ("edit", ".opencode/state/issue.md", A),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/state/issue.md", A),
+    ("edit", "crates/slipfork/src/cli.rs", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/171-permissions/AGENTS.md", D),
+]
+
 bad = 0
+n_paths = 0
+for agent in PATH_AGENTS:
+    extra = PLANNER_PATHS if agent == "planner" else WRITER_PATHS
+    for kind, path, want in PATHS + extra:
+        n_paths += 1
+        got = decide(agent, path, kind)
+        if got != want:
+            bad += 1
+            print(f"FAIL {agent:12} want={want:5} got={got:5} {kind} {path}")
 for agent, cases in list(CASES.items()):
     if not (root / ".opencode/agents" / f"{agent}.md").exists():
         print(f"SKIP {agent}: no agent file under {root}")
@@ -268,6 +405,6 @@ for agent, cases in list(CASES.items()):
         if got != want:
             bad += 1
             print(f"FAIL {agent:12} want={want:5} got={got:5} {cmd}")
-total = sum(len(c) for c in CASES.values())
+total = sum(len(c) for c in CASES.values()) + n_paths
 print(f"{total - bad}/{total} cases as expected")
 sys.exit(1 if bad else 0)
