@@ -18,8 +18,14 @@ const EXPLICIT: &str = "# forkfile: 0.1\n\nimage api . {\n  service api {\n    p
 /// A scratch project on real disk under `/var/tmp`. It fails closed rather than falling back to the
 /// RAM-backed `/tmp`.
 fn scratch() -> tempfile::TempDir {
-    tempfile::tempdir_in("/var/tmp")
-        .expect("fail closed: create the scratch project under /var/tmp, never the RAM-backed /tmp")
+    // Mirrors `scratch_base()` in lib.rs: `/var/tmp` on unix keeps heavy state off the RAM-backed
+    // `/tmp`; elsewhere (Windows has no `/var/tmp`) it is the platform temp directory.
+    let base = if cfg!(unix) {
+        PathBuf::from("/var/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    tempfile::tempdir_in(&base).expect("fail closed: create the scratch project on disk")
 }
 
 /// Every `image` declared by `source` at the top level, in source order.

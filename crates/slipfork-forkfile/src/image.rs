@@ -16,7 +16,7 @@ impl Image {
     pub fn context_dir(&self) -> PathBuf {
         match &self.source {
             ImageSource::Dir(dir) => PathBuf::from(dir),
-            ImageSource::Implicit => Path::new(".").join(&self.id),
+            ImageSource::Implicit => PathBuf::from(format!("./{}", self.id)),
             ImageSource::From(_) => PathBuf::from("."),
         }
     }
@@ -41,9 +41,9 @@ pub(crate) fn refuse_missing_folders(doc: &Forkfile, project: &Path) -> Result<(
             continue;
         }
         let message = if folder.exists() {
-            format!("`{}` is a file, not the image folder", context.display())
+            format!("`./{}` is a file, not the image folder", image.id)
         } else {
-            format!("image `{}` has no folder `{}`", image.id, context.display())
+            format!("image `{}` has no folder `./{}`", image.id, image.id)
         };
         diagnostics.push(Diagnostic::new(
             image.id_span,
