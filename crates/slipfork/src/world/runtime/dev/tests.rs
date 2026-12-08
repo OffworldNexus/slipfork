@@ -125,7 +125,7 @@ fn a_lockfile_above_an_exposed_context_keeps_the_checkout_path() {
 }
 
 #[test]
-fn a_root_context_keeps_the_checkout_path_for_every_lockdir() {
+fn a_root_context_keeps_the_checkout_path_while_no_overlay_moves_it() {
     let root = mount("/project", "", "/var/tmp/demo", &[]);
     assert_eq!(
         root.pod_node_target("front"),
@@ -135,6 +135,13 @@ fn a_root_context_keeps_the_checkout_path_for_every_lockdir() {
         root.pod_node_target("."),
         Ok("/project/node_modules".to_owned())
     );
+    let app = mount("/app", "", "/var/tmp/demo", &["/app"]);
+    assert_eq!(
+        app.pod_node_target("front"),
+        Ok("/app/front/node_modules".to_owned()),
+        "a root context overlaid at `/app` overmounts where its `WORKDIR` shows the context"
+    );
+    assert_eq!(app.pod_node_target("."), Ok("/app/node_modules".to_owned()));
     assert_eq!(
         super::node_target(None, "front"),
         Ok("/project/front/node_modules".to_owned()),
@@ -164,7 +171,13 @@ fn a_pod_path_maps_to_the_context_it_shows_or_the_checkout_beneath_it() {
     assert_eq!(
         host_path(Some(&root), project, "/app"),
         None,
-        "a root context never backs a path the checkout does not show"
+        "without an overlay a root context backs only what the checkout shows"
+    );
+    let app = mount("/app", "", "/var/tmp/demo", &["/app"]);
+    assert_eq!(
+        host_path(Some(&app), project, "/app/node_modules"),
+        Some(PathBuf::from("/var/tmp/demo/node_modules")),
+        "a root context overlaid at `/app` backs it with the live checkout"
     );
     assert_eq!(
         host_path(None, project, "/project/front"),
