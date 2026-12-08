@@ -20,6 +20,33 @@ permissions:
   - action: shell
     resource: "gh pr comment*"
     effect: allow
+  - action: shell
+    resource: "rm -rf .worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf .worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /*/.worktrees/*/site"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/*-target"
+    effect: allow
+  - action: shell
+    resource: "rm -rf *..*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *$*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf *`*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf * ?*"
+    effect: deny
   - action: subagent
     resource: "*"
     effect: deny

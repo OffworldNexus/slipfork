@@ -41,6 +41,18 @@ permissions:
   - action: edit
     resource: "/tmp/opencode/*"
     effect: allow
+  - action: edit
+    resource: "/tmp/opencode/**"
+    effect: allow
+  - action: edit
+    resource: "/tmp/claude-*/scratchpad/*"
+    effect: allow
+  - action: edit
+    resource: ".opencode/state/*"
+    effect: allow
+  - action: edit
+    resource: "*/.opencode/state/*"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -75,7 +87,9 @@ the labels, body template and exact `gh` commands; follow `AGENTS.md` shell disc
    by the previous one. Every new sub-issue gets exactly one `status:*` (`ready`, or `blocked` when
    it has an open blocker), one `kind:*`, one `owner:*`, one `area:*` label and the milestone.
 4. Create them with `gh issue create --parent <n> --milestone "<milestone>" --label ...
-   --body-file -` and a heredoc (or a body file under `/tmp/opencode/`), then add the edges.
+   --body-file <file>`, the body written with the file-write tool into `.opencode/state/` (never a
+   `cat <<EOF` heredoc: the matcher can read a denied command named inside the body as a command
+   to run), then add the edges.
 
 ## Triage (`status:triage` or unlabeled issues)
 

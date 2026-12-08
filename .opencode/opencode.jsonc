@@ -63,6 +63,10 @@
     { "action": "read", "resource": "**/.env.*", "effect": "deny" },
     { "action": "read", "resource": "*.env.example", "effect": "allow" },
     { "action": "read", "resource": "**/.env.example", "effect": "allow" },
+    { "action": "read", "resource": "*.pem", "effect": "deny" },
+    { "action": "read", "resource": "*.key", "effect": "deny" },
+    { "action": "read", "resource": "*/id_rsa*", "effect": "deny" },
+    { "action": "read", "resource": "*/id_ed25519*", "effect": "deny" },
     { "action": "read", "resource": "~/.local/share/slipfork/vaults/*", "effect": "deny" },
     { "action": "shell", "resource": "cat *.env*", "effect": "deny" },
     { "action": "shell", "resource": "cat *.env.example", "effect": "allow" },
@@ -230,6 +234,10 @@
     { "action": "shell", "resource": "rm -rf /tmp/opencode/*", "effect": "allow" },
     // Scratch build targets, logs and loop images live on disk under /var/tmp (AGENTS.md); agents must clean them.
     { "action": "shell", "resource": "rm -rf /var/tmp/*", "effect": "allow" },
+    // Never through `..`, a variable, or a command substitution (agents that re-allow rm patterns repeat these).
+    { "action": "shell", "resource": "rm -rf *..*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *$*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *`*", "effect": "deny" },
     { "action": "shell", "resource": "sudo *", "effect": "ask" },
     { "action": "shell", "resource": "pip *", "effect": "deny" },
     { "action": "shell", "resource": "pip3 *", "effect": "deny" },
@@ -252,7 +260,24 @@
     { "action": "external_directory", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/**", "effect": "allow" },
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/*", "effect": "deny" },
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/**", "effect": "deny" },
+    // Read-only sibling checkouts the owner points agents at (e.g. how another repo wires its CI).
+    // Editing stays denied everywhere except the slipfork checkout and its `.worktrees/`.
+    { "action": "external_directory", "resource": "~/niji/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/niji/**", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/offworld-nexus/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "~/offworld-nexus/**", "effect": "allow" },
+    { "action": "edit", "resource": "~/niji/*", "effect": "deny" },
+    { "action": "edit", "resource": "~/niji/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/*", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/*", "effect": "allow" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/**", "effect": "allow" },
+    // Scratch: issue/PR/commit bodies under /tmp/opencode or the session scratchpad.
     { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/opencode/**", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/claude-*/scratchpad", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/claude-*/scratchpad/*", "effect": "allow" },
+    { "action": "external_directory", "resource": "/tmp/claude-*/scratchpad/**", "effect": "allow" },
     // AGENTS.md puts build targets, logs, loop images and lab stores on disk under /var/tmp.
     { "action": "external_directory", "resource": "/var/tmp/*", "effect": "allow" },
     { "action": "external_directory", "resource": "/var/tmp/**", "effect": "allow" },
@@ -269,6 +294,11 @@
     { "action": "external_directory", "resource": "/etc/*", "effect": "allow" },
     { "action": "external_directory", "resource": "/run/*", "effect": "allow" },
     { "action": "external_directory", "resource": "/var/lib/incus/*", "effect": "allow" },
+    // Credentials stay out of reach whatever the allows above say (last match wins).
+    { "action": "external_directory", "resource": "~/.ssh/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.aws/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.config/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "~/.gnupg/*", "effect": "deny" },
     { "action": "edit", "resource": "/sys/*", "effect": "deny" },
     { "action": "edit", "resource": "/proc/*", "effect": "deny" },
     { "action": "edit", "resource": "/usr/*", "effect": "deny" },
