@@ -34,7 +34,8 @@ fn reply() -> slipfork::ps::PsReply {
                 { "id": "mailpit", "kind": "service", "running": true, "port": 8025,
                   "routes": [{ "prefix": "/", "port": 8025, "mode": "preserve",
                                "domain": "mail" }] },
-                { "id": "pg", "kind": "postgres", "running": true, "port": 5432, "version": "18" },
+                { "id": "pg", "kind": "postgres", "running": true, "port": 5432, "version": "18",
+                  "databases": ["app_db"] },
                 { "id": "cache", "kind": "valkey", "running": true, "port": 6379, "version": "7" },
                 { "id": "uploads", "kind": "s3", "running": true, "port": 8333, "policy": "private" },
                 { "id": "assets", "kind": "s3", "running": true, "port": 8333,
@@ -85,6 +86,7 @@ fn the_flat_domain_tree_renders_exact_aligned_lines() {
         "  └─ support\n",
         "     ├─ service      worker  running  python3 -m http.server 8195\n",
         "     ├─ postgres 18  pg      running\n",
+        "     │  └─ app_db\n",
         "     └─ valkey 7     cache   running\n",
         "\n",
         "● feat-auth  ~/demo/.forks/feat-auth\n",
@@ -217,6 +219,8 @@ fn json_keeps_ports_ages_routes_and_orphaned() {
     assert_eq!(world["primary_domain"], "main");
     assert_eq!(world["services"][3]["routes"][0]["domain"], "mail");
     assert_eq!(world["services"][7]["orphaned"], false);
+    assert_eq!(world["services"][4]["databases"], json!(["app_db"]));
+    assert!(world["services"][0].get("databases").is_none());
     assert_eq!(world["forks"][0]["world"], "feat-auth--demo");
 }
 

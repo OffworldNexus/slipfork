@@ -361,3 +361,114 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
 
     fs::remove_dir_all(&root).expect("remove the scratch lab");
 }
+
+/// A stopped postgres row prints `stopped` (never `failed`) and its databases as grey children;
+/// the other resources and routed domains of a stopped world print nothing.
+#[test]
+fn a_stopped_postgres_row_names_its_databases_and_never_fails() {
+    let stopped = reply(json!({
+        "worlds": [{
+            "project": "/home/me/demo", "path": "/home/me/demo", "world": "demo",
+            "url": "http://demo.localhost", "state": "stopped", "alive": false, "booting": false,
+            "services": [
+                { "id": "pg", "kind": "postgres", "running": false, "port": 5432, "version": "18",
+                  "databases": ["app_db", "audit_db"] },
+                { "id": "cache", "kind": "valkey", "running": false, "port": 6379, "version": "7" },
+                { "id": "api", "kind": "service", "running": false, "port": 8000,
+                  "routes": [{ "prefix": "/api", "port": 8000, "mode": "preserve" }] }
+            ]
+        }]
+    }));
+    let home = Some(PathBuf::from("/home/me"));
+    let plain = status::render(&stopped, &Options::new(false).with_home(home.clone()));
+    assert_eq!(
+        plain,
+        concat!(
+            "○ demo  ~/demo  stopped\n",
+            "  └─ support\n",
+            "     └─ postgres 18  pg  stopped\n",
+            "        ├─ app_db\n",
+            "        └─ audit_db\n"
+        )
+    );
+    assert!(
+        !plain.contains(ANSI),
+        "plain renders emit zero ANSI: {plain}"
+    );
+    let coloured = status::render(&stopped, &Options::new(true).with_home(home));
+    assert!(
+        coloured.contains("\u{1b}[33mstopped\u{1b}[0m"),
+        "{coloured}"
+    );
+    assert!(
+        coloured.contains("\u{1b}[38;5;244mapp_db\u{1b}[0m"),
+        "the database child is grey (`meta`): {coloured}"
+    );
+    assert!(
+        !coloured.contains("failed"),
+        "a stopped postgres is never `failed`: {coloured}"
+    );
+    let value = serde_json::to_value(&stopped).expect("ps reply serializes");
+    assert_eq!(
+        value["worlds"][0]["services"][0]["databases"],
+        json!(["app_db", "audit_db"])
+    );
+    assert!(value["worlds"][0]["services"][1].get("databases").is_none());
+}
+
+/// A stopped world whose `Forkfile` cannot project shows its `○` row and one `!` line, no subtree.
+#[test]
+fn a_stopped_world_with_an_invalid_forkfile_names_the_problem_without_a_subtree() {
+    let stopped = reply(json!({
+        "worlds": [{
+            "project": "/home/me/demo", "path": "/home/me/demo", "world": "demo",
+            "url": "http://demo.localhost", "state": "stopped", "alive": false, "booting": false,
+            "problem": "Forkfile invalid: 3:1: unknown resource",
+            "services": []
+        }]
+    }));
+    let plain = status::render(
+        &stopped,
+        &Options::new(false).with_home(Some(PathBuf::from("/home/me"))),
+    );
+    assert_eq!(
+        plain,
+        "○ demo  ~/demo  stopped\n! Forkfile invalid: 3:1: unknown resource\n"
+    );
+}
+
+/// A `.forks` that cannot be listed is a live-world problem: a down root prints no stray `!` line,
+/// while the same root running keeps its row. The blocker is a real file, so no mock is involved.
+#[test]
+fn a_down_root_with_an_unlistable_forks_dir_prints_no_stray_problem() {
+    let root = scratch("scope-unlistable");
+    let demo = root.join("demo");
+    fs::create_dir_all(&demo).expect("create the lab project");
+    fs::write(demo.join("Forkfile"), "# forkfile: 0.1\n").expect("write the Forkfile");
+    fs::write(demo.join(".forks"), "not a directory").expect("write the blocking file");
+    let project = demo.display().to_string();
+    let world = |state: &str| {
+        reply(json!({
+            "worlds": [{
+                "project": project, "path": project, "world": "demo",
+                "url": "http://demo.localhost", "state": state, "alive": false,
+                "booting": false, "services": []
+            }]
+        }))
+    };
+    let scope = slipfork_world::ProjectScope::resolve(&demo);
+    let stopped = status::render(
+        &status::scope(&world("stopped"), &scope),
+        &Options::new(false),
+    );
+    assert!(
+        !stopped.lines().any(|line| line.starts_with("! ")),
+        "a down root prints no stray problem line: {stopped}"
+    );
+    let live = status::render(&status::scope(&world("live"), &scope), &Options::new(false));
+    assert!(
+        live.lines().any(|line| line.starts_with("! ")),
+        "a live root still names the unlistable `.forks`: {live}"
+    );
+    fs::remove_dir_all(&root).expect("remove the scratch lab");
+}

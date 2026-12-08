@@ -268,6 +268,9 @@ pub struct PsService {
     /// The service's declared `run:` command, shown in the status command column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Child `database <db>` names of a postgres resource, in declared order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<String>,
 }
 
 /// The closed set of `ps` row kinds.

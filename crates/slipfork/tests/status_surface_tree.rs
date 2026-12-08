@@ -64,6 +64,7 @@ fn the_tree_contract_holds_for_every_row_shape() {
         ("  └─ support", ""),
         ("     ├─ service      worker", "running"),
         ("     ├─ postgres 18  pg", "running"),
+        ("     │  └─ app_db", ""),
         ("     └─ valkey 7     cache", "running"),
     ] {
         let line = text
@@ -98,7 +99,8 @@ fn crashed_rows_render_a_bold_red_failed_state() {
             "url": "http://demo.localhost", "supervisor_pid": 1, "alive": true,
             "booting": false,
             "services": [
-                { "id": "pg", "kind": "postgres", "running": false, "port": 5432, "version": "18" },
+                { "id": "pg", "kind": "postgres", "running": false, "port": 5432, "version": "18",
+                  "databases": ["app_db"] },
                 { "id": "uploads", "kind": "s3", "running": false, "port": 8333 }
             ]
         }]
@@ -106,8 +108,16 @@ fn crashed_rows_render_a_bold_red_failed_state() {
     let plain = status::render(&reply, &Options::new(false));
     assert!(plain.contains("postgres 18  pg  failed"), "{plain}");
     assert!(plain.contains("uploads  s3 (private)  failed"), "{plain}");
+    assert!(
+        plain.contains("        └─ app_db\n"),
+        "a database child sits under its postgres row: {plain}"
+    );
     let colored = status::render(&reply, &Options::new(true));
     assert!(colored.contains("\u{1b}[31mfailed\u{1b}[0m"), "{colored}");
+    assert!(
+        colored.contains("\u{1b}[38;5;244mapp_db\u{1b}[0m"),
+        "the database child is grey (`meta`): {colored}"
+    );
 }
 
 #[test]

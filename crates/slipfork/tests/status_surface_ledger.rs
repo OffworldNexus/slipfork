@@ -196,6 +196,14 @@ fn ports_and_ages_stay_in_json_but_never_in_the_human_tree() {
     assert_eq!(value["worlds"][0]["started_at_ms"], 1_000_000_000_u64);
     assert_eq!(value["worlds"][0]["services"][0]["port"], 8000);
     assert_eq!(value["worlds"][0]["services"][7]["orphaned"], false);
+    assert_eq!(
+        value["worlds"][0]["services"][4]["databases"],
+        serde_json::json!(["app_db"])
+    );
+    assert!(
+        plain.lines().any(|line| line.ends_with("└─ app_db")),
+        "the database child renders in the human tree: {plain}"
+    );
     let colored = status::render(&reply, &Options::new(true));
     assert!(
         colored.contains(ANSI),

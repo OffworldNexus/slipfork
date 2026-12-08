@@ -1,7 +1,7 @@
 //! Fixed `Forkfile` fixtures shared by the status lab journeys.
 
 pub(super) const SUITE_FORKFILE: &str = "# forkfile: 0.1\n\
-postgres pg {\n  version 18\n}\n\
+postgres pg {\n  version 18\n  database app_db\n}\n\
 valkey cache\n\
 s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
 image box from python:3.13-slim {\n\
