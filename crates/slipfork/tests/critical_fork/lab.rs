@@ -35,7 +35,7 @@ impl Lab {
         let stamp = nanos();
         let project = test_root.join(format!("fork-live-{stamp}")).join("demo");
         // This heavy fixture stays an explicit subvolume: its hundreds of MB of `uv`/`pnpm`
-        // artifacts gate the `<500ms` CoW snapshot, and a copied fork would destroy that gate.
+        // artifacts make a copied fork unmistakable, so the fork must be a real CoW snapshot.
         fs::create_dir_all(project.parent().expect("scratch root"))
             .expect("create the scratch root");
         BtrfsEngine::new(StoreLayout::at(&store_root))
@@ -215,10 +215,21 @@ impl Lab {
         let snapshot_ms = reply["snapshot_ms"]
             .as_u64()
             .expect("fork --json must report `snapshot_ms`");
-        assert!(
-            snapshot_ms < 500,
-            "Slipfork's own CoW snapshot must stay < 500ms, got {snapshot_ms}ms: {reply}"
-        );
+        // `snapshot_ms` is reported, never gated on the clock: it includes a whole-filesystem
+        // `syncfs`, so a loaded runner stretches it (555ms was seen against a quiet 150-365ms).
+        // The deterministic claim is that the fork is a Btrfs snapshot (a copy of these hundreds
+        // of MB could not be one) and that its cost does not scale with the checkout, which
+        // `fork_cost` proves with a ratio.
+        let snapshot_project = self.project.join(".forks").join(name);
+        let snapshot_world = self.store_root.join("worlds").join(&world);
+        for (label, path) in [("checkout", &snapshot_project), ("world", &snapshot_world)] {
+            assert!(
+                is_subvolume_path(path)
+                    .unwrap_or_else(|error| panic!("probe {}: {error}", path.display())),
+                "the fork {label} must be a CoW Btrfs subvolume, not a copy: {} ({reply})",
+                path.display()
+            );
+        }
         let response = self.get(&format!("{world}.localhost"), "/");
         assert_object(&response, "Slipfork demo");
         let elapsed = started.elapsed();

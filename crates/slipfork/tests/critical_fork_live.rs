@@ -7,8 +7,8 @@
 //! OCI `mailpit` service. A fork must reuse every sealed parent `image` subvolume (`cached`, no
 //! Dockerfile re-evaluation), re-sync nothing (`uv sync`/`pnpm install`/`*:pre-deploy` stay
 //! `up to date`), snapshot every resource clone after one `<5ms` direct-TCP pre-fork `CHECKPOINT`,
-//! survive live PG/Valkey/S3 writes, and keep Slipfork's own CoW snapshot `< 500ms` while the full
-//! 8-pod spawn-to-first-`200` median stays `< 8.0s` (measured `~5.5s` on the 4-vCPU droplet)
+//! survive live PG/Valkey/S3 writes, and stay a Btrfs snapshot (never a copy) whose cost does not
+//! scale with the checkout while the full 8-pod spawn-to-first-`200` median stays `< 8.0s` (measured `~5.5s` on the 4-vCPU droplet)
 //! giving 2-vCPU GitHub Actions loop-Btrfs headroom (one discarded warm-up + three samples).
 //! Every missing host capability FAILS CLOSED.
 
@@ -84,6 +84,8 @@ mod drop_plan;
 mod fork_boot;
 #[path = "critical_fork/fork_copy.rs"]
 mod fork_copy;
+#[path = "critical_fork/fork_cost.rs"]
+mod fork_cost;
 #[path = "critical_fork/mismatch_and_rollback.rs"]
 mod mismatch_and_rollback;
 #[path = "critical_fork/publish.rs"]
@@ -167,6 +169,13 @@ fn fork_and_drop_a_live_world_without_leaving_snapshots() {
 #[test]
 fn failed_fork_publish_rolls_back_without_leaking() {
     publish::body();
+}
+
+/// The fork is a CoW snapshot whose cost does not grow with the checkout (a ratio, never a
+/// wall-clock budget): the deterministic form of the `specs/02` `< 500ms` claim.
+#[test]
+fn fork_is_a_cow_snapshot_whose_cost_does_not_scale_with_the_checkout() {
+    fork_cost::body();
 }
 
 #[test]
