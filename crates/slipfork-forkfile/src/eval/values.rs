@@ -104,61 +104,61 @@ fn collect_property_reads<'a>(expr: &'a Expr, reads: &mut Vec<(&'a str, &'a str,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn eval_expr(
-    expr: &Expr,
-    world: &str,
-    scheme: &str,
-    symbols: &BTreeMap<String, BoundSymbol>,
-    secret_lookup: &SecretLookup<'_>,
-    var_lookup: &VarLookup<'_>,
-) -> Option<String> {
-    match &expr.kind {
-        ExprKind::String(text) => Some(text.clone()),
-        ExprKind::Interpolated(parts) => {
-            let mut out = String::new();
-            for part in parts {
-                match part {
-                    InterpPart::Text(text) => out.push_str(text),
-                    InterpPart::Expr(inner) => out.push_str(&eval_expr(
-                        inner,
-                        world,
-                        scheme,
-                        symbols,
-                        secret_lookup,
-                        var_lookup,
-                    )?),
+/// The scope one value walk resolves in: the world and scheme, the bound symbols, and the
+/// component's `secret(...)` and `var(...)` lookups.
+pub(super) struct ValueScope<'a> {
+    pub(super) world: &'a str,
+    pub(super) scheme: &'a str,
+    pub(super) symbols: &'a BTreeMap<String, BoundSymbol>,
+    pub(super) secret_lookup: &'a SecretLookup<'a>,
+    pub(super) var_lookup: &'a VarLookup<'a>,
+}
+
+impl ValueScope<'_> {
+    /// Evaluates `expr` to its runtime string, or `None` when a symbol, secret, or variable it reads
+    /// has no value.
+    pub(super) fn eval(&self, expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::String(text) => Some(text.clone()),
+            ExprKind::Interpolated(parts) => {
+                let mut out = String::new();
+                for part in parts {
+                    match part {
+                        InterpPart::Text(text) => out.push_str(text),
+                        InterpPart::Expr(inner) => out.push_str(&self.eval(inner)?),
+                    }
                 }
+                Some(out)
             }
-            Some(out)
+            ExprKind::Bool(value) => Some(value.to_string()),
+            ExprKind::Int(value) => Some(value.to_string()),
+            ExprKind::Concat(left, right) => {
+                let l = self.eval(left)?;
+                let r = self.eval(right)?;
+                Some(format!("{l}{r}"))
+            }
+            ExprKind::Fallback(left, right) => self.eval(left).or_else(|| self.eval(right)),
+            ExprKind::Var(name) => (self.var_lookup)(name, None),
+            ExprKind::GeneratedVar {
+                key: name,
+                generator,
+            } => (self.var_lookup)(name, Some(generator)),
+            ExprKind::Secret(secret_name) => (self.secret_lookup)(secret_name, None),
+            ExprKind::GeneratedSecret {
+                key: secret_name,
+                generator,
+            } => (self.secret_lookup)(secret_name, Some(generator)),
+            ExprKind::Random(_) => {
+                unreachable!("a standalone generator is rejected by the static checker")
+            }
+            ExprKind::Property { base, prop } if base == "self" => {
+                self_property(prop, self.world, self.scheme)
+            }
+            ExprKind::Property { base, prop } => {
+                eval_property(self.symbols.get(base)?, prop, self.world)
+            }
+            _ => None,
         }
-        ExprKind::Bool(value) => Some(value.to_string()),
-        ExprKind::Int(value) => Some(value.to_string()),
-        ExprKind::Concat(left, right) => {
-            let l = eval_expr(left, world, scheme, symbols, secret_lookup, var_lookup)?;
-            let r = eval_expr(right, world, scheme, symbols, secret_lookup, var_lookup)?;
-            Some(format!("{l}{r}"))
-        }
-        ExprKind::Fallback(left, right) => {
-            eval_expr(left, world, scheme, symbols, secret_lookup, var_lookup)
-                .or_else(|| eval_expr(right, world, scheme, symbols, secret_lookup, var_lookup))
-        }
-        ExprKind::Var(name) => var_lookup(name, None),
-        ExprKind::GeneratedVar {
-            key: name,
-            generator,
-        } => var_lookup(name, Some(generator)),
-        ExprKind::Secret(secret_name) => secret_lookup(secret_name, None),
-        ExprKind::GeneratedSecret {
-            key: secret_name,
-            generator,
-        } => secret_lookup(secret_name, Some(generator)),
-        ExprKind::Random(_) => {
-            unreachable!("a standalone generator is rejected by the static checker")
-        }
-        ExprKind::Property { base, prop } if base == "self" => self_property(prop, world, scheme),
-        ExprKind::Property { base, prop } => eval_property(symbols.get(base)?, prop, world),
-        _ => None,
     }
 }
 

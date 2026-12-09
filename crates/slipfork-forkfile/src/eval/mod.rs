@@ -18,7 +18,7 @@ use crate::ast::{
     ActiveBody, Forkfile, Image, ImageItem, On, OnBody, PostgresItem, S3Item, ServiceItem, TopItem,
 };
 use crate::expr::{Expr, GeneratorSpec};
-use values::{BoundSymbol, eval_expr, is_tainted};
+use values::{BoundSymbol, ValueScope, is_tainted};
 
 /// A component-scoped `secret(key, generator)` resolver.
 pub type SecretResolver<'a> = dyn Fn(&str, &str, Option<&GeneratorSpec>) -> Option<String> + 'a;
@@ -80,14 +80,16 @@ impl Forkfile {
         let symbols = self.bound_symbols(features);
         let mut args = BTreeMap::new();
         if let Some(image) = find_image(&self.items.items, image_id, features) {
-            collect_image_args(
-                &image.body.items,
-                features,
-                &symbols,
+            let secret = |_: &str, _: Option<&GeneratorSpec>| None;
+            let var = |_: &str, _: Option<&GeneratorSpec>| None;
+            let scope = ValueScope {
                 world,
                 scheme,
-                &mut args,
-            );
+                symbols: &symbols,
+                secret_lookup: &secret,
+                var_lookup: &var,
+            };
+            collect_image_args(&image.body.items, features, &scope, &mut args);
         }
         args
     }
@@ -123,23 +125,29 @@ impl Forkfile {
             };
             let var =
                 |key: &str, generator: Option<&GeneratorSpec>| (resolvers.var)(key, generator);
+            let scope = ValueScope {
+                world,
+                scheme,
+                symbols: &symbols,
+                secret_lookup: &secret,
+                var_lookup: &var,
+            };
             for (key, expr) in entries {
-                if let Some(val) = eval_expr(expr, world, scheme, &symbols, &secret, &var) {
+                if let Some(val) = scope.eval(expr) {
                     map.insert(key.clone(), (val, is_tainted(expr, &symbols)));
                 }
             }
             out.insert(group.clone(), map);
         }
-        env::collect_components(
-            &self.items.items,
+        let context = env::EnvEval {
             features,
-            &symbols,
-            &raw_groups,
+            symbols: &symbols,
+            groups: &raw_groups,
             world,
             scheme,
             resolvers,
-            &mut out,
-        );
+        };
+        context.collect_components(&self.items.items, &mut out);
         out
     }
 
@@ -214,24 +222,19 @@ fn find_image<'a>(items: &'a [TopItem], id: &str, features: &FeatureSet) -> Opti
 fn collect_image_args(
     items: &[ImageItem],
     features: &FeatureSet,
-    symbols: &BTreeMap<String, BoundSymbol>,
-    world: &str,
-    scheme: &str,
+    scope: &ValueScope<'_>,
     args: &mut BTreeMap<String, String>,
 ) {
-    let secret = |_: &str, _: Option<&GeneratorSpec>| None;
-    let var = |_: &str, _: Option<&GeneratorSpec>| None;
     for item in items {
         match item {
             ImageItem::Arg(decl) => {
-                if let Some(val) = eval_expr(&decl.value, world, scheme, symbols, &secret, &var) {
+                if let Some(val) = scope.eval(&decl.value) {
                     args.insert(decl.key.clone(), val);
                 }
             }
             ImageItem::ArgBlock(block) => {
                 for decl in &block.args.items {
-                    if let Some(val) = eval_expr(&decl.value, world, scheme, symbols, &secret, &var)
-                    {
+                    if let Some(val) = scope.eval(&decl.value) {
                         args.insert(decl.key.clone(), val);
                     }
                 }
@@ -239,23 +242,11 @@ fn collect_image_args(
             ImageItem::On(on) => {
                 if let Some(body) = active(on, features) {
                     match body {
-                        ActiveBody::Inline(inner) => collect_image_args(
-                            std::slice::from_ref(inner),
-                            features,
-                            symbols,
-                            world,
-                            scheme,
-                            args,
-                        ),
+                        ActiveBody::Inline(inner) => {
+                            collect_image_args(std::slice::from_ref(inner), features, scope, args);
+                        }
                         ActiveBody::Block(block) => {
-                            collect_image_args(
-                                &block.items,
-                                features,
-                                symbols,
-                                world,
-                                scheme,
-                                args,
-                            );
+                            collect_image_args(&block.items, features, scope, args);
                         }
                     }
                 }
