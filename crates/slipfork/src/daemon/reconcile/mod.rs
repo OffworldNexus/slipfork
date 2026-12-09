@@ -47,27 +47,8 @@ impl WorldBuild<'_> {
         emit: &mut dyn FnMut(Value),
     ) -> Result<WorldHeads, Failure> {
         let (host, project, world, rows) = (self.host, self.project, self.world, self.rows);
-        let path = project.join("Forkfile");
-        let source = fs::read_to_string(&path).map_err(|error| {
-            Failure::new(
-                "forkfile",
-                format!(
-                    "cannot read `{}`: {error}\nnext: create a Forkfile, then retry",
-                    path.display()
-                ),
-            )
-        })?;
-        let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
-            let diagnostic = diagnostics.first();
-            Failure::new(
-                "invalid-forkfile",
-                format!(
-                    "Forkfile:{}: {}",
-                    diagnostic.map_or(0, |item| item.span.line()),
-                    diagnostic.map_or("the Forkfile is invalid", |item| item.message.as_str())
-                ) + "\nnext: run `slipfork fmt` after fixing the first error",
-            )
-        })?;
+        let checked = crate::daemon::lease::load_checked(project)
+            .map_err(|message| Failure::new("invalid-forkfile", message))?;
         let doc = *checked.document;
         let features = WorldFeatures::load_resolved(project, &doc).map_err(|message| {
             Failure::new(

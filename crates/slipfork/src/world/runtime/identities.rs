@@ -155,8 +155,8 @@ mod tests {
             "FROM python:3.13-slim\nRUN true\nUSER 1000:1000\n",
         )
         .expect("write the Dockerfile");
-        let checked =
-            slipfork_forkfile::compile("# forkfile: 0.1\n\n").expect("compile the fixture");
+        let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\n")
+            .expect("compile the fixture");
         let images = vec![
             image("api", None, 1),
             image("base", Some("python:3.13-slim"), 2),
@@ -208,8 +208,8 @@ mod tests {
             "FROM python:3.13-slim\nUSER ghost\n",
         )
         .expect("write the Dockerfile");
-        let checked =
-            slipfork_forkfile::compile("# forkfile: 0.1\n\n").expect("compile the fixture");
+        let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\n")
+            .expect("compile the fixture");
         let features = checked.document.default_features();
         let mut gone = image("gone", None, 2);
         gone.directory = "missing".into();

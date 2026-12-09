@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use slipfork_forkfile::Diagnostics;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
 use slipfork_world::{PodStatus, WorldRow, WorldState};
 
@@ -381,9 +380,9 @@ impl Projection {
                 };
             }
         };
-        let document = match slipfork_forkfile::compile(&source) {
+        let document = match slipfork_forkfile::compile_in(&source, project) {
             Ok(checked) => *checked.document,
-            Err(diagnostics) => return Self::Invalid(invalid(&diagnostics)),
+            Err(diagnostics) => return Self::Invalid(diagnostics.refusal_line()),
         };
         match crate::world::features::WorldFeatures::load_resolved(project, &document) {
             Ok(features) => Self::Projected {
@@ -415,21 +414,6 @@ impl Projection {
 
 #[cfg(test)]
 mod tests;
-
-/// The first compiler diagnostic as one machine-honest line.
-fn invalid(diagnostics: &Diagnostics) -> String {
-    diagnostics.first().map_or_else(
-        || "Forkfile invalid".to_owned(),
-        |item| {
-            format!(
-                "Forkfile invalid: {}:{}: {}",
-                item.span.line(),
-                item.span.col(),
-                item.message
-            )
-        },
-    )
-}
 
 /// One live pod projected as a service row when the `Forkfile` no longer compiles.
 fn live_service(pod: &PodStatus) -> PsService {

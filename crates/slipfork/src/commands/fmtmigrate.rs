@@ -54,7 +54,8 @@ impl Session {
                 );
             }
         };
-        let checked = match slipfork_forkfile::compile(&source) {
+        // `fmt` formats the text it was handed and never reads a project folder, so it checks the buffer only.
+        let checked = match slipfork_forkfile::compile_unrooted(&source) {
             Ok(checked) => checked,
             Err(diagnostics) => {
                 return self.fmt_failure(&label, &diagnostics, &source, args.json);

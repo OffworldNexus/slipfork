@@ -136,7 +136,8 @@ impl Core {
                 store, run_id, record, since_ms, until_ms,
             ));
         }
-        let document = load_document(&project);
+        let document =
+            load_document(&project).map_err(|message| Failure::new("invalid-forkfile", message))?;
         let stream = self.plan_logs(
             &project,
             document.as_ref(),

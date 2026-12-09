@@ -66,7 +66,7 @@ pub(crate) fn env_refs_with(project: &Path, request: Option<&WorldFeatures>) -> 
 /// fails to load (the caller then plans nothing, exactly as before).
 fn world_plan_for(project: &Path, request: Option<&WorldFeatures>) -> Option<WorldPlan> {
     let source = fs::read_to_string(project.join("Forkfile")).ok()?;
-    let checked = slipfork_forkfile::compile(&source).ok()?;
+    let checked = slipfork_forkfile::compile_in(&source, project).ok()?;
     let config = match request {
         Some(override_request) => WorldFeatures::merged(project, override_request),
         None => WorldFeatures::load(project),
@@ -320,9 +320,31 @@ pub(crate) fn emit(rows: &[PlannedRow], total: usize, emit: &mut dyn FnMut(Value
 mod tests {
     use std::fs;
 
-    use super::{fork_rows, world_rows, world_rows_with};
+    use super::{env_refs_with, fork_rows, world_rows, world_rows_with};
     use crate::world::features::WorldFeatures;
     use slipfork_forkfile::FeatureEdit;
+
+    /// The `$env.KEY` keys a world's steps read come from the folder-aware compile: a missing `./<id>`
+    /// plans nothing, and the folder makes the same service's key visible.
+    #[test]
+    fn env_refs_resolve_only_through_the_folder_aware_compile() {
+        let root = tempfile::Builder::new()
+            .prefix("slipfork-plan-env")
+            .tempdir_in("/var/tmp")
+            .expect("create a disk temp directory");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n    run: serve --origin $env.DOCS_ORIGIN --port 8000\n  }\n}\n",
+        )
+        .expect("write the Forkfile");
+
+        assert!(env_refs_with(root.path(), None).is_empty());
+        fs::create_dir(root.path().join("api")).expect("create ./api");
+        assert_eq!(
+            env_refs_with(root.path(), None),
+            vec!["DOCS_ORIGIN".to_owned()]
+        );
+    }
 
     #[test]
     fn world_rows_list_every_declared_step_and_a_bad_forkfile_lists_nothing() {

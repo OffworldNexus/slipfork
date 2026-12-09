@@ -128,21 +128,8 @@ fn route_candidates(
     let checked = slipfork_forkfile::compile_in(&source, cwd).map_err(|diagnostics| {
         (
             "forkfile",
-            diagnostics.first().map_or_else(
-                || "invalid Forkfile".to_owned(),
-                |item| {
-                    format!(
-                        "Forkfile:{}:{}: {}",
-                        item.span.line(),
-                        item.span.col(),
-                        item.message
-                    )
-                },
-            ),
-            diagnostics
-                .first()
-                .map_or("fix the Forkfile", |item| item.next.as_str())
-                .to_owned(),
+            diagnostics.refusal_line(),
+            "fix the Forkfile".to_owned(),
         )
     })?;
     let features = crate::world::features::WorldFeatures::load_resolved(cwd, &checked.document)

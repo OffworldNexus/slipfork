@@ -1,7 +1,9 @@
 //! A runtime `env` read of a service that no enabled `on` branch declares is refused at the read,
-//! through the public API: `compile`, the feature edits, the refusal, and evaluation.
+//! through the public API: `compile_unrooted`, the feature edits, the refusal, and evaluation.
 
-use slipfork_forkfile::{Diagnostics, FeatureEdit, FeatureSet, GeneratorSpec, Resolvers, compile};
+use slipfork_forkfile::{
+    Diagnostics, FeatureEdit, FeatureSet, GeneratorSpec, Resolvers, compile_unrooted,
+};
 
 /// `worker` exists only under `on mail`, which is off unless a feature edit enables it.
 const MAIL_WORKER: &str = r#"# forkfile: 0.1
@@ -35,14 +37,14 @@ fn features(document: &slipfork_forkfile::Forkfile, edits: &[&str]) -> FeatureSe
 }
 
 fn refusal(source: &str, edits: &[&str]) -> Diagnostics {
-    let checked = compile(source).expect("the fixture compiles");
+    let checked = compile_unrooted(source).expect("the fixture compiles");
     let features = features(&checked.document, edits);
     checked.document.inactive_service_reads_with(&features)
 }
 
 /// The `API_URL` value of image `api` once evaluated under `edits`, if it resolves.
 fn api_url(source: &str, edits: &[&str]) -> Option<String> {
-    let checked = compile(source).expect("the fixture compiles");
+    let checked = compile_unrooted(source).expect("the fixture compiles");
     let features = features(&checked.document, edits);
     let secret = |_: &str, _: &str, _: Option<&GeneratorSpec>| -> Option<String> { None };
     let var = |_: &str, _: Option<&GeneratorSpec>| -> Option<String> { None };

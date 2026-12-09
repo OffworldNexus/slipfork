@@ -11,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
+use slipfork_forkfile::{CheckedForkfile, FeatureSet};
 use slipfork_world::{
     BtrfsEngine, GC_GRACE_MS, LEASE_FILE, Lease, LeaseEntry, NodeKey, Pin, SnapshotStore,
     StoreLayout, WorldName, WorldPlan,
@@ -59,7 +59,7 @@ pub(crate) fn path(store_root: &Path, world: &WorldName) -> PathBuf {
 ///
 /// This never reads `WorldHeads`, so it is the cheap drift probe a boot re-runs at `ready`.
 pub(crate) fn desired_for(project: &Path, world: &WorldName) -> Result<Head, Failure> {
-    let (doc, features, plan) = compile(project)?;
+    let (doc, features, plan) = compile_checkout(project)?;
     spec_head(project, world, &doc, &features, &plan)
 }
 
@@ -117,31 +117,26 @@ pub(crate) fn prepare(
     Ok(Planned { head, lease })
 }
 
+/// The one checkout `Forkfile` load: read `<project>/Forkfile` and compile it with the folder test.
+/// Every daemon and supervisor path shares it; a refusal is the one-line `refusal_line()`.
+pub(crate) fn load_checked(project: &Path) -> Result<CheckedForkfile, String> {
+    let path = project.join("Forkfile");
+    let source = fs::read_to_string(&path).map_err(|error| {
+        format!(
+            "cannot read `{}`: {error}\nnext: create a Forkfile, then retry",
+            path.display()
+        )
+    })?;
+    slipfork_forkfile::compile_in(&source, project)
+        .map_err(|diagnostics| diagnostics.refusal_line())
+}
+
 /// Compiles the checkout into its `Forkfile`, resolved features, and compiled world plan.
-pub(crate) fn compile(project: &Path) -> Result<(Forkfile, FeatureSet, WorldPlan), Failure> {
-    let source = fs::read_to_string(project.join("Forkfile")).map_err(|error| {
-        Failure::new(
-            "forkfile",
-            format!(
-                "cannot read `Forkfile`: {error}\nnext: create a Forkfile, then retry `slipfork up`"
-            ),
-        )
-    })?;
-    let checked = slipfork_forkfile::compile_in(&source, project).map_err(|diagnostics| {
-        let diagnostic = diagnostics.first();
-        Failure::new(
-            "invalid-forkfile",
-            format!(
-                "Forkfile:{}:{}: {}\nnext: {}",
-                diagnostic.map_or(0, |item| item.span.line()),
-                diagnostic.map_or(0, |item| item.span.col()),
-                diagnostic.map_or("the Forkfile is invalid", |item| item.message.as_str()),
-                diagnostic.map_or("fix the Forkfile, then retry `slipfork up`", |item| item
-                    .next
-                    .as_str())
-            ),
-        )
-    })?;
+pub(crate) fn compile_checkout(
+    project: &Path,
+) -> Result<(Forkfile, FeatureSet, WorldPlan), Failure> {
+    let checked =
+        load_checked(project).map_err(|message| Failure::new("invalid-forkfile", message))?;
     let features = WorldFeatures::load_resolved(project, &checked.document).map_err(|message| {
         Failure::new(
             "feature",
@@ -250,6 +245,28 @@ mod tests {
     use crate::world::features::WorldFeatures;
 
     const FORKFILE: &str = "# forkfile: 0.1\n\nfeatures {\n  dev\n  mail\n}\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: sleep 3600\n  }\n}\n";
+
+    /// The shared checkout load refuses a missing `./<id>` folder with the one-line error, and passes
+    /// once the folder exists.
+    #[test]
+    fn load_checked_refuses_a_missing_image_folder_on_the_one_line_error() {
+        let root = temp("slipfork-lease-load");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+        )
+        .expect("write the Forkfile");
+
+        let Err(message) = super::load_checked(root.path()) else {
+            panic!("the missing ./api folder must refuse the checkout");
+        };
+        assert_eq!(
+            message,
+            "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+        );
+        fs::create_dir(root.path().join("api")).expect("create ./api");
+        assert!(super::load_checked(root.path()).is_ok());
+    }
 
     fn temp(prefix: &str) -> tempfile::TempDir {
         tempfile::Builder::new()

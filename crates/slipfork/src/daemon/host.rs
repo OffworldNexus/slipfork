@@ -308,19 +308,5 @@ fn document(project: &Path) -> Result<slipfork_forkfile::Forkfile, Failure> {
     })?;
     slipfork_forkfile::compile_in(&source, project)
         .map(|checked| *checked.document)
-        .map_err(|diagnostics| {
-            let detail = diagnostics.first().map_or_else(
-                || "invalid Forkfile".to_owned(),
-                |item| {
-                    format!(
-                        "Forkfile:{}:{}: {}\nnext: {}",
-                        item.span.line(),
-                        item.span.col(),
-                        item.message,
-                        item.next
-                    )
-                },
-            );
-            Failure::new("invalid-forkfile", detail)
-        })
+        .map_err(|diagnostics| Failure::new("invalid-forkfile", diagnostics.refusal_line()))
 }

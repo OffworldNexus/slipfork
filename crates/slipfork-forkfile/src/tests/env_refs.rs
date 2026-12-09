@@ -299,7 +299,7 @@ fn env_refs_env_split_site_is_never_bound_as_one_word() {
 #[test]
 fn env_split_site_is_refused_at_check_time_with_a_location_and_one_remedy() {
     let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: env -S \"printf %s $env.K\"\n  }\n}\n";
-    let diags = crate::compile(source).expect_err("`$env.K` inside `env -S` is refused");
+    let diags = crate::compile_unrooted(source).expect_err("`$env.K` inside `env -S` is refused");
     assert_eq!(diags.len(), 1, "{diags:?}");
     let span = diags.items[0].span;
     assert_eq!(&source[span.start.offset..span.end.offset], "$env.K");
@@ -320,7 +320,7 @@ fn env_split_site_is_refused_at_check_time_with_a_location_and_one_remedy() {
 #[test]
 fn env_without_split_still_compiles_a_site_in_its_nested_shell() {
     let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: env -i sh -c \"printf %s $env.K\"\n  }\n}\n";
-    crate::compile(source).expect("only `env -S` splits its argument again");
+    crate::compile_unrooted(source).expect("only `env -S` splits its argument again");
 }
 
 #[cfg(unix)]
