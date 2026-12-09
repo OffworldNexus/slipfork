@@ -36,6 +36,7 @@ mod resources;
 mod secret;
 mod service;
 mod shell_quote;
+mod shell_wrappers;
 mod span;
 mod token;
 mod visit;

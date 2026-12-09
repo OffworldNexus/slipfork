@@ -1,11 +1,18 @@
-//! The shell quoting context of each `$env.KEY` site.
+//! The shell quoting context of each `$env.KEY` site, and how each site is lowered.
 //!
-//! A site lowers to a reference that the shell expands as exactly one word. The scanner follows the
-//! command as written. Inside the quoted script of `sh -c "…"` (or `'…'`, `bash -lc "…"`, …) it also
-//! follows that script, so the reference is quoted for the shell that finally expands it: the outer
-//! shell only unescapes the script text, and the inner shell expands the reference inside its quotes.
+//! A live site lowers to a reference that the shell expands as exactly one word. The scanner follows
+//! the command as written. Inside the quoted script of `sh -c "…"` (or `'…'`, `bash -lc "…"`, …) it
+//! also follows that script, so the reference is quoted for the shell that finally expands it: the
+//! outer shell only unescapes the script text, and the inner shell expands the reference inside its
+//! quotes.
+//!
+//! Two kinds of site are not lowered. A backslash right before the `$` (outside single quotes) makes
+//! the site plain shell text: it stays as written and binds no pod entry. An argument of `env -S` is
+//! split again by `env`, so a site there cannot be one word: the checker refuses it.
 
-use crate::expr::EnvRefs;
+use crate::expr::{CommandPart, EnvRefs};
+use crate::shell_wrappers::walk;
+use crate::span::Span;
 
 /// The quote a shell scanner is inside.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,108 +58,238 @@ impl Scanner {
     }
 }
 
+/// The bare words of one shell level: the completed words since the last separator, and the word
+/// being built.
+#[derive(Debug, Default)]
+struct Words {
+    done: Vec<String>,
+    current: String,
+}
+
+impl Words {
+    /// Advances over one bare character: whitespace ends the word, and a command separator also
+    /// starts a new command.
+    fn bare(&mut self, ch: char) {
+        match ch {
+            '\n' | ';' | '&' | '|' | '(' | ')' => {
+                self.end();
+                self.done.clear();
+            }
+            _ if ch.is_whitespace() => self.end(),
+            _ => self.current.push(ch),
+        }
+    }
+
+    fn end(&mut self) {
+        if !self.current.is_empty() {
+            self.done.push(std::mem::take(&mut self.current));
+        }
+    }
+
+    /// The words so far with the word being built last, even when it is empty: the word a site
+    /// at this position belongs to.
+    fn pending(&self) -> Vec<String> {
+        let mut words = self.done.clone();
+        words.push(self.current.clone());
+        words
+    }
+}
+
+/// The script inside an open `sh -c "…"` argument, with its own quoting and words.
+#[derive(Debug, Default)]
+struct Nested {
+    scanner: Scanner,
+    words: Words,
+}
+
 /// The quoting state of one command as written, plus the nested script while the command is inside
 /// the quoted argument of a `sh -c`-style call.
 #[derive(Debug, Default)]
 pub(crate) struct ShellScan {
     /// The command as written.
     outer: Scanner,
+    /// The command's bare words.
+    words: Words,
     /// The script inside the open `sh -c "…"` / `'…'` argument, when there is one.
-    script: Option<Scanner>,
-    /// Bare command words since the last separator, for recognising a `sh -c` call.
-    words: Vec<String>,
-    /// The bare word being built.
-    word: String,
+    nested: Option<Nested>,
+}
+
+/// How one `$env.KEY` site is lowered.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Site {
+    /// A reference the shell expands as exactly one word.
+    Live(String),
+    /// Escaped: the shell reads the site as plain text, so it stays as written.
+    Literal,
+    /// An argument of `env -S`, which `env` splits again: refused at check time.
+    EnvSplit,
+}
+
+/// A site that cannot be lowered, with the key it names.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub(crate) key: String,
+    pub(crate) span: Span,
+}
+
+/// A command lowered for the shell: its text, the keys its live sites bind once in first-use order,
+/// and the sites the checker refuses.
+#[derive(Debug, Default)]
+pub(crate) struct Lowered {
+    pub(crate) text: String,
+    pub(crate) keys: Vec<String>,
+    pub(crate) refused: Vec<Refused>,
+}
+
+/// Lowers the parts of one command: the single owner of `$env.KEY` site lowering.
+pub(crate) fn lower(parts: &[CommandPart]) -> Lowered {
+    let mut lowered = Lowered::default();
+    let mut scan = ShellScan::default();
+    for part in parts {
+        match part {
+            CommandPart::Text(verbatim) => push_verbatim(&mut scan, &mut lowered.text, verbatim),
+            CommandPart::Port => push_verbatim(&mut scan, &mut lowered.text, "$port"),
+            CommandPart::Prop { id, prop, .. } => {
+                push_verbatim(&mut scan, &mut lowered.text, &format!("${id}.{prop}"));
+            }
+            CommandPart::Env { key, span } => match scan.site(key) {
+                Site::Live(reference) => {
+                    lowered.text.push_str(&reference);
+                    if !lowered.keys.contains(key) {
+                        lowered.keys.push(key.clone());
+                    }
+                }
+                Site::Literal => {
+                    push_verbatim(&mut scan, &mut lowered.text, &format!("$env.{key}"));
+                }
+                Site::EnvSplit => {
+                    lowered.refused.push(Refused {
+                        key: key.clone(),
+                        span: *span,
+                    });
+                    push_verbatim(&mut scan, &mut lowered.text, &format!("$env.{key}"));
+                }
+            },
+        }
+    }
+    lowered
+}
+
+/// Appends verbatim text, advancing the scanner over each character.
+fn push_verbatim(scan: &mut ShellScan, out: &mut String, text: &str) {
+    for ch in text.chars() {
+        scan.feed(ch);
+        out.push(ch);
+    }
 }
 
 impl ShellScan {
     /// Advances past one verbatim character of the command.
     pub(crate) fn feed(&mut self, ch: char) {
-        if self.script.is_some() {
-            self.feed_script(ch);
+        if self.nested.is_some() {
+            self.feed_nested(ch);
         } else {
             self.feed_command(ch);
         }
     }
 
-    /// Renders the reference for a `$env.KEY` site at the current position.
-    pub(crate) fn reference(&mut self, key: &str) -> String {
+    /// Classifies the `$env.KEY` site at the current position. A live site renders its reference,
+    /// and the caller feeds the text of the other kinds as verbatim.
+    pub(crate) fn site(&mut self, key: &str) -> Site {
+        let escaped = self.outer.escaped
+            || self
+                .nested
+                .as_ref()
+                .is_some_and(|nested| nested.scanner.escaped);
+        if escaped {
+            return Site::Literal;
+        }
+        if self.env_split() {
+            return Site::EnvSplit;
+        }
+        Site::Live(self.reference(key))
+    }
+
+    /// Renders the reference for a live site at the current position.
+    fn reference(&mut self, key: &str) -> String {
         let name = EnvRefs::pod_name(key);
-        let reference = match self.script {
-            Some(script) => encode(self.outer.quote, &direct(script.quote, &name)),
-            None => direct(self.outer.quote, &name),
+        match self.nested.as_mut() {
+            Some(nested) => {
+                if nested.scanner.quote == Quote::Bare {
+                    nested.words.current.push('$');
+                }
+                encode(self.outer.quote, &direct(nested.scanner.quote, &name))
+            }
+            None => {
+                if self.outer.quote == Quote::Bare {
+                    self.words.current.push('$');
+                }
+                direct(self.outer.quote, &name)
+            }
+        }
+    }
+
+    /// Whether the site's word is an argument that `env -S` splits again.
+    fn env_split(&self) -> bool {
+        let pending = match &self.nested {
+            Some(nested) => nested.words.pending(),
+            None => self.words.pending(),
         };
-        // A site is one token: a pending escape ends before it, and bare text continues its word.
-        self.outer.escaped = false;
-        if let Some(script) = self.script.as_mut() {
-            script.escaped = false;
-        }
-        if self.outer.quote == Quote::Bare {
-            self.word.push('$');
-        }
-        reference
+        walk(&pending).env_split == Some(pending.len() - 1)
     }
 
     fn feed_command(&mut self, ch: char) {
-        match self.outer.quote {
-            Quote::Bare if self.outer.escaped => self.word.push(ch),
-            Quote::Bare => self.feed_bare(ch),
-            Quote::Single | Quote::Double => {}
+        if self.outer.quote == Quote::Bare
+            && !self.outer.escaped
+            && matches!(ch, '\'' | '"')
+            && self.words.current.is_empty()
+            && invokes_shell_c(&self.words.done)
+        {
+            // A quote that starts a word right after `sh -c` opens the script.
+            self.nested = Some(Nested::default());
         }
+        track(&mut self.words, self.outer, ch);
         self.outer.feed(ch);
-    }
-
-    fn feed_bare(&mut self, ch: char) {
-        match ch {
-            '\'' | '"' => {
-                // A quote that starts a word right after `sh -c` opens the script.
-                if self.word.is_empty() && invokes_shell_c(&self.words) {
-                    self.script = Some(Scanner::default());
-                }
-                self.word.push(ch);
-            }
-            '\n' | ';' | '&' | '|' | '(' | ')' => {
-                self.end_word();
-                self.words.clear();
-            }
-            _ if ch.is_whitespace() => self.end_word(),
-            _ => self.word.push(ch),
-        }
-    }
-
-    fn end_word(&mut self) {
-        if !self.word.is_empty() {
-            self.words.push(std::mem::take(&mut self.word));
-        }
     }
 
     /// Feeds one character of the quoted script. The outer shell removes one level of quoting
     /// first, so the script sees the unescaped text.
-    fn feed_script(&mut self, ch: char) {
+    fn feed_nested(&mut self, ch: char) {
         let before = self.outer;
         self.outer.feed(ch);
         if self.outer.quote == Quote::Bare {
             // The quote that closes the `sh -c` argument ends the script.
-            self.script = None;
+            self.nested = None;
             return;
         }
         match (before.quote, before.escaped, ch) {
             (Quote::Double, false, '\\') => {}
             (Quote::Double, true, '\n') => {}
-            (Quote::Double, true, '$' | '`' | '"' | '\\') => self.feed_script_char(ch),
+            (Quote::Double, true, '$' | '`' | '"' | '\\') => self.feed_nested_char(ch),
             (Quote::Double, true, _) => {
                 // Any other `\x` keeps both characters.
-                self.feed_script_char('\\');
-                self.feed_script_char(ch);
+                self.feed_nested_char('\\');
+                self.feed_nested_char(ch);
             }
-            _ => self.feed_script_char(ch),
+            _ => self.feed_nested_char(ch),
         }
     }
 
-    fn feed_script_char(&mut self, ch: char) {
-        if let Some(script) = self.script.as_mut() {
-            script.feed(ch);
+    fn feed_nested_char(&mut self, ch: char) {
+        if let Some(nested) = self.nested.as_mut() {
+            let before = nested.scanner;
+            nested.scanner.feed(ch);
+            track(&mut nested.words, before, ch);
         }
+    }
+}
+
+/// Advances one level's word state over `ch`, read with the scanner state `before` it.
+fn track(words: &mut Words, before: Scanner, ch: char) {
+    match before.quote {
+        Quote::Bare if before.escaped => words.current.push(ch),
+        Quote::Bare => words.bare(ch),
+        Quote::Single | Quote::Double => {}
     }
 }
 
@@ -192,52 +329,10 @@ fn invokes_shell_c(words: &[String]) -> bool {
     if !is_c_flag(flag) {
         return false;
     }
-    let Some(shell) = shell_word_index(head) else {
+    let Some(shell) = walk(head).shell else {
         return false;
     };
     head[shell + 1..].iter().all(|flag| flag.starts_with('-'))
-}
-
-/// The index of the shell word in `head`, after leading wrapper words: `exec`, `nohup`, `time`,
-/// `command`, `env [-flag|NAME=value]…`, `sudo [-flag]…`, `timeout [-flag]… <duration>`, and bare
-/// `NAME=value` assignments. Any other word before the shell means the shell is not run here.
-fn shell_word_index(head: &[String]) -> Option<usize> {
-    let mut index = 0;
-    loop {
-        let word = head.get(index)?.as_str();
-        if is_shell(word) {
-            return Some(index);
-        }
-        index += 1;
-        match word {
-            "exec" | "nohup" | "time" | "command" => {}
-            "env" => index = skip_words(head, index, |w| w.starts_with('-') || is_assignment(w)),
-            "sudo" => index = skip_words(head, index, |w| w.starts_with('-')),
-            "timeout" => index = skip_words(head, index, |w| w.starts_with('-')) + 1,
-            _ if is_assignment(word) => {}
-            _ => return None,
-        }
-    }
-}
-
-/// The first index at or after `index` whose word is not `skipped`.
-fn skip_words(head: &[String], mut index: usize, skipped: impl Fn(&str) -> bool) -> usize {
-    while head.get(index).is_some_and(|word| skipped(word.as_str())) {
-        index += 1;
-    }
-    index
-}
-
-/// `NAME=value`, where `NAME` is a shell identifier.
-fn is_assignment(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
-        return false;
-    };
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
 /// `-c`, `-lc`, `-ec`, … : a dash, then letters ending in `c`.
@@ -245,12 +340,6 @@ fn is_c_flag(word: &str) -> bool {
     word.strip_prefix('-').is_some_and(|letters| {
         letters.ends_with('c') && letters.chars().all(|ch| ch.is_ascii_alphabetic())
     })
-}
-
-/// A POSIX-style shell, by basename: `sh`, `/bin/bash`, `dash`, …
-fn is_shell(word: &str) -> bool {
-    let name = word.rsplit('/').next().unwrap_or(word);
-    matches!(name, "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh")
 }
 
 #[cfg(test)]

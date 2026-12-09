@@ -155,6 +155,148 @@ fn env_refs_nested_single_script_is_one_word_in_a_real_shell() {
     }
 }
 
+// The sudo forms below are text-only: `sudo` is not run in the lab. The same quote layer is run for
+// real through `env -u N sh -c`, in `env_refs_env_option_argument_wrapper_is_one_word_in_a_real_shell`.
+#[test]
+fn env_refs_sudo_and_env_option_arguments_are_skipped_before_the_shell() {
+    let sudo = EnvRefs::lower(r#"sudo -u u sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        sudo.text,
+        r#"sudo -u u sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    assert_eq!(sudo.keys, ["K"]);
+    let clustered = EnvRefs::lower(r#"sudo -nu u sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        clustered.text,
+        r#"sudo -nu u sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    let long = EnvRefs::lower(r#"sudo --user u sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        long.text,
+        r#"sudo --user u sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    let attached = EnvRefs::lower(r#"sudo -uroot sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        attached.text,
+        r#"sudo -uroot sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    let env = EnvRefs::lower(r#"env -u N sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        env.text,
+        r#"env -u N sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+}
+
+#[test]
+fn env_refs_timeout_option_arguments_are_skipped_before_the_shell() {
+    let kill_after = EnvRefs::lower(r#"timeout -k 1 5 sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        kill_after.text,
+        r#"timeout -k 1 5 sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    assert_eq!(kill_after.keys, ["K"]);
+    let signal = EnvRefs::lower(r#"timeout -s KILL 5 sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        signal.text,
+        r#"timeout -s KILL 5 sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+    let long =
+        EnvRefs::lower(r#"timeout --kill-after=1 --foreground 5 sh -c "printf '%s|' $env.K""#);
+    assert_eq!(
+        long.text,
+        r#"timeout --kill-after=1 --foreground 5 sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn env_refs_timeout_option_arguments_are_one_word_in_a_real_shell() {
+    // `timeout` must exist on the host: a missing binary fails the shell run, it does not skip.
+    for value in VALUES {
+        assert_eq!(
+            run_lowered(r#"timeout -k 1 5 sh -c "printf '%s|' $env.K""#, value),
+            format!("{value}|")
+        );
+        assert_eq!(
+            run_lowered(r#"timeout -s KILL 5 sh -c "printf '%s|' $env.K""#, value),
+            format!("{value}|")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn env_refs_env_option_argument_wrapper_is_one_word_in_a_real_shell() {
+    for value in VALUES {
+        assert_eq!(
+            run_lowered(r#"env -u N sh -c "printf '%s|' $env.K""#, value),
+            format!("{value}|")
+        );
+        assert_eq!(
+            run_lowered(r#"env -uN sh -c "printf '%s|' $env.K""#, value),
+            format!("{value}|")
+        );
+    }
+}
+
+#[test]
+fn env_refs_escaped_site_stays_as_written_and_binds_no_key() {
+    let lowered = EnvRefs::lower(r#"echo \$env.K "\$env.K" sh -c "echo \$env.K""#);
+    assert_eq!(
+        lowered.text,
+        r#"echo \$env.K "\$env.K" sh -c "echo \$env.K""#
+    );
+    assert!(lowered.keys.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn env_refs_escaped_site_prints_its_text_in_a_real_shell() {
+    for value in VALUES {
+        assert_eq!(run_lowered(r"printf '%s|' \$env.K", value), "$env.K|");
+        assert_eq!(run_lowered(r#"printf '%s|' "\$env.K""#, value), "$env.K|");
+        assert_eq!(
+            run_lowered(r"printf '%s|' \\$env.K", value),
+            format!("\\{value}|"),
+            "an escaped backslash leaves the site live"
+        );
+    }
+}
+
+#[test]
+fn env_refs_env_split_site_is_never_bound_as_one_word() {
+    let lowered = EnvRefs::lower(r#"env -S "printf %s $env.K""#);
+    assert_eq!(lowered.text, r#"env -S "printf %s $env.K""#);
+    assert!(lowered.keys.is_empty());
+    let nested = EnvRefs::lower(r#"sh -c "env -S \"printf %s $env.K\"""#);
+    assert_eq!(nested.text, r#"sh -c "env -S \"printf %s $env.K\"""#);
+    assert!(nested.keys.is_empty());
+}
+
+#[test]
+fn env_split_site_is_refused_at_check_time_with_a_location_and_one_remedy() {
+    let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: env -S \"printf %s $env.K\"\n  }\n}\n";
+    let diags = crate::compile(source).expect_err("`$env.K` inside `env -S` is refused");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    let rendered = diags.render(source);
+    assert!(
+        rendered.starts_with("Forkfile:7:28\n    run: env -S \"printf %s $env.K\"\n"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.ends_with(
+            "`$env.K` inside `env -S` is split again by `env`\nnext: pass the value as a separate argument or an env entry instead of inside the -S string"
+        ),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn env_without_split_still_compiles_a_site_in_its_nested_shell() {
+    let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: env -i sh -c \"printf %s $env.K\"\n  }\n}\n";
+    crate::compile(source).expect("only `env -S` splits its argument again");
+}
+
 #[cfg(unix)]
 #[test]
 fn env_refs_nested_site_inside_inner_quotes_is_one_word_in_a_real_shell() {

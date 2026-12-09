@@ -1,7 +1,6 @@
 //! `Forkfile` expressions, secret generators, and shell interpolation parts.
 
 use crate::diag::Diagnostic;
-use crate::shell_quote::ShellScan;
 use crate::span::{Position, Span};
 
 /// A `Forkfile` expression annotated with its source span.
@@ -260,33 +259,12 @@ impl EnvRefs {
     /// Lowers the `$env.KEY` sites of a rendered command; text without sites is returned as is.
     #[must_use]
     pub fn lower(text: &str) -> Self {
-        let mut out = String::new();
-        let mut keys: Vec<String> = Vec::new();
-        let mut scan = ShellScan::default();
-        for part in crate::lexer::command_parts(text, Position::new(1, 1, 0)) {
-            match part {
-                CommandPart::Text(verbatim) => {
-                    for ch in verbatim.chars() {
-                        scan.feed(ch);
-                        out.push(ch);
-                    }
-                }
-                CommandPart::Port => out.push_str("$port"),
-                CommandPart::Prop { id, prop, .. } => {
-                    for ch in format!("${id}.{prop}").chars() {
-                        scan.feed(ch);
-                        out.push(ch);
-                    }
-                }
-                CommandPart::Env { key, .. } => {
-                    out.push_str(&scan.reference(&key));
-                    if !keys.contains(&key) {
-                        keys.push(key);
-                    }
-                }
-            }
+        let lowered =
+            crate::shell_quote::lower(&crate::lexer::command_parts(text, Position::new(1, 1, 0)));
+        Self {
+            text: lowered.text,
+            keys: lowered.keys,
         }
-        Self { text: out, keys }
     }
 
     /// The pod environment name that carries `key`'s host value into the command.

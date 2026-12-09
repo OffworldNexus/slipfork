@@ -9,6 +9,16 @@ use crate::expr::{Command, CommandPart};
 impl Checker {
     /// Checks one command in every `on` branch that reaches it.
     pub(super) fn check_command(&mut self, command: &Command, symbols: &SymbolTable) {
+        for refused in crate::shell_quote::lower(&command.parts).refused {
+            self.diags.push(Diagnostic::new(
+                refused.span,
+                format!(
+                    "`$env.{}` inside `env -S` is split again by `env`",
+                    refused.key
+                ),
+                "pass the value as a separate argument or an env entry instead of inside the -S string",
+            ));
+        }
         if let Some(tool) = &command.tool
             && PrequelTool::lookup(&tool.name).is_none()
         {

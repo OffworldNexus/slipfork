@@ -32,6 +32,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- `$env.KEY` is quoted for the inner shell in `sudo -u USER sh -c "…"` and `env -u NAME sh -c "…"` scripts, an escaped `\$env.KEY` stays literal text, and `$env.KEY` inside `env -S` is refused at check time with `Forkfile:line:col` and a `next:` line.
 - An `env` value that reads a service declared only under an inactive `on` branch (for example `API_URL = worker.url` while `dev` is off) fails at `Forkfile:line:col` with a `next:` line, instead of pointing at a port nothing listens on.
 - A `$<declared-symbol>.<prop>` such as `$web.url` in a `run:` or hook command is refused at check time with `Forkfile:line:col` and a `next:` that points to an `env` entry, instead of silently expanding to empty.
 - The live suites reap everything they create under `SLIPFORK_TEST_ROOT` (run directories, Btrfs
