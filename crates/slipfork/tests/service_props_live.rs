@@ -2,7 +2,7 @@
 //! reaches `env` as `web.url`. The `front` pod reads `$API_URL`, fetches the `web` service through
 //! it, and answers through the ingress with the fetched body. A fork resolves its own world's copy
 //! of the same literal: `http://127.0.0.1:8000` is the same string in both worlds, and each world's
-//! pods share only their own network namespace, so the stamp the fork's front fetches comes from the
+//! pods share that world's network namespace, so the stamp the fork's front fetches comes from the
 //! fork's own API process.
 //!
 //! Nothing is mocked. Every missing host capability fails closed with a remedy instead of skipping.
