@@ -600,6 +600,7 @@ stateDiagram-v2
   [*] --> creating: begin_fork (before ioctl)
   creating --> live: supervisor ready + Lease written
   creating --> [*]: crash / rollback -> reap & delete snapshots + row
+  creating --> broken: crash over work -> reap pods, keep row + checkout
   live --> stopping: down
   stopping --> stopped: pods reaped
   stopped --> booting: up
@@ -607,7 +608,7 @@ stateDiagram-v2
   booting --> stopped: crash -> reap pods, keep data
   live --> broken: checkout missing -> reap pods immediately
   stopped --> broken: fork checkout missing
-  broken --> stopped: checkout restored, or `down` on missing root (unlink lease)
+  broken --> stopped: checkout restored or present on a later converge round, or `down` on missing root (unlink lease)
   broken --> deleting: mark_deleting (slipfork drop <fork>)
   stopped --> deleting: mark_deleting (slipfork drop <fork>, dirty check passed)
   deleting --> deleting: resumed by drop <fork> or gc (idempotent)
@@ -620,7 +621,7 @@ On a `broken` root, `slipfork down <root>` unlinks `worlds/<root>/.slipfork-leas
 
 | Observed Divergence (within a registered `<root>` family) | Action (`ConvergeExecutor`) | End State & `next:` (when user action needed) |
 | :--- | :--- | :--- |
-| Fork row in `creating` (never reached `ready`) | Reap `supervisor_pid` + `-pgid` tree, sweep pod dirs. If `<root>/.forks/<name>` holds work (any entry other than a `.partial-*` stage), mark `broken` and keep the row, checkout, and `worlds/<fork>--<root>*`. Otherwise destroy `worlds/<fork>--<root>*` + `<root>/.forks/<name>` + `.partial-*` and `delete_world_row` (splicing children). | **Deleted** when no work is on disk (atomic fork rollback across crashes); otherwise **`stopped`** with `next: slipfork drop <fork>`. Root `checkout_path` is never touched. |
+| Fork row in `creating` (never reached `ready`) | Reap `supervisor_pid` + `-pgid` tree, sweep pod dirs. If `<root>/.forks/<name>` holds work (any entry other than a `.partial-*` stage), mark `broken` and keep the row, checkout, and `worlds/<fork>--<root>*`. Otherwise destroy `worlds/<fork>--<root>*` + `<root>/.forks/<name>` + `.partial-*` and `delete_world_row` (splicing children). | **Deleted** when no work is on disk (atomic fork rollback across crashes); otherwise **`stopped`**, work kept (the row is `broken` for one round of the same converge, then settles `stopped` on the next round), and `slipfork drop <fork>` removes it. Root `checkout_path` is never touched. |
 | Fork row in `deleting` (`drop` or `gc` interrupted) | Reap `supervisor_pid` + `-pgid` tree only when one is recorded or alive, and sweep pod dirs. No snapshot, checkout, or row is touched. | **Left `deleting`**: `drop <fork>` and `gc` finish it, and `up` and `fork` refuse it with `next: slipfork drop <fork>`. |
 | Row in `booting` or `stopping`, or `live` whose `supervisor_pid` / `control.sock` is dead | Reap surviving `-pgid` / `world_init` / `slirp4netns` tree (`reap_world_tree`), sweep `<runtime_dir>/pods/<world>` + `<store>/pods/<world>`, clear `supervisor_pid`. | **`stopped`** (checkout and `worlds/<world>` data preserved). |
 | `live` row (root or fork) or `stopped` fork row + checkout missing on disk | Reap supervisor + pods immediately so **no service stays `running`**; if `worlds/<world>` is also gone on a fork, `delete_world_row`; else keep `worlds/<world>` data and mark `stopped`. | **`stopped`** (or **Deleted** when fork data is gone); fork: `next: slipfork drop <fork>`, root: `next: restore <path> or run slipfork drop <world>` (`drop` deletes the family's data and rows once nothing runs; `down` keeps them). `ps` also names `slipfork gc` beside each remedy (§5 of `specs/02`). |
