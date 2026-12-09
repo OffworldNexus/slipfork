@@ -214,6 +214,29 @@ mod tests {
             .expect("create a disk temp directory")
     }
 
+    /// A fork whose `Forkfile` names an implicit image with no `./<id>` folder is refused by the
+    /// validation every fork runs, before any edit is persisted.
+    #[test]
+    fn validate_features_refuses_a_missing_image_folder_on_the_fork_checkout() {
+        let root = temp("slipfork-fork-compile-in");
+        let project = root.path().join("feat-auth");
+        fs::create_dir_all(&project).expect("create the fork checkout");
+        fs::write(
+            project.join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+        )
+        .expect("write the fork's Forkfile");
+
+        let request = WorldFeatures::new(false, Vec::new());
+        let Err(failure) = Core::validate_features(&project, &request) else {
+            panic!("the fork must refuse the missing image folder");
+        };
+        assert_eq!(
+            failure.message,
+            "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+        );
+    }
+
     /// A fork boots from the snapshot's inherited file; the request's edits must be persisted
     /// into the fork checkout, not merely validated in memory.
     #[test]
@@ -260,7 +283,7 @@ mod tests {
             "an explicit reset is persisted too"
         );
 
-        let checked = slipfork_forkfile::compile(
+        let checked = slipfork_forkfile::compile_unrooted(
             &fs::read_to_string(project.join("Forkfile")).expect("read Forkfile"),
         )
         .expect("compile Forkfile");

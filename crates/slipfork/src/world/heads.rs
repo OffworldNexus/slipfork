@@ -190,7 +190,7 @@ mod tests {
         )
         .expect("write Dockerfile");
         fs::write(root.path().join("seed.txt"), "seed").expect("write context");
-        let checked = slipfork_forkfile::compile(
+        let checked = slipfork_forkfile::compile_unrooted(
             &fs::read_to_string(root.path().join("Forkfile")).expect("read Forkfile"),
         )
         .expect("compile Forkfile");
@@ -320,8 +320,9 @@ mod tests {
         );
 
         let source = fs::read_to_string(root.path().join("Forkfile")).expect("read Forkfile");
-        let checked = slipfork_forkfile::compile(&source.replace("port 3000", "port 5173"))
-            .expect("the port-5173 Forkfile compiles");
+        let checked =
+            slipfork_forkfile::compile_unrooted(&source.replace("port 3000", "port 5173"))
+                .expect("the port-5173 Forkfile compiles");
         let doc5173 = *checked.document;
         let features5173 = doc5173.default_features();
         let plan5173 =

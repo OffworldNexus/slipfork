@@ -7,8 +7,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use slipfork_forkfile::{
-    CheckedForkfile, Diagnostics, Image, ImageSource, TopItem, boot_plan, compile, compile_in,
-    format, format_check, parse,
+    CheckedForkfile, Diagnostics, Image, ImageSource, TopItem, boot_plan, compile_in,
+    compile_unrooted, format, format_check, parse,
 };
 
 const IMPLICIT: &str = "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n";
@@ -117,6 +117,10 @@ fn a_missing_folder_is_refused_on_the_id_token_with_one_next_line() {
     assert_refused_on(&diagnostics, IMPLICIT, 3, 7, "api");
     let message = diagnostics.first().map(|item| item.message.as_str());
     assert_eq!(message, Some("image `api` has no folder `./api`"));
+    assert_eq!(
+        diagnostics.refusal_line(),
+        "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+    );
 }
 
 #[test]
@@ -138,8 +142,8 @@ fn an_image_behind_a_feature_still_refuses_a_missing_folder() {
 }
 
 #[test]
-fn the_root_less_compile_never_reads_the_folder() {
-    compile(IMPLICIT).expect("the root-less compile accepts a missing ./api");
+fn the_unrooted_compile_never_reads_the_folder() {
+    compile_unrooted(IMPLICIT).expect("the buffer-only compile accepts a missing ./api");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use slipfork_world::{BindSource, PodEnv};
 #[test]
 fn only_a_dev_world_binds_the_live_project() {
     let source = "# forkfile: 0.1\n\nimage base from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n";
-    let checked = slipfork_forkfile::compile(source).expect("compile the fixture");
+    let checked = slipfork_forkfile::compile_unrooted(source).expect("compile the fixture");
     let dev = checked.document.default_features();
     assert!(dev.contains("dev"));
     let binds = project_binds(&dev, std::path::Path::new("/var/tmp/demo"));
@@ -32,7 +32,7 @@ fn only_a_dev_world_binds_the_live_project() {
 /// `COPY . .` stage keeps one `/app` overlay.
 #[test]
 fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
-    let checked = slipfork_forkfile::compile("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
+    let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
         .expect("compile the fixture");
     let dev = checked.document.default_features();
     let project = std::path::Path::new("/var/tmp/demo");
