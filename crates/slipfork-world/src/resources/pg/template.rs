@@ -17,7 +17,8 @@ use crate::resources::binary_in;
 
 use super::launcher::clear_stale_state;
 use super::{
-    INITDB_CANDIDATES, PGDATA, TEMPLATE_NAME, TEMPLATE_STAMP, TEMPLATE_VERSION, TEMPLATES_DIR,
+    INITDB_CANDIDATES, PGDATA, TEMPLATE_NAME, TEMPLATE_STAMP, TEMPLATES_DIR, default_image,
+    template_version_for,
 };
 
 /// How long a losing `slipfork up` waits for the winning process to finish `initdb`.
@@ -183,7 +184,7 @@ impl PostgresTemplate {
             return Err(error);
         }
         clear_stale_state(staging)?;
-        fs::write(staging.join(TEMPLATE_STAMP), TEMPLATE_VERSION)
+        fs::write(staging.join(TEMPLATE_STAMP), PgSeed::template_version())
             .map_err(|source| Error::io("write", staging, source))?;
         fs::rename(staging, self.path()).map_err(|source| Error::io("promote", staging, source))?;
         engine.seal(&self.path())?;
@@ -200,7 +201,7 @@ impl PostgresTemplate {
         }
         Ok(matches!(
             fs::read_to_string(self.stamp()),
-            Ok(version) if version.trim() == TEMPLATE_VERSION
+            Ok(version) if version.trim() == PgSeed::template_version()
         ))
     }
 }
@@ -246,7 +247,13 @@ pub struct PgSeed;
 
 impl PgSeed {
     /// The template contract this build reproduces.
-    pub const TEMPLATE_VERSION: &'static str = TEMPLATE_VERSION;
+    ///
+    /// The golden template is the default-image template: the stamp is derived from the default
+    /// image only, so a `Forkfile` `version` declared on a resource does not change it today.
+    #[must_use]
+    pub fn template_version() -> String {
+        template_version_for(&default_image())
+    }
 
     /// Discovers `initdb` inside `rootfs` and freezes the argv a `seed` node hashes.
     pub fn spec(rootfs: &Path) -> Result<SeedSpec> {
@@ -256,7 +263,7 @@ impl PgSeed {
         })?;
         Ok(SeedSpec {
             argv: initdb_argv(initdb),
-            template_version: TEMPLATE_VERSION.to_owned(),
+            template_version: Self::template_version(),
         })
     }
 }
