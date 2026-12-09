@@ -7,7 +7,7 @@ use super::{BootStep, FailedHook, HookPhase, ImageNode, ResourceNode, ServiceNod
 use crate::resources::{ResourceKind, S3Bucket};
 use slipfork_forkfile::ast::*;
 use slipfork_forkfile::boot::SetupNode;
-use slipfork_forkfile::{CommandPart, FeatureSet, each_enabled};
+use slipfork_forkfile::{FeatureSet, each_enabled};
 use std::path::{Path, PathBuf};
 /// Builds the world boot plan from a checked `Forkfile` and its project root under `features`.
 pub fn world_plan_with(
@@ -263,23 +263,5 @@ fn image_dockerfile(image: &Image) -> Option<PathBuf> {
 }
 fn render_hook(hook: &Hook, port: Option<u16>, features: &FeatureSet) -> Option<String> {
     let command = hook.commands(features).pop()?;
-    let mut out = String::new();
-    if let Some(tool) = &command.tool {
-        out.push('@');
-        out.push_str(&tool.name);
-        if !command.parts.is_empty() {
-            out.push(' ');
-        }
-    }
-    for part in &command.parts {
-        match part {
-            CommandPart::Text(text) => out.push_str(text),
-            CommandPart::Port => out.push_str(&port.unwrap_or_default().to_string()),
-            CommandPart::Env { key, .. } => {
-                out.push_str("$env.");
-                out.push_str(key);
-            }
-        }
-    }
-    Some(out)
+    Some(command.render(Some(port.unwrap_or_default())))
 }

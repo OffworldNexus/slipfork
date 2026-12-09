@@ -1,6 +1,7 @@
 //! Whole-file `Forkfile` semantics: all-branch `on` typing, build-time `arg`
 //! secret rejection, and route/port rules over one flat symbol namespace.
 
+mod commands;
 pub(crate) mod expr;
 mod policy;
 mod services;
@@ -9,9 +10,7 @@ mod symbols;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::ast::*;
-use crate::boot::{PREQUEL_TOOLS, PrequelTool};
 use crate::diag::{Diagnostic, Diagnostics};
-use crate::expr::Command;
 use crate::span::Span;
 
 pub use symbols::{Symbol, SymbolKind, SymbolTable};
@@ -279,10 +278,10 @@ impl Checker {
             ImageItem::BeforeStart(hook)
             | ImageItem::PreDeploy(hook)
             | ImageItem::PostDeploy(hook)
-            | ImageItem::FailedDeploy(hook) => self.check_hook(hook, features),
+            | ImageItem::FailedDeploy(hook) => self.check_hook(hook, features, symbols),
             ImageItem::Service(service) => {
                 services::check_service(service, symbols, &mut self.diags);
-                self.check_service_items(&service.body.items, features);
+                self.check_service_items(&service.body.items, features, symbols);
             }
             ImageItem::On(on) => {
                 expr::check_condition(&on.cond, features, &mut self.diags);
@@ -301,14 +300,19 @@ impl Checker {
         }
     }
 
-    fn check_service_items(&mut self, items: &[ServiceItem], features: &BTreeSet<String>) {
+    fn check_service_items(
+        &mut self,
+        items: &[ServiceItem],
+        features: &BTreeSet<String>,
+        symbols: &SymbolTable,
+    ) {
         for item in items {
             match item {
                 ServiceItem::BeforeStart(hook)
                 | ServiceItem::PreDeploy(hook)
                 | ServiceItem::PostDeploy(hook)
                 | ServiceItem::FailedDeploy(hook)
-                | ServiceItem::Run(hook) => self.check_hook(hook, features),
+                | ServiceItem::Run(hook) => self.check_hook(hook, features, symbols),
                 ServiceItem::On(on) => {
                     expr::check_condition(&on.cond, features, &mut self.diags);
                     on.for_each_branch(&mut |body| match body {
@@ -316,9 +320,12 @@ impl Checker {
                             self.check_service_items(
                                 std::slice::from_ref(inner.as_ref()),
                                 features,
+                                symbols,
                             );
                         }
-                        OnBody::Block(block) => self.check_service_items(&block.items, features),
+                        OnBody::Block(block) => {
+                            self.check_service_items(&block.items, features, symbols);
+                        }
                     });
                 }
                 _ => {}
@@ -365,7 +372,7 @@ impl Checker {
         }
     }
 
-    fn check_hook(&mut self, hook: &Hook, features: &BTreeSet<String>) {
+    fn check_hook(&mut self, hook: &Hook, features: &BTreeSet<String>, symbols: &SymbolTable) {
         if let Some(paths) = &hook.when_changed
             && paths.is_empty()
         {
@@ -376,43 +383,35 @@ impl Checker {
             ));
         }
         match &hook.body {
-            HookBody::Inline(command) => self.check_command(command),
-            HookBody::Block(block) => self.check_command_items(&block.items, features),
+            HookBody::Inline(command) => self.check_command(command, symbols),
+            HookBody::Block(block) => self.check_command_items(&block.items, features, symbols),
         }
     }
 
     /// Visits every command of a block, validating each nested `on` condition.
-    fn check_command_items(&mut self, items: &[CommandItem], features: &BTreeSet<String>) {
+    fn check_command_items(
+        &mut self,
+        items: &[CommandItem],
+        features: &BTreeSet<String>,
+        symbols: &SymbolTable,
+    ) {
         for item in items {
             match item {
-                CommandItem::Command(command) => self.check_command(command),
+                CommandItem::Command(command) => self.check_command(command, symbols),
                 CommandItem::On(on) => {
                     expr::check_condition(&on.cond, features, &mut self.diags);
                     on.for_each_branch(&mut |body| match body {
-                        OnBody::Inline(inner) => {
-                            self.check_command_items(std::slice::from_ref(inner.as_ref()), features)
+                        OnBody::Inline(inner) => self.check_command_items(
+                            std::slice::from_ref(inner.as_ref()),
+                            features,
+                            symbols,
+                        ),
+                        OnBody::Block(block) => {
+                            self.check_command_items(&block.items, features, symbols);
                         }
-                        OnBody::Block(block) => self.check_command_items(&block.items, features),
                     });
                 }
             }
-        }
-    }
-
-    fn check_command(&mut self, command: &Command) {
-        if let Some(tool) = &command.tool
-            && PrequelTool::lookup(&tool.name).is_none()
-        {
-            let names = PREQUEL_TOOLS
-                .iter()
-                .map(|tool| format!("@{}", tool.name))
-                .collect::<Vec<_>>()
-                .join("`, `");
-            self.diags.push(Diagnostic::new(
-                command.span,
-                format!("unknown `@{}` auto-prequel", tool.name),
-                format!("use one of `{names}`"),
-            ));
         }
     }
 

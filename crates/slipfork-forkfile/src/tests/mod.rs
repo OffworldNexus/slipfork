@@ -2,6 +2,7 @@ use super::*;
 
 mod args;
 mod check;
+mod command_refs;
 mod commands;
 mod env_refs;
 mod format;

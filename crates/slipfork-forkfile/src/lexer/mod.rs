@@ -394,12 +394,51 @@ pub(crate) fn command_parts(body: &str, start: Position) -> Vec<CommandPart> {
                 continue;
             }
         }
+        if let Some((id, prop)) = property_read(rest) {
+            if !text.is_empty() {
+                parts.push(CommandPart::Text(std::mem::take(&mut text)));
+            }
+            let width = 1 + id.len() + 1 + prop.len();
+            parts.push(CommandPart::Prop {
+                id: id.to_string(),
+                prop: prop.to_string(),
+                span: Span::new(
+                    command_position(start, &body[..index]),
+                    command_position(start, &body[..index + width]),
+                ),
+            });
+            for _ in 0..width - 1 {
+                chars.next();
+            }
+            continue;
+        }
         text.push('$');
     }
     if !text.is_empty() {
         parts.push(CommandPart::Text(text));
     }
     parts
+}
+
+/// The `<id>.<prop>` spelling right after a `$`: two identifiers joined by one `.`.
+pub(crate) fn property_read(rest: &str) -> Option<(&str, &str)> {
+    let id_len = ident_len(rest)?;
+    let prop = rest[id_len..].strip_prefix('.')?;
+    let prop_len = ident_len(prop)?;
+    Some((&rest[..id_len], &prop[..prop_len]))
+}
+
+/// The byte length of the ASCII identifier at the start of `text`: a letter or `_`, then letters,
+/// digits or `_`.
+fn ident_len(text: &str) -> Option<usize> {
+    let first = text.chars().next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+    Some(
+        text.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+            .unwrap_or(text.len()),
+    )
 }
 
 fn command_position(start: Position, prefix: &str) -> Position {

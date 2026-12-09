@@ -259,7 +259,7 @@ An `arg` that names `web.host` or `web.url` fails with `next: use 'env' for runt
 
     `web.url` is a literal value, so the boot does not wait for the API to answer. A consumer that calls it must tolerate an API that is not up yet.
 
-There is no `$web.url` token in `run:` or hook commands. A command reads the value through its env var, such as `$API_URL` in a shell.
+A `$<id>.<prop>` in a `run:` or hook command is refused at check time when `<id>` is a declared symbol, such as `$web.url`, because the shell would expand `$<id>` to empty. For a symbol with properties, the error names an `env` entry to write instead, such as `env { WEB_URL = web.url }`, and a command then reads `$WEB_URL`; an `image` has no properties, so the error says to drop the property.
 
 ## Services, ports and routes
 
