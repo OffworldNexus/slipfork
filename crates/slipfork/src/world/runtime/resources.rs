@@ -90,7 +90,7 @@ pub(super) fn start_resource(
         cmd: Vec::new(),
     };
     let ready = match node.resource {
-        ResourceKind::Postgres => stage_postgres(runtime, &node, &rootfs, &facts, log)?,
+        ResourceKind::Postgres => stage_postgres(runtime, &node, &reference, &rootfs, &facts, log)?,
         ResourceKind::Valkey => stage_valkey(runtime, &node, &rootfs, &facts)?,
         ResourceKind::S3 => unreachable!("the native S3 server has no pod"),
     };
@@ -105,11 +105,14 @@ pub(super) fn start_resource(
 fn stage_postgres(
     runtime: &WorldRuntime,
     node: &ResourceNode,
+    image: &str,
     rootfs: &Path,
     facts: &ImageFacts,
     log: &mut BootSink,
 ) -> Result<Ready, String> {
-    let template = PostgresTemplate::new(runtime.layout.clone());
+    // The template follows the image this node runs, so a declared `version` gets its own sealed
+    // cluster and a default node never adopts another major's.
+    let template = PostgresTemplate::for_image(runtime.layout.clone(), image);
     let launcher = PostgresLauncher::new(runtime.layout.clone(), runtime.world.clone());
     // `dynamic_shared_memory_type=posix` needs a tmpfs; the world pod root already is one.
     let shm = runtime.pods_dir().join(format!("shm-{}", node.id));

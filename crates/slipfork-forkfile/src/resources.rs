@@ -109,6 +109,20 @@ pub struct Postgres {
 
 ast_eq!(Postgres { id, body });
 
+impl Postgres {
+    /// The `version <n>` in effect for `features`, resolving through `on` branches.
+    #[must_use]
+    pub fn version_at(&self, features: &FeatureSet) -> Option<&str> {
+        let mut version = None;
+        each_enabled(&self.body.items, features, &mut |item| {
+            if let PostgresItem::Version(found) = item {
+                version = Some(found.as_str());
+            }
+        });
+        version
+    }
+}
+
 /// A declaration inside a `postgres` block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PostgresItem {

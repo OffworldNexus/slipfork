@@ -1,4 +1,4 @@
-//! The store-global golden `initdb` cluster: built once, sealed `BTRFS_SUBVOL_RDONLY`.
+//! The store-global golden `initdb` cluster for one Postgres image: built once, sealed `BTRFS_SUBVOL_RDONLY`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -13,12 +13,11 @@ use crate::error::{Error, Result};
 use crate::layout::StoreLayout;
 use crate::pod::{Bind, BindSource, PodEnv, PodSpec};
 use crate::port::{Dirtiness, WorldEngine};
-use crate::resources::binary_in;
 
 use super::launcher::clear_stale_state;
 use super::{
-    INITDB_CANDIDATES, PGDATA, TEMPLATE_NAME, TEMPLATE_STAMP, TEMPLATES_DIR, default_image,
-    template_version_for,
+    PGDATA, TEMPLATE_STAMP, TEMPLATES_DIR, default_image, postgres_binary_in,
+    template_dir_name_for, template_version_for,
 };
 
 /// How long a losing `slipfork up` waits for the winning process to finish `initdb`.
@@ -64,17 +63,30 @@ impl InitLock {
     }
 }
 
-/// The store-global golden `initdb` cluster, sealed once with `BTRFS_SUBVOL_RDONLY`.
+/// The store-global golden `initdb` cluster for one Postgres image, sealed once read-only.
+///
+/// The image reference drives both the directory name and the version stamp, so a node declaring
+/// `version 17` builds and adopts its own `postgres-17` template and never the default one.
 #[derive(Debug, Clone)]
 pub struct PostgresTemplate {
     layout: StoreLayout,
+    image: String,
 }
 
 impl PostgresTemplate {
-    /// Binds the template to one store; no path or global is read from the environment.
+    /// The default-image template: what a Postgres resource with no declared `version` boots from.
     #[must_use]
     pub fn new(layout: StoreLayout) -> Self {
-        Self { layout }
+        Self::for_image(layout, default_image())
+    }
+
+    /// The template for `image`, the reference the node actually runs (`postgres:<version>`).
+    #[must_use]
+    pub fn for_image(layout: StoreLayout, image: impl Into<String>) -> Self {
+        Self {
+            layout,
+            image: image.into(),
+        }
     }
 
     /// `<store>/templates`.
@@ -83,20 +95,30 @@ impl PostgresTemplate {
         self.layout.store_root().join(TEMPLATES_DIR)
     }
 
-    /// `<store>/templates/postgres-18`: sealed, never written by a world.
+    /// The sealed directory name: `postgres-18` for `postgres:18`, `postgres-17` for `postgres:17`.
     #[must_use]
-    pub fn path(&self) -> PathBuf {
-        self.root().join(TEMPLATE_NAME)
+    pub fn name(&self) -> String {
+        template_dir_name_for(&self.image)
     }
 
-    /// `<store>/templates/postgres-18/SLIPFORK_TEMPLATE_VERSION`, sealed with the cluster.
+    /// `<store>/templates/<name>`: sealed, never written by a world.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        self.root().join(self.name())
+    }
+
+    /// `<store>/templates/<name>/SLIPFORK_TEMPLATE_VERSION`, sealed with the cluster.
     #[must_use]
     pub fn stamp(&self) -> PathBuf {
         self.path().join(TEMPLATE_STAMP)
     }
 
+    fn version(&self) -> String {
+        PgSeed::template_version(&self.image)
+    }
+
     fn lock(&self) -> PathBuf {
-        self.root().join(format!("{TEMPLATE_NAME}.lock"))
+        self.root().join(format!("{}.lock", self.name()))
     }
 
     /// Builds the one `initdb` pod: curated `postgres` superuser, trust auth, no world roles.
@@ -104,7 +126,7 @@ impl PostgresTemplate {
     /// The curated dataset carries nothing world-specific, so every world (and every fork) can
     /// clone it; child databases are created later inside the world.
     pub fn initdb_spec(&self, pod: &str, rootfs: &Path, data: &Path) -> Result<PodSpec> {
-        let seed = PgSeed::spec(rootfs)?;
+        let seed = PgSeed::spec(rootfs, &self.image)?;
         Ok(PodSpec {
             id: pod.to_owned(),
             rootfs: rootfs.to_path_buf(),
@@ -122,13 +144,13 @@ impl PostgresTemplate {
         })
     }
 
-    /// Ensures the sealed template exists, running the real `initdb` pod at most once.
+    /// Ensures the sealed template for this image exists, running its `initdb` pod at most once.
     ///
-    /// The winner holds an OS `flock` on `<store>/templates/postgres-18.lock`, writes the version
-    /// stamp **inside** staging, then promotes it with one atomic rename and seals it. A SIGKILL
-    /// drops the kernel lock, so the next boot reaps staging and rebuilds instead of waiting 30s.
-    /// `on_wait` reports the genuine first-`initdb` wait; a stale sealed-but-unstamped template is
-    /// rebuilt under the held lock rather than served.
+    /// The winner holds an OS `flock` on `<store>/templates/<name>.lock`, writes the version stamp
+    /// **inside** staging, then promotes it with one atomic rename and seals it. A SIGKILL drops
+    /// the kernel lock, so the next boot reaps staging and rebuilds instead of waiting 30s.
+    /// `on_wait` reports the genuine first-`initdb` wait; a sealed template whose stamp is missing
+    /// or stale is rebuilt under the held lock rather than served.
     pub fn ensure(
         &self,
         engine: &dyn WorldEngine,
@@ -144,7 +166,7 @@ impl PostgresTemplate {
                 // A crashed first `initdb` may have left staging behind even though the promoted
                 // template is sealed; reap it under a short-lived lock so it never survives.
                 if let Some(_lock) = InitLock::acquire(&self.lock())? {
-                    sweep_staging(engine, &self.root())?;
+                    self.sweep_staging(engine)?;
                 }
                 return Ok(TemplateState::Cached);
             }
@@ -162,10 +184,10 @@ impl PostgresTemplate {
                 force_remove(engine, &self.path())
                     .map_err(|_| Error::StaleTemplate { path: self.path() })?;
             }
-            sweep_staging(engine, &self.root())?;
-            let staging = self
-                .root()
-                .join(format!(".{TEMPLATE_NAME}.staging-{}", std::process::id()));
+            self.sweep_staging(engine)?;
+            let staging =
+                self.root()
+                    .join(format!(".{}.staging-{}", self.name(), std::process::id()));
             return self.build(engine, rootfs, run, &staging);
         }
     }
@@ -184,7 +206,7 @@ impl PostgresTemplate {
             return Err(error);
         }
         clear_stale_state(staging)?;
-        fs::write(staging.join(TEMPLATE_STAMP), PgSeed::template_version())
+        fs::write(staging.join(TEMPLATE_STAMP), self.version())
             .map_err(|source| Error::io("write", staging, source))?;
         fs::rename(staging, self.path()).map_err(|source| Error::io("promote", staging, source))?;
         engine.seal(&self.path())?;
@@ -201,8 +223,26 @@ impl PostgresTemplate {
         }
         Ok(matches!(
             fs::read_to_string(self.stamp()),
-            Ok(version) if version.trim() == PgSeed::template_version()
+            Ok(version) if version.trim() == self.version()
         ))
+    }
+
+    /// Reaps `<templates>/.<name>.staging-*` for this image before a new staging is created.
+    fn sweep_staging(&self, engine: &dyn WorldEngine) -> Result<()> {
+        let root = self.root();
+        let prefix = format!(".{}.staging-", self.name());
+        let entries = fs::read_dir(&root).map_err(|source| Error::io("read", &root, source))?;
+        for entry in entries {
+            let entry = entry.map_err(|source| Error::io("read", &root, source))?;
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix))
+            {
+                force_remove(engine, &entry.path())?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -246,24 +286,21 @@ impl SeedSpec {
 pub struct PgSeed;
 
 impl PgSeed {
-    /// The template contract this build reproduces.
-    ///
-    /// The golden template is the default-image template: the stamp is derived from the default
-    /// image only, so a `Forkfile` `version` declared on a resource does not change it today.
+    /// The template contract the golden template built from `image` reproduces: `<image>/initdb/v1`.
     #[must_use]
-    pub fn template_version() -> String {
-        template_version_for(&default_image())
+    pub fn template_version(image: &str) -> String {
+        template_version_for(image)
     }
 
-    /// Discovers `initdb` inside `rootfs` and freezes the argv a `seed` node hashes.
-    pub fn spec(rootfs: &Path) -> Result<SeedSpec> {
-        let initdb = binary_in(rootfs, &INITDB_CANDIDATES).ok_or_else(|| Error::MissingTool {
+    /// Discovers `initdb` inside `rootfs` and freezes the argv a `seed` node hashes for `image`.
+    pub fn spec(rootfs: &Path, image: &str) -> Result<SeedSpec> {
+        let initdb = postgres_binary_in(rootfs, "initdb").ok_or_else(|| Error::MissingTool {
             tool: "initdb",
-            path: rootfs.join(INITDB_CANDIDATES[0]),
+            path: rootfs.join("usr/lib/postgresql"),
         })?;
         Ok(SeedSpec {
             argv: initdb_argv(initdb),
-            template_version: Self::template_version(),
+            template_version: Self::template_version(image),
         })
     }
 }
@@ -278,23 +315,6 @@ fn force_remove(engine: &dyn WorldEngine, path: &Path) -> Result<()> {
     } else {
         fs::remove_dir_all(path).map_err(|source| Error::io("remove", path, source))
     }
-}
-
-/// Reaps `<templates>/.postgres-18.staging-*` before a new staging is created.
-fn sweep_staging(engine: &dyn WorldEngine, root: &Path) -> Result<()> {
-    let prefix = format!(".{TEMPLATE_NAME}.staging-");
-    let entries = fs::read_dir(root).map_err(|source| Error::io("read", root, source))?;
-    for entry in entries {
-        let entry = entry.map_err(|source| Error::io("read", root, source))?;
-        if entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with(&prefix))
-        {
-            force_remove(engine, &entry.path())?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
