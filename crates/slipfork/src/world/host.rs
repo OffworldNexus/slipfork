@@ -5,7 +5,6 @@
 //! exactly once. A world scoped to its recorded store is the same value with `store_override` set.
 
 use std::collections::BTreeMap;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use slipfork_image::RegistryCredentials;
@@ -78,7 +77,12 @@ impl HostEnv {
             .iter()
             .map(|entry| entry.point.clone())
             .collect();
-        slipfork_world::LogStore::root_for(&mounts, project, &self.data_home(), can_write(mount))
+        slipfork_world::LogStore::root_for(
+            &mounts,
+            project,
+            &self.data_home(),
+            Self::can_write(mount),
+        )
     }
 
     /// The same host, scoped to one world's recorded store instead of its mount-derived store.
@@ -118,13 +122,4 @@ impl HostEnv {
             self.env.get("SLIPFORK_WORLD_INIT").map(String::as_str),
         )
     }
-}
-
-/// Whether this user can write `path`; probed by the composition root, never by a library crate.
-fn can_write(path: &Path) -> bool {
-    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `access(2)` only reads this process's effective credentials and `path`'s mode.
-    unsafe { libc::access(path.as_ptr(), libc::W_OK) == 0 }
 }

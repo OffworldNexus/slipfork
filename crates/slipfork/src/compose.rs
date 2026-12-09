@@ -3,6 +3,8 @@
 //! Nothing below this module reads `std::env`, `/proc`, the terminal, or the working directory:
 //! `main` calls these functions once and injects the resulting plain values.
 
+mod host_probes;
+
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
