@@ -25,6 +25,7 @@ pub(crate) use rootfs::uv_envs_ready;
 pub(crate) mod capture;
 mod dev;
 mod execute;
+mod failed_deploy;
 pub(crate) mod frames;
 mod helpers;
 mod identities;

@@ -244,4 +244,27 @@ impl WorldPlan {
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
     }
+
+    /// The `failed-deploy` hooks a boot failure at `failed_step` runs, in declaration order: none when
+    /// the failing step is an image build (its rootfs never finished), otherwise the failing step's
+    /// own image, or every hook when the failing step has no image (a resource) or the index names no
+    /// step.
+    #[must_use]
+    pub fn failed_deploy_for(&self, failed_step: usize) -> Vec<&FailedHook> {
+        if self
+            .steps
+            .get(failed_step)
+            .is_some_and(|step| step.kind == BootKind::Image)
+        {
+            return Vec::new();
+        }
+        let scope = self
+            .steps
+            .get(failed_step)
+            .and_then(|step| step.image.as_deref());
+        self.failed_deploy
+            .iter()
+            .filter(|hook| scope.is_none_or(|image| hook.image == image))
+            .collect()
+    }
 }
