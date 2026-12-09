@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::{BucketPolicy, secret_property};
 use crate::check::SymbolKind;
 use crate::expr::{Expr, ExprKind, GeneratorSpec, InterpPart};
+use crate::span::Span;
 
 /// The loopback port a `valkey` resource serves inside the world namespace.
 pub const VALKEY_PORT: u16 = 6379;
@@ -71,6 +72,35 @@ pub(super) fn is_tainted(expr: &Expr, symbols: &BTreeMap<String, BoundSymbol>) -
             is_tainted(left, symbols) || is_tainted(right, symbols)
         }
         _ => false,
+    }
+}
+
+/// Every `<base>.<prop>` read in `expr`, in source order, including inside interpolations and `??`.
+pub(super) fn property_reads(expr: &Expr) -> Vec<(&str, &str, Span)> {
+    let mut reads = Vec::new();
+    collect_property_reads(expr, &mut reads);
+    reads
+}
+
+fn collect_property_reads<'a>(expr: &'a Expr, reads: &mut Vec<(&'a str, &'a str, Span)>) {
+    match &expr.kind {
+        ExprKind::Property { base, prop } => reads.push((base.as_str(), prop.as_str(), expr.span)),
+        ExprKind::Interpolated(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(inner) = part {
+                    collect_property_reads(inner, reads);
+                }
+            }
+        }
+        ExprKind::Not(inner) => collect_property_reads(inner, reads),
+        ExprKind::And(left, right)
+        | ExprKind::Or(left, right)
+        | ExprKind::Concat(left, right)
+        | ExprKind::Fallback(left, right) => {
+            collect_property_reads(left, reads);
+            collect_property_reads(right, reads);
+        }
+        _ => {}
     }
 }
 

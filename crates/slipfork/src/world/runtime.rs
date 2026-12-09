@@ -106,6 +106,9 @@ impl WorldRuntime {
             emitter,
         } = boot;
         let scheme = "http";
+        // A runtime `env` read of a service no enabled branch declares would point at nothing, so the
+        // boot refuses before any pod is created.
+        doc.refuse_inactive_reads(&features)?;
         // The Dockerfile owner answers where each dev image mounts its checkout; a stage that
         // never left `/` refuses the whole boot before the supervisor or any pod exists.
         let dev_mounts = DevMounts::load(

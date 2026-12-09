@@ -34,6 +34,9 @@ pub(super) fn env(
     let reveal = params.get("reveal").and_then(Value::as_bool) == Some(true);
     let document = document(&project)?;
     let features = features_of(&project, params, &document)?;
+    document
+        .refuse_inactive_reads(&features)
+        .map_err(|message| Failure::new("invalid-forkfile", message))?;
     let components = document.env_bindings_with(&features);
     let vault = FileSecretVault::new(vault_path(state_dir));
     let vars = FileSecretVault::new(state_dir.join("vars.json"));

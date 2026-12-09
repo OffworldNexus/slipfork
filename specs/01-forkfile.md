@@ -179,6 +179,10 @@ All three address properties need the service's unconditional `port`. A missing 
 
 A fork resolves its own world's copy of the service, so the value always points inside that world.
 
+A service declared only under an `on` branch that is off is not running. An `env` value that reads it (`worker.url`, `worker.host`, `worker.port` or `worker.name`) fails at `Forkfile:line:col` with `next: declare 'worker' for the active features, or drop the value`, and the boot refuses.
+
+`-F +feature` re-evaluates the branch, so a read of a service declared under it resolves once that branch is on. `name` is refused too, because a service that is not running is not in the world the read would name.
+
 No readiness wait is added: `web.url` is a literal, so the boot DAG is unchanged. A consumer that calls the API at request time must tolerate an API that is not up yet.
 
 `run:` and hook commands gain no new token, and §7 is unchanged. A `$<id>.<prop>` read where `<id>` is a declared symbol, such as `$web.url` or `$backend.url` for an `image`, fails at `Forkfile:line:col` on the `$`: the shell would expand `$<id>` to empty.

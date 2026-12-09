@@ -32,6 +32,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- An `env` value that reads a service declared only under an inactive `on` branch (for example `API_URL = worker.url` while `dev` is off) fails at `Forkfile:line:col` with a `next:` line, instead of pointing at a port nothing listens on.
 - A `$<declared-symbol>.<prop>` such as `$web.url` in a `run:` or hook command is refused at check time with `Forkfile:line:col` and a `next:` that points to an `env` entry, instead of silently expanding to empty.
 - The live suites reap everything they create under `SLIPFORK_TEST_ROOT` (run directories, Btrfs
   subvolumes and read-only snapshots, locked directories, tmpfs runtime dirs) on pass, fail and panic,

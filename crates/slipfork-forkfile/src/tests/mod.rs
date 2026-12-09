@@ -6,6 +6,7 @@ mod command_refs;
 mod commands;
 mod env_refs;
 mod format;
+mod inactive_services;
 mod parser;
 mod service_addresses;
 
