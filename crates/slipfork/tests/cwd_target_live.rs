@@ -1,9 +1,11 @@
-//! Live (real Btrfs, real `crun` pods, real image builds) proof that `exec` with no target picks
-//! the image whose build context holds the cwd: the project root and `front/` each enter their
-//! image's one service, a folder nested under `front/` still picks `front`, a folder whose image
-//! declares no service runs a one-off pod of it, `exec web -- <cmd>` is unchanged, several
-//! services and a tie refuse with one `next:` (and `--json` `{"error":{code,message,next}}`), and a
-//! project whose images cover no folder refuses as `no-target`.
+//! Live (real Btrfs, real `crun` pods, real image builds) proof that `exec` and `shell` with no
+//! target pick the image whose build context holds the cwd. From the project root, `front/`, and a
+//! folder nested under `front/`, `exec -- <cmd>` enters that image's one service; a folder whose
+//! image declares no service runs a one-off pod of it; `exec web -- <cmd>` is unchanged; several
+//! services and a tie refuse with one `next:` (and `--json` `{"error":{code,message,next}}`); a
+//! project whose images cover no folder refuses as `no-target`. In the same booted world, `shell`
+//! from those folders attaches a real PTY to the picked service (or a one-off pod of a no-service
+//! image), `shell web` names its target explicitly, and the refusals name the `shell` form.
 //!
 //! Feature `live` only (`make live-test`, which provisions `SLIPFORK_TEST_ROOT` on a Btrfs mount,
 //! with registry egress for `python:3.13-slim`). Every missing capability fails closed.
@@ -22,14 +24,17 @@ mod lab_daemons;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
+#[path = "support/pty.rs"]
+mod pty;
 
 use live_lab::stdout;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 
 use dead_root::{Scratch, is_btrfs, run, runtime_of, text};
+use pty::PtyRun;
 use serde_json::Value;
 
 // `notes` builds from the root (`.`), so every folder without a deeper image picks it. `front`,
@@ -78,8 +83,11 @@ image front front {
 }
 "#;
 
+/// Typed once the prompt shows: the shell's stdin and stdout are terminals, then the shell exits.
+const TTY_PROBE: &str = "test -t 0 && test -t 1 && echo TTY-OK-$((40+2))\nexit\n";
+
 #[test]
-fn exec_without_a_target_picks_the_image_the_cwd_is_in() {
+fn cwd_picks_the_image_for_exec_and_shell() {
     // The scratch base is read here, in the test; `support/` never reads the environment.
     let base = std::env::var_os("SLIPFORK_TEST_ROOT")
         .map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
@@ -143,14 +151,7 @@ fn exec_without_a_target_picks_the_image_the_cwd_is_in() {
         "{}",
         text(&one_off)
     );
-    let leftover = leftover_oneoffs(&root)
-        .into_iter()
-        .chain(leftover_oneoffs(&runtime_of(&root)))
-        .collect::<Vec<PathBuf>>();
-    assert!(
-        leftover.is_empty(),
-        "one-off pods left behind: {leftover:?}"
-    );
+    assert_no_oneoffs(&root);
 
     // Two services on the picked image refuse, naming both in sorted order.
     assert_refusal(
@@ -174,6 +175,51 @@ fn exec_without_a_target_picks_the_image_the_cwd_is_in() {
     );
     assert!(body["error"]["message"].is_string(), "{body}");
 
+    // `shell` with no target picks by the same cwd, over a real PTY in this same world. The root
+    // and `front/` (and the folder nested under it) attach to their image's one service; `jobs/`
+    // opens a one-off pod of its image. Each attached shell proves a real PTY, then exits `0`.
+    assert_attached(
+        &shell_pty(&root, &notes, &["shell"], "(notes:api)"),
+        "(notes:api)",
+    );
+    for folder in [&front, &nested] {
+        assert_attached(
+            &shell_pty(&root, folder, &["shell"], "(notes:web)"),
+            "(notes:web)",
+        );
+    }
+    assert_attached(
+        &shell_pty(&root, &jobs, &["shell"], "(notes:jobs)"),
+        "(notes:jobs)",
+    );
+    assert_no_oneoffs(&root);
+    // `shell web` names its target, so it wins over the root's own pick of `api`.
+    assert_attached(
+        &shell_pty(&root, &notes, &["shell", "web"], "(notes:web)"),
+        "(notes:web)",
+    );
+    // Several services, a tie, and no match refuse with the `shell` form of the one `next:` line.
+    assert_refusal(
+        &run(&root, &multi, &["shell"]),
+        "run `slipfork shell <service>` with one of: one, two",
+    );
+    assert_refusal(
+        &run(&root, &tie, &["shell"]),
+        "run `slipfork shell <image>` with one of: left, right",
+    );
+    let shell_json = run(&root, &multi, &["shell", "--json"]);
+    assert_eq!(shell_json.status.code(), Some(1), "{}", text(&shell_json));
+    let shell_body: Value =
+        serde_json::from_slice(&shell_json.stdout).expect("--json prints one JSON object");
+    assert_eq!(
+        shell_body["error"]["code"], "ambiguous-target",
+        "{shell_body}"
+    );
+    assert_eq!(
+        shell_body["error"]["next"], "run `slipfork shell <service>` with one of: one, two",
+        "{shell_body}"
+    );
+
     let down = run(&root, &notes, &["down"]);
     assert_eq!(down.status.code(), Some(0), "{}", text(&down));
 
@@ -187,6 +233,10 @@ fn exec_without_a_target_picks_the_image_the_cwd_is_in() {
     assert_refusal(
         &run(&root, &bare, &["exec", "--", "pwd"]),
         "run `slipfork exec <target> -- …` with one of: web, front",
+    );
+    assert_refusal(
+        &run(&root, &bare, &["shell"]),
+        "run `slipfork shell <target>` with one of: web, front",
     );
     let bare_down = run(&root, &bare, &["down"]);
     assert_eq!(bare_down.status.code(), Some(0), "{}", text(&bare_down));
@@ -211,6 +261,56 @@ fn assert_refusal(output: &Output, next: &str) {
     assert!(
         !stderr.contains("\u{1b}["),
         "piped errors stay plain: {stderr}"
+    );
+}
+
+/// `slipfork <args>` from `cwd` on a real PTY: waits for `prompt`, types [`TTY_PROBE`], and returns
+/// the run. The probe proves the attached shell's stdin and stdout are real terminals.
+fn shell_pty(root: &Path, cwd: &Path, args: &[&str], prompt: &str) -> PtyRun {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_slipfork"));
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env("XDG_RUNTIME_DIR", runtime_of(root))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env_remove("NO_COLOR")
+        .env("TERM", "xterm-256color");
+    let ready = |transcript: &str| transcript.contains(prompt);
+    pty::run_typing(
+        command,
+        pty::Typing {
+            what: prompt,
+            ready: &ready,
+            keys: TTY_PROBE,
+        },
+    )
+}
+
+/// An attached shell: exit `0`, the `(<world>:<service>)` prompt, and the probe's answer on a PTY.
+fn assert_attached(run: &PtyRun, prompt: &str) {
+    assert_eq!(run.status.code(), Some(0), "{}", run.output);
+    assert!(
+        run.output.contains(prompt),
+        "the prompt `{prompt}` must show: {}",
+        run.output
+    );
+    assert!(
+        run.output.contains("TTY-OK-42"),
+        "the shell must run on a real PTY: {}",
+        run.output
+    );
+}
+
+/// A reaped one-off pod leaves no `oneoff-*` folder behind, in the project or the runtime folder.
+fn assert_no_oneoffs(root: &Path) {
+    let leftover = leftover_oneoffs(root)
+        .into_iter()
+        .chain(leftover_oneoffs(&runtime_of(root)))
+        .collect::<Vec<PathBuf>>();
+    assert!(
+        leftover.is_empty(),
+        "one-off pods left behind: {leftover:?}"
     );
 }
 

@@ -32,6 +32,13 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
     let human = String::from_utf8(human.stdout).expect("status is UTF-8");
     assert!(human.contains(&format!("● {world_id}")), "{human}");
     assert!(human.contains("postgres 18"), "{human}");
+    // The declared database is a grey child under its postgres row, indented under `support`.
+    assert!(
+        human
+            .lines()
+            .any(|line| line.starts_with("     ") && line.ends_with("└─ app_db")),
+        "the `app_db` child must print under the postgres row: {human}"
+    );
     assert!(human.contains("valkey 9"), "{human}");
     assert!(human.contains("s3 (public-read)"), "{human}");
     assert!(!human.contains('\u{1b}'), "{human}");
@@ -50,9 +57,11 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
     }
     let pg = rows.iter().find(|row| row["id"] == "pg").expect("pg row");
     assert_eq!(pg["kind"], "postgres");
+    assert_eq!(pg["databases"], serde_json::json!(["app_db"]), "{pg}");
     let scoped = run(project, env, &["ps"]);
     assert!(scoped.status.success());
     assert!(String::from_utf8_lossy(&scoped.stdout).contains("postgres 18"));
+    assert!(String::from_utf8_lossy(&scoped.stdout).contains("└─ app_db"));
 
     // 3. Delete `beta`: the live pod stays visible yellow `orphaned`, then `up` reaps it.
     fs::write(project.join("Forkfile"), ONE_SERVICE).expect("write the reduced Forkfile");

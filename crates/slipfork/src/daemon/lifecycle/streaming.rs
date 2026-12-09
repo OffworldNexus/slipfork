@@ -30,30 +30,22 @@ struct OneOffPod {
 }
 
 impl Daemon {
-    /// Relays one `shell`: a real PTY master for a terminal, or the `exec` pipe path otherwise.
+    /// Relays one `shell` as the `exec` of its resolved argv. A named target, a cwd pick, and a
+    /// one-off image share `exec`'s resolve, one-off pod, PTY, and pipe paths.
     pub(in crate::daemon) fn handle_shell(
         &self,
         request: &wire::Request,
         reader: &mut FrameReader,
         writer: &mut UnixStream,
     ) -> Result<Value, Failure> {
-        let tty = request
-            .params
-            .get("tty")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        if !tty {
-            let params = self.core()?.shell_exec_params(&request.params)?;
-            let exec = wire::Request {
-                v: request.v,
-                id: request.id.clone(),
-                method: "exec".to_owned(),
-                params,
-            };
-            return self.handle_exec(&exec, reader, writer);
-        }
-        let link = self.core()?.open_pty(&request.params)?;
-        self.relay_world_pty(reader, writer, link, None)
+        let params = self.core()?.shell_exec_params(&request.params)?;
+        let exec = wire::Request {
+            v: request.v,
+            id: request.id.clone(),
+            method: "exec".to_owned(),
+            params,
+        };
+        self.handle_exec(&exec, reader, writer)
     }
 
     /// Relays one `exec`: a PTY master under `tty: true`, else world frames plus client input.

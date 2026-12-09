@@ -105,7 +105,7 @@ impl Core {
                     Some(broken_problem(row, fork, probes.live, checkout_missing))
                 }
                 PsWorldState::Live => world.problem.take(),
-                PsWorldState::Stopped => None,
+                PsWorldState::Stopped => view.stopped_problem.clone(),
             };
             if state == PsWorldState::Broken {
                 world.services.clear();
@@ -229,6 +229,8 @@ pub(super) struct WorldView {
     primary_domain: Option<String>,
     services: Vec<PsService>,
     problem: Option<String>,
+    /// The one problem a stopped row still names: a `Forkfile` that exists but cannot project.
+    stopped_problem: Option<String>,
 }
 
 impl WorldView {
@@ -243,18 +245,14 @@ impl WorldView {
         booting: bool,
         pods: &[PodStatus],
     ) -> Self {
-        let (document, mut problem) = evaluate(project, fork, world);
-        let features = match &document {
-            Some(document) => {
-                match crate::world::features::WorldFeatures::load_resolved(project, document) {
-                    Ok(features) => Some(features),
-                    Err(error) => {
-                        problem = Some(error);
-                        None
-                    }
-                }
-            }
-            None => None,
+        let projection = Projection::evaluate(project, fork, world);
+        let problem = projection.problem().map(str::to_owned);
+        let stopped_problem = projection.stopped_problem().map(str::to_owned);
+        let (document, features) = match projection {
+            Projection::Projected { document, features } => (Some(*document), Some(*features)),
+            Projection::CheckoutMissing(_)
+            | Projection::ForkfileMissing(_)
+            | Projection::Invalid(_) => (None, None),
         };
         let primary_domain = document
             .as_ref()
@@ -300,6 +298,7 @@ impl WorldView {
                         orphaned: true,
                         image: None,
                         command: None,
+                        databases: Vec::new(),
                     });
                 }
             }
@@ -315,6 +314,7 @@ impl WorldView {
             primary_domain,
             services,
             problem,
+            stopped_problem,
         }
     }
 
@@ -347,26 +347,74 @@ impl WorldView {
     }
 }
 
-/// Reads and compiles the project's `Forkfile`, naming the one honest problem when it cannot.
-fn evaluate(
-    project: &Path,
-    fork: Option<&str>,
-    world: &str,
-) -> (Option<slipfork_forkfile::Forkfile>, Option<String>) {
-    if !project.is_dir() {
-        return (None, Some(crate::ps::checkout_problem(fork, world)));
+/// What one checkout projects to, decided once from disk by [`Projection::evaluate`].
+enum Projection {
+    /// The checkout directory is gone; its `!` problem is the checkout remedy.
+    CheckoutMissing(String),
+    /// The checkout has no `Forkfile`: a stopped row is a bare header, a live row names the read.
+    ForkfileMissing(String),
+    /// The `Forkfile` exists but does not read, compile or load: the one problem a stopped row names.
+    Invalid(String),
+    /// The `Forkfile` compiled and its `on` features resolved.
+    Projected {
+        document: Box<slipfork_forkfile::Forkfile>,
+        features: Box<slipfork_forkfile::FeatureSet>,
+    },
+}
+
+impl Projection {
+    /// Reads and compiles the project's `Forkfile` once, naming the one honest problem when it
+    /// cannot. Every later decision reads this value; nothing re-probes the disk.
+    fn evaluate(project: &Path, fork: Option<&str>, world: &str) -> Self {
+        if !project.is_dir() {
+            return Self::CheckoutMissing(crate::ps::checkout_problem(fork, world));
+        }
+        let path = project.join("Forkfile");
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) => {
+                let problem = format!("Forkfile invalid: cannot read Forkfile: {error}");
+                return if error.kind() == std::io::ErrorKind::NotFound {
+                    Self::ForkfileMissing(problem)
+                } else {
+                    Self::Invalid(problem)
+                };
+            }
+        };
+        let document = match slipfork_forkfile::compile(&source) {
+            Ok(checked) => *checked.document,
+            Err(diagnostics) => return Self::Invalid(invalid(&diagnostics)),
+        };
+        match crate::world::features::WorldFeatures::load_resolved(project, &document) {
+            Ok(features) => Self::Projected {
+                document: Box::new(document),
+                features: Box::new(features),
+            },
+            Err(error) => Self::Invalid(error),
+        }
     }
-    match fs::read_to_string(project.join("Forkfile")) {
-        Ok(source) => match slipfork_forkfile::compile(&source) {
-            Ok(checked) => (Some(*checked.document), None),
-            Err(diagnostics) => (None, Some(invalid(&diagnostics))),
-        },
-        Err(error) => (
-            None,
-            Some(format!("Forkfile invalid: cannot read Forkfile: {error}")),
-        ),
+
+    /// The live row's problem: every state that projects nothing names why.
+    fn problem(&self) -> Option<&str> {
+        match self {
+            Self::Projected { .. } => None,
+            Self::CheckoutMissing(problem)
+            | Self::ForkfileMissing(problem)
+            | Self::Invalid(problem) => Some(problem.as_str()),
+        }
+    }
+
+    /// The stopped row's problem: only a `Forkfile` that is present and cannot project names one.
+    fn stopped_problem(&self) -> Option<&str> {
+        match self {
+            Self::Invalid(problem) => Some(problem.as_str()),
+            Self::CheckoutMissing(_) | Self::ForkfileMissing(_) | Self::Projected { .. } => None,
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// The first compiler diagnostic as one machine-honest line.
 fn invalid(diagnostics: &Diagnostics) -> String {
@@ -398,5 +446,6 @@ fn live_service(pod: &PodStatus) -> PsService {
         orphaned: false,
         image: None,
         command: None,
+        databases: Vec::new(),
     }
 }

@@ -271,20 +271,29 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
     }
     let shell_help = String::from_utf8_lossy(&run(&["shell", "--help"]).stdout).into_owned();
     assert!(
-        shell_help.contains("<TARGET>"),
-        "`shell` must document its required target: {shell_help}"
+        shell_help.contains("[TARGET]"),
+        "`shell` must document its optional target: {shell_help}"
     );
-    // A missing target is a usage error that names the argument: exit 2, exactly one remedy.
-    let missing = run(&["shell"]);
-    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
-    let stderr = String::from_utf8_lossy(&missing.stderr);
+    // A bare `shell` outside every project picks nothing: the no-project refusal, exactly one remedy.
+    let scratch_cwd = scratch("shell-no-project");
+    let bare = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+        .arg("shell")
+        .current_dir(&scratch_cwd)
+        .env("XDG_RUNTIME_DIR", scratch_cwd.join("run"))
+        .env("XDG_STATE_HOME", scratch_cwd.join("state"))
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("a target-less shell must run");
+    assert_eq!(bare.status.code(), Some(1), "{bare:?}");
+    let stderr = String::from_utf8_lossy(&bare.stderr);
     assert!(
-        stderr.contains("required argument") && stderr.contains("<target>"),
-        "the refusal names the missing argument: {stderr}"
+        stderr.contains("no Forkfile in"),
+        "the refusal names the missing project: {stderr}"
     );
     assert!(
-        stderr.contains("run `slipfork shell <service|resource>`"),
-        "the refusal carries one shell remedy: {stderr}"
+        stderr.contains("\nnext: create a `Forkfile`"),
+        "the refusal carries one project remedy: {stderr}"
     );
     assert_eq!(stderr.matches("next:").count(), 1, "{stderr}");
 

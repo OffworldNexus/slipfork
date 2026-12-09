@@ -223,7 +223,9 @@ fn scope_project(
         .map_or_else(|| PsWorld::stopped(root, world, None), |row| (*row).clone());
     rows.append(&mut stopped);
     root_row.forks = rows;
-    if let Some(problem) = problem {
+    // A stopped root prints only its own Forkfile problem and postgres subtree; an unlistable
+    // `.forks` is a live-world diagnostic and never a `!` line under a down root.
+    if let Some(problem) = problem.filter(|_| root_row.state != PsWorldState::Stopped) {
         root_row.problem = Some(match root_row.problem.take() {
             Some(existing) => format!("{existing}; {problem}"),
             None => problem.to_owned(),
@@ -322,17 +324,15 @@ fn render_world(
     }
     lines.push(line);
 
-    // A stopped row is already the honest verdict; a leftover problem text would resurrect a
-    // divergence the user settled with `slipfork down`.
-    if world.state != PsWorldState::Stopped
-        && let Some(problem) = &world.problem
-    {
+    // A stopped row names only an invalid `Forkfile` (the daemon drops any divergence `slipfork
+    // down` settled), so its `!` line is the one honest problem a stopped world can show.
+    if let Some(problem) = &world.problem {
         lines.push(palette.error(&format!("! {problem}")));
     }
 
-    // A stopped or broken row is honest by itself: nothing runs, so no domain, support, or
-    // fabricated `orphaned` child prints below it.
-    if matches!(world.state, PsWorldState::Broken | PsWorldState::Stopped) {
+    // A broken row is honest by itself. A stopped row keeps only its declared postgres support rows
+    // (`rows::project` drops every other kind), so no domain or fabricated `orphaned` child prints.
+    if world.state == PsWorldState::Broken {
         return;
     }
 
@@ -401,5 +401,22 @@ fn render_support(lines: &mut Vec<String>, rows: &[SupportRow], palette: Palette
         ];
         line.push_str(&table.line(&widths.support, &cells));
         lines.push(line);
+        // Each `database` sits under its resource, on the trunk the resource's own glyph implies.
+        let trunk = if index + 1 == rows.len() {
+            "   "
+        } else {
+            "│  "
+        };
+        for (child, name) in row.databases.iter().enumerate() {
+            let mut line = String::from("     ");
+            line.push_str(&palette.meta(trunk));
+            line.push_str(&palette.meta(if child + 1 == row.databases.len() {
+                "└─ "
+            } else {
+                "├─ "
+            }));
+            line.push_str(&palette.meta(name));
+            lines.push(line);
+        }
     }
 }

@@ -4,7 +4,7 @@
 //! lifecycle word — so an S3 bucket is just a `/` row on its own `<bucket>.<world>.localhost`
 //! domain. Services, resources, and orphaned pods without a route land in `support`.
 
-use crate::ps::{PsBucketPolicy, PsKind, PsService, PsWorld};
+use crate::ps::{PsBucketPolicy, PsKind, PsService, PsWorld, PsWorldState};
 use crate::ui::report::{Done, Outcome};
 use slipfork_ingress::{route_authorities, route_host};
 use slipfork_world::ResourceKind;
@@ -42,6 +42,8 @@ pub struct SupportRow {
     pub state: Outcome,
     /// Declared `run:` command, printed plain in the final column when known.
     pub command: Option<String>,
+    /// Child `database` names printed in grey under a postgres row, in declared order.
+    pub databases: Vec<String>,
 }
 
 /// One world's domains and support group.
@@ -66,7 +68,15 @@ pub fn project(world: &PsWorld) -> WorldRows<'_> {
     let mut domains: Vec<DomainRows> = Vec::new();
     let mut support = Vec::new();
     for service in &world.services {
-        let state = state(service, world.booting);
+        // A stopped world prints only its declared postgres resources, each as `stopped`.
+        if world.state == PsWorldState::Stopped && service.kind != PsKind::Postgres {
+            continue;
+        }
+        let state = if world.state == PsWorldState::Stopped {
+            Outcome::Stopped
+        } else {
+            state(service, world.booting)
+        };
         if service.kind == PsKind::S3 {
             let host = route_host(&primary, Some(service.id.as_str()));
             let row = RoutedRow {
@@ -95,6 +105,7 @@ pub fn project(world: &PsWorld) -> WorldRows<'_> {
                 target: service.id.clone(),
                 state,
                 command: service.command.clone(),
+                databases: service.databases.clone(),
             });
         }
     }
@@ -173,6 +184,7 @@ mod tests {
             orphaned: false,
             image: None,
             command: None,
+            databases: Vec::new(),
         }
     }
 

@@ -127,6 +127,7 @@ $ slipfork ps
   │  └─ /     ->  front  running
   └─ support
      └─ postgres 18  pg  running
+        └─ app_db
 
 ● try-it  ~/notes/.forks/try-it  ← notes
   ├─ http://try-it--notes.localhost
@@ -134,6 +135,7 @@ $ slipfork ps
   │  └─ /     ->  front  running
   └─ support
      └─ postgres 18  pg  running
+        └─ app_db
 ```
 
 ### Stop the parent, drop the fork

@@ -14,6 +14,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `slipfork exec -- <cmd>` works with no target: the folder you run it in picks the image whose build
   context holds it. One service is entered, an image without services gets a one-off pod, and several
   services, a tie, or no match refuse with one `next:`.
+- `slipfork shell` works with no target the same way: the folder you run it in picks the image, one
+  service gets a real PTY, an image without services gets a one-off pod, and several services, a tie,
+  or no match refuse with one `next:`. `slipfork shell <target>` is unchanged, and a database or cache
+  still needs its name.
 - `up` keeps `.slipfork/` and `.forks/` out of `git status`: inside a git work tree it appends
   `/.slipfork/` and `/.forks/` to `.git/info/exclude` once, never touches `.gitignore`, and an
   unwritable exclude file prints one note instead of failing the boot.
@@ -21,6 +25,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   refused with `Forkfile:line:col` and a `next:` line. `image api .` and `image api ./backend` are
   unchanged. `up` and `open` errors on an invalid `Forkfile` now show the column and the diagnostic's
   own `next:`.
+- `slipfork ps` and `slipfork status` list each postgres `database` as a child row under its resource,
+  the name `slipfork shell` takes. `--json` carries `services[].databases`, and a stopped world or fork
+  still shows its postgres rows and databases as `stopped`.
 
 ### Fixed
 

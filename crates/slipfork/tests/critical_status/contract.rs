@@ -226,17 +226,49 @@ pub(super) fn assert_rows_once_in_order(text: &str, needles: &[String], surface:
     }
 }
 
-/// A stopped header renders no domain or support sub-rows beneath it.
+/// A stopped header is followed only by what `specs/02-cli-ux.md` §3 allows: an invalid-`Forkfile`
+/// `!` row, then its `support` group holding stopped postgres rows and their grey database
+/// children. A domain, route, worker, valkey, s3 or `orphaned` row never prints under it.
 pub(super) fn assert_stopped_rows_have_no_sub_rows(human: &str) {
     let lines: Vec<&str> = human.lines().collect();
     for (index, line) in lines.iter().enumerate() {
-        if line.starts_with("○ ")
-            && let Some(next) = lines.get(index + 1)
-        {
+        if !line.starts_with("○ ") {
+            continue;
+        }
+        let block = lines[index + 1..].iter().take_while(|sub| {
+            !sub.trim().is_empty() && !sub.starts_with('○') && !sub.starts_with('●')
+        });
+        for sub in block {
             assert!(
-                next.trim().is_empty() || next.starts_with('○') || next.starts_with('●'),
-                "a stopped row must render no sub-rows:\n{human}"
+                stopped_subtree_line(sub),
+                "a stopped row may print only its `support` postgres subtree, got `{sub}`:\n{human}"
             );
         }
     }
+}
+
+/// Whether one line under a stopped header belongs to the allowed stopped subtree.
+fn stopped_subtree_line(line: &str) -> bool {
+    if line == "  └─ support" || line.starts_with("! ") {
+        return true;
+    }
+    let Some(rest) = line.strip_prefix("     ") else {
+        return false;
+    };
+    // A resource row: only a postgres resource, and only while it prints `stopped`.
+    if let Some(row) = rest
+        .strip_prefix("├─ ")
+        .or_else(|| rest.strip_prefix("└─ "))
+    {
+        return row.starts_with("postgres ") && row.ends_with(" stopped");
+    }
+    // A database child: its resource's trunk (`│  ` or `   `), then one name and no state word.
+    let child = rest
+        .strip_prefix("│  ")
+        .or_else(|| rest.strip_prefix("   "))
+        .and_then(|rest| {
+            rest.strip_prefix("├─ ")
+                .or_else(|| rest.strip_prefix("└─ "))
+        });
+    child.is_some_and(|name| !name.is_empty() && !name.contains(char::is_whitespace))
 }

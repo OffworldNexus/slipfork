@@ -107,6 +107,33 @@ mod tests {
         assert!(super::exec_targets(root.path()).is_empty());
     }
 
+    /// The implicit `image api { … }` form builds `./api`, so its context is its own folder and a
+    /// cwd under `api/` picks it, exactly as the explicit `image api api { … }` form would.
+    #[test]
+    fn an_implicit_image_context_is_its_own_folder() {
+        let root = tempfile::Builder::new()
+            .prefix("slipfork-plan-implicit")
+            .tempdir_in("/var/tmp")
+            .expect("create a disk temp directory");
+        fs::create_dir_all(root.path().join("api")).expect("the implicit build context");
+        fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\nimage api {\n  service web {\n    run: sleep 3600\n  }\n}\n",
+        )
+        .expect("write a Forkfile");
+        let image = super::exec_targets(root.path())
+            .into_iter()
+            .find(|decl| decl.kind == crate::ps::PsKind::Image)
+            .expect("the implicit image is an exec target");
+        assert_eq!(image.id, "api");
+        assert_eq!(
+            image.context.as_deref().map(|path| path.ends_with("api")),
+            Some(true),
+            "the context is the `api` folder: {:?}",
+            image.context
+        );
+    }
+
     /// Only an in-checkout `image <id> <dir>` directory is a build context: a `from` image and any
     /// directory that climbs out of the checkout are never eligible for a cwd match.
     #[test]

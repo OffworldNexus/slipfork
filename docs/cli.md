@@ -271,11 +271,11 @@ Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catal
 | `slipfork exec` | Run a command inside a service or a one-off pod; exit code forwarded |
 
 ```text
-slipfork shell <TARGET>
+slipfork shell [TARGET]
 slipfork exec [-i|--no-interactive] [TARGET] -- <CMD>...
 ```
 
-`TARGET` is optional for `exec`, and `shell` still needs one. Without it, the folder you run `exec` in picks the image.
+`TARGET` is optional for `exec` and `shell`. Without it, the folder you run them in picks the image; the [exec rule](#run-things-inside) says which.
 
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY
@@ -486,17 +486,21 @@ registered world or fork is resolved through the daemon's `ps` first.
 
 ## Honest status rows
 
-`ps` and `status` never invent pods. A stopped fork that is still on disk gets one row with a grey
-`○` and stays directly usable with `up` and `drop`:
+`ps` and `status` never invent pods. A stopped fork that is still on disk keeps its grey `○` row, with its declared postgres and each `database` under it, and stays directly usable with `up` and `drop`:
 
 ```console
 $ slipfork ps
 ● acme-shop  ~/projects/acme-shop
-  http://acme-shop.localhost
-    /api  -> web      service              running
-  support
-    pg      postgres 18   running
-  ○ feat-auth  ~/projects/acme-shop/.forks/feat-auth  stopped
+  ├─ http://acme-shop.localhost
+  │  └─ /api  ->  web  running
+  └─ support
+     └─ postgres 18  pg  running
+        └─ app_db
+
+○ feat-auth  ~/projects/acme-shop/.forks/feat-auth  stopped  ← acme-shop
+  └─ support
+     └─ postgres 18  pg  stopped
+        └─ app_db
 ```
 
 A registered world whose checkout vanished names the one real problem instead of showing fake
@@ -565,14 +569,26 @@ instead of a log command that resolves nowhere.
 
 ## Shells and logs
 
-`slipfork shell <target>` opens an interactive program on one declared target, and Slipfork picks the
-program from the declared kind. The target is required:
+`slipfork shell [TARGET]` opens an interactive program on one declared target, and Slipfork picks the
+program from the declared kind. Without a target, the folder you run it in picks the image, by the
+[same rule as `exec`](#run-things-inside):
+
+```console
+$ cd notes/api && slipfork shell   # the api image's folder: attaches to its one service
+```
+
+A folder that no build context holds refuses with one line and one `next:` remedy. This is the real
+refusal for a Forkfile whose only image is `app` in `backend/`, run from the project root:
 
 ```console
 $ slipfork shell
-error: `shell` is missing a required argument: `<target>`
-next: run `slipfork shell <service|resource>`
+error: no image's build context holds the project root
+next: run `slipfork shell <target>` with one of: api, app
 ```
+
+A folder whose image declares several services, or one that two images share, refuses the same way
+and names the services or images to pick from. A folder never names a database or cache, so
+`pg`, `app_db` and `cache` still take their names.
 
 Pods run as your own uid/gid with a writable `HOME=/home/slipfork` (a declared non-`/root` `HOME`
 wins), so `uv`, `pnpm`, `git`, and shell history work without an image `ENV HOME`:
@@ -642,7 +658,7 @@ Install the script the way your shell expects, for example
 | Clean scrollback | No spinner residue, sha256 lines, Dockerfile dumps or hook noise |
 | `--json` parity | The same fields with zero escapes; failures emit `{"error":{code,message,next}}` |
 | Actionable errors | `error: <one sentence>` plus exactly one `next: <command>` |
-| Auto-selection | `exec` picks the image's one service, or the image itself when it has none, from the folder's build context, else names the ids; `logs` picks the only candidate, else names the ids; `shell` always needs a `<TARGET>` |
+| Auto-selection | `exec` picks the image's one service, or the image itself when it has none, from the folder's build context, else names the ids; `logs` picks the only candidate, else names the ids; `shell` follows the same folder rule as [`exec`](#run-things-inside) |
 
 ```console
 $ NO_COLOR=1 slipfork status
