@@ -170,8 +170,8 @@ When state cannot be honest, `ps` prints the `○` or `!` row for it instead of 
 | :--- | :--- |
 | Stopped fork still on disk | neutral `○ <fork>  ~/demo/.forks/<fork>  stopped`, then its stopped postgres subtree when declared |
 | Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped`, then its stopped postgres subtree when declared (its `.forks` family stays visible) |
-| Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`` |
-| World checkout vanished | `! checkout missing — restore it or run \`slipfork drop <world>\`` |
+| Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`, or run \`slipfork gc\` to delete the gone-checkout worlds it can (preview with \`--dry-run\`)` |
+| World checkout vanished | `! checkout missing — restore it, run \`slipfork drop <world>\`, or run \`slipfork gc\` to delete the gone-checkout worlds it can (preview with \`--dry-run\`)` |
 | Uncompilable or missing `Forkfile` | `! Forkfile invalid: <line>:<col>: <message>` |
 
 A `!` row sits directly under its world header, live pods keep their `running` rows, and no `orphaned` row is fabricated. A stopped fork row is directly usable with `slipfork up <fork>` or `slipfork drop <fork>`.

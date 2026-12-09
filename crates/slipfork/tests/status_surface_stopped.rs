@@ -90,7 +90,7 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
             "url": "http://feat-auth--demo.localhost",
             "state": "broken", "alive": false, "booting": false,
             "lineage": ["demo"],
-            "problem": "checkout missing — run `slipfork drop feat-auth`",
+            "problem": "checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)",
             "services": [
                 { "id": "api", "kind": "service", "running": true },
                 { "id": "worker", "kind": "service", "running": true, "orphaned": true }
@@ -104,7 +104,7 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
         "one header plus one problem: {text}"
     );
     assert!(
-        text.contains("! checkout missing — run `slipfork drop feat-auth`"),
+        text.contains("! checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"),
         "{text}"
     );
     assert_eq!(text.matches("checkout missing").count(), 1, "{text}");
@@ -123,21 +123,36 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
             Some("feat-auth"),
             "feat-auth--demo"
         ),
-        "checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`"
+        "checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
     );
     assert_eq!(
         slipfork::ps::with_remedy(
-            "checkout missing — run `slipfork drop feat-auth`",
+            "checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)",
             Some("feat-auth"),
             "feat-auth--demo"
         ),
-        "checkout missing — run `slipfork drop feat-auth`",
+        "checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)",
         "an embedded remedy is never doubled"
     );
     assert_eq!(
         slipfork::ps::with_remedy("ledger and disk disagree", None, "demo"),
         "ledger and disk disagree — restore it or run `slipfork drop demo`"
     );
+    assert!(
+        !slipfork::ps::with_remedy("ledger and disk disagree", None, "demo")
+            .contains("slipfork gc"),
+        "a problem that is not a missing checkout never names gc"
+    );
+    let uncommitted = slipfork::ps::with_remedy(
+        "checkout `/home/me/demo/.forks/feat-auth` holds uncommitted work",
+        Some("feat-auth"),
+        "feat-auth--demo",
+    );
+    assert_eq!(
+        uncommitted,
+        "checkout `/home/me/demo/.forks/feat-auth` holds uncommitted work — run `slipfork drop feat-auth`"
+    );
+    assert!(!uncommitted.contains("slipfork gc"), "{uncommitted}");
     let bare = reply(json!({
         "worlds": [{
             "project": "/home/me/demo/.forks/feat-auth",
@@ -145,14 +160,14 @@ fn stopped_forks_and_honest_problems_render_without_fabrication() {
             "world": "feat-auth--demo", "fork": "feat-auth",
             "url": "http://feat-auth--demo.localhost",
             "state": "broken", "alive": false, "booting": false,
-            "problem": "checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`",
+            "problem": "checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)",
             "services": []
         }]
     }));
     let text = status::render(&bare, &Options::new(false));
     assert!(
         text.contains(
-            "! checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`"
+            "! checkout `/home/me/demo/.forks/feat-auth` is missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
         ),
         "{text}"
     );

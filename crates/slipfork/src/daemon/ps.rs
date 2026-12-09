@@ -82,26 +82,39 @@ fn take(
     Some(world)
 }
 
-/// The one `!` line for a checkout the ledger still owns but disk no longer has.
-#[must_use]
-pub fn checkout_problem(fork: Option<&str>, world: &str) -> String {
-    match fork {
-        Some(fork) => format!("checkout missing — run `slipfork drop {fork}`"),
-        None => format!("checkout missing — restore it or run `slipfork drop {world}`"),
+/// The one remedy of a checkout the ledger still owns. `drop` deletes this world; the `gc` clause is
+/// only for a gone checkout, the one kind of row `gc` deletes. `gc` never touches a fork whose
+/// checkout still exists, so every other problem keeps the drop-only wording.
+///
+/// `gc` deletes data and never prompts, so its clause points at `--dry-run` as the preview.
+fn remedy(fork: Option<&str>, world: &str, sweep: bool) -> String {
+    match (fork, sweep) {
+        (Some(fork), false) => format!("run `slipfork drop {fork}`"),
+        (Some(fork), true) => format!(
+            "run `slipfork drop {fork}`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
+        ),
+        (None, false) => format!("restore it or run `slipfork drop {world}`"),
+        (None, true) => format!(
+            "restore it, run `slipfork drop {world}`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
+        ),
     }
 }
 
-/// Appends exactly one remedy when a ledger's broken-row text stops at the problem.
+/// The one `!` line for a checkout the ledger still owns but disk no longer has.
+#[must_use]
+pub fn checkout_problem(fork: Option<&str>, world: &str) -> String {
+    format!("checkout missing — {}", remedy(fork, world, true))
+}
+
+/// Appends exactly one remedy when a ledger's broken-row text stops at the problem. Only a
+/// missing-checkout problem earns the `gc` clause; any other problem keeps the drop-only remedy.
 #[must_use]
 pub fn with_remedy(problem: &str, fork: Option<&str>, world: &str) -> String {
     if problem.contains("slipfork ") {
         return problem.to_owned();
     }
-    let remedy = match fork {
-        Some(fork) => format!("run `slipfork drop {fork}`"),
-        None => format!("restore it or run `slipfork drop {world}`"),
-    };
-    format!("{problem} — {remedy}")
+    let sweep = problem.contains("missing");
+    format!("{problem} — {}", remedy(fork, world, sweep))
 }
 
 /// The ancestor row ids of `id`: the immediate parent first, the root row last.

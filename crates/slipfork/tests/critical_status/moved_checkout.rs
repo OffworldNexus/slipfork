@@ -274,9 +274,20 @@ pub(super) fn body() {
         .unwrap_or_else(|| panic!("inspection lost the broken world: {broken_reply}"));
     assert_eq!(alive_row["state"], "broken", "{broken_reply}");
     let problem = alive_row["problem"].as_str().unwrap_or_default();
+    let expected = format!(
+        "restore it, run `slipfork drop {world}`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
+    );
+    assert_eq!(
+        problem.rsplit_once(" — ").map(|(_, remedy)| remedy),
+        Some(expected.as_str()),
+        "the broken row ends with the exact drop and gc remedy: {problem}"
+    );
     assert!(
-        problem.contains("checkout") && problem.matches("`slipfork ").count() == 1,
-        "the broken row carries exactly one remedy: {problem}"
+        problem.contains("checkout")
+            && problem.matches("slipfork drop ").count() == 1
+            && problem.matches("slipfork gc").count() == 1
+            && problem.matches("slipfork ").count() == 2,
+        "the broken row names one drop and one gc remedy and nothing else: {problem}"
     );
     let broken_human = run(&root, &env, &["status"]);
     let broken_human = String::from_utf8(broken_human.stdout).expect("status is UTF-8");
@@ -327,9 +338,20 @@ pub(super) fn body() {
     let problem = rows[0]["problem"]
         .as_str()
         .unwrap_or_else(|| panic!("a broken row names its problem: {broken_json}"));
+    let expected = format!(
+        "restore it, run `slipfork drop {world}`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"
+    );
+    assert_eq!(
+        problem.rsplit_once(" — ").map(|(_, remedy)| remedy),
+        Some(expected.as_str()),
+        "the broken row ends with the exact drop and gc remedy: {problem}"
+    );
     assert!(
-        problem.contains("checkout") && problem.matches("`slipfork ").count() == 1,
-        "the broken row carries exactly one remedy: {problem}"
+        problem.contains("checkout")
+            && problem.matches("slipfork drop ").count() == 1
+            && problem.matches("slipfork gc").count() == 1
+            && problem.matches("slipfork ").count() == 2,
+        "the broken row names one drop and one gc remedy and nothing else: {problem}"
     );
 
     // M3.227: `down` never destroys data. It stops the root, keeps its row as one grey `stopped`

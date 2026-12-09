@@ -271,10 +271,26 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
         problem.contains("checkout") && problem.contains("missing"),
         "a vanished checkout must name its problem: {fork_row}"
     );
+    let expected = "run `slipfork drop feat-missing`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)";
+    assert_eq!(
+        problem.rsplit_once(" — ").map(|(_, remedy)| remedy),
+        Some(expected),
+        "the broken row ends with the exact drop and gc remedy: {fork_row}"
+    );
+    assert_eq!(
+        problem.matches("slipfork drop ").count(),
+        1,
+        "one drop remedy: {fork_row}"
+    );
+    assert_eq!(
+        problem.matches("slipfork gc").count(),
+        1,
+        "one gc remedy: {fork_row}"
+    );
     assert_eq!(
         problem.matches("slipfork ").count(),
-        1,
-        "a broken row carries exactly one remedy: {fork_row}"
+        2,
+        "the broken row names one drop and one gc remedy and nothing else: {fork_row}"
     );
     assert_eq!(
         fork_row["lineage"],
@@ -316,9 +332,15 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str) {
         1,
         "exactly one `!` remedy line for the broken row: {human}"
     );
+    let expected = "— run `slipfork drop feat-missing`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)";
     assert!(
-        remedies[0].matches("`slipfork ").count() == 1,
-        "the one remedy names exactly one command: {human}"
+        remedies[0].ends_with(expected),
+        "the one `!` line ends with the exact drop and gc remedy: {human}"
+    );
+    assert_eq!(
+        remedies[0].matches("`slipfork ").count(),
+        2,
+        "the one `!` line names one drop and one gc and nothing else: {human}"
     );
     let coloured = run_pty(project, env, &["ps"], &[], None);
     assert!(
