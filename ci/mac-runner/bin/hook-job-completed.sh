@@ -9,4 +9,5 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/lib.sh" || exit 0
 (validate_home) || exit 0
 release_slot "$PPID"
+release_shared_slot
 exit 0

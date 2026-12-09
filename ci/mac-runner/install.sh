@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Controller side: run on YOUR machine to install the slipfork CI runner on a Mac over ssh.
 #   ci/mac-runner/install.sh <mac-host> [--dry-run]
-# Touches only ~/ci-runner and ~/Library/LaunchAgents/app.offworld-nexus.slipfork.ci-runner.plist on the Mac.
+# Touches only ~/slipfork-ci-runner and ~/Library/LaunchAgents/app.offworld-nexus.slipfork.ci-runner.plist on the Mac.
 # The GitHub registration token never appears in argv, on screen, or in a file: it is piped as stdin line 1.
 set -euo pipefail
 
@@ -41,6 +41,10 @@ NEEDS_REGISTER=""
 JOB_RUNNING=""
 MISSING_TOOLS=""
 TOKEN=""
+# Optional: a directory another tool on the Mac uses as a heavy-build slot. The runner then takes it too
+# (mkdir) around every job. Passed to the Mac as --shared-slot and recorded in the runner's .env.
+SHARED_SLOT="${CI_RUNNER_SHARED_SLOT:-}"
+SHARED_ARG=""
 
 usage() {
   printf 'usage: ci/mac-runner/install.sh <mac-host> [--dry-run]\n'
@@ -88,12 +92,12 @@ print_plan() {
   printf '[1/9] ssh -o BatchMode=yes -o ConnectTimeout=10 -- %s true   (must work without a prompt)\n' "$HOST"
   printf '[2/9] gh api repos/%s --jq .permissions.admin   (must print true)\n' "$REPO_SLUG"
   printf '[3/9] gh api %s: pick actions-runner-osx-arm64-<ver>.tar.gz and its sha256 digest (fails if absent)\n' "$RUNNER_RELEASE_PATH"
-  printf '[4/9] tar bin/ and templates/ over ssh into ~/ci-runner/.stage/\n'
-  printf "[5/9] ssh %s '\$HOME/ci-runner/.stage/bin/setup-remote.sh check --rust-toolchain %s' (reads job_running, needs_change, needs_register, missing_tools)\n" "$HOST" "$TOOLCHAIN"
+  printf '[4/9] tar bin/ and templates/ over ssh into ~/slipfork-ci-runner/.stage/\n'
+  printf "[5/9] ssh %s '\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh check --rust-toolchain %s%s' (reads job_running, needs_change, needs_register, missing_tools)\n" "$HOST" "$TOOLCHAIN" "$SHARED_ARG"
   printf '[6/9] job running and a change needed: refuse, nothing changed. No change needed: print up to date and exit 0\n'
   printf '[7/9] only if needs_register=yes: gh api -X POST repos/%s/actions/runners/registration-token --jq .token\n' "$REPO_SLUG"
-  printf "[8/9] ssh %s '\$HOME/ci-runner/.stage/bin/setup-remote.sh apply --runner-url %s --runner-sha256 <pinned> --runner-version <ver> --rust-toolchain %s' with stdin line 1 = %s\n" \
-    "$HOST" "<release url>" "$TOOLCHAIN" "$REGISTRATION_PLACEHOLDER"
+  printf "[8/9] ssh %s '\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh apply --runner-url %s --runner-sha256 <pinned> --runner-version <ver> --rust-toolchain %s%s' with stdin line 1 = %s\n" \
+    "$HOST" "<release url>" "$TOOLCHAIN" "$SHARED_ARG" "$REGISTRATION_PLACEHOLDER"
   printf '[9/9] gh api repos/%s/actions/runners: up to 90 s for slipfork-mac to be online\n' "$REPO_SLUG"
 }
 
@@ -139,10 +143,10 @@ resolve_runner_release() {
 }
 
 upload_stage() {
-  step 4 "uploading the installer to ~/ci-runner/.stage"
+  step 4 "uploading the installer to ~/slipfork-ci-runner/.stage"
   if ! tar -C "$HERE" -cf - bin templates |
     ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$HOST" \
-      'rm -rf -- "$HOME/ci-runner/.stage" && mkdir -p -- "$HOME/ci-runner/.stage" && tar -xf - -C "$HOME/ci-runner/.stage"'; then
+      'rm -rf -- "$HOME/slipfork-ci-runner/.stage" && mkdir -p -- "$HOME/slipfork-ci-runner/.stage" && tar -xf - -C "$HOME/slipfork-ci-runner/.stage"'; then
     fail "could not upload the installer to $HOST" "check the ssh connection and disk space on the Mac"
   fi
   ok "installer uploaded"
@@ -151,7 +155,7 @@ upload_stage() {
 check_mac() {
   step 5 "checking the Mac"
   local out key value
-  out="$(ssh_mac "\$HOME/ci-runner/.stage/bin/setup-remote.sh check --rust-toolchain $(printf '%q' "$TOOLCHAIN")")" ||
+  out="$(ssh_mac "\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh check --rust-toolchain $(printf '%q' "$TOOLCHAIN")$SHARED_ARG")" ||
     fail "the Mac check failed (details above)" "fix the reported problem on the Mac, then re-run"
   while IFS='=' read -r key value; do
     case "$key" in
@@ -163,15 +167,15 @@ check_mac() {
   done <<<"$out"
   case "$JOB_RUNNING" in
     yes | no) ;;
-    *) fail "the Mac returned an unexpected check result" "run ~/ci-runner/bin/ctl.sh status on the Mac" ;;
+    *) fail "the Mac returned an unexpected check result" "run ~/slipfork-ci-runner/bin/ctl.sh status on the Mac" ;;
   esac
   case "$NEEDS_CHANGE" in
     yes | no) ;;
-    *) fail "the Mac returned an unexpected check result" "run ~/ci-runner/bin/ctl.sh status on the Mac" ;;
+    *) fail "the Mac returned an unexpected check result" "run ~/slipfork-ci-runner/bin/ctl.sh status on the Mac" ;;
   esac
   case "$NEEDS_REGISTER" in
     yes | no) ;;
-    *) fail "the Mac returned an unexpected check result" "run ~/ci-runner/bin/ctl.sh status on the Mac" ;;
+    *) fail "the Mac returned an unexpected check result" "run ~/slipfork-ci-runner/bin/ctl.sh status on the Mac" ;;
   esac
   if [ -n "$MISSING_TOOLS" ]; then
     fail "missing tools on the Mac: $MISSING_TOOLS" "install them on the Mac (git comes with: xcode-select --install), then re-run"
@@ -183,11 +187,11 @@ decide_change() {
   step 6 "deciding what to change"
   if [ "$JOB_RUNNING" = yes ] && { [ "$NEEDS_CHANGE" = yes ] || [ "$NEEDS_REGISTER" = yes ]; }; then
     fail "a job is running; nothing was changed" \
-      "wait for the job to finish, or stop it with ~/ci-runner/bin/ctl.sh stop --force" 3
+      "wait for the job to finish, or stop it with ~/slipfork-ci-runner/bin/ctl.sh stop --force" 3
   fi
   if [ "$NEEDS_CHANGE" = no ] && [ "$NEEDS_REGISTER" = no ]; then
-    ssh_mac "\$HOME/ci-runner/.stage/bin/setup-remote.sh unstage" ||
-      fail "could not remove the upload folder on the Mac" "remove ~/ci-runner/.stage by hand on the Mac"
+    ssh_mac "\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh unstage" ||
+      fail "could not remove the upload folder on the Mac" "remove ~/slipfork-ci-runner/.stage by hand on the Mac"
     printf 'already installed and up to date: nothing to do\n'
     exit 0
   fi
@@ -211,7 +215,7 @@ fetch_token() {
 apply_on_mac() {
   step 8 "applying the runner setup on the Mac"
   local cmd
-  cmd="\$HOME/ci-runner/.stage/bin/setup-remote.sh apply --runner-url $(printf '%q' "$RUNNER_URL") --runner-sha256 $(printf '%q' "$RUNNER_SHA") --runner-version $(printf '%q' "$RUNNER_VERSION") --rust-toolchain $(printf '%q' "$TOOLCHAIN")"
+  cmd="\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh apply --runner-url $(printf '%q' "$RUNNER_URL") --runner-sha256 $(printf '%q' "$RUNNER_SHA") --runner-version $(printf '%q' "$RUNNER_VERSION") --rust-toolchain $(printf '%q' "$TOOLCHAIN")$SHARED_ARG"
   if [ -n "$TOKEN" ]; then
     if ! printf '%s\n' "$TOKEN" | ssh_mac "$cmd"; then
       TOKEN=""
@@ -242,7 +246,7 @@ wait_online() {
     fi
   done
   if [ -z "$online" ]; then
-    fail "runner not online after 90 s" "run ~/ci-runner/bin/ctl.sh logs on the Mac, then ctl.sh status"
+    fail "runner not online after 90 s" "run ~/slipfork-ci-runner/bin/ctl.sh logs on the Mac, then ctl.sh status"
   fi
   ok "runner online"
 }
@@ -273,6 +277,12 @@ main() {
     fail "the Mac host name is not valid" "use a plain host name or user@host (letters, digits and . _ @ : -)" 2
   fi
   read_toolchain
+  if [ -n "$SHARED_SLOT" ]; then
+    if ! printf '%s' "$SHARED_SLOT" | grep -Eq '^/[A-Za-z0-9._/-]+$' || [ -z "${SHARED_SLOT##*..*}" ]; then
+      fail "CI_RUNNER_SHARED_SLOT is not an absolute path of letters, digits, . _ - and /" "fix or unset CI_RUNNER_SHARED_SLOT, then re-run"
+    fi
+    SHARED_ARG=" --shared-slot $(printf '%q' "$SHARED_SLOT")"
+  fi
 
   if [ "$DRY_RUN" = yes ]; then
     print_plan

@@ -16,5 +16,9 @@ set -a
 # shellcheck source=/dev/null
 . "$RUNNER_DIR/.env"
 set +a
+# A runner that died during a job may have left the shared slot behind: no job runs yet, so give it back.
+if ! job_running; then
+  release_shared_slot
+fi
 cd "$RUNNER_DIR"
 exec "$RUNNER_DIR/run.sh"

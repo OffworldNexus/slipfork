@@ -37,6 +37,7 @@ refuse_if_busy() {
   kill_job
   rm -rf "$LOCK_DIR"
   log "heavy-build slot released"
+  release_shared_slot
 }
 
 parse_force() {
@@ -63,6 +64,9 @@ cmd_status() {
   fi
   log "launchd:    $launchd_state"
   log "slot:       $(slot_state)"
+  if [ -f "$SHARED_MARKER" ]; then
+    log "shared slot: held ($(sed -n 's/^path=\([^ ]*\) .*/\1/p' "$SHARED_MARKER"))"
+  fi
   if [ -d "$CI_RUNNER_HOME" ]; then
     log "free:       $(free_gb "$CI_RUNNER_HOME") GB"
     version="$(cat "$CI_RUNNER_HOME/runner.version" 2>/dev/null || printf 'unknown')"

@@ -3,9 +3,10 @@
 # launchd and the registration record. Sourced, never executed. Every path derives from $HOME alone.
 # bash 3.2 compatible (macOS system bash): no associative arrays, mapfile or case-folding.
 
-CI_RUNNER_HOME="${HOME:?HOME must be set}/ci-runner"
+CI_RUNNER_HOME="${HOME:?HOME must be set}/slipfork-ci-runner"
 RUNNER_DIR="$CI_RUNNER_HOME/runner"
 LOCK_DIR="$CI_RUNNER_HOME/locks/heavy"
+SHARED_MARKER="$CI_RUNNER_HOME/locks/shared-held"
 MARKER_FILE="$CI_RUNNER_HOME/.ci-runner-marker"
 REGISTERED_FILE="$CI_RUNNER_HOME/.registered"
 STAGE_DIR="$CI_RUNNER_HOME/.stage"
@@ -16,7 +17,7 @@ REPO_URL="https://github.com/OffworldNexus/slipfork"
 RUNNER_NAME="slipfork-mac"
 RUNNER_LABELS="self-hosted,macOS,ARM64,slipfork-mac"
 # Exported so the scripts that source this file can use the same values.
-export CI_RUNNER_HOME RUNNER_DIR LOCK_DIR MARKER_FILE REGISTERED_FILE STAGE_DIR AGENT_LABEL AGENT_PLIST
+export CI_RUNNER_HOME RUNNER_DIR LOCK_DIR SHARED_MARKER MARKER_FILE REGISTERED_FILE STAGE_DIR AGENT_LABEL AGENT_PLIST
 export GUI_DOMAIN REPO_URL RUNNER_NAME RUNNER_LABELS
 
 log() {
@@ -169,6 +170,96 @@ release_slot() {
   return 0
 }
 
+# inode_of <path>: the inode number, on GNU (Linux) and BSD (macOS) stat alike.
+inode_of() {
+  if stat -c %i "$1" 2>/dev/null; then
+    return 0
+  fi
+  stat -f %i "$1"
+}
+
+# shared_slot_path_ok <path>: an absolute path of plain characters, with no `..` segment.
+shared_slot_path_ok() {
+  case "$1" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *[!A-Za-z0-9._/-]* | *..*) return 1 ;;
+  esac
+  return 0
+}
+
+# shared_slot_holder <dir>: what the other tool recorded in its slot, for the waiting message.
+shared_slot_holder() {
+  sed -n 's/^holder=//p' "$1/info" 2>/dev/null | head -n 1
+}
+
+# release_shared_slot: gives back the shared slot, only when its directory is still the very one
+# this runner created (same inode as in our marker). Never fails.
+release_shared_slot() {
+  local path held
+  if [ ! -f "$SHARED_MARKER" ]; then
+    return 0
+  fi
+  path="$(sed -n 's/^path=\([^ ]*\) .*/\1/p' "$SHARED_MARKER")"
+  held="$(sed -n 's/.*inode=\([0-9]*\).*/\1/p' "$SHARED_MARKER")"
+  rm -f "$SHARED_MARKER"
+  if [ -n "$path" ] && [ -n "$held" ] && shared_slot_path_ok "$path" && [ -d "$path" ] &&
+    [ "$(inode_of "$path")" = "$held" ]; then
+    rm -f "$path/info"
+    if rmdir "$path" 2>/dev/null; then
+      log "shared heavy-build slot released: $path"
+    else
+      log "could not remove the shared slot $path; left alone"
+    fi
+  else
+    log "shared slot $path is not the one this runner took; left alone"
+  fi
+  return 0
+}
+
+# take_shared_slot <wait-secs> <owner-pid>: when CI_RUNNER_SHARED_SLOT names a directory, also takes it with
+# mkdir. Another tool on the Mac uses that directory to cap heavy builds, so both then wait for each other.
+# On a timeout our own slot is given back too. A marker left by a job that never finished is released first.
+take_shared_slot() {
+  local slot="${CI_RUNNER_SHARED_SLOT:-}" wait_secs="$1" owner="$2" waited=0 left step
+  if [ -z "$slot" ]; then
+    return 0
+  fi
+  if ! shared_slot_path_ok "$slot"; then
+    release_slot "$owner"
+    die "CI_RUNNER_SHARED_SLOT must be an absolute path of letters, digits, . _ - and /" \
+      "fix it in ~/slipfork-ci-runner/runner/.env, or re-run install.sh without it"
+  fi
+  release_shared_slot
+  while ! mkdir "$slot" 2>/dev/null; do
+    if [ "$waited" -ge "$wait_secs" ]; then
+      release_slot "$owner"
+      die "shared heavy-build slot $slot still held after ${wait_secs}s" \
+        "wait for the other build to finish, or raise CI_RUNNER_LOCK_WAIT_SECS"
+    fi
+    left=$((wait_secs - waited))
+    step=5
+    if [ "$left" -lt 5 ]; then
+      step=$left
+    fi
+    log "shared heavy-build slot $slot held ($(shared_slot_holder "$slot")); waiting ${step}s"
+    sleep "$step"
+    waited=$((waited + step))
+  done
+  if ! printf 'path=%s inode=%s run=%s at=%s\n' "$slot" "$(inode_of "$slot")" "${GITHUB_RUN_ID:-unknown}" "$(date +%s)" >"$SHARED_MARKER"; then
+    rmdir "$slot" 2>/dev/null || true
+    release_slot "$owner"
+    die "cannot write $SHARED_MARKER; the shared slot was given back" "check the disk space on the Mac"
+  fi
+  # Same fields as the other tool's own slots, so its status listing shows who holds this one.
+  printf 'holder=slipfork-mac run=%s repo=%s\npurpose=ci job\nat=%s\npid=%s host=%s\n' \
+    "${GITHUB_RUN_ID:-unknown}" "${GITHUB_REPOSITORY:-unknown}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$owner" \
+    "$(hostname -s 2>/dev/null || echo mac)" >"$slot/info" || true
+  log "shared heavy-build slot taken: $slot"
+}
+
 # job_pids: every running Runner.Worker of this runner and all of their descendants.
 job_pids() {
   local worker
@@ -232,7 +323,7 @@ job_running() {
 guard_no_job() {
   if job_running; then
     die "a job is running; nothing was changed" \
-      "wait for it to finish, or stop it with ~/ci-runner/bin/ctl.sh stop --force" 3
+      "wait for it to finish, or stop it with ~/slipfork-ci-runner/bin/ctl.sh stop --force" 3
   fi
 }
 

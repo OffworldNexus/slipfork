@@ -12,10 +12,10 @@ validate_home
 min_gb="${CI_RUNNER_MIN_FREE_GB:-10}"
 wait_secs="${CI_RUNNER_LOCK_WAIT_SECS:-600}"
 case "$min_gb" in
-  '' | *[!0-9]*) die "CI_RUNNER_MIN_FREE_GB must be a whole number" "fix ~/ci-runner/runner/.env, then re-run the job" ;;
+  '' | *[!0-9]*) die "CI_RUNNER_MIN_FREE_GB must be a whole number" "fix ~/slipfork-ci-runner/runner/.env, then re-run the job" ;;
 esac
 case "$wait_secs" in
-  '' | *[!0-9]*) die "CI_RUNNER_LOCK_WAIT_SECS must be a whole number" "fix ~/ci-runner/runner/.env, then re-run the job" ;;
+  '' | *[!0-9]*) die "CI_RUNNER_LOCK_WAIT_SECS must be a whole number" "fix ~/slipfork-ci-runner/runner/.env, then re-run the job" ;;
 esac
 
 mkdir -p "$CI_RUNNER_HOME"
@@ -26,4 +26,5 @@ if [ "$gb" -lt "$min_gb" ]; then
 fi
 
 take_slot "$wait_secs" "$PPID"
+take_shared_slot "$wait_secs" "$PPID"
 log "runner volume has ${gb} GB free"
