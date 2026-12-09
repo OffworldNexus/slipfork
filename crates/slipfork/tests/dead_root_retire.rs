@@ -150,7 +150,15 @@ fn down_refuses_a_store_whose_disk_is_unmounted() {
     let out = text(&down);
     assert_eq!(down.status.code(), Some(1), "{out}");
     assert!(out.contains("is missing but its folder"), "{out}");
-    assert!(out.contains("next: mount the filesystem"), "{out}");
+    let store = mount.join(".slipfork-store");
+    let remedy = format!(
+        "next: mount the filesystem that holds `{}`, then retry `slipfork down`",
+        store.display()
+    );
+    assert!(
+        out.contains(&remedy),
+        "the full remedy line names the store and the verb: {out}"
+    );
     assert_eq!(
         named_rows(&scratch.state(), "hello").len(),
         1,

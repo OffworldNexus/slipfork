@@ -52,6 +52,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Changed
 
+- A store that is not on Btrfs (or whose disk is unmounted) now refuses `up`, `down`, `drop` and `gc`
+  with one cause and one `next:` that names the store to mount and the command to retry.
 - A masked secret (`[REDACTED]` in `secret list` and `env`) now has its own violet colour instead of
   dim yellow, so it no longer reads as a warning; a value shown with `--reveal` stays plain bold.
 - Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,

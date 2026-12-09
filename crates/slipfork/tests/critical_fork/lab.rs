@@ -210,9 +210,9 @@ impl Lab {
             .as_u64()
             .expect("fork --json must report `snapshot_ms`");
         // `snapshot_ms` is reported, never gated on the clock: it includes a whole-filesystem
-        // `syncfs`, so a loaded runner stretches it (555ms was seen against a quiet 150-365ms).
-        // The deterministic claim is that the fork is a Btrfs snapshot (a copy of these hundreds
-        // of MB could not be one) and that its cost does not scale with the checkout, which
+        // `syncfs`, so a loaded runner stretches it (`specs/02` quotes a quiet median of ~230ms).
+        // The deterministic claim, checked below, is that the fork's checkout and world are Btrfs
+        // subvolumes, not copies, and that its cost does not scale with the checkout, which
         // `fork_cost` proves with a ratio.
         let snapshot_project = self.project.join(".forks").join(name);
         let snapshot_world = self.store_root.join("worlds").join(&world);

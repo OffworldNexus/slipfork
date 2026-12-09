@@ -171,8 +171,8 @@ fn failed_fork_publish_rolls_back_without_leaking() {
     publish::body();
 }
 
-/// The fork is a CoW snapshot whose cost does not grow with the checkout (a ratio, never a
-/// wall-clock budget): the deterministic form of the `specs/02` `< 500ms` claim.
+/// The fork is a CoW Btrfs subvolume whose cost does not grow with the checkout. The check is a
+/// ratio of two fork costs, never a wall-clock budget (see `fork_cost`).
 #[test]
 fn fork_is_a_cow_snapshot_whose_cost_does_not_scale_with_the_checkout() {
     fork_cost::body();

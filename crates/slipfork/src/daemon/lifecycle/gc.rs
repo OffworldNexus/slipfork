@@ -225,7 +225,7 @@ impl Core {
                 kept.push((root.world_name.clone(), running_reason(root)));
                 continue;
             }
-            match self.probe_family(root.clone()) {
+            match self.probe_family(root.clone(), "slipfork gc") {
                 Ok(family) => doomed.push(Doomed {
                     world: root.world_name.clone(),
                     kind: "root",
@@ -266,7 +266,7 @@ impl Core {
                 kept.push((edge.name.clone(), running_reason(fork)));
                 continue;
             }
-            let store = match probe_store(&fork.store_root, &fork.world_name) {
+            let store = match probe_store(&fork.store_root, &fork.world_name, "slipfork gc") {
                 Ok(store) => store,
                 Err(failure) => {
                     kept.push((edge.name.clone(), Refusal::StoreUnusable(failure).reason()));

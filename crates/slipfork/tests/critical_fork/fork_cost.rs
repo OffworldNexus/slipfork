@@ -1,10 +1,11 @@
 //! The fork's cost is a CoW snapshot, not a copy: it does not grow with the checkout.
 //!
-//! `slipfork fork` reports `snapshot_ms`, and `specs/02` claims it is `< 500ms` on a quiet host
-//! (measured `150`-`365ms`). That number includes one whole-filesystem `syncfs`, so a loaded CI
-//! runner stretches it without the snapshot itself changing: a wall-clock gate flakes. What is
-//! deterministic is that every fork is a Btrfs snapshot of its parent and that forking a checkout
-//! about 128x larger costs the same order of magnitude. The real engine and real ioctls run here
+//! `slipfork fork` reports `snapshot_ms`, a wall-clock number that includes one whole-filesystem
+//! `syncfs` (`specs/02` quotes a quiet median of ~230ms). A loaded CI runner stretches it without
+//! the snapshot itself changing, so a wall-clock gate flakes. What is deterministic is that every
+//! fork is a Btrfs subvolume (a copy-on-write snapshot, not a copy) whose payload extents are
+//! shared with its parent, and that a checkout about 128x larger costs at most 10x as much, with a
+//! 25 ms floor on the small side. The real engine and real ioctls run here
 //! (no daemon, no pods), small and large forks interleaved so host load hits both alike.
 
 use super::*;
