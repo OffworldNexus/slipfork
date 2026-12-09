@@ -84,11 +84,7 @@ fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
         .mark_stopped(ghost.world_id, now(9))
         .expect("stop ghost");
     ledger
-        .mark_broken(
-            ghost.world_id,
-            "checkout missing — run `slipfork drop ghost`",
-            now(10),
-        )
+        .mark_broken(ghost.world_id, "checkout missing", now(10))
         .expect("mark ghost broken");
     fs::remove_dir_all(project.join(".forks/ghost")).expect("remove the ghost checkout");
     let wip = fork("wip", test1.id, 11);
@@ -115,7 +111,8 @@ fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
         "{text}"
     );
     assert!(
-        text.contains("✗ ghost") && text.contains("! checkout missing — run `slipfork drop ghost`"),
+        text.contains("✗ ghost")
+            && text.contains("! checkout missing — run `slipfork drop ghost`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)"),
         "{text}"
     );
     assert_eq!(text.matches("! checkout missing").count(), 1, "{text}");

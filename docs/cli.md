@@ -508,9 +508,11 @@ A registered world whose checkout vanished names the one real problem instead of
 orphans. An uncompilable or missing `Forkfile` does the same while live pods stay `running`:
 
 ```console
-! checkout missing — run `slipfork drop feat-auth`
+! checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)
 ! Forkfile invalid: 3:1: unknown resource
 ```
+
+The `!` row names `slipfork drop` for that one world and `slipfork gc` for the gone-checkout worlds it can delete. `gc` keeps the worlds it cannot delete and lists each one under `kept`; it deletes data and never asks, so preview it with `--dry-run` first.
 
 `orphaned` (yellow) appears only after a successful recompile that no longer declares a live pod,
 and the next `up` clears it. A stopped fork row works with `slipfork up feat-auth` or

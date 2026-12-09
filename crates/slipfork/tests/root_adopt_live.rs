@@ -260,15 +260,17 @@ fn a_moved_checkout_is_refused_off_btrfs_before_adoption_and_adopted_once_on_btr
     assert_eq!(after.checkout_path, a, "the registry still points at A");
     assert_eq!(after.supervisor_pid, before.supervisor_pid);
 
-    // The daemon's own `ps` names the gone checkout with its drop remedy.
+    // The daemon's own `ps` names the gone checkout with its drop and gc remedies.
     let ps = daemon_ps(&env);
     let worlds = ps["worlds"].as_array().cloned().unwrap_or_default();
     let gone =
         find_world(&worlds, &world).unwrap_or_else(|| panic!("ps must still list `{world}`: {ps}"));
     let problem = gone["problem"].as_str().unwrap_or_default();
     assert!(
-        problem.contains("checkout missing") && problem.contains(&format!("slipfork drop {world}")),
-        "ps names the gone checkout and its drop remedy: {problem:?}"
+        problem.contains("checkout missing")
+            && problem.contains(&format!("slipfork drop {world}"))
+            && problem.contains("slipfork gc"),
+        "ps names the gone checkout and its drop and gc remedies: {problem:?}"
     );
 
     // 4. Move the same world onto Btrfs at C: `up` adopts it once and its supervisor serves.
