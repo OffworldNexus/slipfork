@@ -181,7 +181,9 @@ A fork resolves its own world's copy of the service, so the value always points 
 
 No readiness wait is added: `web.url` is a literal, so the boot DAG is unchanged. A consumer that calls the API at request time must tolerate an API that is not up yet.
 
-`run:` and hook commands gain no new token, and §7 is unchanged. In a command, `$web.url` is plain shell text, not a Forkfile token: the shell expands `$web` to empty.
+`run:` and hook commands gain no new token, and §7 is unchanged. A `$<id>.<prop>` read where `<id>` is a declared symbol, such as `$web.url` or `$backend.url` for an `image`, fails at `Forkfile:line:col` on the `$`: the shell would expand `$<id>` to empty.
+
+For a symbol with properties, the `next:` line names the `env` entry to write instead, such as `env { WEB_URL = web.url }` and then `$WEB_URL`; an `image` has no properties, so `next:` says to drop the property. Names that declare no symbol, such as `$HOME.bak`, stay shell text.
 
 A command reads the value through the env var that the `env` entry defines, e.g. `$API_URL`.
 

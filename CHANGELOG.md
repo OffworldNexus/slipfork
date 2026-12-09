@@ -32,6 +32,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- A `$<declared-symbol>.<prop>` such as `$web.url` in a `run:` or hook command is refused at check time with `Forkfile:line:col` and a `next:` that points to an `env` entry, instead of silently expanding to empty.
 - The live suites reap everything they create under `SLIPFORK_TEST_ROOT` (run directories, Btrfs
   subvolumes and read-only snapshots, locked directories, tmpfs runtime dirs) on pass, fail and panic,
   so the lab VM's Btrfs scratch no longer fills up.

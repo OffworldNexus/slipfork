@@ -162,6 +162,16 @@ pub enum CommandPart {
         /// The exact `$env.KEY` span.
         span: Span,
     },
+    /// A `$<id>.<prop>` read. Shell text when `id` declares no symbol; refused at check time when
+    /// it does, because the shell would expand `$<id>` to empty.
+    Prop {
+        /// The identifier before the `.`.
+        id: String,
+        /// The property after the `.`.
+        prop: String,
+        /// The exact `$<id>.<prop>` span.
+        span: Span,
+    },
 }
 
 impl PartialEq for CommandPart {
@@ -170,12 +180,48 @@ impl PartialEq for CommandPart {
             (Self::Text(left), Self::Text(right)) => left == right,
             (Self::Port, Self::Port) => true,
             (Self::Env { key: left, .. }, Self::Env { key: right, .. }) => left == right,
+            (
+                Self::Prop {
+                    id: left_id,
+                    prop: left_prop,
+                    ..
+                },
+                Self::Prop {
+                    id: right_id,
+                    prop: right_prop,
+                    ..
+                },
+            ) => left_id == right_id && left_prop == right_prop,
             _ => false,
         }
     }
 }
 
 impl Eq for CommandPart {}
+
+impl CommandPart {
+    /// Appends this part's shell text, the single owner of every part's spelling. `$port` becomes
+    /// the port number when `port` is given.
+    pub fn write_text(&self, out: &mut String, port: Option<u16>) {
+        match self {
+            Self::Text(text) => out.push_str(text),
+            Self::Port => match port {
+                Some(port) => out.push_str(&port.to_string()),
+                None => out.push_str("$port"),
+            },
+            Self::Env { key, .. } => {
+                out.push_str("$env.");
+                out.push_str(key);
+            }
+            Self::Prop { id, prop, .. } => {
+                out.push('$');
+                out.push_str(id);
+                out.push('.');
+                out.push_str(prop);
+            }
+        }
+    }
+}
 
 /// An `@<tool>` prequel with its exact source span.
 #[derive(Debug, Clone)]
@@ -226,6 +272,12 @@ impl EnvRefs {
                     }
                 }
                 CommandPart::Port => out.push_str("$port"),
+                CommandPart::Prop { id, prop, .. } => {
+                    for ch in format!("${id}.{prop}").chars() {
+                        scan.feed(ch);
+                        out.push(ch);
+                    }
+                }
                 CommandPart::Env { key, .. } => {
                     out.push_str(&scan.reference(&key));
                     if !keys.contains(&key) {
@@ -261,6 +313,13 @@ impl Command {
     /// Renders the command back to `Forkfile` source text.
     #[must_use]
     pub fn text(&self) -> String {
+        self.render(None)
+    }
+
+    /// Renders the command's shell text, with `$port` as the number when `port` is given and as the
+    /// `$port` source text when it is `None`.
+    #[must_use]
+    pub fn render(&self, port: Option<u16>) -> String {
         let mut out = String::new();
         if let Some(tool) = &self.tool {
             out.push('@');
@@ -270,14 +329,7 @@ impl Command {
             }
         }
         for part in &self.parts {
-            match part {
-                CommandPart::Text(text) => out.push_str(text),
-                CommandPart::Port => out.push_str("$port"),
-                CommandPart::Env { key, .. } => {
-                    out.push_str("$env.");
-                    out.push_str(key);
-                }
-            }
+            part.write_text(&mut out, port);
         }
         out
     }
