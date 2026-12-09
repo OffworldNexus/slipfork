@@ -46,9 +46,11 @@ The pod environment is world-owned: every pod of an image binds `<store>/envs/<w
 
 The checkout's own `.venv` is masked the same way: in a dev world the pod's env subvolume is also bound at `.venv` inside the live context, wherever the pod shows that context (the overlaid `WORKDIR`, `/project/<context>`, and `/project` for a root context). The mask applies only where the checkout already has a `.venv`: nothing is ever created in the checkout, and a pod never reads the host's incompatible interpreter nor writes its `.venv`. A `.venv` that is a file or symlink makes `up` fail with a `next:` to remove it.
 
-The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write at the pod path of `<lockdir>/node_modules` in every pod of that image (setup, services, hooks, `exec`, one-offs): `/project/<lockdir>/node_modules` over the checkout, or at the image's `WORKDIR` when the live context is overlaid there (a root context with `WORKDIR /app` gets `/app/<lockdir>/node_modules`).
+The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write in every pod of that image (setup, services, hooks, `exec`, one-offs) at one path per place the live context shows: the overlaid `WORKDIR`, every whole-context `COPY`/`ADD` destination, and `/project/<lockdir>/node_modules` under the checkout.
 
-The bind sits over the directory the pod already shows at that path (the checkout, or the overlaid context), so a pod sees its own tree while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
+A root context with `WORKDIR /app` and `COPY . /srv/copy` gets `/app/<lockdir>/node_modules`, `/srv/copy/<lockdir>/node_modules` and `/project/<lockdir>/node_modules`.
+
+Each bind sits above the overlay or checkout bind it covers, and every one shares the same world env, so a pod sees its own tree wherever it looks while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
 
 The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
 

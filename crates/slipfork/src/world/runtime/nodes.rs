@@ -1,10 +1,12 @@
 //! The world-owned `node_modules` a dev pod overmounts over its checkout's, and the store-level
 //! package-manager cache every node pod of that image shares.
 //!
-//! A dev world binds the live checkout at `/project`, so a pod's `pnpm install` would write the
-//! host's `node_modules`. Each node install therefore gets its own world-owned subvolume, bound at
-//! the same path over the checkout's `node_modules`: pods see their own tree, the host's is never
-//! read or written by a pod, and every path stays identical for Node resolution.
+//! A dev world binds the live checkout at `/project`, and a root context also at its overlaid
+//! `WORKDIR` and whole-context `COPY` destination, so a pod's `pnpm install` would write the host's
+//! `node_modules` through any of them. Each node install therefore gets its own world-owned
+//! subvolume, bound at every path the context shows over that `node_modules`: pods see their own
+//! tree wherever they look, the host's is never read or written by a pod, and every path stays
+//! identical for Node resolution.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,7 @@ use slipfork_forkfile::{NODE_CACHE_DIR, NODE_POD_ENV, node_env_name, node_tool_f
 use slipfork_world::{Bind, BindSource, BootStep, PodEnv, StoreLayout, WorldEngine, WorldName};
 
 use super::WorldRuntime;
-use super::dev::{DevMount, node_target, overmount_point};
+use super::dev::{DevMount, node_targets, overmount_point};
 use super::helpers::upsert_env;
 
 /// The fix for a node install pnpm refused because a dependency's build script is not allowed. pnpm
@@ -59,11 +61,11 @@ pub(crate) fn node_envs_ready(layout: &StoreLayout, world: &WorldName, steps: &[
     })
 }
 
-/// One overmount a pod of an image gets: the in-pod path of a lockfile directory's `node_modules`
+/// One overmount a pod of an image gets: an in-pod path of a lockfile directory's `node_modules`
 /// and the host subvolume that backs it. Path arithmetic only; nothing is created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NodeMount {
-    /// The in-pod `node_modules` path, the same path the checkout has.
+    /// The in-pod `node_modules` path: the checkout's own, or a path the build context shows.
     pub(crate) target: String,
     /// The world-owned `envs/<world>/<image>.node…` subvolume that backs it.
     pub(crate) env: PathBuf,
@@ -106,7 +108,8 @@ impl WorldRuntime {
         image.is_some_and(|image| self.node_dirs.iter().any(|(owner, _)| owner == image))
     }
 
-    /// The overmounts of `image`'s pods, computed from the plan alone. A non-dev world has none.
+    /// The overmounts of `image`'s pods, computed from the plan alone: one per in-pod path of each
+    /// install, so a path lookup sees every tree a pod sees. A non-dev world has one per install.
     pub(super) fn node_mounts(
         &self,
         image: Option<&str>,
@@ -117,19 +120,23 @@ impl WorldRuntime {
         };
         let mut mounts = Vec::new();
         for (owner, dir) in self.node_dirs.iter().filter(|(owner, _)| owner == image) {
-            mounts.push(NodeMount {
-                target: node_target(dev, dir)?,
-                env: self
-                    .layout
-                    .world_env(&self.world, &node_env_name(owner, dir)),
-            });
+            let env = self
+                .layout
+                .world_env(&self.world, &node_env_name(owner, dir));
+            for target in node_targets(dev, dir)? {
+                mounts.push(NodeMount {
+                    target,
+                    env: env.clone(),
+                });
+            }
         }
         Ok(mounts)
     }
 
     /// The binds `image`'s dev pods get for node: the store-level cache, then one overmount per
-    /// install directory. Each env subvolume is created here, and a checkout with no `node_modules`
-    /// gets an empty mount point, the only thing this ever adds to the checkout.
+    /// in-pod install path, each backed by the same env. Each env subvolume is created here, and a
+    /// checkout with no `node_modules` gets an empty mount point, the only thing this ever adds to
+    /// the checkout.
     pub(super) fn node_binds(
         &self,
         image: Option<&str>,
@@ -154,13 +161,14 @@ impl WorldRuntime {
                 .engine
                 .ensure_env(&self.world, &node_env_name(owner, dir))
                 .map_err(|error| error.to_string())?;
-            let target = node_target(dev, dir)?;
-            overmount_point(dev, &self.project, &target)?;
-            binds.push(Bind {
-                source: BindSource::Host(env),
-                destination: target,
-                read_only: false,
-            });
+            for target in node_targets(dev, dir)? {
+                overmount_point(dev, &self.project, &target)?;
+                binds.push(Bind {
+                    source: BindSource::Host(env.clone()),
+                    destination: target,
+                    read_only: false,
+                });
+            }
         }
         Ok(binds)
     }
