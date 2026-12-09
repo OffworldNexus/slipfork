@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::{Projection, WorldView};
+use super::{LiveFacts, Projection, WorldView};
 
 fn scratch() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -15,7 +15,7 @@ fn scratch() -> tempfile::TempDir {
 
 /// A stopped world: no live supervisor, pods, or fork.
 fn stopped(project: &Path) -> WorldView {
-    WorldView::new(project, "demo", None, 0, 0, false, false, &[])
+    WorldView::new(project, "demo", None, LiveFacts::default(), &[])
 }
 
 /// A checkout whose implicit image has no `./<id>` folder projects nothing and names the one

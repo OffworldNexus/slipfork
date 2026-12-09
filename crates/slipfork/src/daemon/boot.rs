@@ -22,29 +22,50 @@ use super::{Daemon, Failure};
 const ABORT_CALL: Duration = Duration::from_secs(5);
 const REAP_BUDGET: Duration = Duration::from_secs(5);
 
+/// Which ledger row one boot publishes, the world it names, and the lease it writes verbatim.
+#[derive(Debug)]
+pub(super) struct BootIdentity {
+    /// World-map key the `Booting` entry occupies.
+    pub(super) key: String,
+    /// Ledger row this boot publishes.
+    pub(super) world_id: i64,
+    /// The world name the ledger row reserved.
+    pub(super) world: String,
+    /// The preplanned head and the exact lease `ready` must persist verbatim.
+    pub(super) planned: Planned,
+}
+
+/// The on-disk places one boot reads and writes.
+#[derive(Debug)]
+pub(super) struct BootPaths {
+    /// `host.boot.log` in the store's per-world logs dir: the child's stderr is appended to it.
+    pub(super) log: PathBuf,
+    /// Canonical `<runtime_dir>/slipfork/pods/<world>` tmpfs root for this boot.
+    pub(super) pods_dir: PathBuf,
+    /// Project directory the world boots from.
+    pub(super) project: PathBuf,
+    /// Store root the published lease is written under.
+    pub(super) store_root: PathBuf,
+}
+
+/// The supervisor process one boot owns: its event stream and its process group leader.
+#[derive(Debug)]
+pub(super) struct BootSupervisor {
+    /// Supervisor stdout, taken before the `Child` moved into the world map.
+    pub(super) stdout: Option<ChildStdout>,
+    /// Supervisor process group leader, retained after the `Child` moves into the map.
+    pub(super) pid: u32,
+}
+
 /// One in-flight boot, from the reserved ledger row to the published live world.
 #[derive(Debug)]
 pub(super) struct BootSession {
-    /// World-map key the `Booting` entry occupies.
-    key: String,
-    /// Ledger row this boot publishes.
-    world_id: i64,
-    /// `host.boot.log` in the store's per-world logs dir: the child's stderr is appended to it.
-    log: PathBuf,
-    /// Supervisor stdout, taken before the `Child` moved into the world map.
-    stdout: Option<ChildStdout>,
-    /// Supervisor process group leader, retained after the `Child` moves into the map.
-    supervisor_pid: u32,
-    /// Canonical `<runtime_dir>/slipfork/pods/<world>` tmpfs root for this boot.
-    pods_dir: PathBuf,
-    /// Project directory the world boots from.
-    project: PathBuf,
-    /// Store root the published lease is written under.
-    store_root: PathBuf,
-    /// The world name the ledger row reserved.
-    world: String,
-    /// The preplanned head and the exact lease `ready` must persist verbatim.
-    planned: Planned,
+    /// The row, world, and lease this boot publishes.
+    identity: BootIdentity,
+    /// The on-disk places this boot reads and writes.
+    paths: BootPaths,
+    /// The supervisor this boot relays and stops.
+    supervisor: BootSupervisor,
     /// Fork name when this boot is a fork world.
     fork: Option<String>,
     /// The daemon already streamed a merged `plan` frame (a fork's prep rows plus world steps).
@@ -55,30 +76,15 @@ pub(super) struct BootSession {
 
 impl BootSession {
     /// Builds the session around one already-spawned supervisor.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
-        key: String,
-        world_id: i64,
-        log: PathBuf,
-        stdout: Option<ChildStdout>,
-        supervisor_pid: u32,
-        pods_dir: PathBuf,
-        project: PathBuf,
-        store_root: PathBuf,
-        world: String,
-        planned: Planned,
+        identity: BootIdentity,
+        paths: BootPaths,
+        supervisor: BootSupervisor,
     ) -> Self {
         Self {
-            key,
-            world_id,
-            log,
-            stdout,
-            supervisor_pid,
-            pods_dir,
-            project,
-            store_root,
-            world,
-            planned,
+            identity,
+            paths,
+            supervisor,
             fork: None,
             plan_announced: false,
             stopped: false,
@@ -101,7 +107,7 @@ impl BootSession {
         daemon: &Daemon,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Value, Failure> {
-        let stdout = self.stdout.take().ok_or_else(|| {
+        let stdout = self.supervisor.stdout.take().ok_or_else(|| {
             Failure::new(
                 "supervisor-spawn",
                 "the world supervisor gave no event stream",
@@ -119,18 +125,18 @@ impl BootSession {
             })?;
             if read == 0 {
                 self.stop();
-                daemon.core()?.forget(&self.key);
+                daemon.core()?.forget(&self.identity.key);
                 let kind = if self.fork.is_some() { "fork" } else { "world" };
                 let tail = self.log_tail();
                 let reason = if tail.is_empty() {
                     format!(
                         "the {kind} supervisor exited before `{}` was ready",
-                        self.world
+                        self.identity.world
                     )
                 } else {
                     format!(
                         "the {kind} supervisor exited before `{}` was ready:\n{tail}",
-                        self.world
+                        self.identity.world
                     )
                 };
                 return Err(Failure::new("supervisor-exited", reason));
@@ -157,7 +163,7 @@ impl BootSession {
                         .unwrap_or("the world failed to boot")
                         .to_owned();
                     if let Some(reported) = event["pods_dir"].as_str() {
-                        self.pods_dir = PathBuf::from(reported);
+                        self.paths.pods_dir = PathBuf::from(reported);
                     }
                     // A failed service leaves the surviving pods serving: the supervisor keeps the
                     // world init alive and names its `world`/`pods_dir` only then. Publish that
@@ -180,20 +186,24 @@ impl BootSession {
     /// `lease::setup_writes`): the planned head then adopts the head the checkout now has, so the
     /// lease `ready` persists describes the checkout it serves. Any other moved input answers `false`.
     fn checkout_matches(&mut self, world: &WorldName) -> bool {
-        let Ok(current) = lease::desired_for(&self.project, world) else {
+        let Ok(current) = lease::desired_for(&self.paths.project, world) else {
             return false;
         };
-        if current.spec == self.planned.head.spec {
+        if current.spec == self.identity.planned.head.spec {
             return true;
         }
-        if !setup_writes::accepts(&self.project, &self.planned.head.parts, &current.parts) {
+        if !setup_writes::accepts(
+            &self.paths.project,
+            &self.identity.planned.head.parts,
+            &current.parts,
+        ) {
             return false;
         }
-        let lease = &mut self.planned.lease;
+        let lease = &mut self.identity.planned.lease;
         lease.spec = current.spec.clone();
         lease.world_epoch = current.world_epoch.clone();
         lease.head = lease.derived_head();
-        self.planned.head = Head {
+        self.identity.planned.head = Head {
             spec: current.spec,
             head: lease.head,
             world_epoch: current.world_epoch,
@@ -228,33 +238,41 @@ impl BootSession {
             self.fail_boot(daemon)?;
             return Err(Failure::new("world-state", "the world published no name"));
         };
-        self.world = world.clone();
-        self.pods_dir = pods_dir.clone();
+        self.identity.world = world.clone();
+        self.paths.pods_dir = pods_dir.clone();
         // The plan was sealed before the boot; a checkout edit during the boot must fail closed
         // instead of publishing a stale head. This probe is pure and runs outside the core lock.
         if !self.checkout_matches(&world_name) {
             self.stop();
-            daemon.core()?.forget(&self.key);
-            lease::remove(&self.store_root, &world_name);
+            daemon.core()?.forget(&self.identity.key);
+            lease::remove(&self.paths.store_root, &world_name);
             return Err(Failure::new(
                 "checkout-drift",
                 "the checkout changed while the world was booting\nnext: run `slipfork up` again",
             ));
         }
         // Write the preplanned lease verbatim, never re-deriving it under the lock.
-        if let Err(failure) = lease::write(&self.store_root, &world_name, &self.planned.lease) {
+        if let Err(failure) = lease::write(
+            &self.paths.store_root,
+            &world_name,
+            &self.identity.planned.lease,
+        ) {
             self.stop();
-            daemon.core()?.forget(&self.key);
+            daemon.core()?.forget(&self.identity.key);
             return Err(failure);
         }
         let live = LiveFork {
-            supervisor_pid: i64::from(self.supervisor_pid),
+            supervisor_pid: i64::from(self.supervisor.pid),
             pods_dir,
             started_at_ms: now_ms(),
         };
-        if let Err(failure) = daemon.core()?.publish_live(&self.key, self.world_id, live) {
+        if let Err(failure) =
+            daemon
+                .core()?
+                .publish_live(&self.identity.key, self.identity.world_id, live)
+        {
             self.stop();
-            daemon.core()?.forget(&self.key);
+            daemon.core()?.forget(&self.identity.key);
             return Err(failure);
         }
         // Only a published ledger row may announce `✓ Ready` / `{"event":"ready"}`.
@@ -272,17 +290,21 @@ impl BootSession {
             return;
         }
         self.stopped = true;
-        if world_answers(&self.pods_dir) {
+        if world_answers(&self.paths.pods_dir) {
             let shutdown = Request::Shutdown {
                 v: PROTOCOL_VERSION,
                 id: "daemon-boot-abort".to_owned(),
             };
-            let _ = request_within(&self.pods_dir, &shutdown, ABORT_CALL);
+            let _ = request_within(&self.paths.pods_dir, &shutdown, ABORT_CALL);
         }
-        if let Ok(pid) = i32::try_from(self.supervisor_pid) {
+        if let Ok(pid) = i32::try_from(self.supervisor.pid) {
             slipfork_world::kill_group(pid);
         }
-        slipfork_world::reap_world_tree(self.supervisor_pid, Some(&self.pods_dir), REAP_BUDGET);
+        slipfork_world::reap_world_tree(
+            self.supervisor.pid,
+            Some(&self.paths.pods_dir),
+            REAP_BUDGET,
+        );
     }
 
     /// Publishes a failed-but-serving root world, or rolls back a boot that never entered it.
@@ -303,13 +325,19 @@ impl BootSession {
         if !self.checkout_matches(&world_name) {
             return self.fail_boot(daemon);
         }
-        lease::write(&self.store_root, &world_name, &self.planned.lease)?;
+        lease::write(
+            &self.paths.store_root,
+            &world_name,
+            &self.identity.planned.lease,
+        )?;
         let live = LiveFork {
-            supervisor_pid: i64::from(self.supervisor_pid),
-            pods_dir: self.pods_dir.clone(),
+            supervisor_pid: i64::from(self.supervisor.pid),
+            pods_dir: self.paths.pods_dir.clone(),
             started_at_ms: now_ms(),
         };
-        daemon.core()?.publish_live(&self.key, self.world_id, live)
+        daemon
+            .core()?
+            .publish_live(&self.identity.key, self.identity.world_id, live)
     }
 
     /// Stops an unusable half-boot and settles its row before the failure is reported.
@@ -317,14 +345,14 @@ impl BootSession {
     /// `forget` prunes the world's run catalog exactly once, so a half-boot never prunes twice.
     fn fail_boot(&mut self, daemon: &Daemon) -> Result<(), Failure> {
         self.stop();
-        daemon.core()?.forget(&self.key);
+        daemon.core()?.forget(&self.identity.key);
         Ok(())
     }
 
     /// The last ~20 non-empty lines of this boot's host log (`host.boot.log`), so the cause is not lost with
     /// the scratch tree that fork cleanup removes.
     fn log_tail(&self) -> String {
-        let Ok(text) = std::fs::read_to_string(&self.log) else {
+        let Ok(text) = std::fs::read_to_string(&self.paths.log) else {
             return String::new();
         };
         let lines: Vec<&str> = text

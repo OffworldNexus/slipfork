@@ -95,10 +95,12 @@ impl Core {
                 project,
                 &row.world_name,
                 fork_names.get(&row.id).map(String::as_str),
-                started_at_ms,
-                probes.pid,
-                live,
-                probes.booting,
+                LiveFacts {
+                    started_at_ms,
+                    supervisor_pid: probes.pid,
+                    alive: live,
+                    booting: probes.booting,
+                },
                 &pods,
             );
             let mut world = view.ps_json(state);
@@ -220,6 +222,19 @@ fn live_pods(dir: Option<&Path>) -> Vec<PodStatus> {
     .unwrap_or_default()
 }
 
+/// The live facts the daemon can prove about one world, rendered beside its evaluated rows.
+#[derive(Debug, Default)]
+pub(super) struct LiveFacts {
+    /// When the owned supervisor started, or `0` when it never published.
+    pub(super) started_at_ms: u64,
+    /// The supervisor process group leader, or `0` when none is known.
+    pub(super) supervisor_pid: u32,
+    /// The supervisor pid and control socket both answer.
+    pub(super) alive: bool,
+    /// Spawned but not published yet.
+    pub(super) booting: bool,
+}
+
 /// One world's evaluated rows plus the live facts the daemon can prove.
 pub(super) struct WorldView {
     pub(super) project: PathBuf,
@@ -237,17 +252,19 @@ pub(super) struct WorldView {
 }
 
 impl WorldView {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         project: &Path,
         world: &str,
         fork: Option<&str>,
-        started_at_ms: u64,
-        supervisor_pid: u32,
-        alive: bool,
-        booting: bool,
+        live: LiveFacts,
         pods: &[PodStatus],
     ) -> Self {
+        let LiveFacts {
+            started_at_ms,
+            supervisor_pid,
+            alive,
+            booting,
+        } = live;
         let projection = Projection::evaluate(project, fork, world);
         let problem = projection.problem().map(str::to_owned);
         let stopped_problem = projection.stopped_problem().map(str::to_owned);
