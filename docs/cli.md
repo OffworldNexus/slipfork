@@ -512,7 +512,8 @@ orphans. An uncompilable or missing `Forkfile` does the same while live pods sta
 
 ```console
 ! checkout missing — run `slipfork drop feat-auth`, or run `slipfork gc` to delete the gone-checkout worlds it can (preview with `--dry-run`)
-! Forkfile invalid: 3:1: unknown resource
+! Forkfile:3:7: image `api` has no folder `./api`
+  next: create ./api, or name the folder: image api <dir> {
 ```
 
 The `!` row names `slipfork drop` for that one world and `slipfork gc` for the gone-checkout worlds it can delete. `gc` keeps the worlds it cannot delete and lists each one under `kept`; it deletes data and never asks, so preview it with `--dry-run` first.

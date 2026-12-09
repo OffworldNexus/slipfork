@@ -2,7 +2,9 @@
 //! form: with no folder named, `api` builds `./api`, its service answers on its port from its own
 //! pod, and the pod's `/project` is `./api`'s context. The same project first declares
 //! `image ghost { ... }` with no `./ghost`: `up` refuses on the id token (`Forkfile:L:C` with one
-//! `next:`) before any pod starts, and deleting that block boots the project.
+//! `next:`) before any pod starts, and deleting that block boots the project. With the world running,
+//! moving `./api` away makes its ingress skip the world (`daemon.log` names the refusal) and `status`
+//! print that refusal's indented `next:` row under its `!` row (#239).
 //!
 //! Feature `live` only (`make live-test`, which provisions `SLIPFORK_TEST_ROOT` on a Btrfs mount,
 //! with registry egress for `python:3.13-slim`). Every missing capability fails closed.
@@ -18,12 +20,17 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::Duration;
 
+use ingress_probe::ingress_exchange;
 use lab_daemons::{LabDaemons, StopOnDrop};
 use live_lab::{
     assert_ready_when, expected_store_root, init_git, live_run_root, require_registry_egress,
     require_tmpfs_runtime_dir, stderr, stdout, wait_until,
 };
 use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName};
+
+#[path = "support/ingress_probe.rs"]
+#[allow(dead_code)]
+mod ingress_probe;
 
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
@@ -193,5 +200,47 @@ fn an_implicit_image_builds_its_folder_and_a_missing_one_refuses_before_any_pod(
         stdout(&overlay),
         stderr(&overlay)
     );
+    // #239: with the world still running, `./api` moves away, so `image api` has no folder and
+    // `compile_in` refuses it. No `ingress.accept` ran since this daemon started, so the ingress view
+    // is cold: this first request builds it from the refused checkout and skips the world.
+    let api_dir = run.project.join(API);
+    let away = run.project.join("api.away");
+    fs::rename(&api_dir, &away).expect("move ./api away so the implicit image has no folder");
+    let request = format!("GET / HTTP/1.1\r\nHost: {WORLD}.localhost\r\nConnection: close\r\n\r\n");
+    let answer =
+        ingress_exchange(&run.runtime, &request).expect("the ingress exchange reaches the daemon");
+    assert!(
+        answer.starts_with("HTTP/1.1 421 "),
+        "an unrouted host answers 421, never the pod's 200: {answer}"
+    );
+    let forkfile = format!("# forkfile: 0.1\n\n{API_BLOCK}");
+    let api_line = forkfile
+        .lines()
+        .position(|text| text == "image api {")
+        .expect("the api header is in the fixture")
+        + 1;
+    let log = fs::read_to_string(run.root.join("state").join("slipfork").join("daemon.log"))
+        .expect("read the daemon log");
+    let skipped = format!(
+        "skipped ingress for `{WORLD}`: Forkfile:{api_line}:7: image `{API}` has no folder `./{API}`\nnext: create ./{API}, or name the folder: image {API} <dir> {{"
+    );
+    assert!(
+        log.contains(&skipped),
+        "the daemon log names the skipped ingress and its one remedy:\n{log}"
+    );
+
+    // `status` projects the same `Forkfile` through `ps`: the live `!` row names the refusal and its
+    // remedy sits on the indented `next:` row directly under it.
+    let status = run.slipfork(&["status"]);
+    let shown = stdout(&status);
+    let lines: Vec<&str> = shown.lines().collect();
+    let bang = format!("! Forkfile:{api_line}:7: image `{API}` has no folder `./{API}`");
+    let remedy = format!("  next: create ./{API}, or name the folder: image {API} <dir> {{");
+    let row = lines.iter().position(|line| *line == bang.as_str());
+    assert!(
+        row.is_some_and(|index| lines.get(index + 1) == Some(&remedy.as_str())),
+        "`status` prints the refusal's indented `next:` row under its `!` row:\n{shown}"
+    );
+    fs::rename(&away, &api_dir).expect("restore ./api so the world tears down");
     run.daemons.0.assert_none_left();
 }

@@ -173,9 +173,10 @@ When state cannot be honest, `ps` prints the `○` or `!` row for it instead of 
 | Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped`, then its stopped postgres subtree when declared (its `.forks` family stays visible) |
 | Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`, or run \`slipfork gc\` to delete the gone-checkout worlds it can (preview with \`--dry-run\`)` |
 | World checkout vanished | `! checkout missing — restore it, run \`slipfork drop <world>\`, or run \`slipfork gc\` to delete the gone-checkout worlds it can (preview with \`--dry-run\`)` |
-| Uncompilable or missing `Forkfile` | `! Forkfile invalid: <line>:<col>: <message>` |
+| Uncompilable `Forkfile` | `! Forkfile:<line>:<col>: <message>`, then its `  next: <remedy>` row |
+| Unreadable `Forkfile` | `! Forkfile invalid: cannot read Forkfile: <error>` |
 
-A `!` row sits directly under its world header, live pods keep their `running` rows, and no `orphaned` row is fabricated. A stopped fork row is directly usable with `slipfork up <fork>` or `slipfork drop <fork>`.
+A `!` row sits directly under its world header, live pods keep their `running` rows, and no `orphaned` row is fabricated. A `!` row whose problem carries a remedy prints it as an indented `next:` row directly under it. A stopped fork row is directly usable with `slipfork up <fork>` or `slipfork drop <fork>`.
 
 A root whose checkout is gone is settled by its store, and only `drop` and `gc` (§5) delete data:
 
