@@ -112,9 +112,10 @@ pub fn host(_args: &[OsString], _cwd: &Path, terminal: Terminal) -> Result<HostE
 
 /// Resolves the one resolver file every pod and image step binds as `/etc/resolv.conf`.
 ///
-/// A pod runs in its own network namespace, so a loopback stub names a listener that only
-/// exists in the host namespace: Ubuntu's systemd-resolved `/etc/resolv.conf`
-/// (`nameserver 127.0.0.53`) makes every pod fail with `Temporary failure in name resolution`.
+/// Pods share the world's network namespace, whose `127.0.0.1` is not the host's, so a loopback
+/// stub names a listener that only exists in the host namespace: Ubuntu's systemd-resolved
+/// `/etc/resolv.conf` (`nameserver 127.0.0.53`) makes every pod fail with
+/// `Temporary failure in name resolution`.
 /// When `etc` lists nameservers but all of them are loopback, prefer systemd-resolved's
 /// upstream file, which holds the real resolvers; an absent, unreadable, or still-loopback
 /// upstream keeps `etc` untouched — never invent a resolver.

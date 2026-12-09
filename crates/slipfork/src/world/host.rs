@@ -32,7 +32,7 @@ pub struct HostEnv {
     pub gid: u32,
     /// Resolver file bound read-only as `/etc/resolv.conf` in every pod and image step.
     ///
-    /// Selected once by [`crate::compose::pod_resolv_conf`]: a pod lives in its own network
+    /// Selected once by [`crate::compose::pod_resolv_conf`]: pods share the world's network
     /// namespace, where the systemd-resolved stub (`nameserver 127.0.0.53`) listens on a
     /// loopback socket that only exists in the host namespace, so it must never reach a pod.
     pub resolv_conf: PathBuf,
