@@ -170,13 +170,9 @@ jobs:
             arch: x86_64
             triple: x86_64-apple-darwin
             runs_on: macos-15-intel
-          # This leg executes arm64 code, so it needs an arm64 runner (the archive
-          # build in packages.yml cross-compiles on the Intel pool instead, #92).
-          # macos-14 is not provisioned for this repository.
-          - platform: darwin
-            arch: aarch64
-            triple: aarch64-apple-darwin
-            runs_on: macos-26
+          # darwin/aarch64 executes arm64 code and no hosted arm64 pool gives this
+          # repository a runner: that leg runs on the maintainer's Mac in mac-ci.yml
+          # (develop pushes and nightly, never on pull requests).
           - platform: windows
             arch: x86_64
             triple: x86_64-pc-windows-msvc
