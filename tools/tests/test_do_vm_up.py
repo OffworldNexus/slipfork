@@ -24,7 +24,7 @@ class UpTests(HarnessCase):
                 if not line.strip():
                     break
                 commands.add(line.split()[0])
-        assert commands == {"up", "status", "sync", "test", "ssh", "down"}
+        assert commands == {"up", "status", "sync", "test", "ssh", "down", "reap"}
         assert harness.doctl_calls() == []
 
     def test_up_help_lists_identity_authorized_key_and_format_blank(self):

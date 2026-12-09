@@ -34,6 +34,17 @@ keeps it unless `--delete-volume` is given.
   tools/do_vm.py test    [--identity PATH ...]
   tools/do_vm.py ssh     [--identity PATH ...] [-- <remote command> ...]
   tools/do_vm.py down    [--yes] [--delete-volume]
+  tools/do_vm.py reap    [--older-than HOURS] [--max N] [--apply] [--identity PATH ...]
+
+`reap` removes leaked live-suite scratch (`<prefix>-<pid>-<nanos>` run roots, and the pre-#182
+`<prefix><pid>-<hex8>` names) from the lab volume `/var/lib/slipfork`. It is a **dry run unless
+`--apply` is given**, and it prints the table either way. Always read the dry-run table before
+`--apply`. An entry is removed only when every rule holds: its whole name matches a pattern in
+`tools/do_vm/scratch_names.py`; its own mtime is older than `--older-than` hours (default 12); it is
+owned by the `slipfork` user; it is a real directory (a symlink is reported and never followed); no
+mount point and no mount under it; and no process has it open or as its cwd or root. At most `--max`
+entries (default 50) are removed per run, oldest first. The store `.slipfork-store`, the ready marker,
+`.live` and `home-slipfork` are never touched, and `/mnt` loop mounts are only reported, never unmounted.
 
 `sync` is also the install step: it refreshes `support/demo` at `/home/slipfork/demo` from the
 tracked template and commits `sync <short-rev>` on every run (a tree without that template skips
