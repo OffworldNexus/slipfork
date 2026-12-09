@@ -51,18 +51,38 @@ impl DevMount {
         }
     }
 
-    /// The in-pod paths that show the live context's own `.venv`: under every overlay, plus under
-    /// the checkout bind's path for the context unless an overlay hides that path.
-    fn venv_targets(&self) -> Vec<String> {
+    /// The in-pod paths that show the live context's root: every overlay, plus the checkout bind's
+    /// path for the context unless an overlay hides that path.
+    fn context_roots(&self) -> Vec<String> {
         let exposed = self.exposed();
         let mut roots = self.overlays.clone();
         if !roots.iter().any(|dest| strip_dir(&exposed, dest).is_some()) {
             roots.push(exposed);
         }
         roots
+    }
+
+    /// The in-pod paths that show the live context's own `.venv`: one per context root.
+    fn venv_targets(&self) -> Vec<String> {
+        self.context_roots()
             .into_iter()
             .map(|root| format!("{root}/.venv"))
             .collect()
+    }
+
+    /// The lockfile directory's remainder inside the live context, `""` at the context root, or
+    /// `None` when the lockfile sits above a subfolder context. `lockdir` is checkout-relative
+    /// (`.` for the root).
+    fn inside_context<'a>(&self, lockdir: &'a str) -> Option<&'a str> {
+        let dir = match lockdir.trim_matches('/') {
+            "." => "",
+            dir => dir,
+        };
+        if self.context_rel.is_empty() {
+            Some(dir)
+        } else {
+            strip_dir(dir, &self.context_rel)
+        }
     }
 
     /// The in-pod `node_modules` of the install whose lockfile sits in `lockdir`, a
@@ -74,25 +94,10 @@ impl DevMount {
     /// context keeps its checkout path while no overlay hides that path; when one does, the install
     /// would land inside the context, so it is refused with a remedy.
     fn pod_node_target(&self, lockdir: &str) -> Result<String, String> {
-        let checkout = node_mount_target(lockdir);
-        let dir = match lockdir.trim_matches('/') {
-            "." => "",
-            dir => dir,
-        };
-        let inside = if self.context_rel.is_empty() {
-            Some(dir)
-        } else {
-            strip_dir(dir, &self.context_rel)
-        };
-        if let Some(inside) = inside {
-            let base = self.context_at();
-            let dir = if inside.is_empty() {
-                base
-            } else {
-                format!("{base}/{inside}")
-            };
-            return Ok(format!("{dir}/node_modules"));
+        if let Some(inside) = self.inside_context(lockdir) {
+            return Ok(node_modules_under(&self.context_at(), inside));
         }
+        let checkout = node_mount_target(lockdir);
         if self
             .overlays
             .iter()
@@ -105,14 +110,41 @@ impl DevMount {
         }
         Ok(checkout)
     }
+
+    /// Every in-pod `node_modules` of the install in `lockdir`: [`Self::pod_node_target`] first, then
+    /// the same directory under each other context root when the lockfile lies inside the context.
+    /// A lockfile above a subfolder context has only its checkout path.
+    fn pod_node_targets(&self, lockdir: &str) -> Result<Vec<String>, String> {
+        let primary = self.pod_node_target(lockdir)?;
+        let Some(inside) = self.inside_context(lockdir) else {
+            return Ok(vec![primary]);
+        };
+        let mut targets = vec![primary];
+        for root in self.context_roots() {
+            let target = node_modules_under(&root, inside);
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+        Ok(targets)
+    }
 }
 
-/// The in-pod `node_modules` of the install whose lockfile sits in `lockdir`: the dev mount's path,
-/// or the checkout's own path without a dev mount.
-pub(super) fn node_target(dev: Option<&DevMount>, lockdir: &str) -> Result<String, String> {
+/// `<base>/<inside>/node_modules`, or `<base>/node_modules` when `inside` is the context root.
+fn node_modules_under(base: &str, inside: &str) -> String {
+    if inside.is_empty() {
+        format!("{base}/node_modules")
+    } else {
+        format!("{base}/{inside}/node_modules")
+    }
+}
+
+/// Every in-pod `node_modules` of the install whose lockfile sits in `lockdir`, each path a pod
+/// reaches the install's tree at. Without a dev mount it is the checkout's own path alone.
+pub(super) fn node_targets(dev: Option<&DevMount>, lockdir: &str) -> Result<Vec<String>, String> {
     dev.map_or_else(
-        || Ok(node_mount_target(lockdir)),
-        |mount| mount.pod_node_target(lockdir),
+        || Ok(vec![node_mount_target(lockdir)]),
+        |mount| mount.pod_node_targets(lockdir),
     )
 }
 

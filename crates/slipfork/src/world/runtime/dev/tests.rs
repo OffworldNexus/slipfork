@@ -189,9 +189,73 @@ fn a_root_context_keeps_the_checkout_path_while_no_overlay_moves_it() {
     );
     assert_eq!(app.pod_node_target("."), Ok("/app/node_modules".to_owned()));
     assert_eq!(
-        super::node_target(None, "front"),
-        Ok("/project/front/node_modules".to_owned()),
+        super::node_targets(None, "front"),
+        Ok(vec!["/project/front/node_modules".to_owned()]),
         "a non-dev world keeps the checkout path too"
+    );
+}
+
+/// A root context overlaid at `/app` with a whole-context `COPY` to `/srv/copy` installs at each
+/// path it shows, primary first: the `WORKDIR`, the copy, then the checkout bind's `/project`.
+#[test]
+fn a_root_install_is_overmounted_at_every_path_the_context_shows() {
+    let root = mount("/app", "", "/var/tmp/demo", &["/app", "/srv/copy"]);
+    assert_eq!(
+        super::node_targets(Some(&root), "."),
+        Ok(vec![
+            "/app/node_modules".to_owned(),
+            "/srv/copy/node_modules".to_owned(),
+            "/project/node_modules".to_owned(),
+        ])
+    );
+    assert_eq!(
+        super::node_targets(Some(&root), "front"),
+        Ok(vec![
+            "/app/front/node_modules".to_owned(),
+            "/srv/copy/front/node_modules".to_owned(),
+            "/project/front/node_modules".to_owned(),
+        ]),
+        "a lockfile inside a root context follows it to every context root"
+    );
+}
+
+/// A subfolder context overlaid at `/project` hides the checkout bind's `api/`, so its install has
+/// the one overlay path.
+#[test]
+fn a_subfolder_install_overlaid_at_project_has_one_path() {
+    let api = mount("/project", "api", "/var/tmp/demo/api", &["/project"]);
+    assert_eq!(
+        super::node_targets(Some(&api), "api"),
+        Ok(vec!["/project/node_modules".to_owned()])
+    );
+}
+
+/// A subfolder context the checkout bind exposes at `/project/api` installs there, once.
+#[test]
+fn an_exposed_subfolder_install_has_its_checkout_path_once() {
+    let exposed = mount("/project/api", "api", "/var/tmp/demo/api", &[]);
+    assert_eq!(
+        super::node_targets(Some(&exposed), "api"),
+        Ok(vec!["/project/api/node_modules".to_owned()])
+    );
+}
+
+/// A subfolder context overlaid at `/app` also shows its `api/` at the checkout bind, so the
+/// install lands at both paths, the overlay first.
+#[test]
+fn a_subfolder_install_under_an_overlay_is_overmounted_at_each_path_it_shows() {
+    let api = mount("/app", "api", "/var/tmp/demo/api", &["/app"]);
+    assert_eq!(
+        super::node_targets(Some(&api), "api"),
+        Ok(vec![
+            "/app/node_modules".to_owned(),
+            "/project/api/node_modules".to_owned(),
+        ])
+    );
+    assert_eq!(
+        super::node_targets(Some(&api), "."),
+        Ok(vec!["/project/node_modules".to_owned()]),
+        "a lockfile above the subfolder context keeps only its checkout path"
     );
 }
 
