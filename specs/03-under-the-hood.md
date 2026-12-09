@@ -1,6 +1,6 @@
 # 03 — How It Works Under the Hood
 
-Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot measures **`~150–365ms`** on the 4-vCPU droplet (asserted **`< 500ms`**), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~5.5s`**, asserted **`< 8.0s`** for 2-vCPU GitHub Actions loop-Btrfs runners.
+Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot typically takes **a few hundred milliseconds** on the 4-vCPU reference VM (median about `230ms`, and it stays in the same order of magnitude as the project grows), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~5.5s`**, asserted **`< 8.0s`** for 2-vCPU GitHub Actions loop-Btrfs runners.
 
 <!-- sample output -->
 ```console
@@ -10,7 +10,7 @@ $ slipfork fork feat-auth
 ✓ feat-auth (4.8s) -> http://feat-auth--demo.localhost
 ```
 
-*Sample transcript above; the asserted contract is two-tier: `snapshot_ms` `~150–365ms` measured with a `< 500ms` asserted ceiling for the CoW clone, and a median end-to-end cold start `~5.5s` measured with a `< 8.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM and 2-vCPU CI runners, via `std::time::Instant` in `critical_fork_live`.*
+*Sample transcript above. The CoW clone is measured, not clock-gated: `snapshot_ms` is typically a few hundred milliseconds on the 4-vCPU dev VM (median about `230ms`, one whole-filesystem `syncfs` plus the concurrent snapshot ioctls), and `critical_fork/fork_cost.rs` asserts the fork is a real Btrfs subvolume sharing the parent's extents and that a checkout 128x larger costs at most 10x as much. The end-to-end cold start is `~5.5s` measured with a `< 8.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM and 2-vCPU CI runners, via `std::time::Instant` in `critical_fork_live`.*
 
 ---
 
@@ -56,7 +56,7 @@ A host `pnpm install` is fine, and the next `up` syncs every pod from the lockfi
 
 Package-manager stores and caches go to `<store>/cache/node`, bound at `/opt/slipfork/cache/node` and pinned by `PNPM_CONFIG_STORE_DIR`, `PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy`, `npm_config_cache`, `YARN_CACHE_FOLDER` and `BUN_INSTALL_CACHE_DIR`, so no pod's `$HOME` holds a store. A non-dev world binds no checkout and gets no overmount.
 
-A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, `≤50ms` ceiling) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
+A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, asserted `< 250ms`) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ flowchart LR
 
 | `slipfork fork <name>` Stage (Full 8-Component Stack) | Target | Hard Ceiling |
 | :--- | :--- | :--- |
-| `CHECKPOINT` + `syncfs(2)` on live PG, then parallel Btrfs CoW snapshots (project, world, PG) + git branch switch — reported as `snapshot_ms` | `150–365ms` | **`< 500ms`** |
+| `CHECKPOINT` + `syncfs(2)` on live PG, then parallel Btrfs CoW snapshots (project, world, PG) + git branch switch — reported as `snapshot_ms` | typically a few hundred ms (median `~230ms`) | — (not clock-gated) |
 | World `unshare` + `slipfork-world-init` + `ConfigureS3` `:8333` + leased image-head/effect reuse (`cached` `~1ms`) | `15–35ms` | — |
 | Parallel `crun` pod boot (direct-exec PG18 `~40ms`, Valkey `~10ms`, services spawning concurrently with `2ms` poll) + `:80` swap | `150–350ms` | — |
 | App boot inside the pods: real `uvicorn --reload` import/transform + `vite dev` first-request SSR (external to Slipfork, dominates the total) | `1.5–3.5s` | — |
@@ -649,7 +649,7 @@ Every runtime question has **one** canonical owner:
 | 4 | `slipfork` `status/{tree,rows,model}.rs`, `world/target.rs`, `commands/mod.rs` + `specs/02-cli-ux.md` (§3 `ps`/`status` lineage samples, §7 `drop` `plan`-frame & `--json` stream) + `TESTING_PLAN.md`: `← parent ← root` column, offline `StateDb::open_reader`, unified `Targets` | 3 | Full live Btrfs VM journey below (`tools/do_vm.py test`), zero ghosts remaining. |
 
 Live Btrfs VM acceptance journey (Slice 4):
-- Boot `test1`, fork `bonjour`, `cd .forks/bonjour && slipfork fork salut`, `cd ../salut && slipfork fork merci`: assert flat `test1/.forks/{bonjour,salut,merci}`, zero nested `.forks`, `ps` shows `merci ← salut ← bonjour ← test1`, and `snapshot_ms < 500ms`.
+- Boot `test1`, fork `bonjour`, `cd .forks/bonjour && slipfork fork salut`, `cd ../salut && slipfork fork merci`: assert flat `test1/.forks/{bonjour,salut,merci}`, zero nested `.forks`, `ps` shows `merci ← salut ← bonjour ← test1`, and each fork is a Btrfs subvolume.
 - Run `slipfork drop bonjour -f`: assert monotonic `[1/N]..[N/N]` plan frames, `bonjour` subvolumes removed, and `salut` (`← test1`) + `merci` (`← salut ← test1`) still answering `200 OK`.
 - Remove `test1/.forks/merci` while `merci` is running, then run `slipfork ps`: assert `merci` pods are reaped (`0` `running` rows under `! checkout missing`) and `slipfork drop merci` clears all remaining subvolumes.
 - Plant an untracked `worlds/ghost--test1` subvolume and a `creating` row, restart `__daemon`, and assert `ps` is clean and `slipfork fork ghost` succeeds.

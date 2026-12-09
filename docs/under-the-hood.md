@@ -72,7 +72,7 @@ flowchart LR
 
 A fork inherits the world's pod venv under `envs/`, `node_modules`, the live PostgreSQL, Valkey and bucket data, and the `.slipfork/` stamps that keep `when changed` steps current.
 
-On the 4-vCPU reference VM, the snapshot step targets `~150–365ms` with a `< 500ms` ceiling.
+On the 4-vCPU reference VM, the snapshot step typically takes a few hundred milliseconds (median about `230ms`), and it stays in the same order of magnitude as the project grows (asserted: the fork is a copy-on-write subvolume, and a checkout 128x larger costs at most 10x as much).
 
 A real 8-component `uvicorn --reload` + `vite dev` stack reaches all components ready and `200 OK` at a `~5.5s` median (ceiling `< 8.0s`), because the app's own first requests dominate that time.
 

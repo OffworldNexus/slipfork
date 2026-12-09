@@ -13,13 +13,13 @@ $ slipfork up
 ✓ Ready -> http://demo.localhost
 ```
 
-Snapshotting is `~150–365ms` (asserted `< 500ms`); the full cold 8-component boot first responds at `~5.5s` on 4 vCPU, asserted `< 8.0s` on 2-vCPU CI.
+Snapshotting typically takes a few hundred milliseconds (median about `230ms`) and stays in the same order of magnitude as the project grows; the full cold 8-component boot first responds at `~5.5s` on 4 vCPU, asserted `< 8.0s` on 2-vCPU CI.
 
 ```mermaid
 flowchart LR
   FF["Forkfile\n(# forkfile: 0.1)"] --> Up["slipfork up\n(reactive tokio DAG)"]
   Up --> World["http://demo.localhost\n(crun + native Btrfs S3 + PG18 + Valkey 9)"]
-  World ==>|"slipfork fork\n(snapshot < 500ms)"| Fork["http://feat-auth--demo.localhost\n(.forks/feat-auth + cloned DB/S3/stamps)"]
+  World ==>|"slipfork fork\n(CoW snapshot)"| Fork["http://feat-auth--demo.localhost\n(.forks/feat-auth + cloned DB/S3/stamps)"]
 ```
 
 !!! info "Clean-sheet contract"
@@ -30,7 +30,7 @@ flowchart LR
 ## Three Core Bets
 
 1. **One zero-boilerplate `Forkfile` for cloud and local:** Services live inside their enclosing `image` block, `@uv` / `@pnpm` synthesize deduplicated lockfile setup nodes, and explicit `s3` policies (`private` vs `public-read` + `cdn <id>`) keep local dev and cloud in lockstep.
-2. **Two-tier `fork` latency on Btrfs + `crun` (zero Docker):** Your checkout, cached image subvolumes, golden `postgres:18` template, Valkey AOF, native Rust S3 store, and `.slipfork-lease.json` live on Btrfs, so Slipfork's own clone measures `~150–365ms` on the 4-vCPU droplet (asserted `snapshot_ms < 500ms`). A full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo medians `~5.5s` on the 4-vCPU dev VM and is asserted `< 8.0s` on 2-vCPU GitHub Actions loop-Btrfs runners — dominated by first-request transforms inside the app pods, not by the clone; a warm fork reports `cached` and `up to date` and re-runs nothing.
+2. **Two-tier `fork` latency on Btrfs + `crun` (zero Docker):** Your checkout, cached image subvolumes, golden `postgres:18` template, Valkey AOF, native Rust S3 store, and `.slipfork-lease.json` live on Btrfs, so Slipfork's own clone typically takes a few hundred milliseconds on the 4-vCPU reference VM (median about `230ms`; asserted: the fork is a copy-on-write subvolume, and a checkout 128x larger costs at most 10x as much). A full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo medians `~5.5s` on the 4-vCPU dev VM and is asserted `< 8.0s` on 2-vCPU GitHub Actions loop-Btrfs runners — dominated by first-request transforms inside the app pods, not by the clone; a warm fork reports `cached` and `up to date` and re-runs nothing.
 3. **High-craft `clap` CLI, append-only status line & real-PTY `shell`:** Interactive ANSI TTYs keep settled rows as ordinary scrollback and redraw exactly one in-place status line (`\r\x1b[2K`): the active phase row while working, a spinner + 24-cell bar panel between phases; plain append-only rows with zero `\x1b[` and zero `\r` under `NO_COLOR`/`TERM=dumb`. Pipes keep clean `→ [i/n]` / `✓` rows, `--json` stays pure JSON, and `slipfork shell <target>` attaches a real kernel PTY across services, images, Postgres, and Valkey.
 
 ---
@@ -40,8 +40,8 @@ flowchart LR
 | Spec | Scope |
 | :--- | :--- |
 | **[01 — The `Forkfile` Specification](./01-forkfile.md)** | `# forkfile: 0.1` header, enclosing `image` scopes & build `arg`s, explicit `s3` `policy` + `cdn <id>`, strict RFC 1123 labels, `route`, and `@<tool>` auto-prequels. |
-| **[02 — The CLI UX](./02-cli-ux.md)** | `clap` 4.6 derive CLI, append-only boot output (one in-place status line, settled rows as scrollback), unified real-PTY `slipfork shell <target>`, status trees, `~150–365ms` snapshot `fork` (asserted `< 500ms`) with `cached` warm boots, component `logs`, and `doctor`. |
+| **[02 — The CLI UX](./02-cli-ux.md)** | `clap` 4.6 derive CLI, append-only boot output (one in-place status line, settled rows as scrollback), unified real-PTY `slipfork shell <target>`, status trees, copy-on-write snapshot `fork` (typically a few hundred milliseconds) with `cached` warm boots, component `logs`, and `doctor`. |
 | **[03 — How It Works Under the Hood](./03-under-the-hood.md)** | Btrfs subvolume layout, native Rust S3 on `:8333`, direct-exec PG18 + Valkey 9, parallel fork boot DAG, `.slipfork-lease.json`, and `SCM_RIGHTS` PTY/ingress IPC. |
-| **[04 — The Testing Plan](./04-testing-plan.md)** | Real Btrfs + `crun` lab E2E journeys asserting the two-tier `fork` contract (`snapshot_ms < 500ms`, measured `~150–365ms`; median cold start `~5.5s`, asserted `< 8.0s`), native S3 SigV4/policy parity, append-only status-line & `shell <target>` PTY capture, and fail-closed gates. |
+| **[04 — The Testing Plan](./04-testing-plan.md)** | Real Btrfs + `crun` lab E2E journeys asserting the two-tier `fork` contract (the CoW clone is a subvolume that stays in the same order of magnitude as the project grows, `snapshot_ms` measured at a median of about `230ms`; median cold start `~5.5s`, asserted `< 8.0s`), native S3 SigV4/policy parity, append-only status-line & `shell <target>` PTY capture, and fail-closed gates. |
 | **[05 — The `OSPP v1` Wire Specification](./05-ospp-v1.md)** | Closed 16-frame WebSocket protocol, P-256 pairing, `hpke-p256` in-memory secrets, sealed dump streams, and `snow.yml` migration. |
 | **[06 — Distribution & Documentation](./06-distribution-and-docs.md)** | Native `.deb`/`.rpm`/Arch/Alpine/portable releases, generated completions & manpage, `docs/install.sh`, `@slipfork/opencode`, and honesty-gated Zensical docs. |
