@@ -10,7 +10,8 @@
 //! - Namespace inode identities are written to `--namespaces <path>`; the host never trusts a PID
 //!   before matching `/proc/<pid>/ns/*` against them.
 //! - Pods are launched here, the only process holding `CAP_SYS_ADMIN` in the world user namespace.
-//!   They inherit `net`/`ipc` and create only `pid` + `mount` + `uts` per pod.
+//!   They run in the world's network namespace (no `network` entry in their OCI config) and
+//!   create their own `pid`, `mount`, `uts`, `user` and `ipc` namespaces.
 //!
 //! Only argv and its own descriptors are read; no environment variable is consulted.
 

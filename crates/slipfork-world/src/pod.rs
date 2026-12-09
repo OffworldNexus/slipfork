@@ -1,9 +1,8 @@
 //! OCI pod values and the minimal non-root `config.json` that `crun` accepts.
 //!
-//! Pods inherit the world's `user`/`net`/`ipc` namespaces and create only `pid` + `mount` + `uts`
-//! (no `network` stanza), so every pod shares the world's `127.0.0.1` and no pod can see the host
-//! loopback. Bundles live on the mode-`0700` tmpfs runtime directory; `config.json` carries
-//! runtime `env` and is mode `0600`, never argv.
+//! Pods carry no `network` stanza, so they run in the world's network namespace and share its
+//! `127.0.0.1`; no pod can see the host loopback. Bundles live on the mode-`0700` tmpfs runtime
+//! directory; `config.json` carries runtime `env` and is mode `0600`, never argv.
 
 use std::fmt;
 use std::fs;
@@ -201,8 +200,9 @@ pub struct PodHost {
     pub crun: PathBuf,
     /// Optional resolver file bound read-only into each pod as `/etc/resolv.conf`.
     ///
-    /// Must hold a non-loopback `nameserver`: the pod's own netns has no systemd-resolved
-    /// stub on `127.0.0.53`, so a loopback-only file breaks all egress DNS.
+    /// Must hold a non-loopback `nameserver`: the world's network namespace, which every pod
+    /// shares, has no systemd-resolved stub on `127.0.0.53`, so a loopback-only file breaks all
+    /// egress DNS.
     pub resolv_conf: Option<PathBuf>,
     /// Invoking uid, identity-mapped inside the world user namespace.
     pub uid: u32,
@@ -294,7 +294,8 @@ pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBun
     })
 }
 
-/// Renders the minimal OCI config: world-inherited net/ipc, per-pod pid/mount/uts/user.
+/// Renders the minimal OCI config: no `network` entry, so the world's network namespace; user,
+/// pid, mount, ipc and uts are listed as pod namespaces.
 fn oci_config(
     spec: &PodSpec,
     host: &PodHost,
