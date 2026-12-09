@@ -337,3 +337,13 @@ pub fn stderr(output: &Output) -> String {
 pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
+
+/// `slipfork up` must exit 0 and print `Ready`; a failure shows both streams.
+pub fn assert_ready(up: &Output) {
+    assert!(
+        up.status.success() && stdout(up).contains("Ready"),
+        "`slipfork up` must reach Ready:\n{}{}",
+        stdout(up),
+        stderr(up)
+    );
+}

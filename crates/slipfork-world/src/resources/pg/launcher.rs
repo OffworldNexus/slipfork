@@ -11,9 +11,9 @@ use crate::error::{Error, Result};
 use crate::layout::{StoreLayout, WorldName};
 use crate::pod::{Bind, BindSource, PodEnv, PodSpec};
 use crate::port::WorldEngine;
-use crate::resources::{ImageFacts, ResourceKind, binary_in};
+use crate::resources::{ImageFacts, ResourceKind};
 
-use super::{DEV_FLAGS, PG_USER, PGDATA, POSTGRES_CANDIDATES, PostgresSession, SOCKET_DIR};
+use super::{DEV_FLAGS, PG_USER, PGDATA, PostgresSession, SOCKET_DIR, postgres_binary_in};
 
 /// A `PGDATA` clone plus the snapshot latency that produced it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,9 +95,9 @@ impl PostgresLauncher {
         shm: &Path,
         facts: &ImageFacts,
     ) -> Result<PodSpec> {
-        let binary = binary_in(rootfs, &POSTGRES_CANDIDATES).ok_or_else(|| Error::MissingTool {
+        let binary = postgres_binary_in(rootfs, "postgres").ok_or_else(|| Error::MissingTool {
             tool: "postgres",
-            path: rootfs.join(POSTGRES_CANDIDATES[0]),
+            path: rootfs.join("usr/lib/postgresql"),
         })?;
         let mut argv = vec![binary, "-D".to_owned(), PGDATA.to_owned()];
         argv.extend(DEV_FLAGS.iter().map(|flag| (*flag).to_owned()));

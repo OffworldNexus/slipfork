@@ -51,6 +51,7 @@ LIVE_SUITES := \
 	slipfork/converge_orphan_live \
 	slipfork/doctor_btrfs_live \
 	slipfork/forks_exclude_live \
+	slipfork/pg_template_key_live \
 	slipfork/run_root_live
 
 # Suites that expect a `from:` image pull: a warm `.slipfork-store` settles it `cached`, so

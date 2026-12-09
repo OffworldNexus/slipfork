@@ -94,6 +94,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
     _run("svcprops", "crates/slipfork/tests/service_props_live.rs"),
     _run("setuplock", "crates/slipfork/tests/setup_lock_live.rs"),
     _run("uvdev", "crates/slipfork/tests/uv_dev_live.rs"),
+    _run("pgkey", "crates/slipfork/tests/pg_template_key_live.rs"),
     _run("fork-cost", "crates/slipfork/tests/critical_fork/fork_cost.rs"),
     _run("fork-live", "crates/slipfork/tests/critical_fork/lab.rs"),
     _run("plain-fork", "crates/slipfork/tests/critical_fork/fork_lab.rs"),

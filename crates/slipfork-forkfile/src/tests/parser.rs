@@ -428,6 +428,40 @@ fn redis_block_is_a_compile_error_that_names_the_valkey_fix() {
 }
 
 #[test]
+fn postgres_version_resolves_through_its_on_branch() {
+    let forkfile = parse(
+        "# forkfile: 0.1\n\nfeatures {\n  mail\n  default = [mail]\n}\n\
+         postgres pg {\n  version 18\n  on mail {\n    version 17\n  }\n}\n",
+    )
+    .expect("postgres parses");
+    let postgres = forkfile
+        .items
+        .items
+        .iter()
+        .find_map(|item| match item {
+            TopItem::Postgres(postgres) => Some(postgres),
+            _ => None,
+        })
+        .expect("a postgres block");
+    let with_mail = forkfile
+        .resolve_features(false, &[])
+        .expect("default features resolve");
+    assert_eq!(
+        postgres.version_at(&with_mail),
+        Some("17"),
+        "an active `on mail` branch overrides the plain version"
+    );
+    let without_mail = forkfile
+        .resolve_features(true, &[])
+        .expect("bare features resolve");
+    assert_eq!(
+        postgres.version_at(&without_mail),
+        Some("18"),
+        "an inactive branch leaves the plain version in force"
+    );
+}
+
+#[test]
 fn valkey_block_parses_as_the_cache_resource() {
     let forkfile =
         parse("# forkfile: 0.1\n\nvalkey cache {\n  version 8\n}\n").expect("valkey parses");

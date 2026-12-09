@@ -112,6 +112,57 @@ fn on_mail_services_appear_only_when_mail_is_active() {
     );
 }
 
+const POSTGRES_VERSION_ON_MAIL: &str = r#"# forkfile: 0.1
+features {
+  dev
+  mail
+  default = [dev, mail]
+}
+postgres pg {
+  version 18
+  on mail {
+    version 17
+  }
+}
+image app . {
+  dockerfile Dockerfile
+  service always {
+    run: sh -c true
+  }
+}
+"#;
+
+fn postgres_version(plan: &WorldPlan) -> Option<&str> {
+    plan.resources
+        .iter()
+        .find(|resource| resource.id == "pg")
+        .and_then(|resource| resource.version.as_deref())
+}
+
+#[test]
+fn the_postgres_node_runs_the_version_its_active_branch_declares() {
+    let enabled = plan("pg-version-enabled", POSTGRES_VERSION_ON_MAIL);
+    assert_eq!(
+        postgres_version(&enabled),
+        Some("17"),
+        "an active `on mail` branch sets the node's image version"
+    );
+
+    let bare = plan_with("pg-version-bare", POSTGRES_VERSION_ON_MAIL, true);
+    assert_eq!(
+        postgres_version(&bare),
+        Some("18"),
+        "with mail inactive the plain `version 18` stands"
+    );
+}
+
+#[test]
+fn a_postgres_node_without_a_version_keeps_the_default() {
+    let source = "# forkfile: 0.1\npostgres pg {\n  database app_db\n}\nimage app . {\n  dockerfile Dockerfile\n  service always {\n    run: sh -c true\n  }\n}\n";
+    let undeclared = plan("pg-version-none", source);
+    assert_eq!(postgres_version(&undeclared), None);
+}
+
 #[test]
 fn no_default_features_drops_the_built_in_dev_gate() {
     let defaulted = plan("dev-default", DEV_GATE);

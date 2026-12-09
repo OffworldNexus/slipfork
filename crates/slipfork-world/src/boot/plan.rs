@@ -84,7 +84,7 @@ impl PlanBuilder<'_> {
                 self.resources.push(ResourceNode {
                     id: postgres.id.clone(),
                     resource: ResourceKind::Postgres,
-                    version: None,
+                    version: postgres.version_at(self.features).map(str::to_owned),
                     databases,
                     buckets: Vec::new(),
                     line: postgres.span.line(),
