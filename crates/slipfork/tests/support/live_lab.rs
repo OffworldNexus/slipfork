@@ -91,17 +91,17 @@ pub fn btrfs_scratch() -> PathBuf {
     btrfs_checked(scratch_root())
 }
 
-/// A fresh `<prefix>-<pid>-<nanos>` run directory under the Btrfs `scratch` root.
+/// A fresh `<prefix>-<pid>-<nanos>-<seq>` run directory under the Btrfs `scratch` root.
 pub fn live_run_root_at(scratch: PathBuf, prefix: &str) -> RunRoot {
     RunRoot::create_at(scratch, prefix)
 }
 
-/// A fresh `<prefix>-<pid>-<nanos>` run directory under `SLIPFORK_TEST_ROOT`.
+/// A fresh `<prefix>-<pid>-<nanos>-<seq>` run directory under `SLIPFORK_TEST_ROOT`.
 pub fn live_run_root(prefix: &str) -> RunRoot {
     live_run_root_at(scratch_root(), prefix)
 }
 
-/// A fresh `<prefix>-<pid>-<nanos>` run directory under `scratch_root_or_home_cache`.
+/// A fresh `<prefix>-<pid>-<nanos>-<seq>` run directory under `scratch_root_or_home_cache`.
 pub fn live_run_root_or_home_cache(prefix: &str) -> RunRoot {
     live_run_root_at(scratch_root_or_home_cache(), prefix)
 }
@@ -109,6 +109,16 @@ pub fn live_run_root_or_home_cache(prefix: &str) -> RunRoot {
 #[path = "run_root.rs"]
 mod run_root;
 pub use run_root::RunRoot;
+
+/// A host (non-live) suite's scratch root `/var/tmp/slipfork-<prefix>-<pid>-<nanos>-<seq>`, with each
+/// `subdirs` entry created under it. Reaped on drop, pass or fail: disk, never RAM `/tmp`.
+pub fn host_scratch(prefix: &str, subdirs: &[&str]) -> RunRoot {
+    let root = RunRoot::create_plain_at(PathBuf::from("/var/tmp"), &format!("slipfork-{prefix}"));
+    for dir in subdirs {
+        fs::create_dir_all(root.join(dir)).expect("create scratch directory");
+    }
+    root
+}
 
 /// The tmpfs runtime base: `XDG_RUNTIME_DIR`, else `/run/user/<uid>`. Fails closed unless it is tmpfs.
 pub fn require_tmpfs_base() -> PathBuf {
@@ -248,15 +258,20 @@ pub fn expected_store_root(run: &Path, data_home: &Path) -> PathBuf {
 
 /// The absolute path of `name` on `PATH`, or a fail-closed panic naming the install remedy.
 pub fn require_tool(name: &str) -> PathBuf {
+    require_tool_with(
+        name,
+        &format!("`{name}` is not on PATH.\nnext: install {name} and re-run"),
+    )
+}
+
+/// [`require_tool`] with the caller's own `missing` text, a `what\nnext: remedy` line, for a tool
+/// whose remedy names more than the install.
+pub fn require_tool_with(name: &str, missing: &str) -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|directory| !directory.as_os_str().is_empty())
         .map(|directory| directory.join(name))
         .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| {
-            fail_closed(&format!(
-                "`{name}` is not on PATH.\nnext: install {name} and re-run"
-            ))
-        })
+        .unwrap_or_else(|| fail_closed(missing))
 }
 
 /// Unprivileged user namespaces must work: the pods run under `unshare --user`.
@@ -309,6 +324,26 @@ pub fn wait_until_every(
     done()
 }
 
+/// [`wait_until`] for a wait that must succeed: a timeout fails the test, naming `what`.
+pub fn wait_until_or_panic(what: &str, budget: Duration, check: impl FnMut() -> bool) {
+    assert!(
+        wait_until(check, budget),
+        "timed out after {}s waiting for {what}",
+        budget.as_secs()
+    );
+}
+
+/// Creates `name` at `project`'s HEAD, the branch `slipfork fork <name>` switches the copy to.
+pub fn create_fork_branch(project: &Path, name: &str) {
+    let status = Command::new(require_tool("git"))
+        .arg("-C")
+        .arg(project)
+        .args(["branch", "-f", name])
+        .status()
+        .expect("create the fork branch");
+    assert!(status.success(), "git branch {name} failed");
+}
+
 /// Commits the fixture so the checkout is a git repository: `fork` switches the copy onto a branch,
 /// which needs a repository. Run it before any host install so the seed holds only the fixture.
 pub fn init_git(project: &Path) {
@@ -340,9 +375,20 @@ pub fn stdout(output: &Output) -> String {
 
 /// `slipfork up` must exit 0 and print `Ready`; a failure shows both streams.
 pub fn assert_ready(up: &Output) {
+    assert_ready_when(up, "");
+}
+
+/// [`assert_ready`] for the boot `when` names, such as `on the fork`: a failure says which boot
+/// broke. An empty `when` names no boot.
+pub fn assert_ready_when(up: &Output, when: &str) {
+    let boot = if when.is_empty() {
+        String::new()
+    } else {
+        format!(" {when}")
+    };
     assert!(
         up.status.success() && stdout(up).contains("Ready"),
-        "`slipfork up` must reach Ready:\n{}{}",
+        "`slipfork up` must reach Ready{boot}:\n{}{}",
         stdout(up),
         stderr(up)
     );

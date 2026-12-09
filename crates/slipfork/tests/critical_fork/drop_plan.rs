@@ -1,5 +1,6 @@
 //! `drop` prints one two-row plan, and its JSON mirrors the plan.
 
+use super::live_lab::create_fork_branch;
 use super::*;
 
 pub(super) fn body() {
@@ -30,7 +31,7 @@ pub(super) fn body() {
     }
     let up = lab.run(&["up", "--json"]);
     let _ = lab.json(&up, "up");
-    lab.branch(&lab.project, "jello");
+    create_fork_branch(&lab.project, "jello");
 
     let fork = lab.run(&["fork", "jello", "--json"]);
     let _ = lab.json(&fork, "fork jello");

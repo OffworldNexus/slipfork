@@ -178,7 +178,7 @@ class ScratchNameDriftTests(unittest.TestCase):
             "registry-live",
             "plain-fork",
             "ctxoverlay",
-            "slipfork-ansi",
+            "slipfork",
         ):
             self.assertIn(known, self.found)
 
