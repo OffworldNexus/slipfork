@@ -8,7 +8,7 @@ use slipfork_world::{
 };
 
 fn features() -> slipfork_forkfile::FeatureSet {
-    slipfork_forkfile::compile("# forkfile: 0.1\n")
+    slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n")
         .expect("compile the empty fixture")
         .document
         .default_features()
