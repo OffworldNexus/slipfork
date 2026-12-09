@@ -152,6 +152,12 @@ pub fn runtime_of(root: &Path) -> PathBuf {
 }
 
 pub fn run(root: &Path, cwd: &Path, args: &[&str]) -> Output {
+    run_with_env(root, cwd, args, &[])
+}
+
+/// `run` with extra environment variables, such as a lab crash point armed for one command. A
+/// daemon the command spawns inherits them, so it must be the first daemon the scratch root starts.
+pub fn run_with_env(root: &Path, cwd: &Path, args: &[&str], extra: &[(&str, &str)]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .args(args)
         .current_dir(cwd)
@@ -160,6 +166,7 @@ pub fn run(root: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("XDG_RUNTIME_DIR", runtime_of(root))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("XDG_DATA_HOME", root.join("data"))
+        .envs(extra.iter().copied())
         .output_explained(SLIPFORK_HINT)
 }
 
@@ -275,7 +282,7 @@ pub fn status_world(root: &Path, name: &str) -> Value {
 
 /// Stops the daemon `run()` left on `scratch`, then waits (bounded, 20s) until its process has
 /// exited and released the state lock. A daemon that will not exit fails the test; no retry.
-fn stop_daemon(scratch: &Scratch) {
+pub fn stop_daemon(scratch: &Scratch) {
     let Ok(mut stream) = UnixStream::connect(runtime_of(scratch.root()).join("daemon.sock")) else {
         return;
     };

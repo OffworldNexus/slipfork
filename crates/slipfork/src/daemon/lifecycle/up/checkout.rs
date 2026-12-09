@@ -158,6 +158,7 @@ mod tests {
             config_dir: PathBuf::from("/var/tmp/config"),
             registry_credentials: RegistryCredentials::default(),
             store_override: None,
+            drop_fault: None,
         }
     }
 

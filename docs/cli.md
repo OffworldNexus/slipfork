@@ -106,7 +106,7 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
 ### `gc`: sweep gone checkouts
 
-`gc` deletes the stopped worlds whose checkout is gone, then clears the image nodes no running world uses. It deletes the gone-checkout worlds it can and lists each world it keeps under `kept`, with its reason.
+`gc` deletes the stopped worlds whose checkout is gone, then clears the image nodes no running world uses. It also finishes a fork that a crashed `drop` left `deleting`. It deletes the gone-checkout worlds it can and lists each world it keeps under `kept`, with its reason.
 
 Preview first, then run it:
 
@@ -157,6 +157,9 @@ $ slipfork gc --dry-run
 | `fork-checkout` | A fork's checkout still exists |
 | `fork-outside-root` | A fork's checkout sits outside its gone root |
 | `store-unusable` | The store is not Btrfs, is unreadable, or its disk is unmounted |
+| `dirty-fork` | A fork a crashed `drop` left `deleting` has uncommitted changes |
+
+A `store-unusable` row also prints its cause line and one `next:` line under it, naming the store and `slipfork gc` as the retry.
 
 **Image nodes.** After the worlds, `gc` clears every cached image node that no running world uses, with no grace period. A dry run names the first 20 nodes and then prints `… and N more`; the dry run above has 10 nodes, so that line does not appear in it.
 
@@ -198,7 +201,7 @@ $ slipfork gc
 - `worlds`: `{checkout, forks, kind, world}`; `kind` is `root` or `fork`, and `forks` is a count.
 - `nodes`: `{key, kind}`.
 - `cold`: `{checkout, kind, world}`.
-- `kept`: `{reason, world}`.
+- `kept`: `{reason, world}`; a `store-unusable` entry also has `detail` (its cause line) and `next` (its remedy).
 - `nodes_skipped`: `true` when the node sweep was skipped.
 - `nodes_skipped_reason`: a string, or `null`.
 - `elapsed_ms`: the run's duration in milliseconds.
@@ -530,10 +533,10 @@ Inside `~/projects/acme-shop/.forks/<fork>`, `ps` scopes strictly to that one fo
 
 ## Visual hierarchy
 
-Green marks `running`, `ready`, `built`, `pulled`, `cached` and `up to date`; yellow
-marks `starting`, `stopped` and `orphaned`; red marks `failed`. URLs are bold cyan and underlined,
-copyable `next:` commands are cyan, and paths, the `○` of a stopped fork and secondary prose stay
-grey.
+Green marks `running`, `ready`, `built`, `pulled`, `cached` and `up to date`; yellow marks
+`starting`, `stopped` and `orphaned`; grey marks `deleting`, a fork a crashed `drop` left;
+red marks `failed`. URLs are bold cyan and underlined, copyable `next:` commands are cyan, and
+paths, the `○` of a stopped fork and secondary prose stay grey.
 
 Columns size to the longest id, so a long target never shears the tree.
 

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use slipfork_image::RegistryCredentials;
+use slipfork_world::DropFault;
 
 use super::init;
 
@@ -59,6 +60,9 @@ pub struct HostEnv {
     /// Set only for a world whose checkout moved across mounts: its images, leases, logs, and
     /// world data stay in the recorded store instead of silently re-homing to the new mount.
     pub(crate) store_override: Option<PathBuf>,
+    /// The lab's armed crash point inside a deletion (`SLIPFORK_LAB_DROP_FAULT`); `None` in every
+    /// real run, and no help text names it.
+    pub(crate) drop_fault: Option<DropFault>,
 }
 
 impl HostEnv {

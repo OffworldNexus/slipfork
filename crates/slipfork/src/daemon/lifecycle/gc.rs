@@ -11,11 +11,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use slipfork_vcs::Dirty;
 use slipfork_world::snapshot::{
     GcOutcome, GcPlanOutcome, LOCKED_REASON, LeaseScope, PrunedNode, SnapshotStore,
 };
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, ForkName, LedgerRows, StoreLayout, WorldName, WorldRow,
+    BtrfsEngine, Dirtiness, ForkName, LedgerRows, StoreLayout, WorldName, WorldRow, WorldState,
 };
 
 use super::core::{Core, ledger_failure};
@@ -45,10 +46,51 @@ struct Doomed {
     action: Action,
 }
 
+/// One world `gc` keeps: its `kept` reason, and a store refusal's cause and `next:` remedy.
+struct Kept {
+    world: String,
+    reason: &'static str,
+    store: Option<(String, String)>,
+}
+
+impl Kept {
+    fn plain(world: String, reason: &'static str) -> Self {
+        Self {
+            world,
+            reason,
+            store: None,
+        }
+    }
+
+    fn refused(world: String, refusal: &Refusal) -> Self {
+        let store = match refusal {
+            Refusal::StoreUnusable(failure) => {
+                let (cause, next) = crate::ui::report::split_remedy(&failure.message);
+                next.map(|next| (cause, next))
+            }
+            _ => None,
+        };
+        Self {
+            world,
+            reason: refusal.reason(),
+            store,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut entry = json!({ "world": self.world, "reason": self.reason });
+        if let Some((detail, next)) = &self.store {
+            entry["detail"] = json!(detail);
+            entry["next"] = json!(next);
+        }
+        entry
+    }
+}
+
 /// The worlds decision: what goes, and what stays with the reason it stays.
 struct Decision {
     doomed: Vec<Doomed>,
-    kept: Vec<(String, &'static str)>,
+    kept: Vec<Kept>,
 }
 
 /// The worlds phase after it ran (or, on a dry run, was only decided).
@@ -58,7 +100,7 @@ struct WorldPhase {
     /// The names of those worlds, for the `cold` filter.
     deleted: BTreeSet<String>,
     /// Every kept world with its `kept` reason.
-    kept: Vec<(String, &'static str)>,
+    kept: Vec<Kept>,
 }
 
 /// The node phase: the nodes cleared (or that would be), and why a store was skipped, if one was.
@@ -107,7 +149,7 @@ impl Core {
             rows.worlds
                 .iter()
                 .filter(|row| row.checkout_path.is_dir() && serving.contains(&row.id))
-                .map(|row| (label_of(&rows, row), running_reason(row))),
+                .map(|row| Kept::plain(label_of(&rows, row), running_reason(row))),
         );
         emit(phases.worlds.finished(
             "collected".to_owned(),
@@ -152,10 +194,7 @@ impl Core {
             elapsed_ms(nodes_started),
         ));
 
-        let kept_json: Vec<Value> = kept
-            .into_iter()
-            .map(|(world, reason)| json!({ "world": world, "reason": reason }))
-            .collect();
+        let kept_json: Vec<Value> = kept.iter().map(Kept::to_json).collect();
         Ok(json!({
             "dry_run": dry_run,
             "worlds": worlds.worlds,
@@ -218,11 +257,11 @@ impl Core {
                 .collect();
             // An active fork names the refusal first: it is what keeps the whole family.
             if let Some(refusal) = active_fork(root, rows, is_serving) {
-                kept.push((root.world_name.clone(), refusal.reason()));
+                kept.push(Kept::refused(root.world_name.clone(), &refusal));
                 continue;
             }
             if is_serving(root) {
-                kept.push((root.world_name.clone(), running_reason(root)));
+                kept.push(Kept::plain(root.world_name.clone(), running_reason(root)));
                 continue;
             }
             match self.probe_family(root.clone(), "slipfork gc") {
@@ -238,24 +277,22 @@ impl Core {
                 Err(refusal) => {
                     // `gc` reports a family fork whose checkout strayed outside its root as
                     // `fork-outside-root`; the family refusal's own wording stays `drop`'s.
-                    let reason = match &refusal {
-                        Refusal::ForkCheckout { checkout, .. }
-                            if !fork_under(checkout, &root.checkout_path) =>
-                        {
-                            "fork-outside-root"
-                        }
-                        other => other.reason(),
-                    };
-                    kept.push((root.world_name.clone(), reason));
+                    let mut entry = Kept::refused(root.world_name.clone(), &refusal);
+                    if let Refusal::ForkCheckout { checkout, .. } = &refusal
+                        && !fork_under(checkout, &root.checkout_path)
+                    {
+                        entry.reason = "fork-outside-root";
+                    }
+                    kept.push(entry);
                 }
             }
         }
 
-        for fork in rows
-            .worlds
-            .iter()
-            .filter(|row| fork_ids.contains(&row.id) && gone(row))
-        {
+        // A fork goes when its checkout is gone, or when a crashed `drop` left it `deleting` (its
+        // checkout is then still here, and only a clean one is discarded).
+        for fork in rows.worlds.iter().filter(|row| {
+            fork_ids.contains(&row.id) && (gone(row) || row.state == WorldState::Deleting)
+        }) {
             let Some(edge) = rows.forks.iter().find(|edge| edge.world_id == fork.id) else {
                 continue;
             };
@@ -263,13 +300,23 @@ impl Core {
                 continue;
             }
             if is_serving(fork) {
-                kept.push((edge.name.clone(), running_reason(fork)));
+                kept.push(Kept::plain(edge.name.clone(), running_reason(fork)));
+                continue;
+            }
+            if !gone(fork) && !matches!(self.vcs.dirtiness(&fork.checkout_path), Ok(Dirty::Clean)) {
+                let refusal = Refusal::Dirty {
+                    fork: edge.name.clone(),
+                };
+                kept.push((edge.name.clone(), refusal.reason()));
                 continue;
             }
             let store = match probe_store(&fork.store_root, &fork.world_name, "slipfork gc") {
                 Ok(store) => store,
                 Err(failure) => {
-                    kept.push((edge.name.clone(), Refusal::StoreUnusable(failure).reason()));
+                    kept.push(Kept::refused(
+                        edge.name.clone(),
+                        &Refusal::StoreUnusable(failure),
+                    ));
                     continue;
                 }
             };

@@ -420,6 +420,42 @@ fn resolve_inside_and_outside_a_family() {
     );
 }
 
+/// A fork that is still starting or stopping is never marked `deleting`: the ledger refuses it with
+/// `next: slipfork down` and leaves the row exactly as it was.
+#[test]
+fn mark_deleting_refuses_a_fork_that_is_not_settled() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let root = ledger
+        .register_root(root_request("test1", dir.path()))
+        .expect("root");
+    let fork = begin(&ledger, root.id, "bonjour", root.id);
+    let creating = ledger
+        .mark_deleting(fork.world_id, NOW + 1)
+        .expect_err("a creating fork is not settled");
+    assert!(
+        matches!(creating, LedgerError::Invalid { .. }),
+        "{creating}"
+    );
+    assert!(
+        creating.to_string().contains("next: run `slipfork down"),
+        "{creating}"
+    );
+    assert_eq!(row(&ledger, fork.world_id).state, WorldState::Creating);
+    ledger
+        .mark_stopping(fork.world_id, NOW + 2)
+        .expect("stopping");
+    let stopping = ledger
+        .mark_deleting(fork.world_id, NOW + 3)
+        .expect_err("a stopping fork is not settled");
+    assert!(
+        matches!(stopping, LedgerError::Invalid { .. }),
+        "{stopping}"
+    );
+    assert_eq!(row(&ledger, fork.world_id).state, WorldState::Stopping);
+}
+
 #[test]
 fn lifecycle_transitions_and_validation() {
     let dir = lab();
@@ -449,6 +485,15 @@ fn lifecycle_transitions_and_validation() {
     assert_eq!(live.started_at_ms, Some(NOW));
     assert!(live.problem.is_none());
     assert_eq!(live.updated_at_ms, NOW + 5, "mutation clock");
+    let running = ledger
+        .mark_deleting(id, NOW + 5)
+        .expect_err("a live fork never starts deleting");
+    assert!(matches!(running, LedgerError::Invalid { .. }), "{running}");
+    assert_eq!(
+        row(&ledger, id).state,
+        WorldState::Live,
+        "a refused mark changes nothing"
+    );
 
     ledger.mark_stopping(id, NOW + 6).expect("stopping");
     assert_eq!(row(&ledger, id).state, WorldState::Stopping);
@@ -460,6 +505,18 @@ fn lifecycle_transitions_and_validation() {
     assert!(stopped.problem.is_none());
     ledger.mark_deleting(id, NOW + 8).expect("deleting");
     assert_eq!(row(&ledger, id).state, WorldState::Deleting);
+    // `deleting` is re-entrant, so a resumed `drop` or `gc` marks the same row again.
+    ledger
+        .mark_deleting(id, NOW + 9)
+        .expect("deleting is idempotent");
+    assert_eq!(row(&ledger, id).state, WorldState::Deleting);
+    let root_mark = ledger
+        .mark_deleting(root.id, NOW + 9)
+        .expect_err("a root row never deletes");
+    assert!(
+        matches!(root_mark, LedgerError::RootRow { .. }),
+        "{root_mark}"
+    );
     ledger.delete_world_row(id).expect("delete");
     assert!(ledger.list().expect("rows").forks.is_empty());
 

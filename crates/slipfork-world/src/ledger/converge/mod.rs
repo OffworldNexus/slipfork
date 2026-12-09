@@ -220,7 +220,15 @@ fn plan_world(world: &WorldRow, is_fork: bool, facts: &WorldFacts, out: &mut Vec
         return;
     }
     match world.state {
-        WorldState::Creating | WorldState::Deleting => rollback(world, is_fork, facts, out),
+        WorldState::Creating => rollback(world, is_fork, facts, out),
+        // A `deleting` row is finished by `drop <fork>` or `gc`, never rolled back: its snapshots
+        // may be half gone. Only the reap and pod sweep, which touch no snapshot, run here.
+        WorldState::Deleting => {
+            if world.supervisor_pid.is_some() || facts.supervisor_alive {
+                reap(world, out);
+            }
+            sweep_pods(world, facts, out);
+        }
         WorldState::Booting | WorldState::Stopping => {
             reap(world, out);
             sweep_pods(world, facts, out);

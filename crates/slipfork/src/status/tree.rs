@@ -250,20 +250,19 @@ fn retain_family(worlds: &[PsWorld], out: &mut Vec<PsWorld>) {
     }
 }
 
+/// Whether a row is grey and settled (`○ stopped`, or a `deleting` row) rather than live or broken.
+const fn is_settled(state: PsWorldState) -> bool {
+    matches!(state, PsWorldState::Stopped | PsWorldState::Deleting)
+}
+
 /// Flattens every world in display order: at each sibling level the live and broken rows come
-/// first, then the grey `○` stopped rows, so a live fork never renders below a stopped one.
+/// first, then the grey `○` stopped and `deleting` rows, so a live fork never renders below them.
 fn flatten<'a>(worlds: &'a [PsWorld], out: &mut Vec<&'a PsWorld>) {
-    for world in worlds
-        .iter()
-        .filter(|world| world.state != PsWorldState::Stopped)
-    {
+    for world in worlds.iter().filter(|world| !is_settled(world.state)) {
         out.push(world);
         flatten(&world.forks, out);
     }
-    for world in worlds
-        .iter()
-        .filter(|world| world.state == PsWorldState::Stopped)
-    {
+    for world in worlds.iter().filter(|world| is_settled(world.state)) {
         out.push(world);
         flatten(&world.forks, out);
     }
@@ -288,6 +287,17 @@ fn render_world(
                 palette.meta(display_name(world, options)),
                 palette.meta(&path),
                 Outcome::Stopped.state(palette),
+                lineage,
+                String::new(),
+            ];
+            line.push_str(&table.line(&widths.header, &cells));
+        }
+        PsWorldState::Deleting => {
+            line.push_str(&palette.meta("○ "));
+            let cells = vec![
+                palette.meta(display_name(world, options)),
+                palette.meta(&path),
+                palette.meta("deleting"),
                 lineage,
                 String::new(),
             ];
@@ -332,7 +342,7 @@ fn render_world(
 
     // A broken row is honest by itself. A stopped row keeps only its declared postgres support rows
     // (`rows::project` drops every other kind), so no domain or fabricated `orphaned` child prints.
-    if world.state == PsWorldState::Broken {
+    if matches!(world.state, PsWorldState::Broken | PsWorldState::Deleting) {
         return;
     }
 

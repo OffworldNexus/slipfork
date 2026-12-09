@@ -5,32 +5,10 @@ use std::collections::BTreeMap;
 use crate::ast::{ActiveBody, EnvItem, ImageItem, TopItem};
 use crate::expr::{Expr, GeneratorSpec};
 
-use super::values::{BoundSymbol, eval_expr, is_tainted};
+use super::values::{BoundSymbol, ValueScope, is_tainted};
 use crate::gate::each_enabled;
 
 use super::{FeatureSet, Resolvers, active};
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn collect_components(
-    items: &[TopItem],
-    features: &FeatureSet,
-    symbols: &BTreeMap<String, BoundSymbol>,
-    groups: &BTreeMap<String, Vec<(String, Expr)>>,
-    world: &str,
-    scheme: &str,
-    resolvers: &Resolvers<'_>,
-    out: &mut BTreeMap<String, BTreeMap<String, (String, bool)>>,
-) {
-    let context = EnvEval {
-        features,
-        symbols,
-        groups,
-        world,
-        scheme,
-        resolvers,
-    };
-    context.collect_components(items, out);
-}
 
 pub(super) fn collect_env_groups(
     item: &TopItem,
@@ -82,18 +60,19 @@ pub(super) fn collect_env_entries(
     }
 }
 
-/// The shared evaluation context for component `env` collection.
-struct EnvEval<'a> {
-    features: &'a FeatureSet,
-    symbols: &'a BTreeMap<String, BoundSymbol>,
-    groups: &'a BTreeMap<String, Vec<(String, Expr)>>,
-    world: &'a str,
-    scheme: &'a str,
-    resolvers: &'a Resolvers<'a>,
+/// The shared evaluation context for component `env` collection: the enabled features, the bound
+/// symbols and `env` groups, and the world, scheme, and resolvers every component evaluates under.
+pub(super) struct EnvEval<'a> {
+    pub(super) features: &'a FeatureSet,
+    pub(super) symbols: &'a BTreeMap<String, BoundSymbol>,
+    pub(super) groups: &'a BTreeMap<String, Vec<(String, Expr)>>,
+    pub(super) world: &'a str,
+    pub(super) scheme: &'a str,
+    pub(super) resolvers: &'a Resolvers<'a>,
 }
 
 impl EnvEval<'_> {
-    fn collect_components(
+    pub(super) fn collect_components(
         &self,
         items: &[TopItem],
         out: &mut BTreeMap<String, BTreeMap<String, (String, bool)>>,
@@ -134,7 +113,14 @@ impl EnvEval<'_> {
             let var = |var_key: &str, generator: Option<&GeneratorSpec>| {
                 (self.resolvers.var)(var_key, generator)
             };
-            let resolved = eval_expr(expr, self.world, self.scheme, self.symbols, &secret, &var);
+            let scope = ValueScope {
+                world: self.world,
+                scheme: self.scheme,
+                symbols: self.symbols,
+                secret_lookup: &secret,
+                var_lookup: &var,
+            };
+            let resolved = scope.eval(expr);
             if let Some(val) = resolved {
                 map.insert(key.clone(), (val, is_tainted(expr, self.symbols)));
             }

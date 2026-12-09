@@ -67,6 +67,13 @@ impl Core {
     pub(in crate::daemon) fn inspect_fork(&self, params: &Value) -> Result<ForkTarget, Failure> {
         let started = Instant::now();
         let project = project_param(params)?;
+        // A name a crashed `drop` left `deleting` is refused before anything else, including the
+        // parent-world check below, so the remedy is always `slipfork drop <name>`.
+        if let Some(name) = super::param_name(params)
+            && let Some(refusal) = self.deleting_refusal(&project, Some(name))?
+        {
+            return Err(refusal.failure());
+        }
         let (parent, pods_dir) = match self.worlds.get(&key_of(&project)) {
             Some(World::Live { row, .. }) => {
                 let Some(pods_dir) = row.pods_dir.clone() else {

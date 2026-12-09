@@ -17,6 +17,7 @@ use super::core::Core;
 
 mod plan;
 mod replay;
+mod request;
 #[cfg(test)]
 mod tests;
 
@@ -91,7 +92,6 @@ impl RunIndex {
 }
 
 impl LogStream {
-    #[allow(clippy::too_many_arguments)]
     fn live(
         pods_dir: std::path::PathBuf,
         roster: Vec<String>,

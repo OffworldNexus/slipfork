@@ -100,7 +100,7 @@ carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | `cd` into the Btrfs mount that `slipfork doctor` lists under `Btrfs mounts:`, then run `slipfork up` there. With no mount listed, [mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) first |
 | `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: the boot refused before it adopted the old world. `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, then run `slipfork up` there |
-| `` `/path` is not on Btrfs `` from `slipfork fork` or `slipfork drop` | `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, boot it with `slipfork up`, then rerun the command |
+| `` the store `/path` is not on Btrfs `` from `slipfork fork` | `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, boot it with `slipfork up`, then rerun the command |
 | `checkout missing — restore it, run slipfork drop <world>, or run slipfork gc` in `ps` | The registry still owns a checkout that is gone. Restore it, delete that world (the drop block below), or run `slipfork gc`, which deletes the gone-checkout worlds it can and lists each one it keeps under `kept`; `slipfork gc --dry-run` previews it first |
 | `crun not installed` | Install `crun` with your package manager (block below) |
 | Rootless containers blocked by AppArmor | Lift the restriction (the AppArmor block above) |

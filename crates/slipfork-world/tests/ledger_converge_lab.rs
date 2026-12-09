@@ -258,9 +258,18 @@ fn plan_covers_every_divergence_in_order() {
         has!(plan, ConvergeAction::MarkStopped { world_id: 8, .. }),
         "stopping reaped"
     );
+    // Protected-style pin change (#141): `deleting` is resumed by `drop <fork>` or `gc`, never
+    // rolled back, so converge settles nothing for row 9 beyond its reap and pod sweep.
     assert!(
-        has!(plan, ConvergeAction::DeleteRow { world_id: 9, .. }),
-        "deleting rolls back"
+        !plan.iter().any(|action| matches!(
+            action,
+            ConvergeAction::DeleteRow { world_id: 9, .. }
+                | ConvergeAction::MarkStopped { world_id: 9, .. }
+                | ConvergeAction::MarkBroken { world_id: 9, .. }
+                | ConvergeAction::DestroyWorldData { world_id: 9, .. }
+                | ConvergeAction::RemoveCheckout { world_id: 9, .. }
+        )),
+        "a deleting fork is left for drop or gc, never rolled back: {plan:?}"
     );
     assert!(
         has!(plan, ConvergeAction::UnlinkLease { world_id: 10, .. }),
@@ -401,7 +410,9 @@ fn settled_plan_is_empty() {
     assert_eq!(rows.get(&6), Some(&WorldState::Broken));
     assert_eq!(rows.get(&12), Some(&WorldState::Broken));
     assert!(!rows.contains_key(&4));
-    assert!(!rows.contains_key(&9));
+    // Protected-style pin change (#141): a `deleting` fork survives convergence, so it stays a row
+    // until `drop <fork>` or `gc` finishes its deletion; it is never rolled back and removed here.
+    assert_eq!(rows.get(&9), Some(&WorldState::Deleting));
     assert!(!rows.contains_key(&13));
     assert!(settled.untracked.is_empty());
     assert!(settled.orphan_worlds.is_empty());
@@ -654,6 +665,47 @@ fn missing_checkout_with_a_clone_keeps_the_row_broken() {
             .iter()
             .any(|action| matches!(action, ConvergeAction::DestroyWorldData { world_id: 2, .. })),
         "the clone sibling forbids destroying the data: {plan:?}"
+    );
+}
+
+/// A fork a crash left half-deleted (its world data gone, its checkout still here) is resumed by
+/// `drop` or `gc`: converge only reaps it, and never marks, destroys, or deletes its row.
+#[test]
+fn a_half_deleted_fork_is_left_deleting_for_drop_or_gc() {
+    let input = ConvergeInput {
+        worlds: vec![wrow(40, "salut--test1", WorldState::Deleting)],
+        forks: vec![frow(40, 1, 1, "salut")],
+        facts: BTreeMap::from([(
+            40,
+            facts(true, false, false, LeaseState::Present, Vec::new()),
+        )]),
+        ..ConvergeInput::default()
+    };
+    assert_eq!(
+        plan_converge(&input),
+        Vec::new(),
+        "no supervisor and no pods: nothing for converge to do, the row stays `deleting`"
+    );
+    let stray = ConvergeInput {
+        worlds: vec![WorldRow {
+            supervisor_pid: Some(4242),
+            ..wrow(41, "salut2--test1", WorldState::Deleting)
+        }],
+        forks: vec![frow(41, 1, 1, "salut2")],
+        facts: BTreeMap::from([(
+            41,
+            facts(true, false, false, LeaseState::Present, Vec::new()),
+        )]),
+        ..ConvergeInput::default()
+    };
+    assert_eq!(
+        plan_converge(&stray),
+        vec![ConvergeAction::ReapWorld {
+            world_id: 41,
+            world_name: "salut2--test1".to_owned(),
+            supervisor_pid: Some(4242),
+        }],
+        "a recorded supervisor is reaped, and the row still stays `deleting`"
     );
 }
 

@@ -1,4 +1,5 @@
 mod envs;
+mod fault;
 mod observe;
 pub(crate) mod readiness;
 mod strip;
@@ -13,6 +14,8 @@ use crate::error::{Error, Result};
 use crate::layout::{self, ForkName, StoreLayout, WorldName};
 use crate::port::{Dirtiness, ForkPaths, WorldEngine};
 use crate::resources::ResourceKind;
+
+pub use fault::DropFault;
 
 /// Whether `path` is a live subvolume. An entry a racing reaper already unlinked is `false`; every
 /// other probe failure propagates, so a fork that cannot classify an entry fails closed instead of
@@ -31,13 +34,17 @@ fn is_live_subvolume(path: &Path) -> Result<bool> {
 #[derive(Debug, Clone)]
 pub struct BtrfsEngine {
     layout: StoreLayout,
+    drop_fault: Option<DropFault>,
 }
 
 impl BtrfsEngine {
     /// Builds the engine for one Btrfs mount store.
     #[must_use]
     pub fn new(layout: StoreLayout) -> Self {
-        Self { layout }
+        Self {
+            layout,
+            drop_fault: None,
+        }
     }
 
     /// The store layout this engine owns.
@@ -409,10 +416,12 @@ impl WorldEngine for BtrfsEngine {
                     teardown::destroy_world_if_present(
                         &self.layout.world_clone(&forked, kind, &pod),
                     )?;
+                    self.after_subvolume_fault();
                 }
             }
         }
         teardown::destroy_world_if_present(&self.layout.world(&forked))?;
+        self.after_subvolume_fault();
         teardown::destroy_if_present(&layout::project_fork_path(&family.root, fork))
     }
 

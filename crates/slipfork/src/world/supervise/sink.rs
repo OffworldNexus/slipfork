@@ -15,7 +15,7 @@ pub(in crate::world) struct Emitter {
     pub(in crate::world) open: bool,
 }
 impl Emitter {
-    pub(super) fn send(&mut self, value: Value) {
+    pub(in crate::world) fn send(&mut self, value: Value) {
         if !self.open {
             return;
         }
