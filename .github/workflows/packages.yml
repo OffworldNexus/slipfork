@@ -397,13 +397,14 @@ jobs:
           file "$bin"
       - name: Run the language server from the archive (Windows)
         if: runner.os == 'Windows'
-        shell: bash
+        # PowerShell ships on every Windows image; `unzip` does not.
+        shell: pwsh
         run: |
-          set -euo pipefail
-          name=slipfork-lsp-${{ matrix.platform }}-${{ matrix.arch }}
-          mkdir -p dist/check
-          unzip -q "dist/$name.zip" -d dist/check
-          "./dist/check/$name/slipfork-lsp.exe" --version
+          $ErrorActionPreference = 'Stop'
+          $name = 'slipfork-lsp-${{ matrix.platform }}-${{ matrix.arch }}'
+          Expand-Archive -Path "dist/$name.zip" -DestinationPath dist/check -Force
+          & "./dist/check/$name/slipfork-lsp.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: lsp-${{ matrix.platform }}-${{ matrix.arch }}
