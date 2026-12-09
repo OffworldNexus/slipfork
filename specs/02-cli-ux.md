@@ -13,9 +13,10 @@ $ slipfork ps
 ● acme-shop  ~/projects/acme-shop
   http://acme-shop.localhost
     /api  -> web      service              running
-  support
-    worker  service       running
-    pg      postgres 18   running
+  └─ support
+     ├─ worker  service       running
+     └─ pg      postgres 18   running
+        └─ app_db
 ```
 
 Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`, `TERM=dumb`, pipes, and `--json` emit zero escapes:
@@ -27,7 +28,7 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 | Failure / refusal | `31` (red) | `✗`, `!`, `error:`, `failed`, `failed at i/n`, `refused` |
 | Keywords | `35` / `38;5;132` | Outer verbs (`image`, `setup`, `start`, `hook`, `RUN`) / inner Dockerfile steps (`from`, `copy`, `run`) |
 | Links & remedies | `1;4;36` / `36` | Primary `.localhost` URLs (`1;4;36`) / copyable `next:` commands (`36`) |
-| Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│` |
+| Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│`, `database` child names (§3) |
 | Redacted (`redacted`) | `38;5;98` (never `2`) | The masked `[REDACTED]` value of a set secret in `slipfork secret list` and `slipfork env`; a value revealed with `--reveal` is plain bold |
 
 The `redacted` role is its own violet so a masked secret never reads as a warning (`33` yellow) or as receded metadata (`38;5;244` grey), and its contrast (`#875fd7`) is about 4.65:1 on black and 4.52:1 on white, clearing the 4.5:1 text threshold on both. Like every role it emits zero escapes under `NO_COLOR`, `TERM=dumb`, a non-TTY pipe, and `--json`.
@@ -108,16 +109,26 @@ Worlds are **flat**: one header per world, a blank line between worlds, and no p
     /api  -> api      service              running
   http://uploads.demo.localhost
     /     -> uploads  s3 (private)         running
-  support
-    worker  service       running
-    pg      postgres 18   running
+  └─ support
+     ├─ worker  service       running
+     └─ pg      postgres 18   running
+        └─ app_db
 
 ○ feat-auth  ~/demo/.forks/feat-auth  stopped  ← demo
+  └─ support
+     └─ pg      postgres 18   stopped
+        └─ app_db
 ```
 
 Every world frame is its own block after a blank line, so the header grid pads `demo` to the longer `feat-auth` name.
 
-A non-default route mode is the only suffix: `(strip-prefix)`, `(rewrite /v1)` or `(exact)`. `support` holds workers and resources; `--json` keeps `state` (`live`/`stopped`/`broken`), `port`, `started_at_ms`, `url`, `routes` (each `{prefix, port, mode, domain?}`), `orphaned` and `lineage` (immediate parent first, root last).
+A postgres resource prints one grey (`meta`) child row per `database <db>` block, directly under its postgres resource row. The child glyph indents by `   ` when the resource is last under `support` and by `│  ` otherwise.
+
+A child row is only the database name, never a state word, live or stopped.
+
+`valkey` and `s3` resources print no child row, because they are addressed by their own id. Child rows emit zero escapes under `NO_COLOR`, a non-TTY pipe, and `--json`.
+
+A non-default route mode is the only suffix: `(strip-prefix)`, `(rewrite /v1)` or `(exact)`. `support` holds workers and resources; `--json` keeps `state` (`live`/`stopped`/`broken`), `port`, `started_at_ms`, `url`, `routes` (each `{prefix, port, mode, domain?}`), `orphaned` and `lineage` (immediate parent first, root last). Each postgres entry in `services[]` carries `databases`, an array of the same names in declared order, omitted when empty, for live and stopped rows alike.
 
 Every fork is a ledger row: a stopped fork prints as a `○` row exactly like a stopped root, and a running one as a `●` header with the grey (`meta`) `← parent ← root` suffix. Dropping a parent re-parents its forks, so the next `ps` reads `salut ← test1`:
 
@@ -149,12 +160,16 @@ $ slipfork ps
 
 A stopped row is stopped by its ledger state alone — no duplicate boolean rides on it — and carries no `supervisor_pid` or `started_at_ms`.
 
-When state cannot be honest, `ps` names the one real problem instead of inventing rows:
+A stopped world (root or fork) still prints its declared postgres resources: the `support` header, then each postgres resource row with the yellow `stopped` word of the palette table above (the `Stopped` outcome in §9.1), then each `database` child in grey (`meta`) with no state word. Nothing else prints under a stopped world: no routed domains, no worker, valkey or s3 rows, and no `orphaned` row.
+
+The subtree comes from the world's current `Forkfile`, and a stopped world with no declared postgres prints its `○` row alone. A stopped world with an invalid `Forkfile` prints its `○` row and the `! Forkfile invalid` row from the table below, with no subtree; a missing `Forkfile` prints the header alone.
+
+When state cannot be honest, `ps` prints the `○` or `!` row for it instead of inventing rows:
 
 | Situation | Row |
 | :--- | :--- |
-| Stopped fork still on disk | neutral `○ <fork>  ~/demo/.forks/<fork>  stopped` |
-| Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped` (its `.forks` family stays visible) |
+| Stopped fork still on disk | neutral `○ <fork>  ~/demo/.forks/<fork>  stopped`, then its stopped postgres subtree when declared |
+| Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped`, then its stopped postgres subtree when declared (its `.forks` family stays visible) |
 | Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`` |
 | World checkout vanished | `! checkout missing — restore it or run \`slipfork drop <world>\`` |
 | Uncompilable or missing `Forkfile` | `! Forkfile invalid: <line>:<col>: <message>` |
@@ -170,7 +185,7 @@ A root whose checkout is gone is settled by its store, and only `drop` deletes d
 
 A same-name checkout's `up` retires a dead row whose store is absent and boots fresh instead of adopting it. `ps` and `status` stay read-only.
 
-A project root keeps its whole family visible after `slipfork down`: the root row becomes `○ demo  ~/demo  stopped`, every stopped `.forks/*` sibling prints the same row, and every running fork keeps its `●` header. Inside `~/demo/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
+A project root keeps its whole family visible after `slipfork down`: the root row becomes `○ demo  ~/demo  stopped`, followed by its stopped postgres subtree when declared; every stopped `.forks/*` sibling prints its `○` row the same way, and every running fork keeps its `●` header. Inside `~/demo/.forks/<fork>`, `ps` scopes strictly to that one fork, running or stopped.
 
 Inside `~/demo/.forks/feat-auth`, that one row prints the canonical world id `feat-auth--demo`, not the bare checkout name, because no parent header sits above it.
 
@@ -311,7 +326,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, and `drop` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3); failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs

@@ -252,6 +252,7 @@ mod tests {
             orphaned: false,
             image: None,
             command: None,
+            databases: Vec::new(),
         }
     }
 

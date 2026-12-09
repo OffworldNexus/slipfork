@@ -92,7 +92,8 @@ pub fn demo_reply() -> slipfork::ps::PsReply {
                 { "id": "mailpit", "kind": "service", "running": true, "port": 8025,
                   "routes": [{ "prefix": "/", "port": 8025, "mode": "preserve",
                                "domain": "mail" }] },
-                { "id": "pg", "kind": "postgres", "running": true, "port": 5432, "version": "18" },
+                { "id": "pg", "kind": "postgres", "running": true, "port": 5432, "version": "18",
+                  "databases": ["app_db"] },
                 { "id": "cache", "kind": "valkey", "running": true, "port": 6379, "version": "7" },
                 { "id": "uploads", "kind": "s3", "running": true, "port": 8333, "policy": "private" },
                 { "id": "assets", "kind": "s3", "running": true, "port": 8333, "policy": "public-read", "cdn": "assets-cdn" }

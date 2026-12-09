@@ -79,7 +79,10 @@ $ slipfork ps
   │  └─ /  ->  web  running
   └─ support
      └─ postgres 18  pg  running
+        └─ app_db
 ```
+
+The `app_db` row is the name you pass to `slipfork shell`, as the next command does.
 
 ```console
 # ask the app_db database a question from its own shell

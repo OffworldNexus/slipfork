@@ -23,6 +23,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   refused with `Forkfile:line:col` and a `next:` line. `image api .` and `image api ./backend` are
   unchanged. `up` and `open` errors on an invalid `Forkfile` now show the column and the diagnostic's
   own `next:`.
+- `slipfork ps` and `slipfork status` list each postgres `database` as a child row under its resource,
+  the name `slipfork shell` takes. `--json` carries `services[].databases`, and a stopped world or fork
+  still shows its postgres rows and databases as `stopped`.
 
 ### Fixed
 

@@ -46,6 +46,7 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
             orphaned: false,
             image: service.image.map(str::to_owned),
             command: service.command.clone(),
+            databases: Vec::new(),
         })
         .collect();
     for resource in doc.resources_with(features) {
@@ -74,6 +75,11 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
             orphaned: false,
             image: None,
             command: None,
+            databases: resource
+                .databases
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
         });
     }
     out
