@@ -26,7 +26,7 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
 │   └── .forks/feat-auth/                         # CoW project snapshot (one ioctl)
 └── .slipfork-store/
     ├── snapshots/<key>/ + <key>.json             # Sealed content-addressed nodes: bases, Dockerfile steps (§6)
-    ├── templates/postgres-18 + postgres-18.lock  # Golden initdb cluster (PostgresTemplate + InitLock, RDONLY)
+    ├── templates/postgres-<tag> + postgres-<tag>.lock  # Golden initdb cluster per image (PostgresTemplate + InitLock, RDONLY)
     ├── images/{oci,refs,cache-mounts}/           # OCI blobs, remembered tag digests, RUN --mount=type=cache dirs
     ├── logs/<world>/<id>.log                     # Persistent pod/resource/service logs (survives failed up & down)
     ├── logs/<world>/runs/index.jsonl             # One catalog record per executed run (survives failed up & down)
@@ -62,7 +62,7 @@ A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0
 
 ```mermaid
 flowchart LR
-  Seed["templates/postgres-18\n(golden initdb, RDONLY)"] -.->|"up (one CoW ioctl)"| Pg["worlds/demo.pg.pg\n(+ world_epoch)"]
+  Seed["templates/postgres-18 (default)\n(golden initdb per image, RDONLY)"] -.->|"up (one CoW ioctl)"| Pg["worlds/demo.pg.pg\n(+ world_epoch)"]
   Proj["~/projects/demo\n(code + deps + .slipfork/)"] ==>|"fork (one CoW ioctl; plain checkout is copied)"| FProj[".forks/feat-auth"]
   World["worlds/demo\n(s3 + valkey + lease + world stamp)"] ==>|"fork (one CoW ioctl)"| FWorld["worlds/feat-auth--demo"]
   Pg ==>|"fork (CHECKPOINT + syncfs, then CoW)"| FPg["worlds/feat-auth--demo.pg.pg"]
@@ -320,7 +320,7 @@ inputs  = sorted "name=value\0" pairs listed per kind below
 | `step` (`RUN`) | sealed subvolume | previous step | `config=<ENV/WORKDIR/USER/SHELL digest>`, every in-scope `ARG` value |
 | `step` (`COPY`/`ADD`) | sealed subvolume | previous step (+ `--from` stage/external key) | context copy: `sources=<Merkle(path, mode, bytes or link target)>` over paths the sources match after `.dockerignore`; `--from`: `sources=from:<source key>:<paths>`; remote `ADD`: `--checksum`, else the URL |
 | `image` | record only | last step | final config digest (`ENV`, `WORKDIR`, `USER`, `ENTRYPOINT`, `CMD`, `EXPOSE`) |
-| `seed` | sealed subvolume (`PGDATA`) | `postgres` image | `initdb` argv + template version |
+| `seed` | sealed subvolume (`PGDATA`) | the node's resolved `postgres` image (default `postgres:18`) | `initdb` argv + resolved image reference |
 | `effect` | lease entry | image | phase, slot, rendered command, `when changed(...)` input Merkle |
 | `service` | lease entry | image | canonical compiled service spec (command, env text with world values, ports, routes) |
 | `world` | lease `head` | every seed, effect, service | `spec` = compiled runtime spec digest: resources, routes, domains, active features |
@@ -356,7 +356,7 @@ One `SnapshotStore` (`slipfork-world`, owned by `__daemon`) holds every sealed n
 
 It returns `Reconciled { head, built, reused, pruned, pin }`, or `ReconcileFailed { node, run_id, line, cause, built, reused }`. Every executed node mints a run id in the world's run catalog (§1), so the failure row's `next: slipfork logs -r <id>` always resolves; nodes sealed before a failure stay valid, so the retry resumes after them.
 
-`materialize: Fn(&Node, &Path, &mut dyn FnMut(&str)) -> Result<Facts> + Send + Sync` is a closure the `Reconciler` builds per node kind; there is no new trait. `OciPuller` unpacks a `base` into its slot from the planned manifest digest and clones a pre-pulled `external` rootfs into its slot, `NativeImageBuilder` applies one `step` or returns an `image` node's OCI config as facts, and `seed` runs `initdb` in a one-shot build container on the `postgres` image through the daemon's `StepHost` (the empty slot bound as `PGDATA`), never a world pod.
+`materialize: Fn(&Node, &Path, &mut dyn FnMut(&str)) -> Result<Facts> + Send + Sync` is a closure the `Reconciler` builds per node kind; there is no new trait. `OciPuller` unpacks a `base` into its slot from the planned manifest digest and clones a pre-pulled `external` rootfs into its slot, `NativeImageBuilder` applies one `step` or returns an `image` node's OCI config as facts, and `seed` runs `initdb` in a one-shot build container on the node's resolved Postgres image through the daemon's `StepHost` (the empty slot bound as `PGDATA`), never a world pod.
 
 !!! note "Externals are pre-pulled before reconcile"
     `__daemon` owns every pull: it reconciles `up`/`restart`/`docker build`/`docker pull` and pre-pulls each `COPY --from` external into `images/oci/<digest>` during reconcile, so the planner keys the `external` node by that digest and the materializer clones the sealed rootfs into the node slot.
@@ -463,7 +463,7 @@ sequenceDiagram
 | Digest-named sealed rootfs directories | `SnapshotStore` `<store>/snapshots/<key>/` nodes; `OciPuller` keeps blobs and `images/refs.json`, unpacks into a snapshot slot, and TTL-sweeps `.partial-*` staging under `<images>/oci`. |
 | `ImageCache` + `images/{flight,pull,log,record}.rs` | Deleted; singleflight moves into `SnapshotStore`, run notes and build logs into `Reconciler`. |
 | World currentness (`up` Idle) vs conditional hook skip | `Lease` (`.slipfork-lease.json`, written by `__daemon`) owns `head` currentness and `gc` image pinning; `WorldStampStore` (`.slipfork-world-stamp.json`) + `.slipfork-pg-stamp.json` + `StampStore` (`.slipfork/setup-*.stamp`, `StepStamp`, `step_digest`, `BootGraph::with_gated`) gate `0ms` `@<tool>` and hook skips when `world_epoch` pairs match. |
-| PG `initdb` golden cluster | `PostgresTemplate` + `InitLock` seal `<store>/templates/postgres-18` (`PgSeed` owns the canonical `initdb` argv). |
+| PG `initdb` golden cluster | `PostgresTemplate` + `InitLock` seal `<store>/templates/postgres-<tag>`, where the name is the resolved image reference with every byte outside `[A-Za-z0-9._]` replaced by `-` (`postgres:18` is `postgres-18`, `postgres:17` is `postgres-17`); the stamp is `<image>/initdb/v1` and `PgSeed` owns the canonical `initdb` argv. The default `postgres-18` is unchanged, a declared `version` gets its own template, and a stale stamp rebuilds. |
 | `up_plan` `fingerprint`, `Fingerprint`, registry fingerprints, `inputs_predate`, `services_bundled` | Deleted; `up_plan` compares the planned world `head` with `lease.head`. |
 | `BtrfsEngine`, `StoreLayout` | Unchanged primitives; `StoreLayout` owns `snapshots_root()` and the `worlds/`/`templates/` layout. |
 
