@@ -111,7 +111,7 @@ impl Core {
         );
         emit(phases.worlds.finished(
             "collected".to_owned(),
-            &format!("{} gone", worlds.deleted.len()),
+            &format!("{} deleted", worlds.deleted.len()),
             elapsed_ms(worlds_started),
         ));
 

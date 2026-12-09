@@ -424,7 +424,7 @@ A real run converges survivors first, as `drop` does. A dry run never adopts or 
 | `docker pull R` | one `base` | Refresh the remembered digest for `R` and materialize it. |
 | `fork` | world nodes only | Boot the parent's leased image heads, re-keying only service, effect, and world entries; no `Dockerfile` is read and nothing is materialized (§6.5). |
 | `down` / `drop` | nothing | `down` unlinks the lease, so the stopped world's nodes are unmarked: the reconcile `gc` frees the unique ones after the grace window, and `slipfork gc` clears them at once. `drop` destroys the world with its lease. |
-| `gc [--dry-run]` | nothing | Deletes every stopped gone-checkout world as `drop` would, then sweeps every node no running world uses at zero grace (see "The `slipfork gc` verb"). |
+| `gc [--dry-run]` | nothing | Deletes each stopped gone-checkout world that `drop` would delete, keeping the rest with a reason, then sweeps every node no running world uses at zero grace (see "The `slipfork gc` verb"). |
 
 `up --no-cache` and `docker build --no-cache` reconcile with `Cache::Cold`. Every entry point runs in `__daemon`, which streams the same `plan`/`started`/`finished` frames as before; `__supervise` and the `docker` CLI never construct a builder.
 

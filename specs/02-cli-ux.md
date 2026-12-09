@@ -218,35 +218,57 @@ A failed `fork` rolls back atomically: it stops its supervisor and pods and drop
 
 `drop` is a single-node splice: in `salut ← bonjour ← test1`, dropping `bonjour` re-parents `salut` onto `test1` in the same transaction, so the next `ps` reads `salut ← test1`, `merci ← salut ← test1` keeps serving `200 OK`, and only `bonjour`'s subvolumes are destroyed.
 
-### `gc`: sweep every gone-checkout world and the unused image cache
+### `gc`: sweep gone-checkout worlds and the unused image cache
 
 `slipfork gc [--dry-run]` is `drop` in bulk plus a cache sweep, so one command clears what a deleted checkout left behind (the `! checkout missing` rows of §3).
+
+Captured from a real run of the shipped binary (the `gc_live` journey, plain output with `NO_COLOR` set):
 
 ```text
 $ slipfork gc --dry-run
 • would delete worlds (2)
-  ○ feat-auth   fork  ~/demo/.forks/feat-auth  checkout missing
-  ○ old-demo    root  ~/old-demo               checkout missing, 1 fork
-• would clear image nodes (14)
-  #3f9c21a07b44  step
-  …
+  ○ sf7c7c2d7bg  root  /var/lib/slipfork/sfffb02-7c7c2d7b/work/sf7c7c2d7bg               checkout missing
+  ○ spare        fork  /var/lib/slipfork/sfffb02-7c7c2d7b/work/sf7c7c2d7bk/.forks/spare  checkout missing
+• would clear image nodes (10)
+  #1d72e530fd7b  step
+  #1ef35df47e5d  step
+  #2b9e0b5913d5  image
+  #64f7b05c27a8  step
+  #786a5f9cfcd1  step
+  #a736db90711d  image
+  #a9b0900c06d5  step
+  #b788b53e9fb6  image
+  #d432aa175754  image
+  #da828d92ad86  image
 • would restart cold (1)
-  ○ api-old     root  ~/api-old                stopped, its image nodes are cleared
-• kept (1)
-  ● api  running
-✓ Dry run: 2 worlds and 14 image nodes would go; nothing was changed
+  ○ sf7c7c2d7bs  root  /var/lib/slipfork/sfffb02-7c7c2d7b/work/sf7c7c2d7bs  stopped, its image nodes are cleared
+• kept (2)
+  ● sf7c7c2d7bb  fork-active
+  ● sf7c7c2d7bk  running
+✓ Dry run: 2 worlds and 10 image nodes would go; nothing was changed
   next: slipfork gc
 
 $ slipfork gc
-✓ [1/2] worlds  deleted 2 (3 rows, forks and data)  0.9s
-✓ [2/2] nodes   cleared 14  0.4s
-✓ Collected 2 worlds and 14 image nodes
+✓ [1/2] worlds  gone checkouts  done  2 deleted  17ms
+✓ [2/2] nodes   image cache     done  10 cleared  160ms
+• kept (2)
+  ● sf7c7c2d7bb  fork-active
+  ● sf7c7c2d7bk  running
+✓ Collected 2 worlds and 10 image nodes
+
+$ slipfork gc
+✓ [1/2] worlds  gone checkouts  done  0 deleted  <1ms
+✓ [2/2] nodes   image cache     done  0 cleared  1ms
+• kept (2)
+  ● sf7c7c2d7bb  fork-active
+  ● sf7c7c2d7bk  running
+✓ Nothing to collect
 ```
 
 !!! warning "`gc` deletes data and never asks"
     Run `slipfork gc --dry-run` first: it is the only safety valve, because `gc` never prompts, on a TTY or not.
 
-**Worlds.** `gc` deletes the data, pods and ledger rows of every stopped (or broken) fork or root whose checkout is gone, by the same code and the same refusals as `drop`.
+**Worlds.** `gc` deletes the data, pods and ledger rows of each stopped (or broken) fork or root whose checkout is gone and that no refusal keeps, by the same code and the same refusals as `drop`. Each world it keeps is listed under `kept` with its reason, and the run goes on with the rest.
 
 - **Never touched:** a running world, a root with an active fork or a fork whose checkout still exists, a fork whose checkout lives outside its gone root, and a family on an unusable store (not Btrfs, unreadable, or its disk unmounted). Each is listed under `kept` with its reason, and `gc` goes on with the rest.
 - **Not `drop`'s job:** a root or fork that still has a checkout is never a candidate, so `gc` has no `-f` and never discards uncommitted work.
@@ -257,13 +279,17 @@ $ slipfork gc
 !!! info "A stopped world with a checkout restarts cold"
     `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
 
-**Rows.** Every phase streams as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. `--dry-run` prints no `[step/total]` rows: it lists worlds and image nodes in two separate sections, then `kept`, then one `✓ Dry run:` verdict, and touches no row, subvolume, pod directory, lease or node.
+**Rows.** A real run streams each phase as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. Each phase row is the shared boot row: its state is `done` and its detail counts what it did (`2 deleted`, `10 cleared`).
+
+A real run then prints the `kept` lines and its verdict; the per-world and per-node lists are a dry-run preview only.
+
+`--dry-run` prints no `[step/total]` rows. It lists worlds, then image nodes (the first 20, then `… and N more`), then `cold`, then `kept`, then one `✓ Dry run:` verdict, and it touches no row, subvolume, pod directory, lease or node.
 
 **Output rules.**
 
 - **No colour off a TTY:** `NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[`; `running` is green, `checkout missing` yellow, node keys are the dimmed 12-char digest, and the table widths are measured from the visible text.
-- **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`.
-- **`--json`:** pure JSON, no ANSI, `{"dry_run":bool,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}],"nodes":[{"key","kind"}],"cold":[{"world","kind":"root"|"fork","checkout"}],"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"elapsed_ms":N}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
+- **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`; any `kept` lines still print above it.
+- **`--json`:** pure JSON, no ANSI, `{"cold":[{"world","kind":"root"|"fork","checkout"}],"dry_run":bool,"elapsed_ms":N,"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes":[{"key","kind"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}]}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
 - **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
 - **Remedies:** a store refusal prints one `next:` line per `drop`; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
 
@@ -315,7 +341,7 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | `slipfork up [TARGET] [--no-cache]` | Boot the project, `<project>/.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
 | `slipfork down [TARGET]` | Stop the project's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` or `gc` deletes it) |
 | `slipfork drop <root>` | Delete a root whose checkout is gone, with its forks, Btrfs data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
-| `slipfork gc [--dry-run]` | Delete every stopped gone-checkout world as `drop` would, then clear image nodes no running world uses (§5); `--dry-run` lists both and changes nothing |
+| `slipfork gc [--dry-run]` | Delete each stopped gone-checkout world that `drop` would delete, keeping the rest with a reason, then clear image nodes no running world uses (§5); `--dry-run` lists both and changes nothing |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service of the project's world through the append-only status line |
 | `slipfork logs [-f] [-a] [-t] [--since <ms>] [--until <ms>] [--last <N>] [targets]...` | Services by default; `-a` adds images and resources; several targets merge in timestamp order; `--last N` tails rendered lines and `-f` implies 20 unless explicit |
 | `slipfork logs -r [<id>\|last\|failed]` | Replay one catalog run (`#<id>` accepted) with local wall-clock rows, `│`/`┃` gutters, and one verdict; bare `-r` means `failed` |

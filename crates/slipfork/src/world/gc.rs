@@ -146,13 +146,10 @@ pub(crate) fn render_gc(reply: &Value, dry_run: bool, palette: Palette) -> Vec<S
     let kept = array(reply, "kept");
     let mut lines = Vec::new();
 
-    if !worlds.is_empty() {
-        let heading = if dry_run {
-            "would delete worlds"
-        } else {
-            "deleted worlds"
-        };
-        lines.push(format!("• {heading} ({})", worlds.len()));
+    // The per-world, per-node, and `cold` lists are the dry run's preview. A real run reports its
+    // phase rows, the `kept` lines, and the verdict only.
+    if dry_run && !worlds.is_empty() {
+        lines.push(format!("• would delete worlds ({})", worlds.len()));
         let rows: Vec<Vec<Cell>> = worlds
             .iter()
             .map(|world| {
@@ -180,13 +177,8 @@ pub(crate) fn render_gc(reply: &Value, dry_run: bool, palette: Palette) -> Vec<S
         lines.extend(table(&rows).into_iter().map(|line| format!("  {line}")));
     }
 
-    if !nodes.is_empty() {
-        let heading = if dry_run {
-            "would clear image nodes"
-        } else {
-            "cleared image nodes"
-        };
-        lines.push(format!("• {heading} ({})", nodes.len()));
+    if dry_run && !nodes.is_empty() {
+        lines.push(format!("• would clear image nodes ({})", nodes.len()));
         let rows: Vec<Vec<Cell>> = nodes
             .iter()
             .take(NODE_LIST_LIMIT)
@@ -204,13 +196,8 @@ pub(crate) fn render_gc(reply: &Value, dry_run: bool, palette: Palette) -> Vec<S
         }
     }
 
-    if !cold.is_empty() {
-        let heading = if dry_run {
-            "would restart cold"
-        } else {
-            "will restart cold"
-        };
-        lines.push(format!("• {heading} ({})", cold.len()));
+    if dry_run && !cold.is_empty() {
+        lines.push(format!("• would restart cold ({})", cold.len()));
         let rows: Vec<Vec<Cell>> = cold
             .iter()
             .map(|world| {

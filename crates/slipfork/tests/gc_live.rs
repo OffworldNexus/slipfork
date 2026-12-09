@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
@@ -120,6 +120,18 @@ fn failed_run_log(root: &Path, cwd: &Path, boot: &str) -> String {
         }
     }
     out
+}
+
+/// Prints one captured invocation under a label: the command, its exit code, and both streams,
+/// so `--nocapture` shows exactly what the shipped binary printed.
+fn show(label: &str, args: &[&str], output: &Output) {
+    eprintln!("=== {label}");
+    eprintln!("$ slipfork {}", args.join(" "));
+    eprintln!("exit {}", output.status.code().unwrap_or(-1));
+    eprintln!("--- stdout");
+    eprintln!("{}", String::from_utf8_lossy(&output.stdout).trim_end());
+    eprintln!("--- stderr");
+    eprintln!("{}", String::from_utf8_lossy(&output.stderr).trim_end());
 }
 
 /// Whether `status --json` lists `name`.
@@ -269,6 +281,7 @@ fn gc_dry_runs_then_collects_what_gone_checkouts_left() {
 
     // Phase 1: a dry run lists both sections and changes nothing, byte for byte.
     let dry = run(&root, &keep_dir, &["gc", "--dry-run"]);
+    show("gc --dry-run", &["gc", "--dry-run"], &dry);
     let out = text(&dry);
     assert_eq!(dry.status.code(), Some(0), "{out}");
     assert!(out.contains("would delete worlds (2)"), "{out}");
@@ -299,6 +312,11 @@ fn gc_dry_runs_then_collects_what_gone_checkouts_left() {
 
     // `--json` is one pure object: the same decisions, no progress rows, no escapes.
     let json_run = run(&root, &keep_dir, &["gc", "--dry-run", "--json"]);
+    show(
+        "gc --dry-run --json",
+        &["gc", "--dry-run", "--json"],
+        &json_run,
+    );
     assert_eq!(json_run.status.code(), Some(0), "{}", text(&json_run));
     let reply: Value = serde_json::from_slice(&json_run.stdout)
         .expect("`gc --dry-run --json` is exactly one JSON object");
@@ -352,6 +370,7 @@ fn gc_dry_runs_then_collects_what_gone_checkouts_left() {
 
     // Phase 2: the real run deletes the gone worlds, clears unused nodes, and keeps the rest.
     let gc = run(&root, &keep_dir, &["gc"]);
+    show("gc (real run)", &["gc"], &gc);
     let out = text(&gc);
     assert_eq!(gc.status.code(), Some(0), "{out}");
     assert!(out.contains("✓ Collected 2 worlds and"), "{out}");
@@ -376,9 +395,26 @@ fn gc_dry_runs_then_collects_what_gone_checkouts_left() {
     // not name (a failed build's prefix stays warm for the reconcile grace), so the restart comes
     // after this run.
     let again = run(&root, &keep_dir, &["gc"]);
+    show("gc (second run)", &["gc"], &again);
     let out = text(&again);
     assert_eq!(again.status.code(), Some(0), "{out}");
     assert!(out.contains("✓ Nothing to collect"), "{out}");
+
+    // The same real run as JSON: nothing is left, so the arrays are empty and nothing changes.
+    let last = run(&root, &keep_dir, &["gc", "--json"]);
+    show("gc --json (real run)", &["gc", "--json"], &last);
+    assert_eq!(last.status.code(), Some(0), "{}", text(&last));
+    let last_reply: Value =
+        serde_json::from_slice(&last.stdout).expect("`gc --json` is one object");
+    assert_eq!(last_reply["dry_run"], json!(false), "{last_reply}");
+    assert!(
+        last_reply["worlds"].as_array().is_some_and(Vec::is_empty),
+        "{last_reply}"
+    );
+    assert!(
+        last_reply["nodes"].as_array().is_some_and(Vec::is_empty),
+        "{last_reply}"
+    );
 
     // The stopped world with its checkout restarts cold: its next `up` rebuilds the node.
     let up = run(&root, &stop_dir, &["up"]);
