@@ -173,7 +173,8 @@ fn a_registered_fork_with_a_row_is_left_alone_by_converge() {
 }
 
 /// A fork row left `creating` over a checkout with uncommitted work keeps both: converge marks
-/// it broken for `drop` instead of rolling the checkout and its row away.
+/// it broken, and the next round of the same converge settles it `stopped`, instead of rolling the checkout and its row
+/// away.
 #[test]
 fn a_fork_left_creating_over_its_checkout_keeps_the_checkout_and_row() {
     let _lab = lab();
@@ -194,6 +195,17 @@ fn a_fork_left_creating_over_its_checkout_keeps_the_checkout_and_row() {
         named_rows(&scratch.state(), "feat--hello").len(),
         1,
         "the fork row survives for `drop`"
+    );
+    let state = rows(&scratch.state())
+        .worlds
+        .into_iter()
+        .find(|row| row.world_name == "feat--hello")
+        .expect("the fork row")
+        .state;
+    assert_eq!(
+        state,
+        WorldState::Stopped,
+        "the fork settles stopped with its work kept; `broken` is only the first round"
     );
 }
 
