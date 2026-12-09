@@ -48,9 +48,9 @@ The checkout's own `.venv` is masked the same way: in a dev world the pod's env 
 
 The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` or `@bun` install in a dev world syncs into its own `envs/<world>/<image>.node[.<lockdir>]` subvolume, bound read-write in every pod of that image (setup, services, hooks, `exec`, one-offs) at one path per place the live context shows: the overlaid `WORKDIR`, every whole-context `COPY`/`ADD` destination, and `/project/<lockdir>/node_modules` under the checkout.
 
-A root context with `WORKDIR /app` and `COPY . /srv/copy` gets `/app/<lockdir>/node_modules`, `/srv/copy/<lockdir>/node_modules` and `/project/<lockdir>/node_modules`.
+A root context with `WORKDIR /app` and a nested `COPY . /app/src` gets `/app/<lockdir>/node_modules`, `/app/src/<lockdir>/node_modules` and `/project/<lockdir>/node_modules`. When the stage's last whole-context `COPY` lands outside the `WORKDIR` (for example `COPY . /srv/copy`), that destination gets its own `/srv/copy/<lockdir>/node_modules` the same way.
 
-Each bind sits above the overlay or checkout bind it covers, and every one shares the same world env, so a pod sees its own tree wherever it looks while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting.
+Each bind sits above the overlay or checkout bind it covers, and every one shares the same world env, so a pod sees its own tree wherever it looks while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting. A workspace root's packages keep their own `node_modules` beside the host's, which no bind covers, so `up` refuses that install with a `next:` line instead.
 
 The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
 
@@ -237,7 +237,7 @@ Under the built-in `dev` feature the runtime overlays `<project>/<build context>
 
 A root-context build keeps the checkout bind (the `/project` bind of the checkout) under a `WORKDIR` already at `/project`. A subfolder context is overlaid at its `WORKDIR` unless that is its own `/project/<context>` or beneath it, so `/project` shows the context's files, not the whole checkout.
 
-That overlay hides the checkout bind at the same path, and the overlays are listed after the checkout bind so they stack on top of it.
+That overlay hides the checkout bind at the same path, and the overlays are listed after the checkout bind so they stack on top of it. A pod path resolves against the longest overlay that contains it, so a nested destination such as `/app/src` under `/app` shows the context root, never its `src/`.
 
 A stage whose effective `WORKDIR` is still `/` refuses the `dev` boot before any pod starts (one line + `next:`), because the rootfs root is never overlaid. A build context outside the checkout, or a node install above a hidden context, refuses the same way.
 

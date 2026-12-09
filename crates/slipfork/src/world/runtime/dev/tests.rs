@@ -1,3 +1,5 @@
+//! Pure path mappings of the dev mount, including #230's longest-overlay resolution.
+
 use std::path::{Path, PathBuf};
 
 use std::fs;
@@ -309,6 +311,30 @@ fn a_pod_path_maps_to_the_context_it_shows_or_the_checkout_beneath_it() {
         Some(PathBuf::from("/var/tmp/demo/front")),
         "a non-dev world still maps the checkout bind"
     );
+}
+
+/// #230: a pod path under nested overlays resolves through the longest overlay that holds it, never
+/// the first one listed. `WORKDIR /app` with `COPY . /app/src` backs the same context twice, so
+/// `/app/src/x` is `<context>/x`, and `/app/srcx` is a sibling of `/app/src`, not beneath it.
+#[test]
+fn a_pod_path_under_nested_overlays_resolves_through_the_longest_overlay() {
+    let project = Path::new("/var/tmp/demo");
+    let outer_first = mount("/app", "", "/var/tmp/demo", &["/app", "/app/src"]);
+    let inner_first = mount("/app", "", "/var/tmp/demo", &["/app/src", "/app"]);
+    for dev in [&outer_first, &inner_first] {
+        for (pod, host) in [
+            ("/app/src/x", "/var/tmp/demo/x"),
+            ("/app/y", "/var/tmp/demo/y"),
+            ("/app/srcx", "/var/tmp/demo/srcx"),
+        ] {
+            assert_eq!(
+                host_path(Some(dev), project, pod),
+                Some(PathBuf::from(host)),
+                "overlays {:?}: `{pod}` must resolve to `{host}`",
+                dev.overlays
+            );
+        }
+    }
 }
 
 /// A build context is a normalized descendant of the checkout or it is not mounted at all.

@@ -36,6 +36,17 @@ pub(super) struct DevMount {
 }
 
 impl DevMount {
+    /// The part of `pod` beneath the overlay that holds it, `None` when no overlay does. Nested
+    /// overlays back the same context, so the longest destination holding `pod` wins: `/app/src/x`
+    /// under `/app` and `/app/src` is the context's `x`, never its `src/x`.
+    fn overlay_remainder<'a>(&self, pod: &'a str) -> Option<&'a str> {
+        self.overlays
+            .iter()
+            .filter_map(|dest| strip_dir(pod, dest).map(|inside| (dest.len(), inside)))
+            .max_by_key(|&(len, _)| len)
+            .map(|(_, inside)| inside)
+    }
+
     /// The pod path the checkout bind shows this context at when no overlay covers it.
     fn exposed(&self) -> String {
         exposed_at(&self.context_rel)
@@ -205,11 +216,13 @@ fn mount_point_present(point: &Path) -> Result<bool, String> {
 }
 
 /// The host directory a pod path resolves to, when this pod has one. An overlay backs its
-/// destination and everything beneath it with the live context (a root context's overlays sit beside
-/// `/project`, never over it); the checkout bind backs `/project` for the rest.
+/// destination and everything beneath it with the live context, resolved through the longest overlay
+/// that holds the path so a nested destination never maps to its parent's directory (#230). A root
+/// context's overlays sit beside `/project`, never over it; the checkout bind backs `/project` for
+/// the rest.
 pub(super) fn host_path(dev: Option<&DevMount>, project: &Path, pod: &str) -> Option<PathBuf> {
     if let Some(mount) = dev
-        && let Some(inside) = mount.overlays.iter().find_map(|dest| strip_dir(pod, dest))
+        && let Some(inside) = mount.overlay_remainder(pod)
     {
         return Some(under(&mount.context, inside));
     }

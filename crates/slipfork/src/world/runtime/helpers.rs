@@ -190,8 +190,10 @@ fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf
     {
         return Some(roots.env.join(rest));
     }
-    let rest = strip_dir(container_path, roots.workdir)?;
-    host_path(roots.dev, roots.project, roots.workdir).map(|dir| dir.join(rest))
+    // Only paths under the WORKDIR reach the live context here; `host_path` then resolves the longest
+    // overlay, so a nested destination (#230) never maps to its parent's directory.
+    strip_dir(container_path, roots.workdir)?;
+    host_path(roots.dev, roots.project, container_path)
 }
 
 /// The shebang interpreter of `shim` when the image cannot run it, so a missing interpreter is

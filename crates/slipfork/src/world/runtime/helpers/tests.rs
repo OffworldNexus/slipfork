@@ -122,6 +122,36 @@ fn path_of(launch: &ServiceLaunch) -> String {
         .expect("resolved launch carries PATH")
 }
 
+/// #230: `host_backing` resolves a path under a nested overlay through the longest overlay, so a
+/// container path under `/app/src` backs the context root's own file, never `src/` beneath it.
+#[test]
+fn host_backing_resolves_a_nested_overlay_to_the_context_root() {
+    let project = std::path::Path::new("/var/tmp/demo");
+    let dev = super::DevMount {
+        image: "app".to_owned(),
+        workdir: "/app".to_owned(),
+        context: std::path::PathBuf::from("/var/tmp/demo"),
+        context_rel: String::new(),
+        overlays: vec!["/app".to_owned(), "/app/src".to_owned()],
+    };
+    let roots = LaunchRoots {
+        project,
+        dev: Some(&dev),
+        env: std::path::Path::new("/var/tmp/store/envs/w/app"),
+        workdir: "/app",
+        rootfs: std::path::Path::new("/var/tmp/rootfs"),
+        nodes: &[],
+    };
+    assert_eq!(
+        super::host_backing(&roots, "/app/src/x"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/x"))
+    );
+    assert_eq!(
+        super::host_backing(&roots, "/app/y"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/y"))
+    );
+}
+
 #[test]
 fn merge_path_prefers_a_declared_forkfile_path_then_the_image_path() {
     let declared = vec![PodEnv::new("PATH", "/declared/bin")];
