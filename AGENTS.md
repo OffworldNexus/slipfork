@@ -155,6 +155,7 @@ and the recurring dead-code / owner-intent curation pass.
   to its workers, and before reporting the lead runs
   `git -C /home/remy/offworld-nexus/slipfork status --short`, which must print **nothing**; any
   line means an agent wrote outside its worktree: revert it (or ask the conductor to) and report it.
+- **Lab VM gate (`tools/do_vm.py`):** `sync`, `test`, `ssh`, `reap` and `run-synced` take the exclusive lab VM gate (`/var/tmp/slipfork-vm-gate.lock`, overridable with `SLIPFORK_VM_GATE_LOCK`) themselves, so no wrapper `flock` is needed; an explicit `flock` on that same file around `tools/do_vm.py` is optional and safe. `run-synced -- <command>` does one sync and one command under one hold; `sync` restarts `slipfork.service`, so run one sync per hold and never hold the gate idle.
 - **Shell Discipline (permissions are checked per command):** A `Permission denied: shell` error
   names one denied subcommand, never "the shell": split the call and retry the parts separately,
   then report the exact denied command. Run each `git commit`, `git push`, `gh pr ...` and

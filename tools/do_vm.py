@@ -33,6 +33,7 @@ keeps it unless `--delete-volume` is given.
   tools/do_vm.py sync
   tools/do_vm.py test    [--identity PATH ...]
   tools/do_vm.py ssh     [--identity PATH ...] [-- <remote command> ...]
+  tools/do_vm.py run-synced [--identity PATH ...] -- <command> ...
   tools/do_vm.py down    [--yes] [--delete-volume]
   tools/do_vm.py reap    [--older-than HOURS] [--max N] [--apply] [--identity PATH ...]
 
@@ -45,6 +46,10 @@ owned by the `slipfork` user; it is a real directory (a symlink is reported and 
 mount point and no mount under it; and no process has it open or as its cwd or root. At most `--max`
 entries (default 50) are removed per run, oldest first. The store `.slipfork-store`, the ready marker,
 `.live` and `home-slipfork` are never touched, and `/mnt` loop mounts are only reported, never unmounted.
+
+The lab VM gate is an exclusive `flock` on `/var/tmp/slipfork-vm-gate.lock` (`SLIPFORK_VM_GATE_LOCK` overrides the path). `sync`, `test`, `ssh`, `reap` and `run-synced` hold it for their whole run, while `up`, `down` and `status` do not; `SLIPFORK_VM_GATE_HELD=1` says the caller already holds it, and `SLIPFORK_VM_GATE_TIMEOUT` (seconds, default 3600) bounds the wait.
+
+`run-synced -- <command>` takes the gate once, runs one `sync`, then runs the command on the VM in the owner envelope under that same hold. `sync` restarts `slipfork.service`: one sync per hold, and never hold the gate idle.
 
 `sync` is also the install step: it refreshes `support/demo` at `/home/slipfork/demo` from the
 tracked template and commits `sync <short-rev>` on every run (a tree without that template skips

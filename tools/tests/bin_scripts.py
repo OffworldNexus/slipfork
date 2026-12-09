@@ -242,6 +242,9 @@ if "cargo test -p " in remote:
         # The suite "runs" as a real shell process; the test decides its exit status by writing it.
         sys.exit(subprocess.run(["sh", str(script)], check=False).returncode)
     sys.exit(0)
+if "HOME=/var/lib/slipfork/root-home" in remote and "-t" not in argv:
+    # The owner envelope runs for real, so a forwarded command's exit status reaches the caller.
+    sys.exit(subprocess.run(["bash", "-c", remote], stdin=subprocess.DEVNULL, check=False).returncode)
 sys.exit(0)
 """
 )

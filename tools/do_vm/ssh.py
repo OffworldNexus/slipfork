@@ -196,7 +196,9 @@ def poll_or_raise(
 
 def wait_ssh(droplet: Droplet, known_hosts: Path, identity: Identity) -> None:
     poll_or_raise(
-        lambda: run_process(ssh_argv(droplet, known_hosts, identity, "true"), check=False),
+        lambda: run_process(
+            ssh_argv(droplet, known_hosts, identity, "true"), check=False
+        ),
         droplet=droplet,
         known_hosts=known_hosts,
         timeout_seconds=SSH_WAIT_TIMEOUT_SECONDS,
@@ -252,3 +254,22 @@ def owner_shell_envelope() -> str:
         "exit 1; }; "
         "exec bash --noprofile --norc"
     )
+
+
+def forwarded_command(remote: list[str]) -> list[str]:
+    """The operands after the `--` separator that argparse keeps in a REMAINDER list."""
+    return list(remote[1:]) if remote[:1] == ["--"] else list(remote)
+
+
+def owner_command_argv(
+    droplet: Droplet,
+    known_hosts: Path,
+    identity: Identity,
+    forwarded: list[str],
+) -> list[str]:
+    """Non-interactive `ssh` argv that runs `forwarded` in the owner envelope.
+
+    The one builder for `ssh -- <command>` and `run-synced`, so both reach the VM the same way.
+    """
+    remote = owner_envelope(" ".join(shlex.quote(arg) for arg in forwarded))
+    return ssh_argv(droplet, known_hosts, identity, remote, batch=False)

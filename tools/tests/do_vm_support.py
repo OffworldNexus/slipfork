@@ -386,6 +386,7 @@ class HarnessCase(unittest.TestCase):
         tmp_path = self.tmp_path
         monkeypatch = self.monkeypatch
 
+        self.gate_lock = tmp_path / "vm-gate.lock"
         root = tmp_path / "repo"
         root.mkdir()
         _git_init(root)
@@ -415,6 +416,10 @@ class HarnessCase(unittest.TestCase):
             "SCRIPT_STATE_DIR": str(state),
             "SCRIPT_DOCTL_LOG": str(doctl_log),
             "SCRIPT_SSH_LOG": str(ssh_log),
+            # A per-test lock file: the in-process suites never contend with a lead's live gate.
+            "SLIPFORK_VM_GATE_LOCK": str(self.gate_lock),
+            "SLIPFORK_VM_GATE_HELD": "",
+            "SLIPFORK_VM_GATE_TIMEOUT": "5",
         }.items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(root)
