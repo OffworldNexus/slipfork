@@ -75,7 +75,7 @@ pub use control::{
     S3WorldConfig, Stream, configure_s3, decode_init_frame, decode_request, encode, launch_pod,
     list_pods, run_once,
 };
-pub use engine::BtrfsEngine;
+pub use engine::{BtrfsEngine, DropFault};
 pub use error::{Error, NameKind, Result};
 pub use fdpass::{PAYLOAD_CAP, recv_fd, send_fd};
 pub use identity::{Account, Identity, IdentityError};

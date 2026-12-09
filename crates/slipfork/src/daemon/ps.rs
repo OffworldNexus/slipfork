@@ -243,6 +243,9 @@ pub enum PsWorldState {
     Stopped,
     /// The ledger and disk disagree; `problem` is the only honest row.
     Broken,
+    /// A fork a crashed `drop` or `gc` left mid-delete: never `Live`, and `drop <fork>` or `gc`
+    /// finishes it. It prints as one grey row with no sub-rows.
+    Deleting,
 }
 
 /// One service, image, or backing resource row.

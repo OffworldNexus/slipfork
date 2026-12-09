@@ -28,7 +28,7 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 | Failure / refusal | `31` (red) | `✗`, `!`, `error:`, `failed`, `failed at i/n`, `refused` |
 | Keywords | `35` / `38;5;132` | Outer verbs (`image`, `setup`, `start`, `hook`, `RUN`) / inner Dockerfile steps (`from`, `copy`, `run`) |
 | Links & remedies | `1;4;36` / `36` | Primary `.localhost` URLs (`1;4;36`) / copyable `next:` commands (`36`) |
-| Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│`, `database` child names (§3) |
+| Grey (`meta`) | `38;5;244` (never `2`) | `[i/n]`, `n/N`, timings, clocks, paths, `#run_id`, 12-char `sha256:` digests, `•`, `○`, stdout `│`, `database` child names (§3), the `deleting` state word (§3) |
 | Redacted (`redacted`) | `38;5;98` (never `2`) | The masked `[REDACTED]` value of a set secret in `slipfork secret list` and `slipfork env`; a value revealed with `--reveal` is plain bold |
 
 The `redacted` role is its own violet so a masked secret never reads as a warning (`33` yellow) or as receded metadata (`38;5;244` grey), and its contrast (`#875fd7`) is about 4.65:1 on black and 4.52:1 on white, clearing the 4.5:1 text threshold on both. Like every role it emits zero escapes under `NO_COLOR`, `TERM=dumb`, a non-TTY pipe, and `--json`.
@@ -128,7 +128,7 @@ A child row is only the database name, never a state word, live or stopped.
 
 `valkey` and `s3` resources print no child row, because they are addressed by their own id. Child rows emit zero escapes under `NO_COLOR`, a non-TTY pipe, and `--json`.
 
-A non-default route mode is the only suffix: `(strip-prefix)`, `(rewrite /v1)` or `(exact)`. `support` holds workers and resources; `--json` keeps `state` (`live`/`stopped`/`broken`), `port`, `started_at_ms`, `url`, `routes` (each `{prefix, port, mode, domain?}`), `orphaned` and `lineage` (immediate parent first, root last). Each postgres entry in `services[]` carries `databases`, an array of the same names in declared order, omitted when empty, for live and stopped rows alike.
+A non-default route mode is the only suffix: `(strip-prefix)`, `(rewrite /v1)` or `(exact)`. `support` holds workers and resources; `--json` keeps `state` (`live`/`stopped`/`broken`/`deleting`), `port`, `started_at_ms`, `url`, `routes` (each `{prefix, port, mode, domain?}`), `orphaned` and `lineage` (immediate parent first, root last). Each postgres entry in `services[]` carries `databases`, an array of the same names in declared order, omitted when empty, for live and stopped rows alike.
 
 Every fork is a ledger row: a stopped fork prints as a `○` row exactly like a stopped root, and a running one as a `●` header with the grey (`meta`) `← parent ← root` suffix. Dropping a parent re-parents its forks, so the next `ps` reads `salut ← test1`:
 
@@ -168,6 +168,7 @@ When state cannot be honest, `ps` prints the `○` or `!` row for it instead of 
 
 | Situation | Row |
 | :--- | :--- |
+| Fork a crashed `drop` or `gc` left mid-delete | one grey `○ <fork>  ~/demo/.forks/<fork>  deleting` row with no sub-rows and no `!` line; `slipfork drop <fork>` or `slipfork gc` finishes it, and `up` or `fork` refuses it with `next: slipfork drop <fork>` |
 | Stopped fork still on disk | neutral `○ <fork>  ~/demo/.forks/<fork>  stopped`, then its stopped postgres subtree when declared |
 | Stopped root world still on disk | neutral `○ <world>  ~/<world>  stopped`, then its stopped postgres subtree when declared (its `.forks` family stays visible) |
 | Fork checkout vanished | `! checkout missing — run \`slipfork drop <fork>\`, or run \`slipfork gc\` to delete the gone-checkout worlds it can (preview with \`--dry-run\`)` |
@@ -283,7 +284,7 @@ $ slipfork gc
 !!! warning "`gc` deletes data and never asks"
     Run `slipfork gc --dry-run` first: it is the only safety valve, because `gc` never prompts, on a TTY or not.
 
-**Worlds.** `gc` deletes the data, pods and ledger rows of each stopped (or broken) fork or root whose checkout is gone and that no refusal keeps, by the same code and the same refusals as `drop`. Each world it keeps is listed under `kept` with its reason, and the run goes on with the rest.
+**Worlds.** `gc` deletes the data, pods and ledger rows of each stopped (or broken) fork or root whose checkout is gone and that no refusal keeps, by the same code and the same refusals as `drop`. It also finishes each fork a crashed `drop` left `deleting`, even while that fork's clean checkout remains; a dirty checkout is kept with reason `dirty-fork`, never discarded. Each world it keeps is listed under `kept` with its reason, and the run goes on with the rest.
 
 - **Never touched:** a running world, a root with an active fork or a fork whose checkout still exists, a fork whose checkout lives outside its gone root, and a family on an unusable store (not Btrfs, unreadable, or its disk unmounted). Each is listed under `kept` with its reason, and `gc` goes on with the rest.
 - **Not `drop`'s job:** a root or fork that still has a checkout is never a candidate, so `gc` has no `-f` and never discards uncommitted work.

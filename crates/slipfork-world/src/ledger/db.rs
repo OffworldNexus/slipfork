@@ -12,7 +12,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sea_orm::sea_query::Expr;
 use sea_orm::sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
@@ -37,6 +36,7 @@ pub const LEGACY_WORLDS_JSON: &str = "worlds.json";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod adopt;
+mod deleting;
 mod family;
 mod support;
 
@@ -331,43 +331,6 @@ impl StateDb {
                 Err(DbErr::RecordNotUpdated) => Err(LedgerError::UnknownRow { id }),
                 Err(error) => Err(LedgerError::db(error)),
             }
-        })
-    }
-
-    /// The single delete path: splice children, then delete the `worlds` row (fork cascades).
-    pub(crate) fn delete_fork_row(&self, id: i64) -> LedgerResult<()> {
-        let conn = self.writer_conn()?;
-        self.run(async {
-            let tx = conn.begin().await.map_err(LedgerError::db)?;
-            let Some(fork) = forks::Entity::find_by_id(id)
-                .one(&tx)
-                .await
-                .map_err(LedgerError::db)?
-            else {
-                let world = worlds::Entity::find_by_id(id)
-                    .one(&tx)
-                    .await
-                    .map_err(LedgerError::db)?;
-                tx.rollback().await.map_err(LedgerError::db)?;
-                return match world {
-                    Some(world) => Err(LedgerError::RootRow {
-                        world_name: world.world_name,
-                    }),
-                    None => Err(LedgerError::UnknownRow { id }),
-                };
-            };
-            forks::Entity::update_many()
-                .col_expr(forks::Column::ParentId, Expr::value(fork.parent_id))
-                .filter(forks::Column::ParentId.eq(id))
-                .exec(&tx)
-                .await
-                .map_err(LedgerError::db)?;
-            worlds::Entity::delete_by_id(id)
-                .exec(&tx)
-                .await
-                .map_err(LedgerError::db)?;
-            tx.commit().await.map_err(LedgerError::db)?;
-            Ok(())
         })
     }
 

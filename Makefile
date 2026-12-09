@@ -43,6 +43,7 @@ LIVE_SUITES := \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
 	slipfork/gc_live \
+	slipfork/drop_crash_live \
 	slipfork/critical_oneoff_live \
 	slipfork/cwd_target_live \
 	slipfork/context_overlay_live \

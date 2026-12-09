@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use slipfork_image::RegistryCredentials;
+use slipfork_world::DropFault;
 
 use crate::boot::ColumnSource;
 use crate::mounts;
@@ -38,6 +39,16 @@ pub fn column_source(fallback: usize) -> ColumnSource {
 /// Resolves the one local wall clock for this invocation, reading `$TZ` then `/etc/localtime`.
 pub fn wall_zone() -> WallZone {
     WallZone::from_time_zone(jiff::tz::TimeZone::system())
+}
+
+/// The lab's crash point inside a deletion, named by `SLIPFORK_LAB_DROP_FAULT`.
+///
+/// Only the live lab sets it. An unknown value arms nothing, so a typo can never crash a real run.
+fn drop_fault_from_env() -> Option<DropFault> {
+    match std::env::var("SLIPFORK_LAB_DROP_FAULT").ok()?.as_str() {
+        "abort-after-subvolume" => Some(DropFault::AbortAfterSubvolume),
+        _ => None,
+    }
 }
 
 /// Assembles the injected host environment for this invocation.
@@ -107,6 +118,7 @@ pub fn host(_args: &[OsString], _cwd: &Path, terminal: Terminal) -> Result<HostE
         config_dir,
         registry_credentials,
         store_override: None,
+        drop_fault: drop_fault_from_env(),
     })
 }
 
