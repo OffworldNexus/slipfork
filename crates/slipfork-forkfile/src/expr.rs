@@ -274,6 +274,15 @@ impl EnvRefs {
     }
 }
 
+/// A live `$env.KEY` site: the shell expands it as one word, and it binds the key's value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveEnvRef {
+    /// The referenced key.
+    pub key: String,
+    /// The exact `$env.KEY` source span.
+    pub span: Span,
+}
+
 /// A shell command with `$port` / `$env.KEY` interpolation already parsed.
 #[derive(Debug, Clone)]
 pub struct Command {
@@ -288,6 +297,14 @@ pub struct Command {
 ast_eq!(Command { tool, parts });
 
 impl Command {
+    /// The `$env.KEY` sites that are live references, in source order, each with its span. An
+    /// escaped `\$env.KEY` is plain text and a site inside `env -S` is refused by the checker, so
+    /// neither is listed. This is the single answer every consumer uses.
+    #[must_use]
+    pub fn live_env_refs(&self) -> Vec<LiveEnvRef> {
+        crate::shell_quote::lower(&self.parts).live
+    }
+
     /// Renders the command back to `Forkfile` source text.
     #[must_use]
     pub fn text(&self) -> String {

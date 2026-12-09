@@ -385,7 +385,7 @@ pub(crate) fn command_parts(body: &str, start: Position) -> Vec<CommandPart> {
                     key: key.to_string(),
                     span: Span::new(
                         command_position(start, &body[..index]),
-                        command_position(start, &body[..index + 4 + key.len()]),
+                        command_position(start, &body[..index + 5 + key.len()]),
                     ),
                 });
                 for _ in 0..4 + key.len() {

@@ -301,6 +301,9 @@ fn env_split_site_is_refused_at_check_time_with_a_location_and_one_remedy() {
     let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: env -S \"printf %s $env.K\"\n  }\n}\n";
     let diags = crate::compile(source).expect_err("`$env.K` inside `env -S` is refused");
     assert_eq!(diags.len(), 1, "{diags:?}");
+    let span = diags.items[0].span;
+    assert_eq!(&source[span.start.offset..span.end.offset], "$env.K");
+    assert_eq!(span.end.col, 34, "the refusal span covers all of `$env.K`");
     let rendered = diags.render(source);
     assert!(
         rendered.starts_with("Forkfile:7:28\n    run: env -S \"printf %s $env.K\"\n"),

@@ -98,6 +98,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
   nested `sh -c "…"`, with no word-splitting or re-parsing.
+- The language server no longer treats an escaped `\$env.KEY` or a `$env.KEY` inside `env -S` as
+  an environment reference: go-to and hover skip both, and `env -S` shows the compiler's refusal.
 
 ## [0.2.0] - 2026-11-29
 
