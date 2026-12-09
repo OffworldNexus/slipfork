@@ -43,7 +43,9 @@ against `<base>`: `review-arch`, `review-tests`, `review-ux`.
 
 ```text
 ROLE: you are <implementer|writer|...> for Slipfork issue #<n> "<title>".
-WORKTREE: <absolute path>; CARGO_TARGET_DIR=/var/tmp/<branch>-target. Work only there.
+WORKTREE: <absolute path>; CARGO_TARGET_DIR=/var/tmp/<branch>-target. Work only there: every
+file path you read, edit or pass to a command is absolute under it, never the conductor's main
+checkout (/home/remy/offworld-nexus/slipfork itself).
 GOAL / CONTEXT / PATHS / ACCEPTANCE: <pasted from the issue; workers never run gh>
 ATTEMPT: <n>. <If a fix pass: the consolidated <= 40-line list of genuine defects only>
 SCOPE: touch ONLY the Paths. Write NO RESULT.md.

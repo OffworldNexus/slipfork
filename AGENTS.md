@@ -132,13 +132,28 @@ and the recurring dead-code / owner-intent curation pass.
 - **Git & PR Workflow (skill `git-workflow`):** One epic (or standalone task/bug) = one
   `<issue>-<slug>` branch in its own `.worktrees/<branch>` worktree from `origin/develop` = one PR
   into `develop` (`Closes #<epic>`), a draft while tasks remain and ready after the epic gate. The
-  owner's checkout is never touched. Branch owners commit and push with explicit paths
+  main checkout (`/home/remy/offworld-nexus/slipfork`) is the **conductor's** working directory,
+  not a human's: it stays on `develop`, clean and current, and the conductor never develops in it.
+  Leads, workers, planner, curator, reviewers and the other agents never edit, commit, switch or
+  pull there; they work only in `.worktrees/<branch>` and the scratch locations. Branch owners
+  commit and push with explicit paths
   (`git add -- <explicit files>`): `lead`, `architect`/`strategist`/`curator` on their own branch,
   `conductor` for release PRs or a push a lead was denied. The `conductor` merges green PRs through
   `.opencode/bin/merge-pr` (it refuses drafts, red or pending CI, conflicts and `release/*`).
   `release/<version>` PRs carry only the version bump and dated `CHANGELOG.md`; the owner merges
   them and tags `v<version>` (publishing is tag-driven). Never push to `develop`, force-push, tag,
-  or run `gh pr merge` directly.
+  or run `gh pr merge` directly. The owner is the human who reviews and merges releases through
+  GitHub; they do not use this folder, so nothing is ever "left for the owner" in it.
+- **The conductor's checkout (permissions enforce it):** `edit` is allowed only under
+  `/home/remy/offworld-nexus/slipfork/.worktrees/**`, the gitignored `.opencode/state/**` and the
+  scratch locations (`/tmp/opencode`, the session scratchpad, `/var/tmp`). In that checkout only the
+  conductor may run `git switch develop`, `git pull --ff-only`, `git fetch origin --prune --tags`
+  and `git restore -- <explicit tracked files>`; `checkout --`, `reset --hard`, `clean`, `stash`,
+  `rebase` and `commit --amend` are denied for everyone. Shell writes (`>`, `sed -i`, `cargo`
+  output) are not covered by `edit` rules, so a lead's brief must pass **absolute worktree paths**
+  to its workers, and before reporting the lead runs
+  `git -C /home/remy/offworld-nexus/slipfork status --short`, which must print **nothing**; any
+  line means an agent wrote outside its worktree: revert it (or ask the conductor to) and report it.
 - **Shell Discipline (permissions are checked per command):** A `Permission denied: shell` error
   names one denied subcommand, never "the shell": split the call and retry the parts separately,
   then report the exact denied command. Run each `git commit`, `git push`, `gh pr ...` and

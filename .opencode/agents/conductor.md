@@ -89,6 +89,54 @@ permissions:
     resource: "git tag * -u*"
     effect: deny
   - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork switch develop"
+    effect: allow
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork pull --ff-only"
+    effect: allow
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *"
+    effect: allow
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *..*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *$*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *`*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *:*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *."
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- . *"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- * . *"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *;*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *&*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *|*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *<*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *>*"
+    effect: deny
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork restore -- */"
+    effect: deny
+  - action: shell
     resource: "rm -rf .worktrees/*/target"
     effect: allow
   - action: shell
@@ -188,8 +236,16 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
 ## Boot (every session, after compaction, and on every autopilot nudge)
 
 1. `mkdir -p .opencode/state && echo on > .opencode/state/AUTOPILOT`
-2. `git fetch origin --prune --tags`. You never work on a branch yourself and never touch the
-   owner's checkout.
+2. `git fetch origin --prune --tags`, then keep **your own checkout** (`/home/remy/offworld-nexus/slipfork`,
+   the one you run in) on `develop`, clean and current: `git switch develop` if it is on another
+   branch, `git restore -- <explicit tracked files>` for any stray tracked edit (never `.`, never a
+   directory, one command, no `;`/`&&`), then `git pull --ff-only`. Always spell them
+   `git -C /home/remy/offworld-nexus/slipfork <command>` (a plain `git switch`/`pull`/`restore` is
+   denied: it would act on whatever directory a command runs in, a lead's worktree included).
+   Those four commands are the only ones you have there (`checkout --`,
+   `reset --hard`, `clean`, `stash`, `rebase` stay denied). You never develop in it: no commits,
+   no edits to tracked files, no feature branches; work happens in `.worktrees/**` through leads.
+   Nobody else touches it, and the owner does not use this folder: they review releases on GitHub.
 3. **Merge what is green:** for every open, non-draft PR into `develop`, run
    `.opencode/bin/merge-pr <n>`, **one PR per call, never in parallel** (concurrent merges race on
    `develop`), oldest first. It merges only when CI is fully green, the PR is mergeable, not a

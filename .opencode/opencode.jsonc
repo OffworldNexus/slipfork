@@ -198,6 +198,35 @@
     { "action": "shell", "resource": "git -C * filter-branch*", "effect": "deny" },
     { "action": "shell", "resource": "git -C * update-ref*", "effect": "deny" },
     { "action": "shell", "resource": "git -C * replace*", "effect": "deny" },
+    // The main checkout (/home/remy/offworld-nexus/slipfork) is the conductor's own working directory:
+    // it stays on develop, clean and current, and nobody develops in it. Nobody switches branches
+    // or pulls (the conductor's agent file re-allows exactly `switch develop`, `pull --ff-only`
+    // and `restore -- <files>`), and no `git -C <main checkout>` command changes its tree or index.
+    // Worktrees (.worktrees/*) never match the literal paths below.
+    { "action": "shell", "resource": "git switch*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout*", "effect": "deny" },
+    { "action": "shell", "resource": "git pull*", "effect": "deny" },
+    { "action": "shell", "resource": "git -C * switch*", "effect": "deny" },
+    { "action": "shell", "resource": "git -C * checkout*", "effect": "deny" },
+    { "action": "shell", "resource": "git -C * pull*", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork add *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ add *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork commit *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ commit *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork merge *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ merge *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork cherry-pick *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ cherry-pick *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork revert *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ revert *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork apply *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ apply *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork am *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ am *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork rm *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ rm *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork mv *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *offworld-nexus/slipfork/ mv *", "effect": "deny" },
     { "action": "shell", "resource": "gh pr *", "effect": "deny" },
     { "action": "shell", "resource": "gh pr view*", "effect": "allow" },
     { "action": "shell", "resource": "gh pr list*", "effect": "allow" },
@@ -261,7 +290,8 @@
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/*", "effect": "deny" },
     { "action": "edit", "resource": "~/offworld-nexus/.opencode/skills/offworld-packaging/**", "effect": "deny" },
     // Read-only sibling checkouts the owner points agents at (e.g. how another repo wires its CI).
-    // Editing stays denied everywhere except the slipfork checkout and its `.worktrees/`.
+    // Editing stays denied everywhere except the slipfork `.worktrees/` and its gitignored state dir:
+    // the main checkout itself is the conductor's own working directory (it stays on develop, clean).
     { "action": "external_directory", "resource": "~/niji/*", "effect": "allow" },
     { "action": "external_directory", "resource": "~/niji/**", "effect": "allow" },
     { "action": "external_directory", "resource": "~/offworld-nexus/*", "effect": "allow" },
@@ -270,8 +300,14 @@
     { "action": "edit", "resource": "~/niji/**", "effect": "deny" },
     { "action": "edit", "resource": "~/offworld-nexus/*", "effect": "deny" },
     { "action": "edit", "resource": "~/offworld-nexus/**", "effect": "deny" },
-    { "action": "edit", "resource": "~/offworld-nexus/slipfork/*", "effect": "allow" },
-    { "action": "edit", "resource": "~/offworld-nexus/slipfork/**", "effect": "allow" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/*", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/**", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.worktrees/*", "effect": "allow" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.worktrees/**", "effect": "allow" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.opencode/state/*", "effect": "allow" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.opencode/state/**", "effect": "allow" },
+    // Never through `..` (a worktree path must not climb back into the main checkout).
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/*..*", "effect": "deny" },
     // Scratch: issue/PR/commit bodies under /tmp/opencode or the session scratchpad.
     { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
     { "action": "external_directory", "resource": "/tmp/opencode/**", "effect": "allow" },
