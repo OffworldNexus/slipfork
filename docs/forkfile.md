@@ -251,6 +251,8 @@ An unknown property such as `web.foo` fails at the same place and lists the vali
 
 An `arg` that names `web.host` or `web.url` fails with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
 
+A service declared only under an `on` branch that is off has no process, so an `env` value that reads it fails at `Forkfile:line:col` with `next: declare 'worker' for the active features, or drop the value`. Booting the world and `slipfork env` both refuse. Enabling that branch with `-F +feature` makes the read resolve.
+
 !!! info "A fork reads its own world"
 
     A fork resolves its own world's copy of the service, so `web.url` always points inside that world. `self.url` stays the public `<world>.localhost` URL.
