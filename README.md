@@ -91,6 +91,7 @@ The daily verbs, one line each:
 slipfork up                  # boot the world and print ✓ Ready -> <url>
 slipfork fork feat-auth      # snapshot code and data, boot a fork on its own URL
 slipfork drop feat-auth      # stop the fork and delete its snapshots
+slipfork gc --dry-run        # list what gc would delete; nothing changes
 slipfork status              # one tree of every running world and its forks
 slipfork logs -f api         # stream merged logs, one labelled column per service
 slipfork shell pg            # interactive psql; api is bash, cache is valkey-cli

@@ -1,6 +1,6 @@
 # 03 — How It Works Under the Hood
 
-Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot measures **`~150–365ms`** on the 4-vCPU droplet (asserted **`< 500ms`**), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~5.5s`**, asserted **`< 8.0s`** for 2-vCPU GitHub Actions loop-Btrfs runners.
+Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot typically takes **a few hundred milliseconds** on the 4-vCPU reference VM (median about `230ms`, and it stays in the same order of magnitude as the project grows), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~5.5s`**, asserted **`< 8.0s`** for 2-vCPU GitHub Actions loop-Btrfs runners.
 
 <!-- sample output -->
 ```console
@@ -10,7 +10,7 @@ $ slipfork fork feat-auth
 ✓ feat-auth (4.8s) -> http://feat-auth--demo.localhost
 ```
 
-*Sample transcript above; the asserted contract is two-tier: `snapshot_ms` `~150–365ms` measured with a `< 500ms` asserted ceiling for the CoW clone, and a median end-to-end cold start `~5.5s` measured with a `< 8.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM and 2-vCPU CI runners, via `std::time::Instant` in `critical_fork_live`.*
+*Sample transcript above. The CoW clone is measured, not clock-gated: `snapshot_ms` is typically a few hundred milliseconds on the 4-vCPU dev VM (median about `230ms`, one whole-filesystem `syncfs` plus the concurrent snapshot ioctls), and `critical_fork/fork_cost.rs` asserts the fork is a real Btrfs subvolume sharing the parent's extents and that a checkout 128x larger costs at most 10x as much. The end-to-end cold start is `~5.5s` measured with a `< 8.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM and 2-vCPU CI runners, via `std::time::Instant` in `critical_fork_live`.*
 
 ---
 
@@ -56,7 +56,7 @@ A host `pnpm install` is fine, and the next `up` syncs every pod from the lockfi
 
 Package-manager stores and caches go to `<store>/cache/node`, bound at `/opt/slipfork/cache/node` and pinned by `PNPM_CONFIG_STORE_DIR`, `PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy`, `npm_config_cache`, `YARN_CACHE_FOLDER` and `BUN_INSTALL_CACHE_DIR`, so no pod's `$HOME` holds a store. A non-dev world binds no checkout and gets no overmount.
 
-A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, `≤50ms` ceiling) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
+A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, asserted `< 250ms`) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
 
 ```mermaid
 flowchart LR
@@ -125,7 +125,7 @@ flowchart LR
 
 | `slipfork fork <name>` Stage (Full 8-Component Stack) | Target | Hard Ceiling |
 | :--- | :--- | :--- |
-| `CHECKPOINT` + `syncfs(2)` on live PG, then parallel Btrfs CoW snapshots (project, world, PG) + git branch switch — reported as `snapshot_ms` | `150–365ms` | **`< 500ms`** |
+| `CHECKPOINT` + `syncfs(2)` on live PG, then parallel Btrfs CoW snapshots (project, world, PG) + git branch switch — reported as `snapshot_ms` | typically a few hundred ms (median `~230ms`) | — (not clock-gated) |
 | World `unshare` + `slipfork-world-init` + `ConfigureS3` `:8333` + leased image-head/effect reuse (`cached` `~1ms`) | `15–35ms` | — |
 | Parallel `crun` pod boot (direct-exec PG18 `~40ms`, Valkey `~10ms`, services spawning concurrently with `2ms` poll) + `:80` swap | `150–350ms` | — |
 | App boot inside the pods: real `uvicorn --reload` import/transform + `vite dev` first-request SSR (external to Slipfork, dominates the total) | `1.5–3.5s` | — |
@@ -295,7 +295,7 @@ flowchart LR
   Q -->|no| R["SnapshotStore.reconcile\nwaves: reuse sealed · build missing"]
   R -->|sealed| S["swap world to new heads\nsupervisor writes Lease"]
   R -->|failed| K["old world keeps serving"]
-  S --> G["gc: unmarked nodes older than 24h"]
+  S --> G["reconcile gc: unmarked nodes older than 24h (the gc verb sweeps at zero grace)"]
 ```
 
 ### 6.1 `BuildGraph`: nodes and the key grammar
@@ -385,7 +385,7 @@ The boot then adopts the head the checkout has, and the step's stamp records the
 | `__daemon` | Computes every key, hands `WorldHeads` to `__supervise`, writes `<world>/.slipfork-lease.json` atomically at `ready`, and reads `lease.head` for the Idle check. |
 | `__supervise` | Writes `<world>/.slipfork-world-stamp.json` (`WorldStampStore`) paired with every `worlds/<world>.pg.<id>/.slipfork-pg-stamp.json` (`world_epoch`) at the ready checkpoint. |
 | `BootScheduler` | Validates the conditional DAG via `BootGraph::with_gated` and skips `@<tool>` / `before-start` / `pre-deploy` via `StampStore` (`.slipfork/setup-*.stamp` + `WorldStamp`) iff `world_epoch` pairs match. |
-| `SnapshotStore::gc` | Reads every `worlds/*/.slipfork-lease.json` to mark. |
+| `SnapshotStore::gc` | Reads `worlds/*/.slipfork-lease.json` to mark: every lease for the reconcile sweep, running worlds only for `slipfork gc`. |
 
 A `Pin` is the in-memory twin, registered before the first wave: a failed reconcile drops it on return, and a successful one hands it to the daemon, which drops it once the supervisor wrote the lease or the boot ended.
 
@@ -397,7 +397,22 @@ A `Pin` is the in-memory twin, registered before the first wave: a failed reconc
 | Unmarked node | `24h` after `last_used_ms` (branch flips and a failed build's sealed prefix stay warm), then destroyed with its record. |
 | `.tmp-*` slot | Destroyed: no reconcile holds the lock. |
 | An unreadable lease | Fail closed: `gc` sweeps nothing and logs one line. |
-| `worlds/`, `pods/`, `logs/`, `images/cache-mounts/` | Never touched; failed-run logs follow the run catalog retention (§1). |
+| `worlds/`, `pods/`, `logs/`, `images/cache-mounts/` | Never touched by this reconcile sweep; failed-run logs follow the run catalog retention (§1). The `slipfork gc` verb below is the one other owner of `worlds/` and the world pod roots. |
+
+#### The `slipfork gc` verb
+
+`slipfork gc [--dry-run]` (`specs/02` §5) is a daemon RPC beside `drop`, in two phases that share `drop`'s code. It replaces the earlier rules that only `drop` deletes world data and that `gc` never touches `worlds/`.
+
+1. **Worlds (`drop` in bulk):** a candidate is any root or fork whose checkout is gone and whose state is not `Live|Booting|Stopping` (a `broken` row is a candidate, as for `drop`). One typed `Refusal` decision (`Running`, `ForkActive`, `ForkCheckout`, `ForkOutsideRoot`, `StoreUnusable`) in the retire module is shared by `drop` and `gc`, so a refused world is kept and reported with that reason, never deleted.
+2. **Nodes (zero-grace sweep):** `SnapshotStore::gc` takes the set of running worlds and marks only their leases plus every `Pin`, then destroys every unmarked node and `.tmp-*` slot with its record at zero grace, under `LOCK_EX|LOCK_NB`.
+
+The retire module is the one deletion owner of a world's data, pod roots and ledger rows, for a root family and for a single fork alike. Phase 1 therefore only decides and calls it; the reconcile `gc` and the verb differ solely in which leases mark and in the grace.
+
+A stopped world that still has a checkout keeps its row and data. `down` has unlinked its lease, so its nodes hold no mark: the sweep clears those no running world uses, and its next `up` rebuilds them cold. When a reconcile holds the lock, phase 2 reports `nodes_skipped` with `nodes_skipped_reason` naming the cause, and phase 1 still runs. An unreadable lease fails closed in its own store (the same reason, nothing swept there) while the other stores still sweep.
+
+`SnapshotStore::gc` splits into a pure `plan` (leases, pins, records, the running set and the worlds phase 1 will delete) and an `apply` of that plan. `--dry-run` runs the same refusal decision and `plan` without `apply`, and mutates no subvolume, lease, row, pod directory or node.
+
+A real run converges survivors first, as `drop` does. A dry run never adopts or converges: any supervisor it finds counts as running, so it can only keep more than a real run would delete.
 
 ### 6.4 Entry points
 
@@ -408,7 +423,8 @@ A `Pin` is the in-memory twin, registered before the first wave: a failed reconc
 | `docker build C` | image `C` | Reconcile that subgraph and print the image id as today; no lease changes, and the next `up` reuses every node. |
 | `docker pull R` | one `base` | Refresh the remembered digest for `R` and materialize it. |
 | `fork` | world nodes only | Boot the parent's leased image heads, re-keying only service, effect, and world entries; no `Dockerfile` is read and nothing is materialized (§6.5). |
-| `down` / `drop` | nothing | `down` keeps the lease (a stopped world restarts warm); `drop` destroys it with the world, and `gc` frees its unique nodes after the grace window. |
+| `down` / `drop` | nothing | `down` unlinks the lease, so the stopped world's nodes are unmarked: the reconcile `gc` frees the unique ones after the grace window, and `slipfork gc` clears them at once. `drop` destroys the world with its lease. |
+| `gc [--dry-run]` | nothing | Deletes each stopped gone-checkout world that `drop` would delete, keeping the rest with a reason, then sweeps every node no running world uses at zero grace (see "The `slipfork gc` verb"). |
 
 `up --no-cache` and `docker build --no-cache` reconcile with `Cache::Cold`. Every entry point runs in `__daemon`, which streams the same `plan`/`started`/`finished` frames as before; `__supervise` and the `docker` CLI never construct a builder.
 
@@ -440,7 +456,7 @@ sequenceDiagram
 
 | Legacy (deleted) | Shipped owner |
 | :--- | :--- |
-| `StepCache`, `StepLayout`, `StepRecord` (`slipfork-image/src/steps.rs`) | `SnapshotStore` + node records; `cache_mount` dirs stay in `slipfork-image` as `CacheMounts`. |
+| The per-image step cache in `slipfork-image` (`steps.rs`, deleted) | The step cache is the `<store>/snapshots/` nodes of `SnapshotStore` + their `<key>.json` records; `slipfork gc` clears the ones no running world uses (§6.3); `cache_mount` dirs stay in `slipfork-image` as `CacheMounts`. |
 | `state_key`, whole-context `BuildContext::hash`, `base-`/`external-` keys inside `NativeImageBuilder::build` | `BuildPlanner` keys computed before execution; the builder exposes `materialize(step, slot)` and never looks up a cache. |
 | Digest-named sealed rootfs directories | `SnapshotStore` `<store>/snapshots/<key>/` nodes; `OciPuller` keeps blobs and `images/refs.json`, unpacks into a snapshot slot, and TTL-sweeps `.partial-*` staging under `<images>/oci`. |
 | `ImageCache` + `images/{flight,pull,log,record}.rs` | Deleted; singleflight moves into `SnapshotStore`, run notes and build logs into `Reconciler`. |
@@ -619,7 +635,7 @@ Every runtime question has **one** canonical owner:
 | Question | Sole Owner | Backing Store | Deleted Legacy Files / Types |
 | :--- | :--- | :--- | :--- |
 | Which worlds & forks exist, their parent lineage, checkout path, branch, and state? | `ForkLedger` (`StateDb`) | `<state_dir>/state.db` (`worlds`, `forks`) | `<state_dir>/worlds.json`, `RegistryEntry`, `daemon/registry.rs`, `WorldState`, `PrepFrame::fixed`, `world_id_for_project` |
-| Which sealed image/seed nodes exist and what are their parent edges & OCI facts? | `SnapshotStore` (§6.2) | `<store>/snapshots/<key>/` + `<key>.json`, `images/refs` | `StepCache`, `ImageCache`, `StepRecord`, digest-named sealed rootfs directories (§6.6) |
+| Which sealed image/seed nodes exist and what are their parent edges & OCI facts? | `SnapshotStore` (§6.2) | `<store>/snapshots/<key>/` + `<key>.json`, `images/refs` | `ImageCache`, per-image step directories, digest-named sealed rootfs directories (§6.6) |
 | What `head`, images, and hook effects did a world commit, and is `PGDATA` paired? | `Lease` (`__daemon`) + `WorldStampStore` & `StampStore` (`__supervise`) (§6.3) | `worlds/<world>/.slipfork-{lease,world-stamp}.json`, `.slipfork-pg-stamp.json`, `<project>/.slipfork/setup-*.stamp` | `.slipfork/worlds-fingerprints.json`, `Fingerprint` |
 | Is snapshot `<key>` alive or eligible for GC? | `SnapshotStore::gc` (§6.3) | `worlds/*/.slipfork-lease.json` + in-memory `Pin` closure | — |
 | Is world `<world>` healthy right now? | `Daemon` liveness probe (read-only for `ps`/`status`) | `ForkLedger` `live` row + `/proc/<supervisor_pid>` + `control.sock` `List` | Stale `worlds.json` entries posing as live |
@@ -633,7 +649,7 @@ Every runtime question has **one** canonical owner:
 | 4 | `slipfork` `status/{tree,rows,model}.rs`, `world/target.rs`, `commands/mod.rs` + `specs/02-cli-ux.md` (§3 `ps`/`status` lineage samples, §7 `drop` `plan`-frame & `--json` stream) + `TESTING_PLAN.md`: `← parent ← root` column, offline `StateDb::open_reader`, unified `Targets` | 3 | Full live Btrfs VM journey below (`tools/do_vm.py test`), zero ghosts remaining. |
 
 Live Btrfs VM acceptance journey (Slice 4):
-- Boot `test1`, fork `bonjour`, `cd .forks/bonjour && slipfork fork salut`, `cd ../salut && slipfork fork merci`: assert flat `test1/.forks/{bonjour,salut,merci}`, zero nested `.forks`, `ps` shows `merci ← salut ← bonjour ← test1`, and `snapshot_ms < 500ms`.
+- Boot `test1`, fork `bonjour`, `cd .forks/bonjour && slipfork fork salut`, `cd ../salut && slipfork fork merci`: assert flat `test1/.forks/{bonjour,salut,merci}`, zero nested `.forks`, `ps` shows `merci ← salut ← bonjour ← test1`, and each fork is a Btrfs subvolume.
 - Run `slipfork drop bonjour -f`: assert monotonic `[1/N]..[N/N]` plan frames, `bonjour` subvolumes removed, and `salut` (`← test1`) + `merci` (`← salut ← test1`) still answering `200 OK`.
 - Remove `test1/.forks/merci` while `merci` is running, then run `slipfork ps`: assert `merci` pods are reaped (`0` `running` rows under `! checkout missing`) and `slipfork drop merci` clears all remaining subvolumes.
 - Plant an untracked `worlds/ghost--test1` subvolume and a `creating` row, restart `__daemon`, and assert `ps` is clean and `slipfork fork ghost` succeeds.

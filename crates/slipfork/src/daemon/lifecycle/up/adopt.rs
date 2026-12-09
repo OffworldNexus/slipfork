@@ -72,7 +72,9 @@ impl Core {
                 ));
             }
             // `up` never destroys data: a family with data anywhere (a fork on another store) refuses.
-            let family = self.probe_family(old.clone())?;
+            let family = self
+                .probe_family(old.clone())
+                .map_err(|refusal| refusal.failure())?;
             if !family.holds_no_data() {
                 return Err(Failure::new(
                     "world-has-data",

@@ -8,6 +8,7 @@
 mod emit;
 pub(crate) mod features;
 mod fork;
+mod gc;
 mod heads;
 mod host;
 mod init;
@@ -93,6 +94,15 @@ pub struct ForkArgs {
     pub no_default_features: bool,
     /// `-v`: add the grey (`meta`) `runtime:` plumbing row between a boot verdict and its `next:`.
     pub verbose: bool,
+}
+
+/// Parsed `slipfork gc [--dry-run]` arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GcArgs {
+    /// List what would be deleted and change nothing.
+    pub dry_run: bool,
+    /// Emit the daemon's reply object instead of the human report.
+    pub json: bool,
 }
 
 /// Parsed `slipfork drop <name> [-f]` arguments.

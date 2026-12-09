@@ -3,6 +3,7 @@
 pub(super) mod core;
 mod down;
 mod fork;
+mod gc;
 mod logs;
 pub(crate) mod plan;
 mod ps;

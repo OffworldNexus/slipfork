@@ -1,0 +1,30 @@
+# Mac smoke test: proves the self-hosted Mac runner starts a job and reports its toolchain.
+#
+# Deliberately has NO actions/checkout and NO third-party actions: this job must never execute
+# repository code on the Mac. It never runs on pull_request, push or a schedule; start it by hand:
+#   gh workflow run mac-smoke.yml --repo OffworldNexus/slipfork
+name: Mac smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.repository == 'OffworldNexus/slipfork'
+    runs-on: [self-hosted, slipfork-mac]
+    timeout-minutes: 10
+    steps:
+      - name: macOS version
+        run: sw_vers
+
+      - name: Rust, Cargo and git
+        run: |
+          rustc --version
+          cargo --version
+          git --version
+
+      - name: Runner identity
+        run: 'echo "runner: $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"'

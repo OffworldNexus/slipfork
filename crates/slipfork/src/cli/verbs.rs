@@ -150,6 +150,13 @@ pub enum Command {
         force: bool,
     },
 
+    /// Delete stopped gone-checkout worlds and unused image nodes.
+    Gc {
+        /// List what would be deleted and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Stream merged stdout and stderr with a colored gutter per service.
     Logs {
         /// Service or resource ids; omit to merge application services.
