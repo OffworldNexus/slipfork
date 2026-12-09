@@ -5,29 +5,27 @@
 //! without materializing anything. Run logs and build notes live here, not in the world runtime.
 
 mod diagnosis;
+mod image_build;
 pub(super) mod progress;
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::Value;
-use slipfork_image::{
-    BuildRequest, Cache, ImageReference, NativeImageBuilder, PulledImage, planned_instruction_width,
-};
+use slipfork_image::{Cache, ImageReference, NativeImageBuilder, PulledImage};
 use slipfork_world::{LogStore, NodeKey, WorldName, world_plan_with};
 
 use super::Failure;
-use super::image::{ImageLab, now_ms, pull_externals};
+use super::image::{ImageLab, now_ms};
 use crate::daemon::lifecycle::plan::{self, PlanPosition, PlannedRow};
 use crate::world::HostEnv;
 use crate::world::WorldHeads;
 use crate::world::features::WorldFeatures;
 use crate::world::{HEADS_VERSION, ImageHead, RunNotes, RunTarget};
-use progress::{AttemptFailure, ImageAttempt, ImageRow, ImageSettle};
+use image_build::ImageBuild;
+use progress::{ImageAttempt, ImageRow};
 
 /// One world build's inputs: its host, checkout, world id, and the merged plan the CLI latched.
 pub(crate) struct WorldBuild<'a> {
@@ -77,6 +75,15 @@ impl WorldBuild<'_> {
             step_host,
         )
         .with_cache(if no_cache { Cache::Cold } else { Cache::Warm });
+        let image_build = ImageBuild {
+            project,
+            doc: &doc,
+            features: &features,
+            world,
+            arch,
+            puller: &puller,
+            builder: &builder,
+        };
         let mut images = BTreeMap::new();
         for node in &plan.images {
             let command = node
@@ -102,17 +109,7 @@ impl WorldBuild<'_> {
                     image: &node.id,
                 },
             )?;
-            let outcome = build_image(
-                project,
-                &doc,
-                &features,
-                world,
-                node,
-                arch,
-                &puller,
-                &builder,
-                &mut attempt,
-            );
+            let outcome = image_build.build(node, &mut attempt);
             let elapsed = millis(started);
             match outcome {
                 Ok((head, settle, last, executed)) => {
@@ -159,134 +156,6 @@ impl WorldBuild<'_> {
             })?;
         Ok(heads)
     }
-}
-
-/// Seals one declared image: a `from:` pull or a native Dockerfile build.
-#[allow(clippy::too_many_arguments)]
-fn build_image(
-    project: &Path,
-    doc: &slipfork_forkfile::ast::Forkfile,
-    features: &slipfork_forkfile::FeatureSet,
-    world: &WorldName,
-    node: &slipfork_world::ImageNode,
-    arch: &str,
-    puller: &slipfork_image::OciPuller,
-    builder: &NativeImageBuilder,
-    attempt: &mut ImageAttempt<'_>,
-) -> Result<
-    (
-        ImageHead,
-        ImageSettle,
-        Option<slipfork_image::StepTrace>,
-        usize,
-    ),
-    AttemptFailure,
-> {
-    if let Some(reference) = &node.from {
-        let pulled = attempt.pull(puller, reference).map_err(|error| {
-            AttemptFailure::engine(
-                format!("pull `{reference}` failed: {}", error.cause()),
-                &error,
-                None,
-            )
-        })?;
-        let settle = if pulled.cached {
-            ImageSettle::Cached
-        } else {
-            ImageSettle::Pulled
-        };
-        return Ok((pulled_head(pulled, arch), settle, None, 0));
-    }
-    let paths = node.paths(project);
-    let source = fs::read_to_string(&paths.dockerfile).map_err(|error| {
-        AttemptFailure::bare(format!(
-            "build `{}` failed: cannot read `{}`: {error}\nnext: create the Dockerfile named by this image, then retry",
-            node.id,
-            paths.dockerfile.display()
-        ))
-    })?;
-    let args = crate::world::build_args(
-        doc,
-        world.as_str(),
-        crate::world::INGRESS_SCHEME,
-        &node.id,
-        features,
-    );
-    let target = doc.eval_image_stage_with(&node.id, features);
-    let request = BuildRequest {
-        context: paths.context,
-        dockerfile: paths.dockerfile,
-        args,
-        target: target.clone(),
-        externals: BTreeMap::new(),
-    };
-    let width = planned_instruction_width(&source, target.as_deref()).unwrap_or(0);
-    let report = attempt
-        .events(|log| {
-            log.plan_width(width);
-            let externals = pull_externals(&source, target.as_deref(), puller, log)?;
-            builder.build(
-                &BuildRequest {
-                    externals,
-                    ..request.clone()
-                },
-                log,
-                now_ms(),
-            )
-        })
-        .map_err(|error| {
-            let cause = error.cause();
-            let instruction = attempt.instruction();
-            let run_id = attempt.run_id().map(str::to_owned);
-            match diagnosis::classify(&cause, instruction.as_deref(), run_id.as_deref()) {
-                Some(found) => AttemptFailure::engine(
-                    format!(
-                        "build `{}` failed: {}\nnext: {}",
-                        node.id, found.summary, found.next
-                    ),
-                    &error,
-                    None,
-                ),
-                None => {
-                    let next = run_id.as_deref().map_or_else(
-                        || "fix the failing Dockerfile instruction and retry".to_owned(),
-                        |id| {
-                            format!(
-                                "fix the failing Dockerfile instruction and retry, or run `slipfork logs -r {id}`"
-                            )
-                        },
-                    );
-                    AttemptFailure::engine(
-                        format!("build `{}` failed: {}\nnext: {next}", node.id, cause),
-                        &error,
-                        None,
-                    )
-                }
-            }
-        })?;
-    let last = report.last;
-    let executed = report.cache_misses;
-    let settle = if report.cache_misses == 0 {
-        ImageSettle::Cached
-    } else {
-        ImageSettle::Built(
-            NonZeroUsize::new(executed).expect("built implies at least one executed instruction"),
-        )
-    };
-    let head = ImageHead {
-        key: report.key,
-        rootfs: report.rootfs,
-        inherited_env: report
-            .config
-            .env
-            .iter()
-            .map(|(key, value)| format!("{key}={value}"))
-            .collect(),
-        argv: report.config.exec_argv(),
-        workdir: report.config.workdir,
-        state: settle.as_str().to_owned(),
-    };
-    Ok((head, settle, last, executed))
 }
 
 /// Pulls one reference with no image row (a resource included outside the plan's image list).
