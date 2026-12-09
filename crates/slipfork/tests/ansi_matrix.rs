@@ -64,11 +64,19 @@ fn command_pipe(root: &Path) -> Command {
     command
 }
 
-fn run(root: &Path, args: &[&str]) -> Output {
-    command(root)
-        .args(args)
+/// `Command::output` for every probe in this file; a refused spawn panics with its diagnosis.
+fn output_or_explain(command: &mut Command, hint: &str) -> Output {
+    command
         .output()
-        .expect("the slipfork binary must be runnable")
+        .unwrap_or_else(|error| pty::explain_spawn(command, &error, hint))
+}
+
+const BINARY_HINT: &str =
+    "the slipfork binary (CARGO_BIN_EXE_slipfork) or the probe's working directory is missing";
+const SCRIPT_HINT: &str = "the ANSI matrix needs `script`(1) for its PTY probe";
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    output_or_explain(command(root).args(args), BINARY_HINT)
 }
 
 fn assert_plain(output: &Output, args: &[&str]) {
@@ -180,7 +188,7 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
         let help = [verb.name, "--help"];
         assert_plain(&run(root, &help), &help);
         assert_plain(
-            &command_pipe(root).args(help).output().expect("pipe"),
+            &output_or_explain(command_pipe(root).args(help), BINARY_HINT),
             &help,
         );
 
@@ -190,7 +198,7 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
         }
         assert_plain(&run(root, &bare), &bare);
         assert_plain(
-            &command_pipe(root).args(&bare).output().expect("pipe"),
+            &output_or_explain(command_pipe(root).args(&bare), BINARY_HINT),
             &bare,
         );
 
@@ -227,10 +235,7 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
 
 /// Runs `args` under a real PTY; fails (never passes vacuously) when `script` is unavailable.
 fn script_pty(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
-    let available = Command::new("script")
-        .arg("--version")
-        .output()
-        .expect("the ANSI matrix needs `script`(1) for its PTY probe")
+    let available = output_or_explain(Command::new("script").arg("--version"), SCRIPT_HINT)
         .status
         .success();
     assert!(
@@ -252,7 +257,7 @@ fn script_pty(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
     for (key, value) in envs {
         command.env(key, value);
     }
-    let output = command.output().expect("run the PTY probe");
+    let output = output_or_explain(&mut command, SCRIPT_HINT);
     assert!(output.status.success(), "pty run of {args:?} must succeed");
     String::from_utf8_lossy(&output.stdout).replace('\r', "")
 }
