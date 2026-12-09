@@ -1,0 +1,57 @@
+# darwin/aarch64 test leg on the maintainer's Mac (self-hosted runner `slipfork-mac`).
+#
+# The same steps as the `lsp + forkfile (darwin/aarch64)` leg that used to gate pull requests on a
+# hosted macOS arm64 runner (those pools never gave this repository a runner, #107). It runs on
+# pushes to `develop`, nightly, and by hand, and NEVER on `pull_request`: a self-hosted runner
+# executes whatever its workflow says, so only code that is already on `develop` may reach the Mac.
+# See ci/mac-runner/README.md (Security). Failures are watched with:
+#   gh run list --workflow mac-ci.yml --repo OffworldNexus/slipfork
+name: Mac CI
+
+on:
+  push:
+    branches: [develop]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One Mac, one build at a time: a newer run waits for the running one instead of cancelling it.
+concurrency:
+  group: mac-ci
+  cancel-in-progress: false
+
+jobs:
+  cross-os:
+    name: 'lsp + forkfile (darwin/aarch64)'
+    if: github.repository == 'OffworldNexus/slipfork'
+    runs-on: [self-hosted, slipfork-mac]
+    # A hosted leg took under 5 minutes; the first run on the Mac also fetches the crates.
+    timeout-minutes: 30
+    env:
+      TRIPLE: aarch64-apple-darwin
+    steps:
+      # The runner is persistent: do not leave the job token in the workspace's git config.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # No toolchain action and no cache action: the runner owns the Rust pinned by
+      # rust-toolchain.toml (its own CARGO_HOME and RUSTUP_HOME, see ci/mac-runner/README.md).
+      - name: Toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Build and test the crates that ship on every desktop
+        run: >-
+          cargo build --target "$TRIPLE" -p slipfork-lsp -p slipfork-forkfile
+          && cargo test --target "$TRIPLE" -p slipfork-lsp -p slipfork-forkfile
+      - name: Build the Zed asset
+        shell: bash
+        run: make lsp-assets LSP_TARGET="$TRIPLE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lsp-darwin-aarch64
+          path: dist/slipfork-lsp-darwin-aarch64.*
+          if-no-files-found: error

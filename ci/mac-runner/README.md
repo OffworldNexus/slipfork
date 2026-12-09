@@ -1,6 +1,6 @@
 # Mac CI runner
 
-A self-hosted GitHub Actions runner on your Mac, installed and controlled from this checkout. Today it only runs the `mac-smoke` check; Rust build workflows are wired to it later.
+A self-hosted GitHub Actions runner on your Mac, installed and controlled from this checkout. It runs the `mac-smoke` check by hand, and the darwin/aarch64 test leg of `mac-ci` on `develop` pushes and nightly.
 
 Install it, then run the smoke check and watch it:
 
@@ -192,13 +192,14 @@ The uninstaller refuses while a job runs and never cancels one. It stops the lau
 
 Rules that keep this safe:
 
-- The Mac job lives only in dedicated, manually started workflows. `mac-smoke.yml` runs on `workflow_dispatch` only, and no workflow that runs on `pull_request` may use the `slipfork-mac` label.
+- The Mac job lives only in two workflows. `mac-smoke.yml` runs on `workflow_dispatch` only; `mac-ci.yml` runs on pushes to `develop`, nightly and `workflow_dispatch`. No workflow that runs on `pull_request` may use the `slipfork-mac` label.
+- Watch the Mac legs with `gh run list --workflow mac-ci.yml --repo OffworldNexus/slipfork`: a failed nightly or `develop` run does not file an issue by itself.
 - In repo settings, under Actions > General > Fork pull request workflows, require approval for all outside collaborators.
 - A maintainer must read every pull request that touches `.github/workflows/` before approving its workflow runs.
 - Keep the Mac user account non-admin if you can. The runner folder holds the runner's own credentials (`.runner` and `.credentials*`), and anyone who controls a job controls that account.
 - The registration and removal tokens are never stored. They exist only in memory and in the environment of `config.sh`.
 
-Anyone with write access to this repository can dispatch a branch copy of the smoke workflow, and that copy runs on the Mac. Write access to the repository is therefore trust in the Mac.
+Anyone with write access to this repository can dispatch a branch copy of the smoke or `mac-ci` workflow, and that copy runs on the Mac. An `environment: slipfork-mac` with required reviewers on these jobs would close that (a repository setting). Write access to the repository is therefore trust in the Mac.
 
 The rustup-init checksum comes from the same origin as the binary, so it catches corruption, not tampering with that origin.
 
