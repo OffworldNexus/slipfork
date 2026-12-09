@@ -79,9 +79,17 @@ impl Lab {
         let mut child = command.spawn().expect("the slipfork binary must run");
         if let Some(secret) = stdin_line {
             let mut stdin = child.stdin.take().expect("login stdin");
-            stdin
-                .write_all(format!("{secret}\n").as_bytes())
-                .expect("write one password line");
+            // A child that fails closed before reading stdin (for example on a malformed store)
+            // may exit first and close the pipe, so EPIPE is legitimate here. Any other io error
+            // is still a failure. The caller asserts the child's exit status and message.
+            if let Err(err) = stdin.write_all(format!("{secret}\n").as_bytes()) {
+                assert!(
+                    err.kind() == std::io::ErrorKind::BrokenPipe,
+                    "write one password line: {err}"
+                );
+            }
+            // Close stdin so the child sees EOF before we wait on it.
+            drop(stdin);
         }
         child.wait_with_output().expect("wait for slipfork")
     }
