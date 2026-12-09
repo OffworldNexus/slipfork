@@ -286,7 +286,7 @@ $ slipfork gc
 
 **Worlds.** `gc` deletes the data, pods and ledger rows of each stopped (or broken) fork or root whose checkout is gone and that no refusal keeps, by the same code and the same refusals as `drop`. It also finishes each fork a crashed `drop` left `deleting`, even while that fork's clean checkout remains; a dirty checkout is kept with reason `dirty-fork`, never discarded. Each world it keeps is listed under `kept` with its reason, and the run goes on with the rest.
 
-- **Never touched:** a running world, a root with an active fork or a fork whose checkout still exists, a fork whose checkout lives outside its gone root, and a family on an unusable store (not Btrfs, unreadable, or its disk unmounted). Each is listed under `kept` with its reason, and `gc` goes on with the rest.
+- **Never touched:** a running world, a root with an active fork or a fork whose checkout still exists, a fork whose checkout lives outside its gone root, and a family on an unusable store (not Btrfs, unreadable, or its disk unmounted). Each is listed under `kept` with its reason, and `gc` goes on with the rest; a `store-unusable` world also prints its cause and `next:` under its row.
 - **Not `drop`'s job:** a root or fork that still has a checkout is never a candidate, so `gc` has no `-f` and never discards uncommitted work.
 - **Same result as `down`:** a stopped row whose store is wholly absent is forgotten with nothing to delete.
 
@@ -305,9 +305,9 @@ A real run then prints the `kept` lines and its verdict; the per-world and per-n
 
 - **No colour off a TTY:** `NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[`; `running` is green, `checkout missing` yellow, node keys are the dimmed 12-char digest, and the table widths are measured from the visible text.
 - **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`; any `kept` lines still print above it.
-- **`--json`:** pure JSON, no ANSI, `{"cold":[{"world","kind":"root"|"fork","checkout"}],"dry_run":bool,"elapsed_ms":N,"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes":[{"key","kind"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}]}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
+- **`--json`:** pure JSON, no ANSI, `{"cold":[{"world","kind":"root"|"fork","checkout"}],"dry_run":bool,"elapsed_ms":N,"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable","detail"?,"next"?}],"nodes":[{"key","kind"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}]}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
 - **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
-- **Remedies:** a store refusal prints one `next:` line per `drop`; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
+- **Remedies:** each kept `store-unusable` world prints one cause line and one `next:` naming its store and the retry `slipfork gc`, under its `kept` row; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
 
 ## 6. Unified real-PTY `shell`, `logs`, `doctor` and the daily verbs
 
