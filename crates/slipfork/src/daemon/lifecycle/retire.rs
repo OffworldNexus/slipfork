@@ -153,27 +153,35 @@ impl Family {
     }
 }
 
+/// The refusal for a store that is not on Btrfs: its cause, then the mount that fixes it and the
+/// command the user retries.
+fn not_btrfs(store: &Path, world: &str, verb: &str) -> Failure {
+    let shown = store.display();
+    Failure::new(
+        "store-not-btrfs",
+        format!(
+            "the store `{shown}` of `{world}` is not on Btrfs\nnext: mount the Btrfs store at `{shown}`, then retry `{verb}`"
+        ),
+    )
+}
+
 /// Probes `store` for `world`: a Btrfs store, or a store path that is wholly absent.
 ///
 /// A store that is not Btrfs, cannot be read, or is missing while its folder still exists (an
 /// unmounted disk) refuses with one `next:` line, so no row is ever retired over a live disk.
-pub(crate) fn probe_store(store: &Path, world: &str) -> Result<StoreKind, Failure> {
+/// `verb` is the command the user retries once the store is fixed.
+pub(crate) fn probe_store(store: &Path, world: &str, verb: &str) -> Result<StoreKind, Failure> {
     let shown = store.display();
     match is_btrfs_path(store) {
         Ok(true) => Ok(StoreKind::Btrfs),
-        Ok(false) => Err(Failure::new(
-            "store-not-btrfs",
-            format!(
-                "the store `{shown}` of `{world}` is not on Btrfs\nnext: mount the Btrfs store at `{shown}`, then retry"
-            ),
-        )),
+        Ok(false) => Err(not_btrfs(store, world, verb)),
         Err(WorldError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
             let folder = store.parent().unwrap_or(store);
             match fs::symlink_metadata(folder) {
                 Ok(_) => Err(Failure::new(
                     "store-unmounted",
                     format!(
-                        "the store `{shown}` of `{world}` is missing but its folder `{}` exists\nnext: mount the filesystem that holds `{shown}`, then retry",
+                        "the store `{shown}` of `{world}` is missing but its folder `{}` exists\nnext: mount the filesystem that holds `{shown}`, then retry `{verb}`",
                         folder.display()
                     ),
                 )),
@@ -240,14 +248,16 @@ fn world_of(row: &WorldRow) -> Result<WorldName, Failure> {
 
 impl Core {
     /// The family of `project` when it is a root whose checkout is gone; `None` for anything else.
-    pub(crate) fn gone_root(&self, project: &Path) -> Result<Option<Family>, Failure> {
+    pub(crate) fn gone_root(&self, project: &Path, verb: &str) -> Result<Option<Family>, Failure> {
         let Some(root) = self.row_for_project(project) else {
             return Ok(None);
         };
         if self.is_fork_row(root.id) || root.checkout_path.is_dir() {
             return Ok(None);
         }
-        self.probe_family(root).map(Some).map_err(Refusal::failure)
+        self.probe_family(root, verb)
+            .map(Some)
+            .map_err(Refusal::failure)
     }
 
     /// Whether `row`'s world is serving: owned by this daemon or in a serving state.
@@ -260,7 +270,7 @@ impl Core {
     }
 
     /// Probes a root and its forks: refuses an active fork, then every store, before anything moves.
-    pub(crate) fn probe_family(&self, root: WorldRow) -> Result<Family, Refusal> {
+    pub(crate) fn probe_family(&self, root: WorldRow, verb: &str) -> Result<Family, Refusal> {
         let rows = self
             .ledger
             .list()
@@ -295,8 +305,8 @@ impl Core {
             .iter()
             .filter(|row| row.id == root.id || forks.contains(&row.id))
         {
-            let store =
-                probe_store(&row.store_root, &row.world_name).map_err(Refusal::StoreUnusable)?;
+            let store = probe_store(&row.store_root, &row.world_name, verb)
+                .map_err(Refusal::StoreUnusable)?;
             members.push(Member {
                 row: row.clone(),
                 store,
@@ -365,7 +375,9 @@ impl Core {
             }
             .failure());
         }
-        let family = self.probe_family(root).map_err(Refusal::failure)?;
+        let family = self
+            .probe_family(root, "slipfork drop")
+            .map_err(Refusal::failure)?;
         let plan = plan::drop_plan(&name);
         plan::emit(&plan.rows, plan.rows.len(), emit);
         emit(plan.stop.started(format!("stopping {name}")));
@@ -454,6 +466,16 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn a_store_that_is_not_btrfs_names_its_mount_and_the_retry_verb() {
+        let failure = not_btrfs(std::path::Path::new("/srv/store"), "demo", "slipfork down");
+        assert_eq!(failure.code, "store-not-btrfs");
+        assert_eq!(
+            failure.message,
+            "the store `/srv/store` of `demo` is not on Btrfs\nnext: mount the Btrfs store at `/srv/store`, then retry `slipfork down`"
+        );
+    }
 
     #[test]
     fn an_invalid_world_name_prints_one_cause_and_exactly_one_next() {

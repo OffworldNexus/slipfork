@@ -57,7 +57,7 @@ impl Core {
         }
         // The store is probed before anything moves: Btrfs adopts, a wholly absent store retires the
         // dead row, and anything else (not Btrfs, unreadable, unmounted) refuses.
-        if probe_store(&old.store_root, &old.world_name)? == StoreKind::Absent {
+        if probe_store(&old.store_root, &old.world_name, "slipfork up")? == StoreKind::Absent {
             // Adopting would bind this checkout to a store that is gone, so the dead row is retired
             // and the new checkout registers its own fresh world. A row still serving is never retired.
             if !matches!(old.state, WorldState::Stopped | WorldState::Broken) {
@@ -73,7 +73,7 @@ impl Core {
             }
             // `up` never destroys data: a family with data anywhere (a fork on another store) refuses.
             let family = self
-                .probe_family(old.clone())
+                .probe_family(old.clone(), "slipfork up")
                 .map_err(|refusal| refusal.failure())?;
             if !family.holds_no_data() {
                 return Err(Failure::new(

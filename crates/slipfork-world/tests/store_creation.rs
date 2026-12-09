@@ -58,7 +58,16 @@ fn the_data_home_store_is_created_before_it_is_validated() {
                 "the refusal pins the resolved store root: {message}"
             );
             match error {
-                Error::NotBtrfs { path } => assert_eq!(path, store_root),
+                Error::NotBtrfs { path } => {
+                    assert_eq!(path, store_root);
+                    assert!(
+                        message.contains(&format!(
+                            "next: mount the Btrfs store at `{}` with `-o user_subvol_rm_allowed,noatime`, then retry",
+                            store_root.display()
+                        )),
+                        "{message}"
+                    );
+                }
                 other => {
                     panic!("a non-Btrfs scratch root must be refused as not Btrfs, got: {other}")
                 }

@@ -135,7 +135,7 @@ impl fmt::Display for Error {
         match self {
             Self::NotBtrfs { path } => write!(
                 f,
-                "`{}` is not on Btrfs\nnext: mount the drive with `-o user_subvol_rm_allowed,noatime`; Slipfork needs Btrfs for CoW forks",
+                "`{}` is not on Btrfs\nnext: mount the Btrfs store at `{0}` with `-o user_subvol_rm_allowed,noatime`, then retry",
                 path.display()
             ),
             Self::NotASubvolume { path } => write!(
