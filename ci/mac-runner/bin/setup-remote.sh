@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runs ON the Mac (install.sh uploads it to ~/ci-runner/.stage/bin). Modes:
+# Runs ON the Mac (install.sh uploads it to ~/slipfork-ci-runner/.stage/bin). Modes:
 #   check    read-only. Prints key=value lines: job_running, needs_change, needs_register, missing_tools.
 #   apply    installs or updates the runner tree. The registration token is read from stdin line 1.
-#   unstage  removes ~/ci-runner/.stage.
+#   unstage  removes ~/slipfork-ci-runner/.stage.
 # Options (check and apply): --runner-url U --runner-sha256 H --runner-version V --rust-toolchain T
+#   --shared-slot DIR     (also take this directory as a slot, see take_shared_slot in lib.sh)
 #   --skip rust,launchd   (used by the local test and by partial installs: skipped steps are not touched)
 # Never cancels a running job: when one runs and a change is needed, apply exits 3 before changing anything,
 # and it re-checks before each step that mutates the Mac.
@@ -23,6 +24,7 @@ URL=""
 SHA=""
 VERSION=""
 TOOLCHAIN=""
+SHARED_SLOT=""
 SKIP=""
 TOKEN=""
 JOB_RUNNING=no
@@ -66,6 +68,10 @@ set_option() {
       valid '^[0-9]+\.[0-9]+(\.[0-9]+)?$' "$2" || die "--rust-toolchain is malformed" "pass the channel from rust-toolchain.toml, such as 1.100.0"
       TOOLCHAIN="$2"
       ;;
+    --shared-slot)
+      shared_slot_path_ok "$2" || die "--shared-slot is malformed" "pass an absolute path of letters, digits, . _ - and /"
+      SHARED_SLOT="$2"
+      ;;
     --skip)
       case "$2" in
         '' | rust | launchd | rust,launchd | launchd,rust) SKIP="$2" ;;
@@ -78,7 +84,7 @@ set_option() {
 parse_options() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --runner-url | --runner-sha256 | --runner-version | --rust-toolchain | --skip)
+      --runner-url | --runner-sha256 | --runner-version | --rust-toolchain | --shared-slot | --skip)
         if [ "$#" -lt 2 ]; then
           die "$1 needs a value" "see the usage in ci/mac-runner/install.sh" 2
         fi
@@ -127,6 +133,14 @@ render() {
   sed -e "s|@HOME@|$HOME|g" "$1"
 }
 
+# render_env: the runner's .env: the template, plus the shared slot line when --shared-slot was given.
+render_env() {
+  render "$SRC_TPL/runner.env.template"
+  if [ -n "$SHARED_SLOT" ]; then
+    printf 'CI_RUNNER_SHARED_SLOT=%s\n' "$SHARED_SLOT"
+  fi
+}
+
 rustup_run() {
   CARGO_HOME="$CI_RUNNER_HOME/cargo" RUSTUP_HOME="$CI_RUNNER_HOME/rustup" \
     "$CI_RUNNER_HOME/cargo/bin/rustup" "$@"
@@ -150,7 +164,7 @@ write_if_changed() {
   WROTE=yes
 }
 
-# refuse_foreign_folder: never adopt a ~/ci-runner this installer did not create, so --purge can
+# refuse_foreign_folder: never adopt a ~/slipfork-ci-runner this installer did not create, so --purge can
 # never delete data that is not ours. Empty directories and our own upload folder are fine.
 refuse_foreign_folder() {
   if [ -L "$CI_RUNNER_HOME" ]; then
@@ -186,7 +200,7 @@ compute_state() {
       note_change "bin/$(basename "$src") differs"
     fi
   done
-  if ! render "$SRC_TPL/runner.env.template" | cmp -s - "$RUNNER_DIR/.env"; then
+  if ! render_env | cmp -s - "$RUNNER_DIR/.env"; then
     note_change ".env differs"
   fi
   if ! skipped launchd; then
@@ -272,7 +286,7 @@ install_bin() {
 }
 
 install_templates() {
-  render "$SRC_TPL/runner.env.template" >"$RUNNER_DIR/.env.new"
+  render_env >"$RUNNER_DIR/.env.new"
   write_if_changed "$RUNNER_DIR/.env.new" "$RUNNER_DIR/.env" 600
   if [ "$WROTE" = yes ]; then
     RESTART=yes
@@ -339,7 +353,7 @@ register_runner() {
   if ! (cd "$RUNNER_DIR" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" ./config.sh --unattended --replace \
     --url "$REPO_URL" --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" --work _work); then
     TOKEN=""
-    die "runner registration failed" "run ~/ci-runner/bin/ctl.sh logs, fix the cause, then re-run install.sh"
+    die "runner registration failed" "run ~/slipfork-ci-runner/bin/ctl.sh logs, fix the cause, then re-run install.sh"
   fi
   TOKEN=""
   # Our own record of what was registered: written only after config.sh succeeded.
@@ -387,7 +401,7 @@ cmd_apply() {
   fi
   if [ "$JOB_RUNNING" = yes ] && { [ "$NEEDS_CHANGE" = yes ] || [ "$NEEDS_REGISTER" = yes ]; }; then
     die "a job is running; nothing was changed" \
-      "wait for it to finish, or stop it with ~/ci-runner/bin/ctl.sh stop --force" 3
+      "wait for it to finish, or stop it with ~/slipfork-ci-runner/bin/ctl.sh stop --force" 3
   fi
   if [ "$NEEDS_CHANGE" = no ] && [ "$NEEDS_REGISTER" = no ]; then
     log "already installed and up to date: nothing to do"
@@ -412,7 +426,7 @@ cmd_apply() {
   apply_launchd
   write_version
   remove_stage
-  log "runner files are in place under ~/ci-runner"
+  log "runner files are in place under ~/slipfork-ci-runner"
 }
 
 main() {

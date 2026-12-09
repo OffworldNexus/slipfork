@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Controller side: run on YOUR machine to remove the slipfork CI runner from a Mac over ssh.
 #   ci/mac-runner/uninstall.sh <mac-host> [--purge] [--dry-run]
-# Refuses while a job runs (never cancels one). Without --purge the ~/ci-runner folder is kept.
+# Refuses while a job runs (never cancels one). Without --purge the ~/slipfork-ci-runner folder is kept.
 set -euo pipefail
 
 REPO_SLUG="OffworldNexus/slipfork"
@@ -66,7 +66,7 @@ valid_host() {
 
 # purge_banner: printed before anything is touched on the Mac.
 purge_banner() {
-  printf '%s!!! PURGE: this deletes ALL of ~/ci-runner on %s !!!%s\n' "$C_ERR" "$HOST" "$C_ERR_OFF" >&2
+  printf '%s!!! PURGE: this deletes ALL of ~/slipfork-ci-runner on %s !!!%s\n' "$C_ERR" "$HOST" "$C_ERR_OFF" >&2
   printf '%s  - the runner and its registration files (runner/, .registered)%s\n' "$C_ERR" "$C_ERR_OFF" >&2
   printf '%s  - the runner'"'"'s _work folder, its logs and downloads%s\n' "$C_ERR" "$C_ERR_OFF" >&2
   printf '%s  - the pinned Rust toolchain (cargo/ and rustup/)%s\n' "$C_ERR" "$C_ERR_OFF" >&2
@@ -81,14 +81,14 @@ ssh_mac() {
 print_plan() {
   printf 'Plan for %s (dry run: nothing is run, nothing is changed)\n' "$HOST"
   printf '[1/5] ssh -o BatchMode=yes -o ConnectTimeout=10 -- %s true   (must work without a prompt)\n' "$HOST"
-  printf '[2/5] tar bin/ and templates/ over ssh into ~/ci-runner/.stage/\n'
-  printf "[3/5] ssh %s '\$HOME/ci-runner/.stage/bin/setup-remote.sh check --skip rust,launchd' (refuses if job_running=yes)\n" "$HOST"
+  printf '[2/5] tar bin/ and templates/ over ssh into ~/slipfork-ci-runner/.stage/\n'
+  printf "[3/5] ssh %s '\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh check --skip rust,launchd' (refuses if job_running=yes)\n" "$HOST"
   printf '[4/5] gh api -X POST repos/%s/actions/runners/remove-token --jq .token (token travels as stdin line 1, never printed)\n' "$REPO_SLUG"
-  printf "[5/5] ssh %s '\$HOME/ci-runner/.stage/bin/teardown-remote.sh [--purge]': stop and remove the launch agent, deregister the runner, remove the .stage upload\n" "$HOST"
+  printf "[5/5] ssh %s '\$HOME/slipfork-ci-runner/.stage/bin/teardown-remote.sh [--purge]': stop and remove the launch agent, deregister the runner, remove the .stage upload\n" "$HOST"
   if [ "$PURGE" = yes ]; then
-    printf 'PURGE: would delete ALL of ~/ci-runner (runner, _work, logs, its Rust toolchain)\n'
+    printf 'PURGE: would delete ALL of ~/slipfork-ci-runner (runner, _work, logs, its Rust toolchain)\n'
   else
-    printf 'Kept: ~/ci-runner (pass --purge to delete it)\n'
+    printf 'Kept: ~/slipfork-ci-runner (pass --purge to delete it)\n'
   fi
 }
 
@@ -101,10 +101,10 @@ check_no_job() {
 }
 
 upload_stage() {
-  step 2 "uploading the teardown scripts to ~/ci-runner/.stage"
+  step 2 "uploading the teardown scripts to ~/slipfork-ci-runner/.stage"
   if ! tar -C "$HERE" -cf - bin templates |
     ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$HOST" \
-      'rm -rf -- "$HOME/ci-runner/.stage" && mkdir -p -- "$HOME/ci-runner/.stage" && tar -xf - -C "$HOME/ci-runner/.stage"'; then
+      'rm -rf -- "$HOME/slipfork-ci-runner/.stage" && mkdir -p -- "$HOME/slipfork-ci-runner/.stage" && tar -xf - -C "$HOME/slipfork-ci-runner/.stage"'; then
     fail "could not upload the teardown scripts to $HOST" "check the ssh connection and disk space on the Mac"
   fi
   ok "scripts uploaded"
@@ -113,7 +113,7 @@ upload_stage() {
 check_job() {
   step 3 "checking that no job is running"
   local out key value job_running=""
-  out="$(ssh_mac "\$HOME/ci-runner/.stage/bin/setup-remote.sh check --skip rust,launchd")" ||
+  out="$(ssh_mac "\$HOME/slipfork-ci-runner/.stage/bin/setup-remote.sh check --skip rust,launchd")" ||
     fail "the Mac check failed (details above)" "fix the reported problem on the Mac, then re-run"
   while IFS='=' read -r key value; do
     if [ "$key" = job_running ]; then
@@ -121,9 +121,9 @@ check_job() {
     fi
   done <<<"$out"
   case "$job_running" in
-    yes) fail "a job is running; nothing was removed" "wait for the job to finish, or stop it with ~/ci-runner/bin/ctl.sh stop --force" 3 ;;
+    yes) fail "a job is running; nothing was removed" "wait for the job to finish, or stop it with ~/slipfork-ci-runner/bin/ctl.sh stop --force" 3 ;;
     no) ok "no job is running" ;;
-    *) fail "the Mac returned an unexpected check result" "run ~/ci-runner/bin/ctl.sh status on the Mac" ;;
+    *) fail "the Mac returned an unexpected check result" "run ~/slipfork-ci-runner/bin/ctl.sh status on the Mac" ;;
   esac
 }
 
@@ -144,7 +144,7 @@ run_teardown() {
   if [ "$PURGE" = yes ]; then
     flag="--purge"
   fi
-  if ! printf '%s\n' "$TOKEN" | ssh_mac "\$HOME/ci-runner/.stage/bin/teardown-remote.sh $flag"; then
+  if ! printf '%s\n' "$TOKEN" | ssh_mac "\$HOME/slipfork-ci-runner/.stage/bin/teardown-remote.sh $flag"; then
     TOKEN=""
     fail "the Mac teardown failed (details above)" "fix the reported problem, then re-run uninstall.sh"
   fi

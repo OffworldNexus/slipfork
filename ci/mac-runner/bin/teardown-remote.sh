@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs ON the Mac (uninstall.sh uploads it). Stops the launch agent, removes its plist, deregisters
-# the runner (best effort), and with --purge deletes ~/ci-runner. Never cancels a running job.
+# the runner (best effort), and with --purge deletes ~/slipfork-ci-runner. Never cancels a running job.
 # The removal token arrives as stdin line 1 and only reaches config.sh remove in its environment.
 set -euo pipefail
 
@@ -23,7 +23,7 @@ IFS= read -r TOKEN || true
 
 if job_running; then
   die "a job is running; nothing was removed" \
-    "wait for it to finish, or stop it with ~/ci-runner/bin/ctl.sh stop --force" 3
+    "wait for it to finish, or stop it with ~/slipfork-ci-runner/bin/ctl.sh stop --force" 3
 fi
 
 bootout_agent
@@ -62,5 +62,5 @@ if [ "$PURGE" = yes ]; then
   rm -rf -- "$CI_RUNNER_HOME"
   log "purged $CI_RUNNER_HOME"
 else
-  log "kept ~/ci-runner (uninstall with --purge to delete it)"
+  log "kept ~/slipfork-ci-runner (uninstall with --purge to delete it)"
 fi

@@ -169,21 +169,21 @@ pass 1 "check on an empty HOME: needs_change=yes, needs_register=yes, nothing cr
 
 # ---- case 2: apply installs the tree; the token reaches config.sh only through its environment ---
 new_home c2
-RUNNER_DIR="$HOME/ci-runner/runner"
+RUNNER_DIR="$HOME/slipfork-ci-runner/runner"
 apply_fixture >/dev/null 2>"$SCRATCH/c2.err"
 must "runner config.sh was not installed" test -x "$RUNNER_DIR/config.sh"
 must "config.sh did not write .runner" test -f "$RUNNER_DIR/.runner"
-must "registration record lacks the runner name or labels" grep -qx 'labels=self-hosted,macOS,ARM64,slipfork-mac' "$HOME/ci-runner/.registered"
-must "bin/setup-remote.sh was not installed" test -x "$HOME/ci-runner/bin/setup-remote.sh"
-must "bin/lib.sh was not installed" test -f "$HOME/ci-runner/bin/lib.sh"
-must "bin/hook-job-started.sh was not installed" test -x "$HOME/ci-runner/bin/hook-job-started.sh"
-must "runner .env was not rendered" grep -q "^CARGO_HOME=$HOME/ci-runner/cargo\$" "$RUNNER_DIR/.env"
-must "marker file was not written" test -f "$HOME/ci-runner/.ci-runner-marker"
+must "registration record lacks the runner name or labels" grep -qx 'labels=self-hosted,macOS,ARM64,slipfork-mac' "$HOME/slipfork-ci-runner/.registered"
+must "bin/setup-remote.sh was not installed" test -x "$HOME/slipfork-ci-runner/bin/setup-remote.sh"
+must "bin/lib.sh was not installed" test -f "$HOME/slipfork-ci-runner/bin/lib.sh"
+must "bin/hook-job-started.sh was not installed" test -x "$HOME/slipfork-ci-runner/bin/hook-job-started.sh"
+must "runner .env was not rendered" grep -q "^CARGO_HOME=$HOME/slipfork-ci-runner/cargo\$" "$RUNNER_DIR/.env"
+must "marker file was not written" test -f "$HOME/slipfork-ci-runner/.ci-runner-marker"
 must "config.sh did not get the token's sha256 in its environment" \
   grep -qx "token_env_sha256=$(sha_of "$TOKEN")" "$RUNNER_DIR/fixture-env.txt"
 mustnot "the token appeared in config.sh argv" grep -qF -- "$TOKEN" "$RUNNER_DIR/fixture-argv.txt"
 mustnot "the token string appears in a file under HOME" grep -rqF -- "$TOKEN" "$HOME"
-mustnot "the download was not removed" test -e "$HOME/ci-runner/downloads/runner.tar.gz"
+mustnot "the download was not removed" test -e "$HOME/slipfork-ci-runner/downloads/runner.tar.gz"
 pass 2 "apply installs the tree; config.sh env carries the token's sha256; never in argv or any file under HOME"
 
 # ---- case 3: a wrong sha256 aborts, deletes the download and installs nothing; a bad URL leaves no .part
@@ -192,11 +192,11 @@ rc=0
 apply_with "$WRONG_SHA" >/dev/null 2>"$SCRATCH/c3.err" || rc=$?
 must "apply with a wrong sha256 exited 0" test "$rc" -ne 0
 must "apply did not report the sha256 mismatch" grep -q 'does not match the pinned digest' "$SCRATCH/c3.err"
-mustnot "a download was left behind" test -e "$HOME/ci-runner/downloads/runner.tar.gz"
-mustnot "a partial download was left behind" test -e "$HOME/ci-runner/downloads/runner.tar.gz.part"
-mustnot "runner config.sh was installed despite the mismatch" test -e "$HOME/ci-runner/runner/config.sh"
-mustnot "bin scripts were installed despite the mismatch" test -e "$HOME/ci-runner/bin/setup-remote.sh"
-mustnot "the env file was rendered despite the mismatch" test -e "$HOME/ci-runner/runner/.env"
+mustnot "a download was left behind" test -e "$HOME/slipfork-ci-runner/downloads/runner.tar.gz"
+mustnot "a partial download was left behind" test -e "$HOME/slipfork-ci-runner/downloads/runner.tar.gz.part"
+mustnot "runner config.sh was installed despite the mismatch" test -e "$HOME/slipfork-ci-runner/runner/config.sh"
+mustnot "bin scripts were installed despite the mismatch" test -e "$HOME/slipfork-ci-runner/bin/setup-remote.sh"
+mustnot "the env file was rendered despite the mismatch" test -e "$HOME/slipfork-ci-runner/runner/.env"
 new_home c3b
 rc=0
 printf '%s\n' "$TOKEN" | "$BIN/setup-remote.sh" apply --runner-url "file://$SCRATCH/does-not-exist.tar.gz" \
@@ -204,7 +204,7 @@ printf '%s\n' "$TOKEN" | "$BIN/setup-remote.sh" apply --runner-url "file://$SCRA
   >/dev/null 2>"$SCRATCH/c3b.err" || rc=$?
 must "a failed download did not fail the apply" test "$rc" -ne 0
 must "a failed download did not say so" grep -q 'could not download the runner tarball' "$SCRATCH/c3b.err"
-mustnot "a failed download left a .part file" test -e "$HOME/ci-runner/downloads/runner.tar.gz.part"
+mustnot "a failed download left a .part file" test -e "$HOME/slipfork-ci-runner/downloads/runner.tar.gz.part"
 pass 3 "wrong sha256 aborts (exit $rc), deletes the download, installs nothing; a failed download leaves no .part"
 
 # ---- case 4: a second apply and check change nothing; deleting only .env touches nothing else ----
@@ -221,14 +221,14 @@ snapshot >"$SCRATCH/c4.after"
 must "a second apply changed files under HOME (listing, sha256 or mtime differs)" cmp -s "$SCRATCH/c4.before" "$SCRATCH/c4.after"
 ids() {
   local f
-  for f in "$HOME/ci-runner/bin/"*.sh "$HOME/ci-runner/.ci-runner-marker"; do
+  for f in "$HOME/slipfork-ci-runner/bin/"*.sh "$HOME/slipfork-ci-runner/.ci-runner-marker"; do
     printf '%s %s\n' "$f" "$(fileid "$f")"
   done
 }
 ids >"$SCRATCH/c4.ids.before"
-rm -f "$HOME/ci-runner/runner/.env"
+rm -f "$HOME/slipfork-ci-runner/runner/.env"
 apply_fixture >/dev/null 2>&1
-must ".env was not re-rendered after it was deleted" test -f "$HOME/ci-runner/runner/.env"
+must ".env was not re-rendered after it was deleted" test -f "$HOME/slipfork-ci-runner/runner/.env"
 ids >"$SCRATCH/c4.ids.after"
 must "deleting only .env replaced bin scripts or the marker (inode or mtime changed)" cmp -s "$SCRATCH/c4.ids.before" "$SCRATCH/c4.ids.after"
 pass 4 "second apply and check change nothing; deleting only .env leaves bin/ and the marker untouched (inode and mtime)"
@@ -236,7 +236,7 @@ pass 4 "second apply and check change nothing; deleting only .env leaves bin/ an
 # ---- case 5: a running job blocks every change; stop and restart refuse; teardown refuses --------
 new_home c5
 apply_fixture >/dev/null 2>&1
-RUNNER_DIR="$HOME/ci-runner/runner"
+RUNNER_DIR="$HOME/slipfork-ci-runner/runner"
 cp "$(command -v sleep)" "$RUNNER_DIR/bin/Runner.Worker"
 "$RUNNER_DIR/bin/Runner.Worker" 300 &
 WORKER_PID=$!
@@ -267,7 +267,7 @@ rc=0
 printf '%s\n' "$REMOVE_TOKEN" | "$BIN/teardown-remote.sh" --purge >/dev/null 2>"$SCRATCH/c5.td" || rc=$?
 must "teardown --purge during a job exited $rc, expected 3" test "$rc" -eq 3
 must "teardown --purge during a job did not say a job is running" grep -q 'a job is running' "$SCRATCH/c5.td"
-must "teardown --purge during a job removed .registered" test -f "$HOME/ci-runner/.registered"
+must "teardown --purge during a job removed .registered" test -f "$HOME/slipfork-ci-runner/.registered"
 must "teardown --purge during a job removed the launch agent plist" test -f "$HOME/Library/LaunchAgents/app.offworld-nexus.slipfork.ci-runner.plist"
 kill "$WORKER_PID" 2>/dev/null || true
 wait "$WORKER_PID" 2>/dev/null || true
@@ -275,7 +275,7 @@ pass 5 "running Runner.Worker: apply exits 3 changing nothing (HOME listing iden
 
 # ---- case 6: hooks: free-space gate, heavy-build slot, live and stale holders, release rules -----
 new_home c6
-LOCK="$HOME/ci-runner/locks/heavy"
+LOCK="$HOME/slipfork-ci-runner/locks/heavy"
 GITHUB_REPOSITORY="owner/repo" GITHUB_RUN_ID="42" "$BIN/hook-job-started.sh" >"$SCRATCH/c6.start" 2>&1
 must "started hook did not take the heavy-build slot" test -d "$LOCK"
 must "slot pid is not this test's pid" test "$(cat "$LOCK/pid")" = "$$"
@@ -333,7 +333,7 @@ pass 6 "hooks: slot taken, live holder times out, fresh no-pid lock waited for, 
 # ---- case 7: teardown --purge refuses a symlink, a folder without the marker, or a symlinked marker --
 new_home c7a
 mkdir -p "$SCRATCH/c7a/elsewhere"
-ln -s "$SCRATCH/c7a/elsewhere" "$HOME/ci-runner"
+ln -s "$SCRATCH/c7a/elsewhere" "$HOME/slipfork-ci-runner"
 rc=0
 printf '%s\n' "$REMOVE_TOKEN" | "$BIN/teardown-remote.sh" --purge >/dev/null 2>"$SCRATCH/c7a.err" || rc=$?
 must "purge followed a symlinked ci-runner (rc=$rc)" test "$rc" -ne 0
@@ -341,26 +341,26 @@ must "purge did not report the symlink" grep -q 'symlink' "$SCRATCH/c7a.err"
 must "purge touched the symlink target" test -d "$SCRATCH/c7a/elsewhere"
 
 new_home c7b
-mkdir -p "$HOME/ci-runner/runner"
+mkdir -p "$HOME/slipfork-ci-runner/runner"
 rc=0
 printf '%s\n' "$REMOVE_TOKEN" | "$BIN/teardown-remote.sh" --purge >/dev/null 2>"$SCRATCH/c7b.err" || rc=$?
 must "purge deleted a folder with no marker (rc=$rc)" test "$rc" -ne 0
 must "purge did not report the missing marker" grep -q 'marker' "$SCRATCH/c7b.err"
-must "folder without a marker was deleted" test -d "$HOME/ci-runner/runner"
+must "folder without a marker was deleted" test -d "$HOME/slipfork-ci-runner/runner"
 
 new_home c7c
-mkdir -p "$HOME/ci-runner/runner" "$SCRATCH/c7c"
+mkdir -p "$HOME/slipfork-ci-runner/runner" "$SCRATCH/c7c"
 printf 'real marker elsewhere\n' >"$SCRATCH/c7c/marker-real"
-ln -s "$SCRATCH/c7c/marker-real" "$HOME/ci-runner/.ci-runner-marker"
+ln -s "$SCRATCH/c7c/marker-real" "$HOME/slipfork-ci-runner/.ci-runner-marker"
 rc=0
 printf '%s\n' "$REMOVE_TOKEN" | "$BIN/teardown-remote.sh" --purge >/dev/null 2>"$SCRATCH/c7c.err" || rc=$?
 must "purge accepted a symlinked marker (rc=$rc)" test "$rc" -ne 0
-must "purge with a symlinked marker deleted the folder" test -d "$HOME/ci-runner/runner"
+must "purge with a symlinked marker deleted the folder" test -d "$HOME/slipfork-ci-runner/runner"
 
 new_home c7d
 apply_fixture >/dev/null 2>&1
 printf '%s\n' "$REMOVE_TOKEN" | "$BIN/teardown-remote.sh" --purge >"$SCRATCH/c7d.out" 2>&1
-mustnot "purge left ~/ci-runner behind" test -e "$HOME/ci-runner"
+mustnot "purge left ~/slipfork-ci-runner behind" test -e "$HOME/slipfork-ci-runner"
 pass 7 "teardown --purge refuses a symlinked folder, a folder without the marker and a symlinked marker; deletes a good install"
 
 # ---- case 8: install.sh dry run runs nothing; hostile hosts are rejected; no colour codes off a TTY -
@@ -403,13 +403,13 @@ pass 8 "install.sh --dry-run prints steps 1..9, runs no ssh or gh, and prints no
 # ---- case 9: our registration record decides needs_register; teardown forgets it and the token stays out -
 new_home c9
 apply_fixture >/dev/null 2>&1
-RUNNER_DIR="$HOME/ci-runner/runner"
+RUNNER_DIR="$HOME/slipfork-ci-runner/runner"
 out="$(remote_check 2>/dev/null)"
 must "fresh install: check did not report needs_register=no" grep -q '^needs_register=no$' <<<"$out"
-rm -f "$HOME/ci-runner/.registered"
+rm -f "$HOME/slipfork-ci-runner/.registered"
 out="$(remote_check 2>/dev/null)"
 must "deleting .registered did not make needs_register=yes" grep -q '^needs_register=yes$' <<<"$out"
-printf 'url=https://example.invalid/other\nname=slipfork-mac\nlabels=self-hosted,macOS,ARM64,slipfork-mac\n' >"$HOME/ci-runner/.registered"
+printf 'url=https://example.invalid/other\nname=slipfork-mac\nlabels=self-hosted,macOS,ARM64,slipfork-mac\n' >"$HOME/slipfork-ci-runner/.registered"
 out="$(remote_check 2>/dev/null)"
 must "a record for another repo url did not make needs_register=yes" grep -q '^needs_register=yes$' <<<"$out"
 apply_fixture >/dev/null 2>&1
@@ -420,7 +420,7 @@ mustnot "teardown left runner/.runner behind" test -e "$RUNNER_DIR/.runner"
 mustnot "the removal token appeared in config.sh argv" grep -qF -- "$REMOVE_TOKEN" "$RUNNER_DIR/fixture-argv.txt"
 must "config.sh remove did not get the removal token's sha256 in its environment" \
   grep -qx "token_env_sha256=$(sha_of "$REMOVE_TOKEN")" "$RUNNER_DIR/fixture-env.txt"
-mustnot "teardown left the registration record behind" test -e "$HOME/ci-runner/.registered"
+mustnot "teardown left the registration record behind" test -e "$HOME/slipfork-ci-runner/.registered"
 must "teardown without --purge removed the runner folder" test -d "$RUNNER_DIR"
 out="$(remote_check 2>/dev/null)"
 must "after teardown check did not report needs_register=yes" grep -q '^needs_register=yes$' <<<"$out"
@@ -429,8 +429,8 @@ pass 9 "registration record: deleting or changing it re-registers; teardown remo
 # ---- case 10: stop --force kills the job tree (worker and its child), then frees the slot -------
 new_home c10
 apply_fixture >/dev/null 2>&1
-RUNNER_DIR="$HOME/ci-runner/runner"
-LOCK="$HOME/ci-runner/locks/heavy"
+RUNNER_DIR="$HOME/slipfork-ci-runner/runner"
+LOCK="$HOME/slipfork-ci-runner/locks/heavy"
 cat >"$RUNNER_DIR/bin/Runner.Worker" <<'WORKER'
 #!/bin/sh
 # FIXTURE job: a worker with one real child process, to prove the kill reaches descendants.
@@ -455,17 +455,69 @@ must "the worker's child process survived stop --force" child_gone "$CHILD"
 mustnot "the heavy-build slot survived stop --force" test -e "$LOCK"
 pass 10 "ctl stop --force: the worker and its child are gone and the heavy-build slot is released"
 
-# ---- case 11: a ~/ci-runner this installer did not create is never adopted -----------------------
+# ---- case 11: a ~/slipfork-ci-runner this installer did not create is never adopted -----------------------
 new_home c11
-mkdir -p "$HOME/ci-runner"
-printf 'someone else data\n' >"$HOME/ci-runner/notes.txt"
+mkdir -p "$HOME/slipfork-ci-runner"
+printf 'someone else data\n' >"$HOME/slipfork-ci-runner/notes.txt"
 rc=0
 apply_fixture >/dev/null 2>"$SCRATCH/c11.err" || rc=$?
 must "apply adopted a foreign ci-runner folder (rc=$rc)" test "$rc" -ne 0
 must "apply did not say the folder was not created by this installer" grep -q 'was not created by this installer' "$SCRATCH/c11.err"
-must "the foreign file was changed" grep -qx 'someone else data' "$HOME/ci-runner/notes.txt"
-mustnot "apply created a runner inside a foreign folder" test -e "$HOME/ci-runner/runner"
-mustnot "apply wrote a marker into a foreign folder" test -e "$HOME/ci-runner/.ci-runner-marker"
-pass 11 "a ~/ci-runner without the marker and with foreign data is refused and left untouched"
+must "the foreign file was changed" grep -qx 'someone else data' "$HOME/slipfork-ci-runner/notes.txt"
+mustnot "apply created a runner inside a foreign folder" test -e "$HOME/slipfork-ci-runner/runner"
+mustnot "apply wrote a marker into a foreign folder" test -e "$HOME/slipfork-ci-runner/.ci-runner-marker"
+pass 11 "a ~/slipfork-ci-runner without the marker and with foreign data is refused and left untouched"
 
-printf 'all 11 cases passed\n'
+# ---- case 12: a shared slot (a directory another tool on the Mac also uses) is taken and released ----
+new_home c12
+SHARED="$SCRATCH/c12/heavy.lock.3"
+LOCK="$HOME/slipfork-ci-runner/locks/heavy"
+MARK="$HOME/slipfork-ci-runner/locks/shared-held"
+apply_fixture >/dev/null 2>&1
+rc=0
+"$BIN/setup-remote.sh" apply --runner-url "$URL" --runner-sha256 "$SHA" --runner-version 2.330.0 --rust-toolchain 1.100.0 \
+  --skip rust,launchd --shared-slot relative/path </dev/null >/dev/null 2>"$SCRATCH/c12.bad" || rc=$?
+must "a relative --shared-slot was accepted" test "$rc" -ne 0
+out="$("$BIN/setup-remote.sh" check --rust-toolchain 1.100.0 --skip rust,launchd --shared-slot "$SHARED" 2>/dev/null)"
+must "a new shared slot did not make check report needs_change=yes" grep -q '^needs_change=yes$' <<<"$out"
+"$BIN/setup-remote.sh" apply --runner-url "$URL" --runner-sha256 "$SHA" --runner-version 2.330.0 --rust-toolchain 1.100.0 \
+  --skip rust,launchd --shared-slot "$SHARED" </dev/null >/dev/null 2>&1
+must "the runner .env does not name the shared slot" grep -qx "CI_RUNNER_SHARED_SLOT=$SHARED" "$HOME/slipfork-ci-runner/runner/.env"
+out="$("$BIN/setup-remote.sh" check --rust-toolchain 1.100.0 --skip rust,launchd --shared-slot "$SHARED" 2>/dev/null)"
+must "after apply with the shared slot, check still reports a change" grep -q '^needs_change=no$' <<<"$out"
+# The started hook takes our slot and the shared one, and records itself the way the other tool does.
+CI_RUNNER_SHARED_SLOT="$SHARED" GITHUB_REPOSITORY="owner/repo" GITHUB_RUN_ID="77" "$BIN/hook-job-started.sh" >"$SCRATCH/c12.start" 2>&1
+must "started hook did not take our slot" test -d "$LOCK"
+must "started hook did not take the shared slot" test -d "$SHARED"
+must "the shared slot does not name the holder" grep -q '^holder=slipfork-mac run=77 repo=owner/repo$' "$SHARED/info"
+must "the shared slot does not record our pid" grep -q "^pid=$$ host=" "$SHARED/info"
+must "ctl status does not show the shared slot" grep -q '^shared slot: held' <("$BIN/ctl.sh" status 2>&1)
+CI_RUNNER_SHARED_SLOT="$SHARED" "$BIN/hook-job-completed.sh" >"$SCRATCH/c12.done" 2>&1
+mustnot "completed did not release the shared slot" test -e "$SHARED"
+mustnot "completed did not remove the shared marker" test -e "$MARK"
+mustnot "completed did not release our slot" test -e "$LOCK"
+# A shared slot held by someone else: wait, time out, give our own slot back, never touch theirs.
+mkdir "$SHARED"
+printf 'holder=someone-else\npurpose=build\n' >"$SHARED/info"
+rc=0
+CI_RUNNER_SHARED_SLOT="$SHARED" CI_RUNNER_LOCK_WAIT_SECS=2 "$BIN/hook-job-started.sh" >"$SCRATCH/c12.wait" 2>&1 || rc=$?
+must "the hook took a shared slot held by someone else (rc=$rc)" test "$rc" -ne 0
+must "the hook did not say the shared slot is still held" grep -q 'shared heavy-build slot .* still held' "$SCRATCH/c12.wait"
+must "the hook did not name the other holder while waiting" grep -q 'someone-else' "$SCRATCH/c12.wait"
+mustnot "the hook kept our slot after the shared wait failed" test -e "$LOCK"
+must "the other tool's slot was removed" test -d "$SHARED"
+must "the other tool's info was changed" grep -qx 'holder=someone-else' "$SHARED/info"
+"$BIN/hook-job-completed.sh" >/dev/null 2>&1
+must "completed released a shared slot it never took" test -d "$SHARED"
+# A marker left by a job that never finished is released when the next job starts.
+rm -rf -- "$SHARED"
+CI_RUNNER_SHARED_SLOT="$SHARED" "$BIN/hook-job-started.sh" >/dev/null 2>&1
+rm -rf -- "$LOCK"
+CI_RUNNER_SHARED_SLOT="$SHARED" "$BIN/hook-job-started.sh" >"$SCRATCH/c12.leftover" 2>&1
+must "a leftover shared slot was not released and retaken" test -d "$SHARED"
+must "a leftover shared slot release was not logged" grep -q 'shared heavy-build slot released' "$SCRATCH/c12.leftover"
+CI_RUNNER_SHARED_SLOT="$SHARED" "$BIN/hook-job-completed.sh" >/dev/null 2>&1
+mustnot "the shared slot survived the final completed hook" test -e "$SHARED"
+pass 12 "shared slot: written to .env, taken after ours with the other tool's info fields, waited for and never taken from another holder, released only when ours"
+
+printf 'all 12 cases passed\n'
