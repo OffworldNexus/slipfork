@@ -10,6 +10,7 @@ use serde_json::json;
 
 use crate::boot::{BootTui, dropped_root_row, dropped_row};
 use crate::commands::Session;
+use crate::doctor::storage_remedy_for;
 use crate::ui::report::Failure;
 
 use super::emit::{emit_json, emit_stream};
@@ -83,9 +84,7 @@ impl Session {
             Err(error) => {
                 tui.finish();
                 let next = match error.code.as_str() {
-                    "not-btrfs" => {
-                        "move the project onto a btrfs mount, then retry `slipfork fork`".to_owned()
-                    }
+                    "not-btrfs" => storage_remedy_for(self.host(), "slipfork fork"),
                     "nested-mount" => {
                         "unmount the nested mount, then retry `slipfork fork`".to_owned()
                     }
@@ -178,9 +177,7 @@ impl Session {
                 tui.finish();
                 let next = match error.code.as_str() {
                     "dirty-fork" => format!("slipfork drop {} -f", args.name),
-                    "not-btrfs" => {
-                        "move the project onto a btrfs mount, then retry `slipfork drop`".to_owned()
-                    }
+                    "not-btrfs" => storage_remedy_for(self.host(), "slipfork drop"),
                     "no-fork" => "run `slipfork ps` to list this world's forks".to_owned(),
                     _ => "run `slipfork status` to inspect the world".to_owned(),
                 };

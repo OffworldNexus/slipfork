@@ -40,12 +40,12 @@ describe("slipfork CLI documents", () => {
       error: {
         code: "not-btrfs",
         message: "`/projects/demo` is not a Btrfs subvolume",
-        next: "move the project onto a btrfs mount, then retry `slipfork fork`",
+        next: "cd ~/slipfork, then run `slipfork fork` there",
       },
     });
     expect(decodeCliFailure(failure)).toBe(
       "`/projects/demo` is not a Btrfs subvolume\n" +
-        "next: move the project onto a btrfs mount, then retry `slipfork fork`",
+        "next: cd ~/slipfork, then run `slipfork fork` there",
     );
   });
 

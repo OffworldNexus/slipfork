@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::Check;
-use super::workspace::{BtrfsMounts, cwd_fstype, shell_path, shorten};
+use super::remedy::storage_remedy;
+use super::workspace::{BtrfsMounts, cwd_fstype, shorten};
 use crate::world::HostEnv;
 
 /// One styled fragment of a doctor row.
@@ -128,20 +129,14 @@ fn storage_row(
             None,
         );
     }
-    let (place, next) = match first_mount {
-        Some(mount) => (
-            fstype.map_or_else(
-                || "this folder is on another filesystem".to_owned(),
-                |fs| format!("this folder is on {fs}"),
-            ),
-            format!("cd {}, then run `slipfork up` there", shell_path(mount)),
+    let place = match first_mount {
+        Some(_) => fstype.map_or_else(
+            || "this folder is on another filesystem".to_owned(),
+            |fs| format!("this folder is on {fs}"),
         ),
-        None => (
-            "no writable Btrfs mount found on this machine".to_owned(),
-            "mount a Btrfs workspace image (Install guide, \"Only on ext4 or XFS\"), then run `slipfork doctor`"
-                .to_owned(),
-        ),
+        None => "no writable Btrfs mount found on this machine".to_owned(),
     };
+    let next = storage_remedy(first_mount, "slipfork up", "slipfork doctor");
     Check::new(
         "Storage",
         false,
