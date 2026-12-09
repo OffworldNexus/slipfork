@@ -15,9 +15,14 @@ flowchart LR
   V -->|owner merges, tags v0.3.0| PUB["packages.yml publishes"]
 ```
 
-1. **Places:** the owner's checkout belongs to the owner: agents never commit, switch branches or
-   leave files there. One worktree per branch at `.worktrees/<branch>` (gitignored, on disk). Cargo
+1. **Places:** the main checkout (`/home/remy/offworld-nexus/slipfork`) is the conductor's own
+   working directory: it stays on `develop`, clean and current, and nobody develops in it. Only the
+   conductor runs `git switch develop`, `git pull --ff-only`, `git fetch origin --prune --tags` and
+   `git restore -- <explicit files>` there; every other agent never edits, commits, switches or
+   leaves files there. One worktree per branch at `.worktrees/<branch>` (gitignored, on disk). Cargo
    builds use `CARGO_TARGET_DIR=/var/tmp/<branch>-target`, removed after the epic gate or merge.
+   Workers get absolute worktree paths; before reporting, the lead checks
+   `git -C /home/remy/offworld-nexus/slipfork status --short` prints nothing.
 2. **Branches and PRs:** `<issue>-<slug>` (e.g. `42-fork-gc`), from `origin/develop`, one PR per
    epic into `develop`, title = the epic's title, body starting `Closes #<epic>` and listing the
    tasks. A draft while tasks remain (a standalone task or bug opens ready); ready after the epic

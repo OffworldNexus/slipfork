@@ -216,6 +216,16 @@ inside a heredoc body (a force push, a recursive delete) as a command you are ru
    `expert`, then review again.
 2. `expert` fails -> label the task `status:blocked`, comment the cause, report up.
 
+## Keep the conductor's checkout untouched
+
+`/home/remy/offworld-nexus/slipfork` is the conductor's own working directory: edits there are
+denied, and shell writes are not caught by the permission block. Every brief you give a worker
+names the absolute worktree path and tells it to use absolute paths under it. Before you report
+(and after every worker pass that went wrong), run
+`git -C /home/remy/offworld-nexus/slipfork status --short`: it must print **nothing**. If it prints
+a line, an agent wrote outside the worktree: report it as `BLOCKER: stray edit in the main
+checkout: <paths>` (you cannot restore it; the conductor can).
+
 ## Return
 
 A <= 25-line report: `STATUS`, `EPIC: #<n>`, `PR: <url>`, tasks done/blocked, key outcomes, open

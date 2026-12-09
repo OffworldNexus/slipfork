@@ -76,6 +76,112 @@ def decide(agent, cmd, kind="shell"):
 A, D = "allow", "deny"
 HOME = str(Path.home())
 WT = ".worktrees/42-fork-gc"
+# The conductor's own checkout; the rules spell this path literally (a `~` in a command is not expanded)
+MAIN = "/home/remy/offworld-nexus/slipfork"
+# #185: nobody but the conductor touches the main checkout, and the conductor gets exactly four commands
+MAIN_NEVER = [
+    # a plain command acts on whatever directory it runs in (a lead's worktree included): even the conductor spells `-C`
+    "git switch develop",
+    "git pull --ff-only",
+    "git restore -- README.md",
+    "git restore -- README.md docs/index.md",
+    f"git -C {MAIN} restore -- README.md; git -C {MAIN} reset --hard",
+    f"git -C {MAIN} restore -- README.md && git -C {MAIN} clean -fd",
+    f"git -C {MAIN} restore -- README.md | sh",
+    f"git -C {MAIN} restore -- ./",
+    f"git -C {MAIN} restore -- docs/",
+    f"git -C {MAIN} restore -- README.md > /tmp/x",
+    f"git -C {MAIN} restore -- $(echo .)",
+    "git -C ~/offworld-nexus/slipfork add -- README.md",
+    "git -C ~/offworld-nexus/slipfork commit -F f",
+    f"git -C {MAIN}/ add -- README.md",
+    f"git -C {MAIN}/ commit -F f",
+    f"git -C {MAIN}/ merge origin/develop",
+    "git switch main",
+    "git switch release/0.2.0",
+    "git switch -c 42-fork-gc",
+    "git switch develop --discard-changes",
+    "git switch --discard-changes develop",
+    "git switch --detach origin/develop",
+    "git checkout develop",
+    "git checkout -b x",
+    "git checkout -- README.md",
+    "git checkout -f develop",
+    "git pull",
+    "git pull --rebase",
+    "git pull --ff-only origin main",
+    "git pull origin develop",
+    "git restore README.md",
+    "git restore --staged -- README.md",
+    "git restore --source=HEAD~1 -- README.md",
+    "git restore --worktree --source=origin/develop -- README.md",
+    "git restore -- .",
+    "git restore -- docs/.",
+    "git restore -- a.md .",
+    "git restore -- . a.md",
+    "git restore -- a.md . b.md",
+    "git restore -- ../x.md",
+    "git restore -- $X",
+    "git restore -- `pwd`",
+    "git restore -- :/",
+    "git reset --hard origin/develop",
+    "git reset --hard",
+    "git clean -fd",
+    "git clean -fdx",
+    "git stash",
+    "git stash pop",
+    "git rebase origin/develop",
+    "git commit --amend",
+    f"git -C {MAIN} switch main",
+    f"git -C {MAIN} switch develop --discard-changes",
+    f"git -C {MAIN} checkout develop",
+    f"git -C {MAIN} checkout -- README.md",
+    f"git -C {MAIN} pull",
+    f"git -C {MAIN} pull --rebase",
+    f"git -C {MAIN} restore README.md",
+    f"git -C {MAIN} restore --source=HEAD~1 -- README.md",
+    f"git -C {MAIN} restore -- .",
+    f"git -C {MAIN} restore -- docs/.",
+    f"git -C {MAIN} restore -- a.md . b.md",
+    f"git -C {MAIN} restore -- ../x.md",
+    f"git -C {MAIN} reset --hard",
+    f"git -C {MAIN} clean -fd",
+    f"git -C {MAIN} stash",
+    f"git -C {MAIN} rebase origin/develop",
+    f"git -C {MAIN} commit --amend",
+    f"git -C {MAIN} add -- README.md",
+    f"git -C {MAIN} commit -F f",
+    f"git -C {MAIN} merge origin/develop",
+    f"git -C {MAIN} cherry-pick abc123",
+    f"git -C {MAIN} rm -- README.md",
+    f"git -C {MAIN}/.worktrees/42-fork-gc switch develop",
+    f"git -C {MAIN}/.worktrees/42-fork-gc restore -- README.md",
+    f"git -C {WT} switch develop",
+    f"git -C {WT} restore -- README.md",
+    f"git -C {WT} pull --ff-only",
+]
+# the conductor's four commands in its own checkout (denied for every other agent)
+# (other agents are denied `restore` by the older global rule and `switch`/`pull` by the new one)
+CONDUCTOR_MAIN = [
+    f"git -C {MAIN} switch develop",
+    f"git -C {MAIN} pull --ff-only",
+    f"git -C {MAIN} restore -- README.md",
+    f"git -C {MAIN} restore -- README.md docs/index.md",
+]
+# read-only checks any agent may run on the main checkout (the lead's end-of-task `status --short`)
+MAIN_READ = [
+    f"git -C {MAIN} status --short",
+    f"git -C {MAIN} diff --stat",
+    f"git -C {MAIN} log --oneline -3",
+]
+# the lead works in absolute worktree paths under the main checkout; none of that is the checkout itself
+LEAD_WORKTREE = [
+    f"git -C {MAIN}/{WT} add -- README.md",
+    f"git -C {MAIN}/{WT} commit -F /tmp/opencode/msg.txt",
+    f"git -C {MAIN}/{WT} merge origin/develop",
+    f"git -C {MAIN}/{WT} status --short",
+    f"git -C {MAIN}/{WT} push -u origin 42-fork-gc",
+]
 R = "repos/OffworldNexus/slipfork"
 NEVER = [
     "git push --force origin 42-fork-gc",
@@ -344,9 +450,22 @@ CASES = {
     ],
 }
 
+for _agent, _cases in CASES.items():
+    _cases += [(c, D) for c in MAIN_NEVER] + [(c, A) for c in MAIN_READ]
+    _cases += [(c, A if _agent == "conductor" else D) for c in CONDUCTOR_MAIN]
+CASES["conductor"] += [
+    ("git fetch origin --prune --tags", A),
+    (f"git -C {MAIN} fetch origin --prune --tags", A),
+]
+CASES["lead"] += [(c, A) for c in LEAD_WORKTREE]
+
 SCRATCH = "/tmp/claude-1000/-home-remy-offworld-nexus-slipfork/5e4ee706/scratchpad"
 # (action, path, want) for every agent in PATH_AGENTS: external reads, scratch, secrets (#171)
-PATH_AGENTS = ["conductor", "lead", "planner", "writer"]
+# agents whose edit rights come from the project block alone (no agent-file `edit` rule)
+OPEN_EDIT_AGENTS = ["implementer", "curator", "architect", "strategist", "expert"]
+# agents with an agent-file `edit *` deny: they never edit the main checkout either
+CLOSED_EDIT_AGENTS = ["researcher", "review-arch", "review-tests", "review-ux"]
+PATH_AGENTS = ["conductor", "lead", "planner", "writer"] + OPEN_EDIT_AGENTS
 PATHS = [
     ("external_directory", f"{HOME}/niji/ces-2027", A),
     ("external_directory", f"{HOME}/niji/ces-2027/.github/workflows/ci.yml", A),
@@ -372,10 +491,31 @@ PATHS = [
     ("edit", f"{HOME}/offworld-nexus/blastit/README.md", D),
     ("edit", f"{HOME}/offworld-nexus/some-sibling/ci.yml", D),
     ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/state/body.md", A),
+    # #185: the main checkout is the conductor's own; nobody edits its tracked files
+    ("edit", f"{HOME}/offworld-nexus/slipfork/README.md", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/AGENTS.md", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/docs/index.md", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/specs/01-forkfile.md", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/crates/slipfork/src/cli.rs", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/agents/lead.md", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/opencode.jsonc", D),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/x/../../README.md", D),
+    (
+        "edit",
+        f"{HOME}/offworld-nexus/slipfork/.worktrees/../crates/slipfork/src/cli.rs",
+        D,
+    ),
 ]
-WRITER_PATHS = [  # planner has `edit *` denied; everyone else may edit the checkout and worktrees
+WRITER_PATHS = [  # planner has `edit *` denied; everyone else may edit worktrees
     ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/171-permissions/AGENTS.md", A),
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/x/README.md", A),
+    (
+        "edit",
+        f"{HOME}/offworld-nexus/slipfork/.worktrees/x/crates/slipfork/src/cli.rs",
+        A,
+    ),
 ]
+
 PLANNER_PATHS = [
     ("edit", f"{SCRATCH}/issue.md", A),
     ("edit", "/tmp/opencode/issue.md", A),
@@ -395,6 +535,14 @@ for agent in PATH_AGENTS:
         if got != want:
             bad += 1
             print(f"FAIL {agent:12} want={want:5} got={got:5} {kind} {path}")
+for agent in CLOSED_EDIT_AGENTS:
+    for kind, path, want in PATHS:
+        if kind == "edit" and want == D:
+            n_paths += 1
+            got = decide(agent, path, kind)
+            if got != want:
+                bad += 1
+                print(f"FAIL {agent:12} want={want:5} got={got:5} {kind} {path}")
 for agent, cases in list(CASES.items()):
     if not (root / ".opencode/agents" / f"{agent}.md").exists():
         print(f"SKIP {agent}: no agent file under {root}")
