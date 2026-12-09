@@ -8,12 +8,10 @@
 //! `Forkfile`, proves the undeclared pod is yellow `orphaned`, then reaps it with `slipfork up`.
 //! The lab is opt-in: without `SLIPFORK_TEST_ROOT` the test fails closed with the exact remedy.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsFd;
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -22,6 +20,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/pty.rs"]
 mod pty;
+#[path = "support/spawn.rs"]
+mod spawn;
 
 // This suite only needs `stop`; `assert_none_left` and `StopOnDrop` serve the other live suites.
 #[allow(dead_code)]
@@ -34,8 +34,7 @@ use lab_daemons::LabDaemons;
 
 use slipfork_world::control::{self, InitFrame, PROTOCOL_VERSION, Request};
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, ForkLedger, STORE_DIR, StoreLayout, WorldEngine, WorldName,
-    is_btrfs_path,
+    BtrfsEngine, Dirtiness, ForkLedger, StoreLayout, WorldEngine, WorldName, is_btrfs_path,
 };
 
 #[path = "critical_status/forkfiles.rs"]

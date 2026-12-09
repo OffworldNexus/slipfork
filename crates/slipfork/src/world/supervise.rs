@@ -4,7 +4,6 @@ pub(in crate::world) mod events;
 mod log;
 mod sink;
 
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -77,13 +76,7 @@ fn supervisor_main(
     no_cache: bool,
 ) -> Result<(), String> {
     let world = WorldName::parse(world).map_err(|error| error.to_string())?;
-    let source = fs::read_to_string(project.join("Forkfile"))
-        .map_err(|error| format!("read Forkfile: {error}"))?;
-    let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
-        diagnostics
-            .first()
-            .map_or("invalid Forkfile".to_owned(), |item| item.message.clone())
-    })?;
+    let checked = crate::daemon::lease::load_checked(project)?;
     let doc: slipfork_forkfile::ast::Forkfile = *checked.document;
     if !is_btrfs_path(project).unwrap_or(false) {
         return Err(format!(

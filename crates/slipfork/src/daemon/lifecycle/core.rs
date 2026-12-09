@@ -421,12 +421,16 @@ impl Core {
             let Ok(source) = fs::read_to_string(row.checkout_path.join("Forkfile")) else {
                 continue;
             };
-            let Ok(checked) = slipfork_forkfile::compile(&source) else {
-                eprintln!(
-                    "slipfork daemon: skipped ingress for `{}`: invalid Forkfile",
-                    row.world_name
-                );
-                continue;
+            let checked = match slipfork_forkfile::compile_in(&source, &row.checkout_path) {
+                Ok(checked) => checked,
+                Err(diagnostics) => {
+                    eprintln!(
+                        "slipfork daemon: skipped ingress for `{}`: {}",
+                        row.world_name,
+                        diagnostics.refusal_line()
+                    );
+                    continue;
+                }
             };
             let features = match crate::world::features::WorldFeatures::load_resolved(
                 &row.checkout_path,

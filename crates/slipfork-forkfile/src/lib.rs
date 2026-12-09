@@ -65,20 +65,22 @@ pub fn parse(source: &str) -> Result<Forkfile, Diagnostics> {
     parser::parse(source)
 }
 
-/// The one load path for a `Forkfile`: parse, then run whole-file static semantics.
+/// Buffer-only check; never reads the disk; must not be used on a boot path; boot paths use
+/// [`compile_in`].
 ///
-/// Every caller (`up`, `fmt`, the daemon, the supervisor, and `open`) must use this so a document
-/// can never pass one load path and fail another.
-pub fn compile(source: &str) -> Result<CheckedForkfile, Diagnostics> {
+/// Parses `source` and runs whole-file static semantics. Only buffer checks call this: `fmt`,
+/// `migrate`, and this crate's own tests.
+pub fn compile_unrooted(source: &str) -> Result<CheckedForkfile, Diagnostics> {
     let document = parse(source)?;
     check(&document).map_err(|(_, diagnostics)| diagnostics)
 }
 
-/// [`compile`] plus the folder test: every implicit `image <id>` needs `./<id>` to be a folder under
-/// `project`. Callers that know the project directory use this, so a missing folder refuses before
-/// any pod starts; [`compile`], `fmt`, and `features` never read the disk.
+/// The load every boot path uses: [`compile_unrooted`] plus the folder test. Every implicit
+/// `image <id>` needs `./<id>` to be a folder under `project`, so a missing folder refuses on its
+/// id token before any pod starts. `up`, the daemon, the supervisor, `ps`, `open`, and `features`
+/// all call this with their project root.
 pub fn compile_in(source: &str, project: &std::path::Path) -> Result<CheckedForkfile, Diagnostics> {
-    let checked = compile(source)?;
+    let checked = compile_unrooted(source)?;
     image::refuse_missing_folders(&checked.document, project)?;
     Ok(checked)
 }

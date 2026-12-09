@@ -10,7 +10,7 @@
 //! the site plain shell text: it stays as written and binds no pod entry. An argument of `env -S` is
 //! split again by `env`, so a site there cannot be one word: the checker refuses it.
 
-use crate::expr::{CommandPart, EnvRefs};
+use crate::expr::{CommandPart, EnvRefs, LiveEnvRef};
 use crate::shell_wrappers::walk;
 use crate::span::Span;
 
@@ -133,11 +133,12 @@ pub(crate) struct Refused {
 }
 
 /// A command lowered for the shell: its text, the keys its live sites bind once in first-use order,
-/// and the sites the checker refuses.
+/// every live site with its span in source order, and the sites the checker refuses.
 #[derive(Debug, Default)]
 pub(crate) struct Lowered {
     pub(crate) text: String,
     pub(crate) keys: Vec<String>,
+    pub(crate) live: Vec<LiveEnvRef>,
     pub(crate) refused: Vec<Refused>,
 }
 
@@ -155,6 +156,10 @@ pub(crate) fn lower(parts: &[CommandPart]) -> Lowered {
             CommandPart::Env { key, span } => match scan.site(key) {
                 Site::Live(reference) => {
                     lowered.text.push_str(&reference);
+                    lowered.live.push(LiveEnvRef {
+                        key: key.clone(),
+                        span: *span,
+                    });
                     if !lowered.keys.contains(key) {
                         lowered.keys.push(key.clone());
                     }

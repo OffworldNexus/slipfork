@@ -16,7 +16,9 @@ use slipfork_image::{
 };
 use slipfork_world::world_plan_with;
 
-use super::{ImageFrame, ImageLab, ImageRequest, client_closed, failure, now_ms, record_built};
+use super::{
+    Failure, ImageFrame, ImageLab, ImageRequest, client_closed, failure, now_ms, record_built,
+};
 use crate::world::HostEnv;
 use crate::world::WorldIdentities;
 use crate::world::features::WorldFeatures;
@@ -63,25 +65,8 @@ pub(crate) fn build(
             ));
         }
     };
-    let checked = compile_in(&source, &request.project).map_err(|diagnostics| {
-        let diagnostic = diagnostics.first();
-        let message = diagnostic.map_or_else(
-            || "the Forkfile is invalid".to_owned(),
-            |diagnostic| {
-                format!(
-                    "Forkfile:{}:{}: {}",
-                    diagnostic.span.line(),
-                    diagnostic.span.col(),
-                    diagnostic.message
-                )
-            },
-        );
-        let next = diagnostic.map_or_else(
-            || "run `slipfork fmt` after fixing the first error".to_owned(),
-            |diagnostic| diagnostic.next.clone(),
-        );
-        failure("invalid-forkfile", message, &next)
-    })?;
+    let checked = compile_in(&source, &request.project)
+        .map_err(|diagnostics| Failure::new("invalid-forkfile", diagnostics.refusal_line()))?;
     let doc = &checked.document;
     let features = WorldFeatures::load_resolved(&request.project, doc)
         .map_err(|message| failure("feature", message, WorldFeatures::REMEDY))?;

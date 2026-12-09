@@ -49,16 +49,8 @@ impl Core {
                 "cannot read `Forkfile`\nnext: restore the file, then retry `slipfork fork`",
             )
         })?;
-        let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
-            Failure::new(
-                "feature",
-                diagnostics
-                    .first()
-                    .map_or("invalid Forkfile".to_owned(), |item| {
-                        format!("Forkfile:{}: {}", item.span.line(), item.message)
-                    }),
-            )
-        })?;
+        let checked = slipfork_forkfile::compile_in(&source, project)
+            .map_err(|diagnostics| Failure::new("feature", diagnostics.refusal_line()))?;
         config.resolve(&checked.document).map_err(|diagnostic| {
             Failure::new(
                 "feature",

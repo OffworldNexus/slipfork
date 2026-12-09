@@ -9,6 +9,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -211,9 +215,7 @@ impl Run {
 
     /// A verb of the journey itself: a spawn failure here is a real failure, so it panics.
     fn slipfork(&self, dir: &Path, args: &[&str]) -> Output {
-        self.command(dir, args)
-            .output()
-            .expect("the slipfork binary must be runnable")
+        self.command(dir, args).output_explained(SLIPFORK_HINT)
     }
 
     /// A cleanup verb: a missing directory or a failed spawn is skipped, never a panic.
@@ -302,8 +304,7 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
     let refused = run
         .command(&unset, &["up"])
         .env_remove("SVCPROPS_MISSING")
-        .output()
-        .expect("the slipfork binary must be runnable");
+        .output_explained(SLIPFORK_HINT);
     let refusal = text(&refused);
     assert!(
         !refused.status.success(),

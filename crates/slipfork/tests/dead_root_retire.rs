@@ -7,6 +7,9 @@
 //! runs on every host. The Btrfs journey is in `dead_root_btrfs.rs` (feature `live`).
 //! Run as a non-root user: the unreadable-store test relies on a 0o000 folder binding this user.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;
@@ -150,7 +153,15 @@ fn down_refuses_a_store_whose_disk_is_unmounted() {
     let out = text(&down);
     assert_eq!(down.status.code(), Some(1), "{out}");
     assert!(out.contains("is missing but its folder"), "{out}");
-    assert!(out.contains("next: mount the filesystem"), "{out}");
+    let store = mount.join(".slipfork-store");
+    let remedy = format!(
+        "next: mount the filesystem that holds `{}`, then retry `slipfork down`",
+        store.display()
+    );
+    assert!(
+        out.contains(&remedy),
+        "the full remedy line names the store and the verb: {out}"
+    );
     assert_eq!(
         named_rows(&scratch.state(), "hello").len(),
         1,

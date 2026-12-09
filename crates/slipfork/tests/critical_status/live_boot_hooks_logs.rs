@@ -1,6 +1,7 @@
 //! Journey 3: hook boots, a failing hook, zero-escape `NO_COLOR` and the `logs` shapes.
 
 use super::*;
+use crate::spawn::SpawnExplained;
 
 pub(super) fn phase(project: &Path, env: &LabEnv) {
     // 4. A hook boot on the colour PTY: no hook bytes, and a `SIGWINCH` resize keeps the same
@@ -210,8 +211,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-        .expect("logs -f must start");
+        .spawn_explained("logs -f must start");
     let mut pipe = follower.stdout.take().expect("follower stdout");
     let seen = Arc::new(std::sync::Mutex::new(String::new()));
     let sink = Arc::clone(&seen);
@@ -237,7 +237,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
         "follower `up` failed: {}",
         String::from_utf8_lossy(&up.stderr)
     );
-    wait_until(
+    wait_until_or_panic(
         "the follower to replay the next boot",
         Duration::from_secs(60),
         || {
@@ -268,7 +268,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
 
     let stopped = run(project, env, &["down"]);
     assert!(stopped.status.success(), "{stopped:?}");
-    wait_until(
+    wait_until_or_panic(
         "every world to report stopped",
         Duration::from_secs(60),
         || {

@@ -1,7 +1,8 @@
 //! The real-lab fixture: one isolated daemon, world, and checkout per journey, with leak-proof teardown.
 
-use super::live_lab::RunRoot;
+use super::live_lab::{RunRoot, create_fork_branch};
 use super::*;
+use crate::spawn::SpawnExplained;
 
 pub(super) struct Lab {
     pub(super) project: PathBuf,
@@ -101,8 +102,7 @@ impl Lab {
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", &self.state_home)
             .env("TERM", "dumb")
-            .output()
-            .expect("run slipfork")
+            .output_explained("run slipfork")
     }
 
     /// Runs one command inside a live pod through the real `slipfork exec` control path.
@@ -199,19 +199,9 @@ impl Lab {
             .unwrap_or_else(|| panic!("{label} emitted no JSON"))
     }
 
-    pub(super) fn branch(&self, project: &Path, name: &str) {
-        let status = Command::new(require_tool("git"))
-            .arg("-C")
-            .arg(project)
-            .args(["branch", "-f", name])
-            .status()
-            .expect("create the fork branch");
-        assert!(status.success(), "git branch {name} failed");
-    }
-
     /// One timed `fork` sample: `spawn` -> the fork's first `200 OK`, then `drop -f`.
     pub(super) fn sample(&self, name: &str) -> Duration {
-        self.branch(&self.project, name);
+        create_fork_branch(&self.project, name);
         let started = Instant::now();
         let fork = self.run(&["fork", name, "--json"]);
         let reply = self.json(&fork, &format!("fork {name}"));
@@ -220,9 +210,9 @@ impl Lab {
             .as_u64()
             .expect("fork --json must report `snapshot_ms`");
         // `snapshot_ms` is reported, never gated on the clock: it includes a whole-filesystem
-        // `syncfs`, so a loaded runner stretches it (555ms was seen against a quiet 150-365ms).
-        // The deterministic claim is that the fork is a Btrfs snapshot (a copy of these hundreds
-        // of MB could not be one) and that its cost does not scale with the checkout, which
+        // `syncfs`, so a loaded runner stretches it (`specs/02` quotes a quiet median of ~230ms).
+        // The deterministic claim, checked below, is that the fork's checkout and world are Btrfs
+        // subvolumes, not copies, and that its cost does not scale with the checkout, which
         // `fork_cost` proves with a ratio.
         let snapshot_project = self.project.join(".forks").join(name);
         let snapshot_world = self.store_root.join("worlds").join(&world);

@@ -6,6 +6,10 @@
 //! refused. Every invocation uses a disk-backed scratch root under `/var/tmp`; there is no mock,
 //! fake clock, or in-memory vault.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -76,7 +80,7 @@ impl Lab {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("the slipfork binary must run");
+        let mut child = command.spawn_explained(SLIPFORK_HINT);
         if let Some(secret) = stdin_line {
             let mut stdin = child.stdin.take().expect("login stdin");
             // A child that fails closed before reading stdin (for example on a malformed store)

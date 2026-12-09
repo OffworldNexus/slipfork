@@ -5,6 +5,10 @@
 //! No Btrfs, no pods, and no mock transport: only `ping`, `status`, and the typed `daemon-skew`
 //! refusal that stops a stale daemon from serving new code — and that names its pid.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::SpawnExplained;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -79,8 +83,7 @@ fn daemon(exe: &Path, runtime: &Path, state: &Path) -> Child {
         .stderr(Stdio::from(
             fs::File::create(state.join("daemon.stderr")).expect("daemon stderr log"),
         ))
-        .spawn()
-        .expect("the copied binary must start the daemon")
+        .spawn_explained("the copied binary must start the daemon")
 }
 
 fn wait_for_socket(socket: &Path, log: &Path, child: &mut Child) {
@@ -105,8 +108,7 @@ fn client(exe: &Path, runtime: &Path, state: &Path, cwd: &Path, args: &[&str]) -
         .env("XDG_STATE_HOME", state)
         .current_dir(cwd)
         .stdin(Stdio::null())
-        .output()
-        .expect("run the client binary")
+        .output_explained("run the client binary")
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -422,8 +424,7 @@ fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
         .stderr(Stdio::from(
             fs::File::create(&legacy_log).expect("old-style daemon stderr log"),
         ))
-        .spawn()
-        .expect("re-exec the test binary as an old-style daemon");
+        .spawn_explained("the test binary must be runnable as an old-style daemon");
     let server_pid = server.id();
     wait_for_socket(&legacy_socket, &legacy_log, &mut server);
 

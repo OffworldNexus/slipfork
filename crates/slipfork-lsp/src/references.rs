@@ -1,7 +1,7 @@
 //! Reference sites harvested from the AST for definition and hover.
 
 use slipfork_forkfile::ast::*;
-use slipfork_forkfile::{Command, CommandPart, Expr, ExprKind, InterpPart, Span};
+use slipfork_forkfile::{Command, Expr, ExprKind, InterpPart, Span};
 
 use crate::text::{Range, TextDocument, find_word};
 
@@ -283,13 +283,11 @@ fn command_site(command: &Command, text: &TextDocument, out: &mut Collected) {
             name: tool.name.clone(),
         });
     }
-    for part in &command.parts {
-        if let CommandPart::Env { key, span } = part {
-            out.env_refs.push(EnvRefSite {
-                range: text.range(*span),
-                key: key.clone(),
-            });
-        }
+    for site in command.live_env_refs() {
+        out.env_refs.push(EnvRefSite {
+            range: text.range(site.span),
+            key: site.key,
+        });
     }
 }
 

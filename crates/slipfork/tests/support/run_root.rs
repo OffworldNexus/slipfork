@@ -6,7 +6,7 @@
 //! Reaping never enters a mount point (`/proc/self/mountinfo`), never follows a symlink at the root,
 //! and never panics: each failure is one `live_lab: ...` line on stderr.
 
-use std::ffi::CString;
+use std::ffi::{CString, OsStr};
 use std::fs;
 use std::io::Write;
 use std::ops::Deref;
@@ -14,6 +14,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{
     BTRFS_SUPER_MAGIC, btrfs_checked, create_dir_or_fail, fail_closed, nanos, unescape_mountinfo,
@@ -35,16 +36,23 @@ pub struct RunRoot {
 }
 
 impl RunRoot {
-    /// A fresh `<prefix>-<pid>-<nanos>` directory under `scratch`, proven to be on Btrfs.
+    /// A fresh `<prefix>-<pid>-<nanos>-<seq>` directory under `scratch`, proven to be on Btrfs.
     pub fn create_at(scratch: PathBuf, prefix: &str) -> Self {
         Self::create_plain_at(btrfs_checked(scratch), prefix)
     }
 
-    /// A fresh `<prefix>-<pid>-<nanos>` directory under `scratch`, with no Btrfs check. The final
+    /// A fresh `<prefix>-<pid>-<nanos>-<seq>` directory under `scratch`, with no Btrfs check. The final
     /// component is made with `create_dir`, so an entry that already exists fails closed.
     pub fn create_plain_at(scratch: PathBuf, prefix: &str) -> Self {
         create_dir_or_fail(&scratch);
-        let root = scratch.join(format!("{prefix}-{}-{}", std::process::id(), nanos()));
+        // A process-wide sequence keeps two runs in one clock tick apart; the pid keeps processes apart.
+        static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        let root = scratch.join(format!(
+            "{prefix}-{}-{}-{sequence}",
+            std::process::id(),
+            nanos()
+        ));
         if let Err(source) = fs::create_dir(&root) {
             fail_closed(&format!(
                 "cannot create the run root `{}`: {source}\nnext: remove the stale entry and re-run",
@@ -80,6 +88,12 @@ impl Deref for RunRoot {
 impl AsRef<Path> for RunRoot {
     fn as_ref(&self) -> &Path {
         &self.root
+    }
+}
+
+impl AsRef<OsStr> for RunRoot {
+    fn as_ref(&self) -> &OsStr {
+        self.root.as_os_str()
     }
 }
 

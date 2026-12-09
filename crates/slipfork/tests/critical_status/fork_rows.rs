@@ -228,7 +228,7 @@ pub(super) fn body() {
     );
     // The root world already reported `stopped` above; `down` is a stop verb, not a
     // registry delete, so the journey proves the stopped state through `ps` below.
-    wait_until(
+    wait_until_or_panic(
         "every world to report stopped",
         Duration::from_secs(60),
         || {

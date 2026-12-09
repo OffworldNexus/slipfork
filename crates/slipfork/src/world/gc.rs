@@ -60,7 +60,7 @@ impl Session {
             Err(error) => {
                 tui.finish();
                 let next = match error.code.as_str() {
-                    "not-btrfs" => "move the stores onto a btrfs mount, then retry `slipfork gc`",
+                    "not-btrfs" => "mount the Btrfs store, then retry `slipfork gc`",
                     _ => "run `slipfork gc` to retry, or `slipfork status` to inspect the worlds",
                 };
                 self.lifecycle_failure(

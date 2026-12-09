@@ -385,12 +385,15 @@ fn noun(select: Option<PsKind>) -> &'static str {
     }
 }
 
-/// The `Forkfile` loaded through the one compile path, when it is present and valid.
-pub(super) fn load_document(project: &Path) -> Option<Forkfile> {
-    let source = fs::read_to_string(project.join("Forkfile")).ok()?;
-    slipfork_forkfile::compile(&source)
-        .ok()
-        .map(|checked| *checked.document)
+/// The `Forkfile` loaded through the folder-aware compile: `None` when the file is absent or
+/// unreadable (nothing to resolve), and the one-line refusal when it is present but cannot boot.
+pub(super) fn load_document(project: &Path) -> Result<Option<Forkfile>, String> {
+    let Ok(source) = fs::read_to_string(project.join("Forkfile")) else {
+        return Ok(None);
+    };
+    slipfork_forkfile::compile_in(&source, project)
+        .map(|checked| Some(*checked.document))
+        .map_err(|diagnostics| diagnostics.refusal_line())
 }
 
 pub(super) fn project_param(params: &Value) -> Result<PathBuf, Failure> {
@@ -440,8 +443,35 @@ pub(crate) fn finish(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ANY, ExecResolve, plan};
+    use super::{ANY, ExecResolve, load_document, plan};
     use crate::ps::PsKind;
+
+    /// A Forkfile whose missing `./<id>` folder cannot boot surfaces the one-line refusal to its
+    /// callers; an absent Forkfile loads nothing, and the folder makes the same Forkfile load.
+    #[test]
+    fn a_missing_image_folder_surfaces_the_refusal_and_the_folder_loads() {
+        let root = tempfile::Builder::new()
+            .prefix("stream-compile-in")
+            .tempdir_in("/var/tmp")
+            .expect("create a disk temp directory");
+        assert!(matches!(load_document(root.path()), Ok(None)));
+
+        std::fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+        )
+        .expect("write the Forkfile");
+        let Err(message) = load_document(root.path()) else {
+            panic!("the missing ./api folder must refuse the stream document");
+        };
+        assert_eq!(
+            message,
+            "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+        );
+
+        std::fs::create_dir(root.path().join("api")).expect("create ./api");
+        assert!(matches!(load_document(root.path()), Ok(Some(_))));
+    }
 
     /// A live pod the Forkfile no longer declares is an orphan, never a target; a declared running
     /// service is a target, and an id nothing runs is neither.

@@ -4,36 +4,30 @@
 //! a real pipe. No mock terminal, no captured formatter: colour must appear only where the
 //! composition root allows it, and the user copy must stay free of kernel and socket jargon.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::SpawnExplained;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::{RunRoot, host_scratch};
 
 const ANSI: &str = "\u{1b}[";
 const JARGON: [&str; 4] = ["netns", "ingress", "unprivileged user", ":80"];
 
-fn scratch() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-doctor-surface-{}-{nanos}",
-        std::process::id()
-    ));
-    for dir in ["home/demo", "run", "state", "config"] {
-        std::fs::create_dir_all(root.join(dir)).expect("create scratch directory");
-    }
-    root
-}
-
 /// One disk-backed lab with a `~/demo` project and an isolated runtime directory.
 struct Lab {
-    root: PathBuf,
+    root: RunRoot,
 }
 
 impl Lab {
     fn new() -> Self {
-        Self { root: scratch() }
+        let root = host_scratch("doctor-surface", &["home/demo", "run", "state", "config"]);
+        Self { root }
     }
 
     fn project(&self) -> PathBuf {
@@ -62,18 +56,11 @@ impl Lab {
     }
 }
 
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
 /// Runs the shipped binary under a real PTY; `script` is mandatory, never skipped.
 fn pty(lab: &Lab, args: &[&str], envs: &[(&str, &str)]) -> String {
     let available = Command::new("script")
         .arg("--version")
-        .output()
-        .expect("the doctor surface needs `script`(1) for its PTY probe")
+        .output_explained("the doctor surface needs `script`(1) for its PTY probe")
         .status
         .success();
     assert!(available, "`script --version` must succeed");
@@ -85,14 +72,14 @@ fn pty(lab: &Lab, args: &[&str], envs: &[(&str, &str)]) -> String {
     for (key, value) in envs {
         command.env(key, value);
     }
-    let output = command.output().expect("run the PTY probe");
+    let output = command.output_explained("run the PTY probe");
     String::from_utf8_lossy(&output.stdout).replace('\r', "")
 }
 
 fn piped(lab: &Lab, args: &[&str]) -> Output {
     let mut command = lab.command(env!("CARGO_BIN_EXE_slipfork"));
     command.args(args).env("TERM", "xterm-256color");
-    command.output().expect("run the piped probe")
+    command.output_explained("run the piped probe")
 }
 
 fn visible_rows(text: &str) -> Vec<String> {
@@ -118,8 +105,7 @@ fn a_packaged_socket_reads_installed_but_inactive() {
         .command(env!("CARGO_BIN_EXE_slipfork"))
         .arg("doctor")
         .env("SLIPFORK_INSTALL_ROOT", &install_root)
-        .output()
-        .expect("run doctor against the packaged unit tree");
+        .output_explained("run doctor against the packaged unit tree");
     let plain = String::from_utf8_lossy(&output.stdout);
     assert!(
         plain.contains("local domain routing inactive"),
@@ -244,8 +230,7 @@ fn doctor_json(lab: &Lab, cwd: &std::path::Path) -> serde_json::Value {
         .command(env!("CARGO_BIN_EXE_slipfork"))
         .args(["doctor", "--json"])
         .current_dir(cwd)
-        .output()
-        .expect("run doctor --json");
+        .output_explained("run doctor --json");
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(!text.contains(ANSI), "--json stays plain: {text:?}");
     serde_json::from_slice(&output.stdout).expect("doctor --json is one object")
@@ -256,8 +241,7 @@ fn fs_type(path: &std::path::Path) -> String {
     let output = Command::new("stat")
         .args(["-f", "-c", "%T"])
         .arg(path)
-        .output()
-        .expect("run stat");
+        .output_explained("run stat");
     assert!(output.status.success(), "stat {path:?} failed");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
@@ -346,8 +330,7 @@ fn doctor_mount_line_is_consistent_across_cwd() {
             .command(env!("CARGO_BIN_EXE_slipfork"))
             .arg("doctor")
             .current_dir(cwd)
-            .output()
-            .expect("run doctor");
+            .output_explained("run doctor");
         let plain = String::from_utf8_lossy(&output.stdout).into_owned();
         assert_eq!(
             visible_rows(&plain).len(),

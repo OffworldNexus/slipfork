@@ -259,9 +259,10 @@ fn epoch_pair_gates_stamp_reuse() {
 }
 
 fn sample_features() -> (FeatureSet, FeatureSet, FeatureSet) {
-    let checked =
-        slipfork_forkfile::compile("# forkfile: 0.1\nfeatures {\n  dev = [mail]\n  mail\n}\n")
-            .expect("compile feature fixture");
+    let checked = slipfork_forkfile::compile_unrooted(
+        "# forkfile: 0.1\nfeatures {\n  dev = [mail]\n  mail\n}\n",
+    )
+    .expect("compile feature fixture");
     let dev = checked.document.default_features();
     let minus_dev = checked
         .document
@@ -308,7 +309,8 @@ fn trusted_stamp_refuses_to_adopt_parent_dev_images_when_features_differ() {
     let source = "# forkfile: 0.1\n\
                   features {\n  dev\n}\n\
                   image backend . {\n  on dev: stage dev\n  service api {\n    port 8000\n    route /\n  }\n}\n";
-    let checked = slipfork_forkfile::compile(source).expect("compile stage-gated Forkfile");
+    let checked =
+        slipfork_forkfile::compile_unrooted(source).expect("compile stage-gated Forkfile");
     let dev = checked.document.default_features();
     let minus_dev = checked
         .document
@@ -451,7 +453,8 @@ fn demo_plan_for(name: &str, prod: bool) -> WorldPlan {
     fs::write(&forkfile, include_str!("../../../support/demo/Forkfile"))
         .expect("write the shipped demo Forkfile into the lab");
     let source = fs::read_to_string(&forkfile).expect("read the shipped demo Forkfile");
-    let checked = slipfork_forkfile::compile(&source).expect("the shipped demo Forkfile compiles");
+    let checked =
+        slipfork_forkfile::compile_unrooted(&source).expect("the shipped demo Forkfile compiles");
     let plan = if prod {
         let features = checked
             .document

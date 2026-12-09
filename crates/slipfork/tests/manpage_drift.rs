@@ -3,6 +3,10 @@
 //! The real binary is invoked, so a change to the `clap` tree (or the renderer's page-name
 //! rewriting) can never leave a stale installed manpage behind.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::process::Command;
 
 #[test]
@@ -10,8 +14,7 @@ fn the_shipped_manpage_matches_the_checked_in_page() {
     let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("--manpage")
         .env("NO_COLOR", "1")
-        .output()
-        .expect("the slipfork binary must be runnable");
+        .output_explained(SLIPFORK_HINT);
     assert!(
         output.status.success(),
         "`slipfork --manpage` failed: {}",

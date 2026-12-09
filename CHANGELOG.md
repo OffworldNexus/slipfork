@@ -32,6 +32,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- A missing implicit image folder `./<id>` is now refused with the same `Forkfile:line:col` line and `next:` by every verb that reads the `Forkfile` (`ps`, `logs`, `fork`, `features`, reconcile, checkout), not only the first one you run.
 - A root-context image with `WORKDIR /app` no longer lets a pod read or write the host's `node_modules` through `/project` or a whole-context `COPY` destination.
 - A `postgres` resource declaring `version 17` (or any other major) now runs that image, and gets its own golden template (`templates/postgres-17`) instead of seeding from one image and adopting the default's `postgres-18` template. Existing default-version templates are kept, not rebuilt.
 - `$env.KEY` is quoted for the inner shell in `sudo -u USER sh -c "…"` and `env -u NAME sh -c "…"` scripts, an escaped `\$env.KEY` stays literal text, and `$env.KEY` inside `env -S` is refused at check time with `Forkfile:line:col` and a `next:` line.
@@ -53,6 +54,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Changed
 
+- A store that is not on Btrfs (or whose disk is unmounted) now refuses `up`, `down`, `drop` and `gc`
+  with one cause and one `next:` that names the store to mount and the command to retry.
 - A masked secret (`[REDACTED]` in `secret list` and `env`) now has its own violet colour instead of
   dim yellow, so it no longer reads as a warning; a value shown with `--reveal` stays plain bold.
 - Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
@@ -99,6 +102,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
   nested `sh -c "…"`, with no word-splitting or re-parsing.
+- The language server no longer treats an escaped `\$env.KEY` or a `$env.KEY` inside `env -S` as
+  an environment reference: go-to and hover skip both, and `env -S` shows the compiler's refusal.
 
 ## [0.2.0] - 2026-11-29
 

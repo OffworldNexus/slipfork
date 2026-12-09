@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::WorldView;
+use super::{Projection, WorldView};
 
 fn scratch() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -16,6 +16,33 @@ fn scratch() -> tempfile::TempDir {
 /// A stopped world: no live supervisor, pods, or fork.
 fn stopped(project: &Path) -> WorldView {
     WorldView::new(project, "demo", None, 0, 0, false, false, &[])
+}
+
+/// A checkout whose implicit image has no `./<id>` folder projects nothing and names the one
+/// `Forkfile:L:C` refusal; the folder makes the same Forkfile project.
+#[test]
+fn a_missing_image_folder_projects_nothing_and_names_the_refusal() {
+    let dir = scratch();
+    let project = dir.path();
+    fs::write(
+        project.join("Forkfile"),
+        "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+    )
+    .expect("write the Forkfile");
+
+    let Projection::Invalid(problem) = Projection::evaluate(project, None, "demo") else {
+        panic!("the missing image folder must refuse the projection");
+    };
+    assert_eq!(
+        problem,
+        "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+    );
+
+    fs::create_dir(project.join("api")).expect("create ./api");
+    assert!(matches!(
+        Projection::evaluate(project, None, "demo"),
+        Projection::Projected { .. }
+    ));
 }
 
 #[test]
@@ -31,7 +58,7 @@ fn a_stopped_checkout_names_only_an_invalid_forkfile() {
     assert!(
         broken
             .as_deref()
-            .is_some_and(|problem| problem.starts_with("Forkfile invalid:")),
+            .is_some_and(|problem| problem.starts_with("Forkfile:")),
         "an invalid Forkfile is the stopped row's one problem: {broken:?}"
     );
 

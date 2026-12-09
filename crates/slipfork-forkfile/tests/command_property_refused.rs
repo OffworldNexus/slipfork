@@ -2,7 +2,7 @@
 //! with a location and one `next:` remedy. `fmt` keeps the text byte-identical, and a `$name.prop`
 //! that declares nothing still runs as shell text.
 
-use slipfork_forkfile::{EnvRefs, compile, format_check};
+use slipfork_forkfile::{EnvRefs, compile_unrooted, format_check};
 
 const REFUSED: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.url/health\n  }\n}\n";
 
@@ -10,7 +10,7 @@ const IMAGE_READ: &str = "# forkfile: 0.1\n\nimage backend . {\n  service web {\
 
 #[test]
 fn compile_refuses_a_declared_property_read_with_a_location_and_one_remedy() {
-    let diags = compile(REFUSED).expect_err("`$web.url` is refused at check time");
+    let diags = compile_unrooted(REFUSED).expect_err("`$web.url` is refused at check time");
     assert_eq!(diags.len(), 1, "{diags:?}");
     let rendered = diags.render(REFUSED);
     assert!(
@@ -27,7 +27,7 @@ fn compile_refuses_a_declared_property_read_with_a_location_and_one_remedy() {
 
 #[test]
 fn an_image_id_is_refused_and_its_remedy_drops_the_property() {
-    let diags = compile(IMAGE_READ).expect_err("an image id has no properties");
+    let diags = compile_unrooted(IMAGE_READ).expect_err("an image id has no properties");
     assert_eq!(diags.len(), 1, "{diags:?}");
     let rendered = diags.render(IMAGE_READ);
     assert!(
@@ -60,7 +60,7 @@ fn fmt_keeps_the_property_read_text_byte_identical() {
 #[test]
 fn undeclared_shell_names_still_compile_and_lower_verbatim() {
     let source = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: sh -c 'echo $HOME.bak $foo.bar $web $port'\n  }\n}\n";
-    compile(source).expect("shell text that declares nothing still checks");
+    compile_unrooted(source).expect("shell text that declares nothing still checks");
     assert_eq!(
         EnvRefs::lower("curl $HOME.bak $foo.bar").text,
         "curl $HOME.bak $foo.bar"

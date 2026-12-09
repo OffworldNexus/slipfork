@@ -164,7 +164,8 @@ impl Core {
                 }
             };
         }
-        let document = super::stream::load_document(project);
+        let document = super::stream::load_document(project)
+            .map_err(|message| Failure::new("invalid-forkfile", message))?;
         let features = match document.as_ref() {
             Some(document) => Some(
                 crate::world::features::WorldFeatures::load_resolved(project, document)

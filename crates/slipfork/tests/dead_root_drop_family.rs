@@ -4,6 +4,9 @@
 //! Real disk and the real `slipfork` binary, no mocks. The sibling suite `dead_root_retire.rs`
 //! covers the fork-history variants. Both files share the lab lock and daemon stop in `support`.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;

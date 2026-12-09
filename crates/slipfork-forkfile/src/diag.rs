@@ -61,6 +61,22 @@ impl Diagnostics {
         self.items.first()
     }
 
+    /// The one-line refusal every boot path prints: `Forkfile:<line>:<col>: <message>` plus a single
+    /// `next:` remedy, both from the first diagnostic.
+    #[must_use]
+    pub fn refusal_line(&self) -> String {
+        match self.first() {
+            Some(item) => format!(
+                "Forkfile:{}:{}: {}\nnext: {}",
+                item.span.line(),
+                item.span.col(),
+                item.message,
+                item.next
+            ),
+            None => "invalid Forkfile\nnext: fix the Forkfile".to_owned(),
+        }
+    }
+
     /// Renders every diagnostic against a `Forkfile` source with a caret.
     #[must_use]
     pub fn render(&self, source: &str) -> String {
