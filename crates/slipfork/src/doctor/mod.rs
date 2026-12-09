@@ -1,7 +1,9 @@
 //! `slipfork doctor`: four plain-English host rows, the writable Btrfs mounts, and one verdict.
 //!
-//! Probing lives in the composition-root adapter ([`probe`]); this module only renders the rows,
-//! their remedies, and the machine-readable object. User copy never names kernel or socket jargon.
+//! Host facts come from the [`HostEnv`] probe methods the composition root owns
+//! (`compose/host_probes.rs`). [`probe`] turns those injected facts into rows and remedies, and
+//! this module only renders them and the machine-readable object. User copy never names kernel or
+//! socket jargon.
 
 pub mod probe;
 mod remedy;
@@ -60,7 +62,7 @@ pub fn run(
     json: bool,
     renderer: &ReportRenderer,
 ) -> ExitCode {
-    let doctor = Doctor::probe(host, cwd, probe::writable);
+    let doctor = Doctor::probe(host, cwd);
     let ready = doctor.is_ready();
     if json {
         let checks: Vec<_> = doctor

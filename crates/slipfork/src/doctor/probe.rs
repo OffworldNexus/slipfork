@@ -1,16 +1,13 @@
-//! Composition-root probes for `slipfork doctor`.
+//! Doctor rows built from injected host facts.
 //!
-//! [`Doctor::probe`] reads only injected values: `PATH`, the mount table, the runtime and state
-//! directories, and the write probe that [`super::run`] passes in. Beyond those it checks the
-//! host's sandbox and ingress facts and whether the working directory is on Btrfs. The renderer
-//! never probes anything.
+//! [`Doctor::probe`] reads only the [`HostEnv`] it is given: `PATH`, the mount table, the runtime
+//! and state directories, and the host probe methods the composition root defines in
+//! `compose/host_probes.rs`. It decides what each fact means and what the reader should do next;
+//! it never spawns a process or touches `/proc` or `/sys` itself. The renderer never probes.
 
-use std::ffi::CString;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use super::Check;
 use super::remedy::storage_remedy;
@@ -78,11 +75,11 @@ pub struct Doctor {
 }
 
 impl Doctor {
-    /// Probes the injected host state once; `can_write` answers whether this user may write a
-    /// mount point, and decides which Btrfs mounts are listed.
+    /// Reads the injected host facts once and turns them into the four rows; the writable Btrfs
+    /// mounts are the mount table filtered by [`HostEnv::can_write`].
     #[must_use]
-    pub fn probe(host: &HostEnv, cwd: &Path, can_write: impl Fn(&Path) -> bool) -> Self {
-        let mounts = BtrfsMounts::select(&host.mount_table, &can_write);
+    pub fn probe(host: &HostEnv, cwd: &Path) -> Self {
+        let mounts = BtrfsMounts::select(&host.mount_table, HostEnv::can_write);
         Self {
             storage: storage(cwd, host, &mounts),
             containers: containers(host),
@@ -96,7 +93,7 @@ impl Doctor {
 /// The Storage row: whether the working directory itself is on Btrfs, and where to work instead.
 fn storage(cwd: &Path, host: &HostEnv, mounts: &BtrfsMounts) -> Check {
     let home = host.home.as_deref();
-    let on_btrfs = slipfork_world::is_btrfs_path(cwd).unwrap_or(false);
+    let on_btrfs = host.on_btrfs(cwd);
     let fstype = cwd_fstype(&host.mount_table, cwd);
     let first = mounts.points().first().map(|point| shorten(point, home));
     storage_row(
@@ -149,16 +146,19 @@ fn storage_row(
     )
 }
 
-/// Whether this user may write `path`: the `access(2)` probe that decides which Btrfs mounts the
-/// doctor lists. `doctor::run` passes it to [`Doctor::probe`].
-#[must_use]
-pub fn writable(path: &Path) -> bool {
-    let Ok(text) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `access(2)` reads only `text`, a NUL-terminated string that lives across the call,
-    // and this process's credentials.
-    unsafe { libc::access(text.as_ptr(), libc::W_OK) == 0 }
+/// The `crun` version from its `--version` text: the first line's word after `version `, or
+/// `installed` when no version can be read (an empty or unrecognised output).
+fn crun_version(text: &str) -> String {
+    text.lines()
+        .next()
+        .map(str::trim)
+        .and_then(|first| {
+            first
+                .split_once("version ")
+                .map(|(_, version)| version.trim().to_owned())
+        })
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "installed".to_owned())
 }
 
 /// Whether rootless container sandboxing can start on this host.
@@ -172,7 +172,7 @@ enum Sandbox {
 }
 
 fn containers(host: &HostEnv) -> Check {
-    let Some(crun) = find(&host.path, "crun") else {
+    let Some(crun) = host.tool("crun").ok() else {
         return Check::new(
             "Containers",
             false,
@@ -183,23 +183,9 @@ fn containers(host: &HostEnv) -> Check {
             Some("install crun (for example `sudo apt-get install crun`) and retry".to_owned()),
         );
     };
-    let version = Command::new(crun)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .and_then(|text| {
-            let first = text.lines().next()?.trim();
-            first
-                .split_once("version ")
-                .map(|(_, version)| version.trim().to_owned())
-                .filter(|version| !version.is_empty())
-        })
-        .unwrap_or_else(|| "installed".to_owned());
+    let version = crun_version(&host.crun_version_text(&crun).unwrap_or_default());
     let label = format!("crun {version}");
-    let (mut ready, mut parts, mut remedy) = match sandbox(&host.path) {
+    let (mut ready, mut parts, mut remedy) = match sandbox(host) {
         Sandbox::Enabled => (
             true,
             vec![
@@ -230,7 +216,7 @@ fn containers(host: &HostEnv) -> Check {
     };
     // One row carries both tools a rootless world needs: `crun` for pods and `slirp4netns` for
     // world egress. Missing egress demotes the row but never hides the sandbox verdict.
-    if find(&host.path, "slirp4netns").is_none() {
+    if host.tool("slirp4netns").is_err() {
         ready = false;
         parts.push(Part::Bold("slirp4netns not installed".to_owned()));
         parts.push(Part::Meta(
@@ -246,36 +232,19 @@ fn containers(host: &HostEnv) -> Check {
     Check::new("Containers", ready, parts, remedy)
 }
 
-fn sandbox(path: &[PathBuf]) -> Sandbox {
-    let maximum = fs::read_to_string("/proc/sys/user/max_user_namespaces")
-        .ok()
-        .and_then(|text| text.trim().parse::<u64>().ok());
-    let clone = find(path, "unshare").is_some_and(|binary| {
-        let Some(true_binary) = find(path, "true") else {
-            return false;
-        };
-        Command::new(binary)
-            .arg("--user")
-            .arg(true_binary)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    });
+/// The sandbox verdict: user namespaces clone and the sysctl ceiling allows them, else AppArmor
+/// when it is the enabled LSM, else unavailable.
+fn sandbox(host: &HostEnv) -> Sandbox {
+    let clone = host.can_unshare_user();
+    let maximum = host.user_namespace_limit();
     if clone && maximum.is_none_or(|maximum| maximum > 0) {
         return Sandbox::Enabled;
     }
-    if apparmor_enabled() {
+    if host.apparmor_enabled() {
         Sandbox::AppArmor
     } else {
         Sandbox::Unavailable
     }
-}
-
-fn apparmor_enabled() -> bool {
-    fs::read_to_string("/sys/module/apparmor/parameters/enabled")
-        .is_ok_and(|text| text.trim().eq_ignore_ascii_case("Y"))
 }
 
 fn daemon(host: &HostEnv) -> Check {
@@ -322,24 +291,7 @@ fn openrc_ingress(install_root: &Path) -> bool {
 }
 
 fn domains(host: &HostEnv) -> Check {
-    let active = find(&host.path, "systemctl").is_some_and(|systemctl| {
-        Command::new(systemctl)
-            .args(["is-active", "--quiet", "slipfork-ingress.socket"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }) || find(&host.path, "rc-service").is_some_and(|rc_service| {
-        Command::new(rc_service)
-            .args(["slipfork-ingress", "status"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    });
-    if active {
+    if host.ingress_service_active() {
         return Check::new(
             "Domains",
             true,
@@ -377,15 +329,9 @@ fn domains(host: &HostEnv) -> Check {
     )
 }
 
-fn find(path: &[PathBuf], name: &str) -> Option<PathBuf> {
-    path.iter()
-        .map(|directory| directory.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::storage_row;
+    use super::{crun_version, storage_row};
 
     #[test]
     fn storage_row_is_three_parts_and_one_separator_each() {
@@ -439,5 +385,17 @@ mod tests {
                 .is_some_and(|next| next.starts_with("mount a Btrfs workspace image")),
             "{none:?}"
         );
+    }
+
+    #[test]
+    fn crun_version_reads_the_first_line_and_falls_back_to_installed() {
+        let real = "crun version 1.14.1\ncommit: 2c3c6f0a1b7e\nrundir: /run/user/1000/crun\n\
+                    spec: 1.0.0\n+SYSTEMD +SELINUX +APPARMOR +CAP +SECCOMP +EBPF +YAJL\n";
+        assert_eq!(crun_version(real), "1.14.1");
+        assert_eq!(crun_version("  crun version 0.20  \n"), "0.20");
+        assert_eq!(crun_version(""), "installed");
+        assert_eq!(crun_version("\n"), "installed");
+        assert_eq!(crun_version("crun 1.14.1\n"), "installed");
+        assert_eq!(crun_version("crun version \n"), "installed");
     }
 }

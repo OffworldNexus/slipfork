@@ -4,7 +4,6 @@
 //! The doctor's Storage row and every refusal that asks for a Btrfs folder share this wording, so
 //! the reader is told the same thing wherever the project is refused.
 
-use super::probe::writable;
 use super::workspace::{BtrfsMounts, shell_path, shorten};
 use crate::world::HostEnv;
 
@@ -27,7 +26,7 @@ pub(super) fn storage_remedy(first_mount: Option<&str>, retry: &str, verify: &st
 /// the same writability probe, shortened under the same home folder.
 #[must_use]
 pub(crate) fn storage_remedy_for(host: &HostEnv, command: &str) -> String {
-    let mounts = BtrfsMounts::select(&host.mount_table, writable);
+    let mounts = BtrfsMounts::select(&host.mount_table, HostEnv::can_write);
     let first = mounts
         .points()
         .first()
