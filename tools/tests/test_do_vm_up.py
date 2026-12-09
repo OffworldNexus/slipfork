@@ -24,7 +24,9 @@ class UpTests(HarnessCase):
             if in_commands:
                 if not line.strip():
                     break
-                commands.add(line.split()[0])
+                # Older argparse puts a long command's help on a deeper-indented next line.
+                if not line.startswith("     "):
+                    commands.add(line.split()[0])
         assert commands == {
             "up",
             "status",
