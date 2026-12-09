@@ -12,7 +12,8 @@ from do_vm.identity import default_identity_path, load_identity
 class UpTests(HarnessCase):
     def test_help_lists_exactly_the_commands(self):
         harness = self.harness
-        result = harness.run("--help")
+        # argparse wraps help text to COLUMNS; a wide terminal keeps one command per line.
+        result = harness.run("--help", env={"COLUMNS": "200"})
         assert result.code == 0, result.stderr
         commands: set[str] = set()
         in_commands = False
@@ -33,7 +34,7 @@ class UpTests(HarnessCase):
             "run-synced",
             "down",
             "reap",
-        }
+        }, f"help listed {sorted(commands)}:\n{result.stdout}"
         assert harness.doctl_calls() == []
 
     def test_up_help_lists_identity_authorized_key_and_format_blank(self):
