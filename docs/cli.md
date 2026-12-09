@@ -91,8 +91,9 @@ slipfork gc [--dry-run]
 `NAME` defaults to the checkout's git branch for `fork`. `-f` (`--force`) makes `drop` discard
 uncommitted changes in the fork checkout.
 
-The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (`~150–365ms`, asserted `< 500ms`)
-and `elapsed_ms` for the full 8-component boot (`~5.5s` median, asserted `< 8.0s`). A warm fork
+The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (typically a few hundred
+milliseconds on the reference VM, median about `230ms`, in the same order of magnitude however large
+the project) and `elapsed_ms` for the full 8-component boot (`~5.5s` median, asserted `< 8.0s`). A warm fork
 prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
 ??? note "What `drop` deletes, and what it refuses"

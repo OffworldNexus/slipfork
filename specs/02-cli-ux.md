@@ -225,7 +225,7 @@ A successful `up` settles the final rows into scrollback, drops the status line,
 
 ## 5. Two-tier `fork` and `drop`
 
-`slipfork fork [name]` CoW-snapshots your checkout and world data (`snapshot_ms` `~150–365ms`, asserted `< 500ms`) and reuses parent image subvolumes (`cached`, `~1ms`); omitting `[name]` derives the slug from the current git branch.
+`slipfork fork [name]` CoW-snapshots your checkout and world data and reuses parent image subvolumes (`cached`, `~1ms`). `snapshot_ms` is typically a few hundred milliseconds on the reference VM (median about `230ms`); CI asserts the fork is a copy-on-write subvolume and that a checkout 128x larger costs at most 10x as much. Omitting `[name]` derives the slug from the current git branch.
 
 The fork then boots the ordinary `up` path, reaching all 8 demo components ready and first `200 OK` at a median `~5.5s` on the 4-vCPU dev VM (`< 8.0s` ceiling on 2-vCPU CI runners); a warm fork prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
