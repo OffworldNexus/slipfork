@@ -41,6 +41,7 @@ LIVE_SUITES := \
 	slipfork-world/world_env_live \
 	slipfork/image_rpc \
 	slipfork/dead_root_btrfs \
+	slipfork/gc_live \
 	slipfork/critical_oneoff_live \
 	slipfork/exec_cwd_live \
 	slipfork/context_overlay_live \

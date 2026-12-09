@@ -408,7 +408,7 @@ A `Pin` is the in-memory twin, registered before the first wave: a failed reconc
 
 The retire module is the one deletion owner of a world's data, pod roots and ledger rows, for a root family and for a single fork alike. Phase 1 therefore only decides and calls it; the reconcile `gc` and the verb differ solely in which leases mark and in the grace.
 
-A stopped world that still has a checkout keeps its row and data but loses its nodes, so its next `up` rebuilds them cold. When a reconcile holds the lock, phase 2 reports `nodes_skipped` and phase 1 still runs; an unreadable lease still fails closed and sweeps nothing.
+A stopped world that still has a checkout keeps its row and data. `down` has unlinked its lease, so its nodes hold no mark: the sweep clears those no running world uses, and its next `up` rebuilds them cold. When a reconcile holds the lock, phase 2 reports `nodes_skipped` with `nodes_skipped_reason` naming the cause, and phase 1 still runs. An unreadable lease fails closed in its own store (the same reason, nothing swept there) while the other stores still sweep.
 
 `SnapshotStore::gc` splits into a pure `plan` (leases, pins, records, the running set and the worlds phase 1 will delete) and an `apply` of that plan. `--dry-run` runs the same refusal decision and `plan` without `apply`, and mutates no subvolume, lease, row, pod directory or node.
 
@@ -423,7 +423,7 @@ A real run converges survivors first, as `drop` does. A dry run never adopts or 
 | `docker build C` | image `C` | Reconcile that subgraph and print the image id as today; no lease changes, and the next `up` reuses every node. |
 | `docker pull R` | one `base` | Refresh the remembered digest for `R` and materialize it. |
 | `fork` | world nodes only | Boot the parent's leased image heads, re-keying only service, effect, and world entries; no `Dockerfile` is read and nothing is materialized (§6.5). |
-| `down` / `drop` | nothing | `down` keeps the lease (a stopped world restarts warm); `drop` destroys it with the world, and the reconcile `gc` frees its unique nodes after the grace window. |
+| `down` / `drop` | nothing | `down` unlinks the lease, so the stopped world's nodes are unmarked: the reconcile `gc` frees the unique ones after the grace window, and `slipfork gc` clears them at once. `drop` destroys the world with its lease. |
 | `gc [--dry-run]` | nothing | Deletes every stopped gone-checkout world as `drop` would, then sweeps every node no running world uses at zero grace (see "The `slipfork gc` verb"). |
 
 `up --no-cache` and `docker build --no-cache` reconcile with `Cache::Cold`. Every entry point runs in `__daemon`, which streams the same `plan`/`started`/`finished` frames as before; `__supervise` and the `docker` CLI never construct a builder.

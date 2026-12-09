@@ -228,7 +228,7 @@ $ slipfork gc --dry-run
   ○ feat-auth   fork  ~/demo/.forks/feat-auth  checkout missing
   ○ old-demo    root  ~/old-demo               checkout missing, 1 fork
 • would clear image nodes (14)
-  #3f9c21a07b44  step  RUN pnpm install
+  #3f9c21a07b44  step
   …
 • would restart cold (1)
   ○ api-old     root  ~/api-old                stopped, its image nodes are cleared
@@ -255,7 +255,7 @@ $ slipfork gc
 **Image nodes.** `gc` then clears every `<store>/snapshots/` node no running world uses, with zero grace instead of the `24h` window of §6.3.
 
 !!! info "A stopped world with a checkout restarts cold"
-    Its image and seed nodes are cleared too, so its next `up` rebuilds them. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, says so, and still deletes the worlds.
+    `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
 
 **Rows.** Every phase streams as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. `--dry-run` prints no `[step/total]` rows: it lists worlds and image nodes in two separate sections, then `kept`, then one `✓ Dry run:` verdict, and touches no row, subvolume, pod directory, lease or node.
 
@@ -263,9 +263,9 @@ $ slipfork gc
 
 - **No colour off a TTY:** `NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[`; `running` is green, `checkout missing` yellow, node keys are the dimmed 12-char digest, and the table widths are measured from the visible text.
 - **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`.
-- **`--json`:** pure JSON, no ANSI, `{"dry_run":bool,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}],"nodes":[{"key","kind"}],"cold":["<world>"],"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes_skipped":bool,"elapsed_ms":N}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
+- **`--json`:** pure JSON, no ANSI, `{"dry_run":bool,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}],"nodes":[{"key","kind"}],"cold":[{"world","kind":"root"|"fork","checkout"}],"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"elapsed_ms":N}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
 - **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
-- **Remedies:** a store refusal prints one `next:` line per `drop`; a lock-skipped sweep prints `next: slipfork gc` once the boot ends.
+- **Remedies:** a store refusal prints one `next:` line per `drop`; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
 
 ## 6. Unified real-PTY `shell`, `logs`, `doctor` and the daily verbs
 
@@ -354,7 +354,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, `drop`, and `gc` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`; failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs

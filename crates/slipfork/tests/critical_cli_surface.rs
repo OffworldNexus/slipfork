@@ -132,6 +132,7 @@ fn help_and_version_are_the_shipped_surface() {
             "restart",
             "fork",
             "drop",
+            "gc",
             "logs",
             "shell",
             "exec",

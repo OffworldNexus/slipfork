@@ -8,21 +8,97 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde_json::{Value, json};
 use slipfork_world::{
-    BtrfsEngine, Error as WorldError, ForkRow, RuntimePods, StoreLayout, WorldEngine, WorldName,
-    WorldRow, WorldState, is_btrfs_path,
+    BtrfsEngine, Dirtiness, Error as WorldError, ForkName, ForkRow, LedgerRows, RuntimePods,
+    StoreLayout, WorldEngine, WorldName, WorldRow, WorldState, is_btrfs_path,
+    remove_empty_forks_dir,
 };
 
 use super::core::{Core, ledger_failure};
+use super::fork::failure::btrfs_failure;
 use super::plan;
 use crate::daemon::Failure;
 use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, scan_supervisors};
 use crate::world::elapsed_ms;
+
+/// The one decision that keeps a world's data, shared by `drop` and `slipfork gc`.
+///
+/// Each variant is one refusal; [`Refusal::reason`] is the `kept` word `gc` prints and
+/// [`Refusal::failure`] the one line `drop` prints, so the two verbs can never disagree.
+pub(crate) enum Refusal {
+    /// The world is serving: its supervisor is alive or its row says it is running.
+    Running { world: String },
+    /// A fork of the family is still active.
+    ForkActive { fork: String, root: String },
+    /// A fork of the family still has its checkout under the family root.
+    ForkCheckout {
+        fork: String,
+        root: String,
+        checkout: PathBuf,
+    },
+    /// A fork's checkout sits outside its gone root: work `drop` never deletes.
+    ForkOutsideRoot { fork: String, checkout: PathBuf },
+    /// The world's store is not usable: not Btrfs, unreadable, or its disk unmounted.
+    StoreUnusable(Failure),
+    /// The ledger could not be read, so no world can be decided: the verb fails.
+    Ledger(Failure),
+}
+
+impl Refusal {
+    /// The `kept` reason `slipfork gc --json` reports for this refusal.
+    pub(crate) const fn reason(&self) -> &'static str {
+        match self {
+            Self::Running { .. } => "running",
+            Self::ForkActive { .. } => "fork-active",
+            Self::ForkCheckout { .. } => "fork-checkout",
+            Self::ForkOutsideRoot { .. } => "fork-outside-root",
+            Self::StoreUnusable(_) => "store-unusable",
+            Self::Ledger(_) => "ledger",
+        }
+    }
+
+    /// The one failure `drop` prints for this refusal, with its `next:` remedy.
+    pub(crate) fn failure(self) -> Failure {
+        match self {
+            Self::Running { world } => Failure::new(
+                "world-running",
+                format!(
+                    "world `{world}` is still running\nnext: run `slipfork down {world}`, then retry `slipfork drop {world}`"
+                ),
+            ),
+            Self::ForkActive { fork, root } => Failure::new(
+                "world-running",
+                format!(
+                    "fork `{fork}` of `{root}` is still active\nnext: run `slipfork down {fork}` first"
+                ),
+            ),
+            Self::ForkCheckout {
+                fork,
+                root,
+                checkout,
+            } => Failure::new(
+                "fork-checkout",
+                format!(
+                    "fork `{fork}` of `{root}` still has its checkout at `{}`\nnext: move or drop that fork first, then retry `slipfork drop {root}`",
+                    checkout.display()
+                ),
+            ),
+            Self::ForkOutsideRoot { fork, checkout } => Failure::new(
+                "fork-outside-root",
+                format!(
+                    "fork `{fork}` has its checkout at `{}`, outside its gone root\nnext: move or delete that checkout yourself, then retry `slipfork drop {fork}`",
+                    checkout.display()
+                ),
+            ),
+            Self::StoreUnusable(failure) | Self::Ledger(failure) => failure,
+        }
+    }
+}
 
 /// What a root's store is, as far as removing its family needs to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +107,29 @@ pub(crate) enum StoreKind {
     Btrfs,
     /// The whole store path is gone, so no world data can exist behind it.
     Absent,
+}
+
+/// The first fork of `root`'s family that `serving` names, refused as an active fork. This is the
+/// one decision for "a fork is still running": `drop` asks for a stopped or broken row, `gc` for
+/// its own running notion (live, or supervised on a dry run).
+pub(crate) fn active_fork(
+    root: &WorldRow,
+    rows: &LedgerRows,
+    serving: impl Fn(&WorldRow) -> bool,
+) -> Option<Refusal> {
+    rows.worlds
+        .iter()
+        .find(|row| {
+            serving(row)
+                && rows
+                    .forks
+                    .iter()
+                    .any(|fork| fork.root_id == root.id && fork.world_id == row.id)
+        })
+        .map(|fork| Refusal::ForkActive {
+            fork: fork_label(&rows.forks, fork).to_owned(),
+            root: root.world_name.clone(),
+        })
 }
 
 /// One row of a family with its store probed.
@@ -148,31 +247,34 @@ impl Core {
         if self.is_fork_row(root.id) || root.checkout_path.is_dir() {
             return Ok(None);
         }
-        self.probe_family(root).map(Some)
+        self.probe_family(root).map(Some).map_err(Refusal::failure)
+    }
+
+    /// Whether `row`'s world is serving: owned by this daemon or in a serving state.
+    pub(crate) fn running(&self, row: &WorldRow) -> bool {
+        self.worlds.contains_key(&key_of(&row.checkout_path))
+            || matches!(
+                row.state,
+                WorldState::Live | WorldState::Booting | WorldState::Stopping
+            )
     }
 
     /// Probes a root and its forks: refuses an active fork, then every store, before anything moves.
-    pub(crate) fn probe_family(&self, root: WorldRow) -> Result<Family, Failure> {
-        let rows = self.ledger.list().map_err(ledger_failure)?;
+    pub(crate) fn probe_family(&self, root: WorldRow) -> Result<Family, Refusal> {
+        let rows = self
+            .ledger
+            .list()
+            .map_err(|error| Refusal::Ledger(ledger_failure(error)))?;
         let forks: Vec<i64> = rows
             .forks
             .iter()
             .filter(|fork| fork.root_id == root.id)
             .map(|fork| fork.world_id)
             .collect();
-        let active = rows.worlds.iter().find(|row| {
-            forks.contains(&row.id)
-                && !matches!(row.state, WorldState::Stopped | WorldState::Broken)
-        });
-        if let Some(fork) = active {
-            let name = fork_label(&rows.forks, fork);
-            return Err(Failure::new(
-                "world-running",
-                format!(
-                    "fork `{name}` of `{}` is still active\nnext: run `slipfork down {name}` first",
-                    root.world_name
-                ),
-            ));
+        if let Some(refusal) = active_fork(&root, &rows, |row| {
+            !matches!(row.state, WorldState::Stopped | WorldState::Broken)
+        }) {
+            return Err(refusal);
         }
         // A fork whose checkout is still a directory holds work the store never sees, wherever its
         // row says it lives: refuse before any data moves, as `drop` refuses a dirty fork.
@@ -181,16 +283,11 @@ impl Core {
             .iter()
             .find(|row| forks.contains(&row.id) && row.checkout_path.is_dir())
         {
-            let name = fork_label(&rows.forks, fork);
-            return Err(Failure::new(
-                "fork-checkout",
-                format!(
-                    "fork `{name}` of `{}` still has its checkout at `{}`\nnext: move or drop that fork first, then retry `slipfork drop {}`",
-                    root.world_name,
-                    fork.checkout_path.display(),
-                    root.world_name
-                ),
-            ));
+            return Err(Refusal::ForkCheckout {
+                fork: fork_label(&rows.forks, fork).to_owned(),
+                root: root.world_name.clone(),
+                checkout: fork.checkout_path.clone(),
+            });
         }
         let mut members = Vec::new();
         for row in rows
@@ -198,7 +295,8 @@ impl Core {
             .iter()
             .filter(|row| row.id == root.id || forks.contains(&row.id))
         {
-            let store = probe_store(&row.store_root, &row.world_name)?;
+            let store =
+                probe_store(&row.store_root, &row.world_name).map_err(Refusal::StoreUnusable)?;
             members.push(Member {
                 row: row.clone(),
                 store,
@@ -261,21 +359,13 @@ impl Core {
         let name = root.world_name.clone();
         // A survivor is adopted first, so a serving root can never be mistaken for a stale row.
         self.adopt_survivors(&scan_supervisors(&self.host.runtime_dir))?;
-        let owned = self.worlds.contains_key(&key_of(&root.checkout_path));
-        if owned
-            || matches!(
-                root.state,
-                WorldState::Live | WorldState::Booting | WorldState::Stopping
-            )
-        {
-            return Err(Failure::new(
-                "world-running",
-                format!(
-                    "world `{name}` is still running\nnext: run `slipfork down {name}`, then retry `slipfork drop {name}`"
-                ),
-            ));
+        if self.running(&root) {
+            return Err(Refusal::Running {
+                world: name.clone(),
+            }
+            .failure());
         }
-        let family = self.probe_family(root)?;
+        let family = self.probe_family(root).map_err(Refusal::failure)?;
         let plan = plan::drop_plan(&name);
         plan::emit(&plan.rows, plan.rows.len(), emit);
         emit(plan.stop.started(format!("stopping {name}")));
@@ -293,6 +383,69 @@ impl Core {
             "root": true,
             "elapsed_ms": elapsed_ms(started),
         }))
+    }
+}
+
+/// One fork's removal: everything [`Core::destroy_fork`] needs, owned so the caller keeps no borrow.
+pub(crate) struct ForkDoomed {
+    /// The family root's checkout: the parent of the fork's `.forks/` folder.
+    pub(crate) root_checkout: PathBuf,
+    /// The family root's world name.
+    pub(crate) root_world: WorldName,
+    /// The fork's name.
+    pub(crate) fork: ForkName,
+    /// The store that holds the fork's snapshots.
+    pub(crate) layout: StoreLayout,
+    /// The fork's ledger row, when one exists.
+    pub(crate) row_id: Option<i64>,
+    /// Whether a dirty checkout may be discarded.
+    pub(crate) dirtiness: Dirtiness,
+    /// Whether the caller accepted discarding uncommitted changes.
+    pub(crate) force: bool,
+}
+
+impl Core {
+    /// Deletes one fork's Btrfs snapshots, its pod root, and its ledger row, in that order.
+    ///
+    /// Every fallible step runs before the row leaves, so a failure keeps the row for a retry.
+    /// `drop <fork>` and the bulk `gc` both reach a fork's deletion only through here.
+    pub(crate) fn destroy_fork(&mut self, doomed: ForkDoomed) -> Result<(), Failure> {
+        let forked = StoreLayout::fork_world_name(&doomed.root_world, &doomed.fork);
+        Self::report_retain(self.retain_runs(&doomed.root_checkout, forked.as_str()));
+        BtrfsEngine::new(doomed.layout)
+            .drop_fork(
+                &doomed.root_checkout,
+                &doomed.root_world,
+                &doomed.fork,
+                doomed.dirtiness,
+                doomed.force,
+            )
+            .map_err(|error| btrfs_failure(&error, &doomed.root_checkout))?;
+        // A stopped fork's pod root is not part of the deletion's contract: a leftover one is
+        // reported on stderr, and never refuses the drop or the sweep.
+        if let Err(error) = RuntimePods::purge(&self.host.runtime_dir, &forked) {
+            eprintln!(
+                "slipfork daemon: could not remove the pods of `{forked}`: {error}; next: remove that folder under the runtime directory by hand"
+            );
+        }
+        // The last fork's removal leaves `.forks/` empty: sweep it, and keep it while any fork is left.
+        if let Err(error) = remove_empty_forks_dir(&doomed.root_checkout) {
+            eprintln!(
+                "slipfork daemon: could not remove empty .forks/: {error}; next: remove `{}` by hand, then run `slipfork ps` to confirm nothing else is left",
+                doomed.root_checkout.join(".forks").display()
+            );
+        }
+        if let Some(id) = doomed.row_id {
+            self.forget_row(id)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes one fork's ledger row: the one ledger-row deleter for a fork, shared by
+    /// [`Core::destroy_fork`] and `gc`'s row-only removal of a fork whose store is gone.
+    pub(crate) fn forget_row(&self, id: i64) -> Result<(), Failure> {
+        // `delete_world_row` splices the fork's children in one transaction, so no hand-reparent.
+        self.ledger.delete_world_row(id).map_err(ledger_failure)
     }
 }
 

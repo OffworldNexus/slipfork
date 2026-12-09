@@ -281,6 +281,19 @@ impl Daemon {
                 core.converge()?;
                 core.drop_fork(&request.params, emit).map(Some)
             }
+            "gc" => {
+                // A real run settles divergence first, as `drop` does; a dry run changes nothing.
+                let dry_run = request
+                    .params
+                    .get("dry_run")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mut core = self.core()?;
+                if !dry_run {
+                    core.converge()?;
+                }
+                core.gc(dry_run, emit).map(Some)
+            }
             "ping" => {
                 let mut reply = self.identity.ping_fields();
                 reply["pong"] = json!(true);

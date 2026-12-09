@@ -7,6 +7,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Added
 
+- `slipfork gc [--dry-run]` deletes every stopped world whose checkout is gone and clears the image
+  nodes no running world uses; `--dry-run` lists both and changes nothing.
 - Service addresses: `web.host`, `web.port`, and `web.url` resolve in runtime `env`, e.g.
   `API_URL = web.url`. The value stays in the same world, and a fork resolves its own copy.
 - `slipfork exec -- <cmd>` works with no target: the folder you run it in picks the image whose build

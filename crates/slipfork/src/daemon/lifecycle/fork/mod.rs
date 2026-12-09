@@ -9,7 +9,7 @@
 //! injected `VcsWorkspace` port.
 
 mod drop;
-mod failure;
+pub(in crate::daemon::lifecycle) mod failure;
 mod features;
 mod snapshot;
 mod target;

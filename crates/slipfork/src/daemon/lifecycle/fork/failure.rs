@@ -8,7 +8,7 @@ use slipfork_world::Error as WorldError;
 use crate::daemon::Failure;
 
 /// Maps a Btrfs refusal to a typed code and a bare one-line message (the CLI owns the `next:`).
-pub(super) fn btrfs_failure(error: &WorldError, project: &Path) -> Failure {
+pub(in crate::daemon::lifecycle) fn btrfs_failure(error: &WorldError, project: &Path) -> Failure {
     match error {
         WorldError::NotBtrfs { .. } => Failure::new(
             "not-btrfs",

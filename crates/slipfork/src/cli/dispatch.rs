@@ -13,7 +13,7 @@ use crate::commands::{
     OpenArgs, SecretArgs, SecretVerb, Session, TargetArgs, emit,
 };
 use crate::ui::report::{Failure, Report, ReportRenderer};
-use crate::world::{DownArgs, DropArgs, ForkArgs, RestartArgs, SuperviseArgs, UpArgs};
+use crate::world::{DownArgs, DropArgs, ForkArgs, GcArgs, RestartArgs, SuperviseArgs, UpArgs};
 
 use super::verbs::{Cli, Command, DockerCommand, SecretCommand};
 
@@ -90,6 +90,7 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             verbose,
         }),
         Command::Drop { name, force } => session.drop(&DropArgs { name, force, json }),
+        Command::Gc { dry_run } => session.gc(&GcArgs { dry_run, json }),
         Command::Logs {
             targets,
             follow,
