@@ -7,6 +7,7 @@ use slipfork_world::control::{PROTOCOL_VERSION, Request};
 
 use super::Heal;
 use crate::daemon::Failure;
+use crate::daemon::lifecycle::ps::LiveFacts;
 use crate::ps::PsService;
 use crate::ui::report::Outcome;
 use slipfork_world::control::request_within;
@@ -100,10 +101,12 @@ fn down_rows(plan: &Heal, id: &str, timeout: Duration) -> Result<Vec<PsService>,
         &plan.project,
         &plan.world,
         plan.fork.as_deref(),
-        plan.started_at_ms,
-        plan.supervisor_pid,
-        true,
-        false,
+        LiveFacts {
+            started_at_ms: plan.started_at_ms,
+            supervisor_pid: plan.supervisor_pid,
+            alive: true,
+            booting: false,
+        },
         &pods,
     )
     .service_rows()

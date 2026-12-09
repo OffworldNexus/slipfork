@@ -24,7 +24,7 @@ use slipfork_world::{
 
 use super::core::{Core, World, ledger_failure};
 use crate::daemon::Failure;
-use crate::daemon::boot::BootSession;
+use crate::daemon::boot::{BootIdentity, BootPaths, BootSession, BootSupervisor};
 use crate::daemon::lease::{self, Head};
 use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, pid_alive, world_answers};
@@ -448,16 +448,22 @@ impl Core {
         self.worlds
             .insert(key.clone(), World::Booting { row, child });
         Ok(BootSession::new(
-            key,
-            world_id,
-            log_path,
-            stdout,
-            supervisor_pid,
-            pods_dir,
-            project,
-            store_root,
-            world_name,
-            planned,
+            BootIdentity {
+                key,
+                world_id,
+                world: world_name,
+                planned,
+            },
+            BootPaths {
+                log: log_path,
+                pods_dir,
+                project,
+                store_root,
+            },
+            BootSupervisor {
+                stdout,
+                pid: supervisor_pid,
+            },
         ))
     }
 }
