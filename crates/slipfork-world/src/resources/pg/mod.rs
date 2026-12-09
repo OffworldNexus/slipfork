@@ -1,4 +1,6 @@
-//! Golden `postgres:18` `initdb` template and the `< 1ms` per-world `PGDATA` clone.
+//! Golden `initdb` template for the default Postgres image and the `< 1ms` per-world `PGDATA` clone.
+
+use crate::resources::ResourceKind;
 
 mod databases;
 mod launcher;
@@ -14,8 +16,6 @@ pub use wire::PostgresSession;
 pub const TEMPLATES_DIR: &str = "templates";
 /// The one store-global cluster every world clones.
 pub const TEMPLATE_NAME: &str = "postgres-18";
-/// Marker recording the `initdb` contract a sealed template was built with.
-pub const TEMPLATE_VERSION: &str = "postgres:18/initdb/v1";
 /// Version file written **inside** staging before the atomic promote.
 pub const TEMPLATE_STAMP: &str = "SLIPFORK_TEMPLATE_VERSION";
 /// The in-container `PGDATA` mount for every postgres pod.
@@ -61,3 +61,45 @@ const POSTGRES_CANDIDATES: [&str; 4] = [
     "usr/local/bin/postgres",
     "usr/bin/postgres",
 ];
+/// The `initdb` contract suffix a sealed template records after the image it was built from.
+const INITDB_CONTRACT: &str = "initdb/v1";
+
+/// The image the golden template is built from: the Postgres resource's pinned default.
+///
+/// The golden template is the default-image template. A declared `version` does not change it
+/// today; the stamp is derived from this default image only.
+fn default_image() -> String {
+    ResourceKind::Postgres
+        .image_for(None)
+        .expect("the Postgres resource always pins a default image")
+}
+
+/// The version stamp for a golden template built from `image`: `<image>/initdb/v1`.
+///
+/// The only caller passes the default image, so the stamp is derived from the default image only
+/// and a declared resource version does not change it today.
+fn template_version_for(image: &str) -> String {
+    format!("{image}/{INITDB_CONTRACT}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{default_image, template_version_for};
+
+    #[test]
+    fn stamp_pins_the_default_image_contract() {
+        assert_eq!(
+            template_version_for(&default_image()),
+            "postgres:18/initdb/v1"
+        );
+    }
+
+    #[test]
+    fn stamp_follows_the_image_reference() {
+        assert_eq!(template_version_for("postgres:19"), "postgres:19/initdb/v1");
+        assert_ne!(
+            template_version_for("postgres:19"),
+            template_version_for(&default_image())
+        );
+    }
+}
