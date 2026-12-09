@@ -307,7 +307,7 @@ impl Core {
                 let refusal = Refusal::Dirty {
                     fork: edge.name.clone(),
                 };
-                kept.push((edge.name.clone(), refusal.reason()));
+                kept.push(Kept::refused(edge.name.clone(), &refusal));
                 continue;
             }
             let store = match probe_store(&fork.store_root, &fork.world_name, "slipfork gc") {
