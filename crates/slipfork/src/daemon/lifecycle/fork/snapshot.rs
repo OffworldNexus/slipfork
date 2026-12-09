@@ -57,7 +57,7 @@ impl Core {
         let engine = BtrfsEngine::new(StoreLayout::at(store_root.clone()));
         engine
             .ensure_store()
-            .map_err(|error| btrfs_failure(&error, &project))?;
+            .map_err(|error| btrfs_failure(&error))?;
         if let Some(forks_dir) = StoreLayout::project_fork(&project, &fork).parent() {
             let _ = std::fs::create_dir_all(forks_dir);
         }
@@ -79,7 +79,7 @@ impl Core {
         let snapshot_started = Instant::now();
         let paths = engine
             .fork(&project, &world, &fork)
-            .map_err(|error| btrfs_failure(&error, &project))?;
+            .map_err(|error| btrfs_failure(&error))?;
         let snapshot_ms = elapsed_ms(snapshot_started);
         // Keep `.slipfork/*.stamp` hashes intact. Boot logs live in the store, never the checkout,
         // so no checkout file carries a parent world's boot output into its fork.
