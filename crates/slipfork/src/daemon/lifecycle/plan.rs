@@ -146,6 +146,41 @@ impl DropPhase {
     }
 }
 
+/// `slipfork gc`'s two rows, `worlds` then `nodes`, each with its started/finished frames.
+pub(crate) struct GcPhases {
+    pub(crate) rows: Vec<PlannedRow>,
+    pub(crate) worlds: DropPhase,
+    pub(crate) nodes: DropPhase,
+}
+
+/// Builds `gc`'s plan: both phases share one denominator, `total = rows.len()`.
+pub(crate) fn gc_phases() -> GcPhases {
+    let rows: Vec<PlannedRow> = [("worlds", "gone checkouts"), ("nodes", "image cache")]
+        .into_iter()
+        .map(|(kind, name)| (kind.to_owned(), name.to_owned()))
+        .collect();
+    let total = total(&rows);
+    let phase = |kind: &str, name: &str, step: u64| DropPhase {
+        started: PlanFrame {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            step,
+            total,
+        },
+        finished: PlanFrame {
+            kind: kind.to_owned(),
+            name: name.to_owned(),
+            step,
+            total,
+        },
+    };
+    GcPhases {
+        worlds: phase("worlds", "gone checkouts", 1),
+        nodes: phase("nodes", "image cache", 2),
+        rows,
+    }
+}
+
 /// `drop <name>`'s one transparent plan: two rows plus the frames that echo them.
 pub(crate) struct DropPlan {
     pub(crate) rows: Vec<PlannedRow>,

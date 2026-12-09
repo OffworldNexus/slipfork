@@ -17,7 +17,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use gc::{GC_GRACE_MS, GcOutcome, GcReport, gc_mark_set};
+pub use gc::{
+    GC_GRACE_MS, GcOutcome, GcPlan, GcPlanOutcome, GcReport, LOCKED_REASON, LeaseScope, PrunedNode,
+    SweepDecision, gc_mark_set, plan_sweep,
+};
 pub use graph::{BuildGraph, Node};
 pub use key::{KEY_DOMAIN, NodeKey, NodeKind, normalize_canon};
 pub use lease::{LEASE_FILE, Lease, LeaseEntry};

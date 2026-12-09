@@ -57,6 +57,11 @@ pub const VERBS: &[VerbSpec] = &[
         flags: &["-f", "--force", "--json"],
     },
     VerbSpec {
+        name: "gc",
+        summary: "Delete stopped gone-checkout worlds and unused image nodes.",
+        flags: &["--dry-run", "--json"],
+    },
+    VerbSpec {
         name: "logs",
         summary: "Stream merged service stdout and stderr.",
         flags: &["-f", "--follow", "-a", "--all", "--json"],

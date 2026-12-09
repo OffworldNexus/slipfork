@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use slipfork_vcs::Dirty;
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, FORKS_DIR, ForkName, LedgerError, Resolved, RuntimePods, StoreLayout,
-    WorldEngine, WorldName, is_subvolume_path,
+    BtrfsEngine, Dirtiness, ForkName, LedgerError, Resolved, RuntimePods, StoreLayout, WorldEngine,
+    WorldName, is_subvolume_path,
 };
 
 use super::super::core::Core;
 use super::super::plan;
-use super::failure::{btrfs_failure, first_line};
+use super::super::retire::{ForkDoomed, Refusal};
+use super::failure::first_line;
 use super::snapshot::PreparedFork;
 use super::{param_name, project_param};
 use crate::daemon::Failure;
@@ -122,13 +123,11 @@ impl Core {
                 // directory. A directory anywhere else is work `drop` never deletes.
                 let checkout = &resolved.world.checkout_path;
                 if checkout.is_dir() {
-                    return Err(Failure::new(
-                        "fork-outside-root",
-                        format!(
-                            "fork `{name}` has its checkout at `{}`, outside its gone root\nnext: move or delete that checkout yourself, then retry `slipfork drop {name}`",
-                            checkout.display()
-                        ),
-                    ));
+                    return Err(Refusal::ForkOutsideRoot {
+                        fork: name.to_owned(),
+                        checkout: checkout.clone(),
+                    }
+                    .failure());
                 }
                 Ok(Some(resolved))
             }
@@ -274,30 +273,20 @@ impl Core {
         ));
         emit(plan.delete.started(format!("deleting {}", fork.as_str())));
         let delete_started = Instant::now();
-        let forked = StoreLayout::fork_world_name(&root_world, &fork);
-        Self::report_retain(self.retain_runs(&root_checkout, forked.as_str()));
-        let engine = BtrfsEngine::new(layout);
-        engine
-            .drop_fork(&root_checkout, &root_world, &fork, dirtiness, force)
-            .map_err(|error| btrfs_failure(&error, &root_checkout))?;
-        // The last fork's removal leaves `.forks/` empty: sweep it, and keep it while any fork is left.
-        if let Err(error) = slipfork_world::remove_empty_forks_dir(&root_checkout) {
-            eprintln!(
-                "slipfork daemon: could not remove empty {FORKS_DIR}/: {error}; next: remove `{}` by hand, then run `slipfork ps` to confirm nothing else is left",
-                root_checkout.join(FORKS_DIR).display()
-            );
-        }
+        self.destroy_fork(ForkDoomed {
+            root_checkout: root_checkout.clone(),
+            root_world: root_world.clone(),
+            fork: fork.clone(),
+            layout,
+            row_id: fork_row.as_ref().map(|row| row.world_id),
+            dirtiness,
+            force,
+        })?;
         emit(plan.delete.finished(
             "deleted".to_owned(),
             "project + world data",
             elapsed_ms(delete_started),
         ));
-        // `delete_world_row` splices the fork's children in one transaction, so no hand-reparent.
-        if let Some(fork) = &fork_row {
-            self.ledger
-                .delete_world_row(fork.world_id)
-                .map_err(crate::daemon::lifecycle::core::ledger_failure)?;
-        }
         self.worlds.remove(&fork_key);
         self.ingress = None;
         Ok(json!({

@@ -100,7 +100,7 @@ carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | [Mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) and move the checkout there |
 | `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: the boot refused before it adopted the old world. Move the checkout onto Btrfs, then boot it there |
-| `checkout missing — restore it or run slipfork drop <world>` in `ps` | The registry still owns a checkout that is gone. Restore it, or delete that world (the drop block below) |
+| `checkout missing — restore it or run slipfork drop <world>` in `ps` | The registry still owns a checkout that is gone. Restore it, or delete that world (the drop block below); `slipfork gc` deletes the gone-checkout worlds it can and lists each one it keeps under `kept` |
 | `crun not installed` | Install `crun` with your package manager (block below) |
 | Rootless containers blocked by AppArmor | Lift the restriction (the AppArmor block above) |
 | `rootless container sandboxing unavailable` | Raise the limit (the user namespaces block above) |
@@ -131,10 +131,12 @@ slipfork logs -r               # the failed run, replayed after a cold boot
 slipfork logs --runs
 ```
 
-**Checkout missing.** This deletes the world's data and rows; the note below covers a root.
+**Checkout missing.** `drop` deletes one world's data and rows. `gc` deletes the gone-checkout worlds it can and keeps the rest under `kept`, so preview it first.
 
 ```bash
-slipfork drop <world>          # delete the world's data and rows
+slipfork drop <world>          # delete one world's data and rows
+slipfork gc --dry-run          # list what gc would delete, and what it keeps
+slipfork gc                    # delete what it can
 ```
 
 !!! warning "Do not run worlds under `sudo`"
@@ -202,7 +204,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then boot again |
 | `several routes match` | Open the one route you want by name (block below) |
 | `slipfork drop` refuses a dirty fork | Discard the checkout with `-f` (block below) |
-| `checkout missing` on a root or fork world | Restore the checkout to keep its data, or delete the world (the drop block above) |
+| `checkout missing` on a root or fork world | Restore the checkout to keep its data, or delete the world (the drop block above); `slipfork gc --dry-run` lists what gc deletes and what it keeps |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
 | `--since` or `--until` is rejected | Pass `30s`, `5m`, `2h`, `1d`, or RFC 3339. The command exits `2` with an `error:` line and a `next:` line |
@@ -255,6 +257,8 @@ slipfork drop <name> -f        # same as --force
 
     `slipfork drop <world>` deletes its data and rows. A root is refused while it runs, so run
     `slipfork down <world>` first; `drop` stops a fork itself.
+
+    `slipfork gc` deletes the gone-checkout worlds it can and lists each one it keeps under `kept`, with its reason.
 
 `slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as
 running.
