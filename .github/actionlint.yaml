@@ -1,0 +1,4 @@
+# actionlint config: the custom label of the self-hosted Mac runner (see ci/mac-runner/README.md).
+self-hosted-runner:
+  labels:
+    - slipfork-mac
