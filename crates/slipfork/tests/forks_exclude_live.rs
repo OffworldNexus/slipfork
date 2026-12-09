@@ -28,19 +28,21 @@ const FORKFILE: &str = "# forkfile: 0.1\n\nvalkey cache\n";
 const EXCLUDE: &str = ".git/info/exclude";
 
 /// One scratch project on Btrfs plus its daemons: `Drop` tears the world down and removes the run.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Run {
     scratch: PathBuf,
-    root: PathBuf,
     project: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     world: WorldName,
     daemons: StopOnDrop,
+    root: live_lab::RunRoot,
 }
 
 impl Run {
     fn new(world: &str) -> Self {
-        let root = live_run_root("forks-exclude");
+        let mut root = live_run_root("forks-exclude");
         let scratch = root
             .parent()
             .expect("the run root sits under the scratch root")
@@ -48,6 +50,7 @@ impl Run {
         let project = root.join(world);
         fs::create_dir_all(&project).expect("create project directory");
         let runtime = require_tmpfs_runtime_dir(&format!("forks-exclude-{world}"), None);
+        root.adopt(runtime.clone());
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             scratch,
@@ -123,8 +126,6 @@ impl Drop for Run {
         let engine = BtrfsEngine::new(StoreLayout::at(self.scratch.join(".slipfork-store")));
         let _ = engine.drop_world(&self.world);
         self.daemons.0.stop();
-        let _ = fs::remove_dir_all(&self.root);
-        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 

@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use slipfork_image::{Architecture, ImageLayout, ImageReference, OciPuller, RegistryCredentials};
 use slipfork_world::{
@@ -124,7 +124,11 @@ fn scratch_root() -> PathBuf {
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
 
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -143,13 +147,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("pods-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "pods")
 }
 
 fn require_tool(name: &str) -> PathBuf {
@@ -518,7 +516,7 @@ fn subvolumes_under(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn world_pod_lifecycle() {
-    let run = live_run_root();
+    let mut run = live_run_root();
     let runtime = require_tmpfs_runtime_dir();
     // A unique fresh root must not be named by any live process; fail closed if it is.
     let stale = processes_mentioning(run.as_os_str().as_bytes(), &run, &[]);
@@ -539,7 +537,7 @@ fn world_pod_lifecycle() {
     );
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };
-    let engine = BtrfsEngine::new(StoreLayout::new(&run));
+    let engine = BtrfsEngine::new(StoreLayout::new(run.to_path_buf()));
     engine.ensure_store().expect("create .slipfork-store");
     let images = require_images(&engine, &run);
 
@@ -549,7 +547,7 @@ fn world_pod_lifecycle() {
     fs::write(world_a.project.join("probe/expected_secret"), SECRET)
         .expect("seed the expected secret");
 
-    let store_root = StoreLayout::new(&run);
+    let store_root = StoreLayout::new(run.to_path_buf());
     let host = || {
         let mut host = WorldHost::new(
             WorldTools {
@@ -894,6 +892,8 @@ fn world_pod_lifecycle() {
     // 1f. The launcher runs `postgres` directly with the exact dev flag set, no entrypoint script.
     let shm_a = shm_dir("a");
     let shm_b = shm_dir("b");
+    run.adopt(shm_a.clone());
+    run.adopt(shm_b.clone());
     let pg_spec = pg_a
         .spec("m339pg", &images.pg, &shm_a, &images.pg_facts)
         .expect("render the postgres pod");
@@ -1280,9 +1280,6 @@ fn world_pod_lifecycle() {
     engine
         .destroy(&template.path(), slipfork_world::Dirtiness::Clean, true)
         .expect("destroy the sealed golden template");
-    for shm in [&shm_a, &shm_b] {
-        fs::remove_dir_all(shm).expect("remove the pod-local /dev/shm");
-    }
     for clone in &images.clones {
         engine
             .destroy(clone, slipfork_world::Dirtiness::Clean, false)
@@ -1294,5 +1291,4 @@ fn world_pod_lifecycle() {
     }
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
-    fs::remove_dir_all(&run).expect("remove scratch run");
 }

@@ -1,6 +1,7 @@
 //! Lab plumbing: isolated runtime and state, CLI and PTY drivers, the world guard, and the
 //! daemon-facing helpers every status journey shares.
 
+use super::live_lab::RunRoot;
 use super::*;
 
 /// Isolated daemon runtime (`tmpfs`, short `< 107`-byte `AF_UNIX` path) and state directory
@@ -13,7 +14,7 @@ pub(super) struct LabEnv {
 }
 
 impl LabEnv {
-    pub(super) fn isolated(root: &Path) -> Self {
+    pub(super) fn isolated(run: &mut RunRoot) -> Self {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/dev/shm/slipfork-live-runtime"));
@@ -21,9 +22,10 @@ impl LabEnv {
         let base = fs::canonicalize(&base).unwrap_or(base);
         let pid = std::process::id();
         let runtime = base.join(format!("r{pid}"));
-        let state = root.join(format!(".state-{pid}"));
+        let state = run.join(format!(".state-{pid}"));
         fs::create_dir_all(&runtime).expect("create the isolated runtime directory");
         fs::create_dir_all(&state).expect("create the isolated state directory");
+        run.adopt(runtime.clone());
         Self { runtime, state }
     }
 }
@@ -251,6 +253,8 @@ pub(super) struct WorldGuard {
     pub(super) world: String,
     /// Set when step 1 fails: leave the project on disk for the lab diagnosis.
     pub(super) keep: bool,
+    /// Owns the run directory: the guard stops the world and daemons first, then the run is reaped.
+    pub(super) run: RunRoot,
 }
 
 impl Drop for WorldGuard {
@@ -261,6 +265,7 @@ impl Drop for WorldGuard {
         // Lab-scoped: only this isolated daemon's processes, never the host user's.
         LabDaemons::new(&self.env.runtime, &self.env.state).stop();
         if self.keep {
+            self.run.keep();
             return;
         }
         let engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
@@ -268,9 +273,6 @@ impl Drop for WorldGuard {
             let _ = engine.drop_world(&world);
         }
         let _ = engine.destroy(&self.project, Dirtiness::Clean, true);
-        let _ = fs::remove_dir_all(&self.project);
-        let _ = fs::remove_dir_all(&self.env.runtime);
-        let _ = fs::remove_dir_all(&self.env.state);
     }
 }
 

@@ -27,7 +27,6 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use slipfork_world::is_btrfs_path;
@@ -55,9 +54,11 @@ struct KernelMount {
 }
 
 /// The scratch directories plus an isolated home, removed on `Drop`.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Run {
-    root: PathBuf,
     project: PathBuf,
+    root: live_lab::RunRoot,
 }
 
 impl Run {
@@ -74,11 +75,7 @@ impl Run {
             "fail closed: `{}` is not on Btrfs.\nnext: run on a Btrfs host or export SLIPFORK_TEST_ROOT=<btrfs dir>; {MOUNT_REMEDY}",
             base.display()
         );
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock after the epoch")
-            .as_nanos();
-        let root = base.join(format!("doctor-live-{}-{nanos}", std::process::id()));
+        let root = live_lab::RunRoot::create_at(base, "doctor-live");
         let project = root.join("project");
         fs::create_dir_all(&project).expect("create the project directory");
         fs::create_dir_all(root.join("home")).expect("create the isolated home");
@@ -111,12 +108,6 @@ impl Run {
 
     fn text(&self, cwd: &Path) -> String {
         String::from_utf8(self.doctor(cwd, &[]).stdout).expect("doctor prints UTF-8")
-    }
-}
-
-impl Drop for Run {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

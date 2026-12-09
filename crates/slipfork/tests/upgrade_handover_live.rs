@@ -27,9 +27,9 @@ mod ingress_probe;
 #[path = "support/handover_lab.rs"]
 mod handover_lab;
 use handover_lab::{
-    Builds, Guard, HeldRequest, LabEnv, await_draining, daemon_pid, daemon_request, failure_detail,
-    handover_lines, install, log_len, prepare, run_as, running, socket_inode, spawn_as, store_for,
-    test_root, unique_suffix, wait_until, world_row,
+    Builds, Guard, HeldRequest, LabEnv, RunRoot, await_draining, daemon_pid, daemon_request,
+    failure_detail, handover_lines, install, log_len, prepare, run_as, running, socket_inode,
+    spawn_as, store_for, test_root, unique_suffix, wait_until, world_row,
 };
 
 #[allow(dead_code)]
@@ -51,9 +51,10 @@ image box from python:3.13-slim {
 
 #[test]
 fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
-    let root = test_root();
+    // Declared before `_guard`: the guard stops the world and daemon first, then this reaps the lot.
+    let mut root = RunRoot::create_at(test_root(), "handover");
     let store_root = store_for(&root);
-    let env = LabEnv::isolated(&root);
+    let env = LabEnv::isolated(&mut root);
     let suffix = unique_suffix();
     let world = format!("handover-{suffix}");
     let project = root.join(format!("handover-{suffix}")).join(&world);

@@ -58,18 +58,20 @@ const PNPM_WORKSPACE: &str = "allowBuilds:\n  esbuild: true\n";
 const INDEX_HTML: &str = "<!doctype html>\n<title>slipfork setup lock</title>\n<p>served</p>\n";
 
 /// The scratch root plus its projects: `Drop` always tears the worlds down and removes the run.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Run {
-    root: PathBuf,
     project: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
     daemons: StopOnDrop,
+    root: live_lab::RunRoot,
 }
 
 impl Run {
     fn new() -> Self {
-        let root = live_run_root("setuplock");
+        let mut root = live_run_root("setuplock");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let project = root.join(WORLD);
@@ -79,6 +81,7 @@ impl Run {
             &format!("sl-{}", std::process::id()),
             Some(socket_tail.as_str()),
         );
+        root.adopt(runtime.clone());
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             runtime,
@@ -173,8 +176,6 @@ impl Drop for Run {
             let _ = BtrfsEngine::new(StoreLayout::at(&self.store_root)).drop_world(&world);
         }
         self.daemons.0.stop();
-        let _ = fs::remove_dir_all(&self.root);
-        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 

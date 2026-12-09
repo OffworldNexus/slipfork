@@ -8,7 +8,7 @@ use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use slipfork_world::{
     BtrfsEngine, Dirtiness, Error, ForkName, PostgresLauncher, PostgresTemplate, StoreLayout,
@@ -30,7 +30,11 @@ fn scratch_root() -> PathBuf {
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
 
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -49,13 +53,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("world-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "world")
 }
 
 /// The fork contract's checkpoint precondition: flush the scratch fs, then time only snapshots.
@@ -458,7 +456,6 @@ fn btrfs_lifecycle() {
         .expect("destroy the sealed golden template");
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
-    fs::remove_dir_all(&run).expect("remove scratch run");
 }
 
 /// A fork must never advertise the parent's own `.forks` tree or the `.slipfork-store` mount as
@@ -622,5 +619,4 @@ fn fork_strips_managed_dirs_from_checkout() {
         .expect("destroy the project subvolume");
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
-    fs::remove_dir_all(&run).expect("remove scratch run");
 }

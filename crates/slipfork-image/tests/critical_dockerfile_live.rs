@@ -180,7 +180,7 @@ fn native_dockerfile_multistage_build_lifecycle() {
     // SAFETY: as above; `getgid` has no preconditions.
     let gid = unsafe { libc::getgid() };
 
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let images = ImageLayout::new(store.images_root());
@@ -392,7 +392,6 @@ fn native_dockerfile_multistage_build_lifecycle() {
     drop(fixture);
     destroy_children(&engine, &store.snapshots_root());
     destroy_children(&engine, &store.images_root().join("oci"));
-    let _ = fs::remove_dir_all(&run);
 }
 
 /// Real `--target` semantics on sealed subvolumes: a `dev` target stops after its stage, so the
@@ -402,13 +401,13 @@ fn native_dockerfile_multistage_build_lifecycle() {
 fn a_target_stage_never_reaches_a_later_failing_stage() {
     let _serial = serial();
     let crun = crun_path();
-    let run = support::live_run_root("dockerfile-target");
+    let mut run = support::live_run_root("dockerfile-target");
     // SAFETY: `getuid`/`getgid` only read the caller's identity and cannot fail.
     let uid = unsafe { libc::getuid() };
     // SAFETY: as above; `getgid` has no preconditions.
     let gid = unsafe { libc::getgid() };
 
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let images = ImageLayout::new(store.images_root());
@@ -500,8 +499,13 @@ fn a_target_stage_never_reaches_a_later_failing_stage() {
         let foreign_id = format!("sf-{}-0123456789abcdef", pid.wrapping_add(100_000));
         let stale_state = runtime_user_dir.join("crun").join(&stale_id);
         let foreign_state = runtime_user_dir.join("crun").join(&foreign_id);
-        fs::create_dir_all(&stale_state).expect("plant own stale crun container dir");
-        fs::create_dir_all(&foreign_state).expect("plant concurrent foreign-pid crun dir");
+        fs::create_dir_all(runtime_user_dir.join("crun")).expect("create the crun state root");
+        fs::create_dir(&stale_state)
+            .expect("plant own stale crun container dir (it must not exist)");
+        run.adopt(stale_state.clone());
+        fs::create_dir(&foreign_state)
+            .expect("plant concurrent foreign-pid crun dir (it must not exist)");
+        run.adopt(foreign_state.clone());
         let step_rootfs = run.join("stale-step-rootfs");
         engine
             .clone_subvolume(&dev.rootfs, &step_rootfs)
@@ -602,7 +606,6 @@ fn a_target_stage_never_reaches_a_later_failing_stage() {
             "process-scoped cleanup must leave another process's `{}` untouched",
             foreign_state.display()
         );
-        let _ = fs::remove_dir_all(&foreign_state);
         let _ = engine.destroy(&step_rootfs, Dirtiness::Dirty, true);
     } else {
         panic!(
@@ -631,7 +634,6 @@ fn a_target_stage_never_reaches_a_later_failing_stage() {
     drop(fixture);
     destroy_children(&engine, &store.snapshots_root());
     destroy_children(&engine, &store.images_root().join("oci"));
-    let _ = fs::remove_dir_all(&run);
 }
 
 /// The `Forkfile` compiler is the canonical owner of secret taint: a secret can never become a
@@ -671,7 +673,7 @@ fn external_copy_from_image_lifecycle() {
     // SAFETY: as above; `getgid` has no preconditions.
     let gid = unsafe { libc::getgid() };
     let run = support::live_run_root("dockerfile-external");
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let scratch = run.join("bundles");
@@ -946,7 +948,6 @@ fn external_copy_from_image_lifecycle() {
     drop(fixture);
     destroy_children(&engine, &store.snapshots_root());
     destroy_children(&engine, &store.images_root().join("oci"));
-    let _ = fs::remove_dir_all(&run);
 }
 
 /// A real Debian build on `python:3.9-slim` (Debian trixie): the Python 3.9 image is end-of-life,
@@ -965,7 +966,7 @@ fn debian_root_build_installs_system_packages_and_switches_named_users() {
     // SAFETY: as above; `getgid` has no preconditions.
     let gid = unsafe { libc::getgid() };
     let run = support::live_run_root("dockerfile-debian");
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let scratch = run.join("bundles");
@@ -1175,7 +1176,6 @@ fn debian_root_build_installs_system_packages_and_switches_named_users() {
 
     destroy_children(&engine, &store.snapshots_root());
     destroy_children(&engine, &store.images_root().join("oci"));
-    let _ = fs::remove_dir_all(&run);
 }
 
 /// Real-Btrfs key isolation for `COPY`: an edit to a file no `COPY` names stays sealed, an edited
@@ -1189,7 +1189,7 @@ fn copy_keys_isolate_edits_and_cold_rebuilds_every_step() {
     let uid = unsafe { libc::getuid() };
     // SAFETY: as above; `getgid` has no preconditions.
     let gid = unsafe { libc::getgid() };
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let scratch = run.join("bundles");
@@ -1319,7 +1319,6 @@ fn copy_keys_isolate_edits_and_cold_rebuilds_every_step() {
     drop(fixture);
     destroy_children(&engine, &store.snapshots_root());
     destroy_children(&engine, &store.images_root().join("oci"));
-    let _ = fs::remove_dir_all(&run);
 }
 
 fn dockerfile_source(base: &str, url: &str, marker: &str, uid: u32, gid: u32) -> String {

@@ -27,6 +27,9 @@ mod pty;
 #[allow(dead_code)]
 #[path = "support/lab_daemons.rs"]
 mod lab_daemons;
+#[allow(dead_code)]
+#[path = "support/live_lab.rs"]
+mod live_lab;
 use lab_daemons::LabDaemons;
 
 use slipfork_world::control::{self, InitFrame, PROTOCOL_VERSION, Request};
@@ -84,14 +87,10 @@ fn ansi_split_bar_halves_measure_as_one_24_cell_run() {
 
 #[test]
 fn pty_helper_closes_the_slave_and_never_hangs() {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let dir = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-pty-helper-{}-{nanos}",
-        std::process::id()
-    ));
+    // Plain disk, reaped on every exit path: the run owns the runtime and state folders.
+    let _owner =
+        live_lab::RunRoot::create_plain_at(PathBuf::from("/var/tmp"), "slipfork-pty-helper");
+    let dir = _owner.to_path_buf();
     let env = LabEnv {
         runtime: dir.join("run"),
         state: dir.join("state"),
@@ -115,20 +114,21 @@ fn pty_helper_closes_the_slave_and_never_hangs() {
         elapsed < Duration::from_secs(10),
         "the PTY reader must stop as soon as the child exits, took {elapsed:?}"
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn live_boots_once_paints_the_panel_reconciles_orphans_and_replays_logs() {
-    let root = test_root();
+    let mut scratch = live_lab::RunRoot::create_at(test_root(), "status");
+    let root = scratch.to_path_buf();
     let store_root = mount_store_for(&root);
-    let env = LabEnv::isolated(&root);
+    let env = LabEnv::isolated(&mut scratch);
     let suffix = unique_suffix();
     let project_name = format!("live-{suffix}");
     let world_id = project_name.clone();
     let project = root.join(&project_name);
     prepare(&project, &store_root, &world_id, SUITE_FORKFILE);
     let mut guard = WorldGuard {
+        run: scratch,
         project: project.clone(),
         env: env.clone(),
         store_root,

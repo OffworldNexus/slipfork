@@ -7,7 +7,6 @@ use super::*;
 // ---------------------------------------------------------------------------------------------
 
 pub(super) struct Lab {
-    pub(super) root: PathBuf,
     pub(super) project: PathBuf,
     pub(super) home: PathBuf,
     pub(super) config: PathBuf,
@@ -18,11 +17,14 @@ pub(super) struct Lab {
     pub(super) references: Mutex<Vec<String>>,
     pub(super) images_root: Mutex<Option<PathBuf>>,
     pub(super) daemons: StopOnDrop,
+    /// Declared last: the run directory is reaped after the daemons above stop.
+    pub(super) _run: live_lab::RunRoot,
 }
 
 impl Lab {
     pub(super) fn new(prefix: &str) -> Self {
-        let root = live_run_root(prefix);
+        let run = live_run_root(prefix);
+        let root = run.to_path_buf();
         let project = root.join("project");
         let home = root.join("home");
         let config = root.join("config");
@@ -34,7 +36,7 @@ impl Lab {
         }
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &state));
         Self {
-            root,
+            _run: run,
             project,
             home,
             config,
@@ -101,7 +103,6 @@ impl Drop for Lab {
                 let _ = engine.destroy(&rootfs, Dirtiness::Dirty, true);
             }
         }
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 

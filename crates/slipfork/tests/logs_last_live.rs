@@ -43,20 +43,23 @@ image box from python:3.13-slim {
 "#;
 
 /// One project plus its isolated XDG state; `Drop` stops the world and removes the scratch root.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Lab {
-    run: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     project: PathBuf,
     world: WorldName,
     store: PathBuf,
     daemons: StopOnDrop,
+    run: live_lab::RunRoot,
 }
 
 impl Lab {
     fn new() -> Self {
-        let run = live_run_root("last");
+        let mut run = live_run_root("last");
         let runtime = require_tmpfs_runtime_dir(&format!("last-{}", std::process::id()), None);
+        run.adopt(runtime.clone());
         let data_home = run.join("data");
         let project = run.join(format!("last-{}", std::process::id()));
         fs::create_dir_all(&project).expect("create the project");
@@ -119,8 +122,6 @@ impl Drop for Lab {
         let _ = self.slipfork(&["down"]);
         let _ = BtrfsEngine::new(StoreLayout::at(&self.store)).drop_world(&self.world);
         self.daemons.0.stop();
-        let _ = fs::remove_dir_all(&self.run);
-        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 

@@ -139,25 +139,28 @@ const GIT_IDENTITY: [(&str, &str); 4] = [
 
 /// The scratch root plus its projects. `teardown` runs from both the normal path and `Drop`, and
 /// nothing in it may panic: a panic during unwinding aborts the process and hides the real failure.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Run {
-    root: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
     salt: u128,
     daemons: LabDaemons,
+    root: live_lab::RunRoot,
 }
 
 impl Run {
     fn new() -> Self {
         let salt = nanos();
-        let root = live_run_root("svcprops");
+        let mut root = live_run_root("svcprops");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let runtime = require_tmpfs_runtime_dir(
             &format!("svcprops-{}-{}", std::process::id(), nanos()),
             None,
         );
+        root.adopt(runtime.clone());
         let daemons = LabDaemons::new(&runtime, &root.join("state"));
         Self {
             root,
@@ -256,8 +259,6 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         self.teardown();
-        let _ = fs::remove_dir_all(&self.root);
-        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 

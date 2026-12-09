@@ -27,6 +27,11 @@ use slipfork_world::{
 mod lab_daemons;
 use lab_daemons::LabDaemons;
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::RunRoot;
+
 const FORKFILE: &str = "# forkfile: 0.1\n\
 image box from python:3.13-slim {\n\
 \x20 service web {\n    port 8101\n    route /\n    run: python3 -m http.server 8101\n  }\n}\n";
@@ -75,15 +80,16 @@ struct LabEnv {
 }
 
 impl LabEnv {
-    fn isolated(root: &Path, suffix: &str) -> Self {
+    fn isolated(run: &mut RunRoot, suffix: &str) -> Self {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/dev/shm/slipfork-live-runtime"));
         fs::create_dir_all(&base).expect("create the live runtime base");
         let runtime = base.join(format!("ra-{suffix}"));
-        let state = root.join(format!(".state-ra-{suffix}"));
+        let state = run.join("state");
         fs::create_dir_all(&runtime).expect("create the isolated runtime directory");
         fs::create_dir_all(&state).expect("create the isolated state directory");
+        run.adopt(runtime.clone());
         Self { runtime, state }
     }
 }
@@ -157,7 +163,8 @@ struct Lab {
     store: PathBuf,
     world: String,
     checkouts: Vec<PathBuf>,
-    disk: PathBuf,
+    /// Declared last: the run's directories (disk checkout, runtime, state) go after the above.
+    _run: RunRoot,
 }
 
 impl Drop for Lab {
@@ -173,9 +180,7 @@ impl Drop for Lab {
         for dir in &self.checkouts {
             let _ = engine.destroy(dir, Dirtiness::Clean, true);
         }
-        let _ = fs::remove_dir_all(&self.disk);
-        let _ = fs::remove_dir_all(&self.env.runtime);
-        let _ = fs::remove_dir_all(&self.env.state);
+        // `_run` reaps the disk checkout, the runtime dir and the state dir after this body.
     }
 }
 
@@ -184,17 +189,19 @@ fn a_moved_checkout_is_refused_off_btrfs_before_adoption_and_adopted_once_on_btr
     let root = btrfs_root();
     let suffix = unique_suffix();
     let world = format!("ra-{suffix}");
-    let env = LabEnv::isolated(&root, &suffix);
+    let mut sandbox = RunRoot::create_at(root.clone(), "ra");
+    let env = LabEnv::isolated(&mut sandbox, &suffix);
     let disk = disk_dir(&suffix);
-    let a = root.join(format!("ra-a-{suffix}")).join(&world);
+    sandbox.adopt(disk.clone());
+    let a = sandbox.join("a").join(&world);
     let b = disk.join("moved").join(&world);
-    let c = root.join(format!("ra-c-{suffix}")).join(&world);
+    let c = sandbox.join("c").join(&world);
     let _lab = Lab {
         env: env.clone(),
         store: root.join(STORE_DIR),
         world: world.clone(),
         checkouts: vec![a.clone(), c.clone()],
-        disk: disk.clone(),
+        _run: sandbox,
     };
 
     // 1. Boot at A on Btrfs and remember the row the registry owns.

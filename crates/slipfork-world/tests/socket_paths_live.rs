@@ -22,6 +22,10 @@ use slipfork_world::{
     list_pods,
 };
 
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
 /// Exactly 18 bytes: the project name from the M3.243 report.
 const PROJECT: &str = "lab-project-name18";
 /// Exactly 40 bytes: the branch name a developer types.
@@ -50,7 +54,7 @@ fn scratch_root() -> PathBuf {
 }
 
 /// A fresh run directory on the Btrfs scratch root; refuses RAM-backed `/tmp` and non-Btrfs.
-fn live_run_root() -> PathBuf {
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -69,9 +73,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         )),
     }
-    let run = scratch.join(format!("sock-{}-{}", std::process::id(), stamp()));
-    fs::create_dir_all(&run).expect("create the run root");
-    run
+    RunRoot::create_at(scratch, "sock")
 }
 
 /// The runtime dir: a fresh tmpfs directory, so `RuntimePods` accepts it and secrets stay in RAM.
@@ -111,7 +113,7 @@ fn a_long_project_and_branch_fork_boot_list_and_stop_by_name() {
     assert_eq!(PROJECT.len(), 18, "the project is the 18-byte case");
     assert_eq!(BRANCH.len(), 40, "the branch is the 40-byte case");
 
-    let run = live_run_root();
+    let mut run = live_run_root();
     let store = run.join(".slipfork-store");
     let engine = BtrfsEngine::new(StoreLayout::at(store.clone()));
     engine.ensure_store().expect("create .slipfork-store");
@@ -147,6 +149,7 @@ fn a_long_project_and_branch_fork_boot_list_and_stop_by_name() {
 
     // Fork: the ledger proves the 60-byte world's control socket fits before any snapshot lands.
     let runtime = runtime_dir();
+    run.adopt(runtime.clone());
     let branch = ForkName::parse(BRANCH).expect("valid branch name");
     let fork_row = ledger
         .begin_fork(ForkRequest {
@@ -224,5 +227,4 @@ fn a_long_project_and_branch_fork_boot_list_and_stop_by_name() {
     RuntimePods::purge(&runtime, &world).expect("purge the stopped world");
     assert!(!socket.exists(), "purge removes the world's short socket");
     assert!(!pods_root.exists(), "purge removes the world's pod root");
-    fs::remove_dir_all(&runtime).expect("remove the tmpfs runtime dir");
 }
