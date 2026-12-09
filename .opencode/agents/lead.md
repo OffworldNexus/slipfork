@@ -163,7 +163,7 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
 
 1. Slice checks, in the worktree, with your `CARGO_TARGET_DIR`:
    `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`,
-   `cargo test -p <touched crates>`, `uv run --no-project tools/guard.py`,
+   `cargo test -p <touched crates> --no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1` (grep that saved log), `uv run --no-project tools/guard.py`,
    `uv run --no-project tools/critical_guard.py --base <base> --issue <task>`, and
    `uv run --no-project tools/check_docs_honesty.py` when `README.md` or `docs/` changed.
 2. Spawn **`review-arch`, `review-tests` and `review-ux` in parallel** against `<base>`.
@@ -188,7 +188,7 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
 When every sub-issue is closed:
 
 1. The full workspace check **once**: `cargo fmt --all -- --check && cargo clippy --workspace
-   --all-targets -- -D warnings && cargo test --workspace`, plus `tools/guard.py` and the epic's
+   --all-targets -- -D warnings && cargo test --workspace --no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1` (grep that saved log), plus `tools/guard.py` and the epic's
    `## Acceptance` commands (live suites included when it says so; never two live/VM gates at
    once across leads).
 2. User-visible changes have their lines under `## Unreleased` in `CHANGELOG.md`.
@@ -197,6 +197,11 @@ When every sub-issue is closed:
    epic. If CI goes red, you are resumed to fix it.
 4. `rm -rf /var/tmp/<n>-<slug>-target`. Never bump the version. If this epic completes a
    milestone's scope, report `RELEASE_READY: <version>`.
+
+**Test logs, every gate:** each `cargo test` (slice or workspace) runs with `--no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1`,
+and you grep the saved file. Never pipe `cargo test` through a filter: it drops the panic text and the
+test name. On any failure, paste the test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into the
+flake issue; keep the log until the PR merges (AGENTS.md, Test logs), then delete it.
 
 ## Permission denials
 
