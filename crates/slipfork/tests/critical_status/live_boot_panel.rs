@@ -7,6 +7,9 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str, guard: &mut Wo
     //    24-cell panel maths, one row per task. The DECSTBM/`ESC[{row};1H` widget is gone, so the
     //    substitute invariants are "zero cursor addressing", "only `\r\x1b[2K` owns a line", and
     //    "every completed row is newline-terminated", all asserted by `assert_append_only`.
+    // Captured before the boot: the boot itself fills `images/`, so only the pre-boot state tells
+    // a cold store (every `FROM` pulled, `from` row printed) from a warm one (verdict only).
+    let store_was_warm = store_has_images(Path::new(&guard.store_root));
     let boot = run_pty(project, env, &["up"], &[], None);
     let boot_log = StoreLayout::at(&guard.store_root)
         .world_logs(&WorldName::parse(&guard.world).expect("world name"))
@@ -85,12 +88,16 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str, guard: &mut Wo
         readable.contains("alpha") && readable.contains("beta"),
         "both services must render a finished row: {readable}"
     );
+    // A warm store prints only the cached verdict `[i/n] image box cached`, so the `from` row is
+    // checked only on a cold store; a warm store accepts that verdict instead.
+    let rows_match = |wanted: fn(&str) -> bool| readable.split(['\n', '\r']).any(wanted);
+    let from_row = rows_match(|row| row.contains("python:3.13-slim") && row.contains("from"));
+    let cached_box =
+        rows_match(|row| row.contains("image") && row.contains("box") && row.contains("cached"));
+    let observed = if store_was_warm { "warm" } else { "cold" };
     assert!(
-        readable
-            .split(['\n', '\r'])
-            .any(|row| row.contains("python:3.13-slim") && row.contains("from"))
-            && !readable.contains("registry-1.docker.io"),
-        "`from` row must carry the reference as written, never normalized: {readable}"
+        (from_row || (store_was_warm && cached_box)) && !readable.contains("registry-1.docker.io"),
+        "{observed} store: `from` row must carry the reference as written, never normalized (a warm store may print only the cached `box` verdict): {readable}"
     );
     for forbidden in [
         "sha256",
@@ -160,4 +167,9 @@ pub(super) fn phase(project: &Path, env: &LabEnv, world_id: &str, guard: &mut Wo
         "the verdict must carry the world URL: {:?}",
         boot.output
     );
+}
+
+/// The warm marker the Makefile's cold reset clears: a non-empty `<store>/images` directory.
+fn store_has_images(store_root: &Path) -> bool {
+    fs::read_dir(store_root.join("images")).is_ok_and(|mut entries| entries.next().is_some())
 }
