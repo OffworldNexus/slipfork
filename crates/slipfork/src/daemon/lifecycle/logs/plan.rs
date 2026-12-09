@@ -11,8 +11,9 @@ use slipfork_world::{LogStore, WorldRow};
 use super::super::super::Failure;
 use super::super::super::rpc::key_of;
 use super::super::core::{Core, World};
-use super::super::stream::{SHELLABLE, load_document, project_param, world_rows};
+use super::super::stream::{SHELLABLE, load_document, world_rows};
 use super::super::up::HOST_BOOT_STEM;
+use super::request::LogRequest;
 use super::{LogStream, RunIndex, log_store_of};
 use crate::ps::PsKind;
 use crate::world::features::WorldFeatures;
@@ -82,31 +83,15 @@ impl Core {
     /// Resolves one `logs` request into a plan; the caller runs it without holding the core lock
     /// so a followed stream never blocks a concurrent `up`/`down`.
     pub(crate) fn plan_logs_stream(&mut self, params: &Value) -> Result<LogStream, Failure> {
-        let project = project_param(params)?;
-        let all = params.get("all").and_then(Value::as_bool).unwrap_or(false);
-        let targets: Vec<String> = params
-            .get("targets")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let follow = params
-            .get("follow")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let since_ms = params.get("since_ms").and_then(Value::as_u64);
-        let until_ms = params.get("until_ms").and_then(Value::as_u64);
-        let tail = params.get("tail").and_then(Value::as_bool).unwrap_or(false);
-        if params.get("runs").and_then(Value::as_bool).unwrap_or(false) {
-            return Ok(LogStream::run_catalog(log_store_of(self, &project)?));
+        let request = LogRequest::decode(params)?;
+        if request.runs {
+            return Ok(LogStream::run_catalog(log_store_of(
+                self,
+                &request.project,
+            )?));
         }
-        if let Some(spec) = params.get("run").and_then(Value::as_str) {
-            let store = log_store_of(self, &project)?;
+        if let Some(spec) = request.run.as_deref() {
+            let store = log_store_of(self, &request.project)?;
             let run_id = store.resolve_run(spec).map_err(|_| {
                 let key = spec.trim_start_matches('#');
                 let (code, line, next) = match key {
@@ -132,67 +117,57 @@ impl Core {
                 .by_id(&run_id)
                 .cloned()
                 .map(Box::new);
-            return Ok(LogStream::run_replay(
-                store, run_id, record, since_ms, until_ms,
-            ));
+            return Ok(request.run_replay(store, run_id, record));
         }
-        let document =
-            load_document(&project).map_err(|message| Failure::new("invalid-forkfile", message))?;
-        let stream = self.plan_logs(
-            &project,
-            document.as_ref(),
-            targets,
-            follow,
-            all,
-            since_ms,
-            until_ms,
-        )?;
-        Ok(if tail { stream.with_tail() } else { stream })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn plan_logs(
-        &mut self,
-        project: &Path,
-        document: Option<&Forkfile>,
-        targets: Vec<String>,
-        follow: bool,
-        all: bool,
-        since_ms: Option<u64>,
-        until_ms: Option<u64>,
-    ) -> Result<LogStream, Failure> {
-        let Some((pods_dir, _world, rows)) = self.live_world(project)? else {
-            return self
-                .capture_stream(project, document, targets, follow, all, since_ms, until_ms);
+        let document = load_document(&request.project)
+            .map_err(|message| Failure::new("invalid-forkfile", message))?;
+        let mut planner = LogPlanner {
+            core: self,
+            request: &request,
+            document: document.as_ref(),
         };
-        if targets.is_empty() {
-            let kinds = if all { ALL_LOGS } else { SERVICES };
+        let stream = planner.plan()?;
+        Ok(if request.tail {
+            stream.with_tail()
+        } else {
+            stream
+        })
+    }
+}
+
+/// Plans one decoded request: the live world's roster when a pod is up, else the capture replay.
+struct LogPlanner<'a> {
+    core: &'a mut Core,
+    request: &'a LogRequest,
+    document: Option<&'a Forkfile>,
+}
+
+impl LogPlanner<'_> {
+    fn plan(&mut self) -> Result<LogStream, Failure> {
+        let request = self.request;
+        let Some((pods_dir, _world, rows)) = self.core.live_world(&request.project)? else {
+            return self.capture_stream();
+        };
+        if request.targets.is_empty() {
+            let kinds = if request.all { ALL_LOGS } else { SERVICES };
             let ids: Vec<String> = rows
                 .iter()
                 .filter(|(kind, _, running)| kinds.contains(kind) && *running)
                 .map(|(_, id, _)| id.clone())
                 .collect();
             if ids.is_empty() {
-                return self
-                    .capture_stream(project, document, targets, follow, all, since_ms, until_ms);
+                return self.capture_stream();
             }
-            return Ok(LogStream::live(
-                pods_dir,
-                ids.clone(),
-                None,
-                Some(ids),
-                follow,
-                since_ms,
-                until_ms,
-            ));
+            return Ok(request.live(pods_dir, ids.clone(), None, Some(ids)));
         }
-        if let Some(id) = targets.iter().find(|target| {
+        if let Some(id) = request.targets.iter().find(|target| {
             rows.iter()
                 .any(|(kind, id, _)| id == *target && *kind == PsKind::S3)
         }) {
             return Err(s3_refusal(id, &shellable(&rows)));
         }
-        let store = log_store_of(self, project)?;
+        let targets = &request.targets;
+        let store = log_store_of(self.core, &request.project)?;
         let captured = capture_ids(&store.world_logs());
         let index = RunIndex::load(&store)?;
         let plans: Vec<TargetPlan> = targets
@@ -201,145 +176,82 @@ impl Core {
             .collect();
         if let Some(target) = plans
             .iter()
-            .zip(&targets)
+            .zip(targets)
             .find_map(|(plan, target)| matches!(plan, TargetPlan::Unknown).then_some(target))
         {
             return Err(unknown_target(target));
         }
         if targets.len() == 1 {
             return match plans.into_iter().next().unwrap_or(TargetPlan::Unknown) {
-                TargetPlan::Live => Ok(LogStream::live(
-                    pods_dir,
-                    targets.clone(),
-                    Some(targets[0].clone()),
-                    None,
-                    follow,
-                    since_ms,
-                    until_ms,
-                )),
+                TargetPlan::Live => {
+                    Ok(request.live(pods_dir, targets.clone(), Some(targets[0].clone()), None))
+                }
                 // A service that never opened a pod (a failed build or `setup`) has no `<id>.log`,
                 // but its run capture does: replay through the one run path.
-                TargetPlan::Run(record) => Ok(LogStream::run_replay(
-                    store,
-                    record.run_id.clone(),
-                    Some(record),
-                    since_ms,
-                    until_ms,
-                )),
-                TargetPlan::Capture | TargetPlan::Unknown => self.capture_stream_of(
-                    project,
-                    document,
-                    store,
-                    captured,
-                    Some(index),
-                    targets,
-                    follow,
-                    all,
-                    since_ms,
-                    until_ms,
-                ),
+                TargetPlan::Run(record) => {
+                    Ok(request.run_replay(store, record.run_id.clone(), Some(record)))
+                }
+                TargetPlan::Capture | TargetPlan::Unknown => {
+                    self.capture_stream_of(store, captured, Some(index))
+                }
             };
         }
         // A live pod cannot be merged with a capture replay, so any live target keeps the socket
         // stream exactly as before; only an all-replay set falls through to the capture merge.
         if plans.iter().any(|plan| matches!(plan, TargetPlan::Live)) {
-            return Ok(LogStream::live(
-                pods_dir,
-                targets.clone(),
-                None,
-                Some(targets),
-                follow,
-                since_ms,
-                until_ms,
-            ));
+            return Ok(request.live(pods_dir, targets.clone(), None, Some(targets.clone())));
         }
-        self.capture_stream_of(
-            project,
-            document,
-            store,
-            captured,
-            Some(index),
-            targets,
-            follow,
-            all,
-            since_ms,
-            until_ms,
-        )
+        self.capture_stream_of(store, captured, Some(index))
     }
 
     /// A replay plan over `<store>/logs/<world>`; bare `logs` keeps service captures only.
-    #[allow(clippy::too_many_arguments)]
-    fn capture_stream(
-        &self,
-        project: &Path,
-        document: Option<&Forkfile>,
-        targets: Vec<String>,
-        follow: bool,
-        all: bool,
-        since_ms: Option<u64>,
-        until_ms: Option<u64>,
-    ) -> Result<LogStream, Failure> {
-        let store = log_store_of(self, project)?;
+    fn capture_stream(&self) -> Result<LogStream, Failure> {
+        let request = self.request;
+        let store = log_store_of(self.core, &request.project)?;
         let captured = capture_ids(&store.world_logs());
-        let index = if targets.is_empty() {
+        let index = if request.targets.is_empty() {
             None
         } else {
             Some(RunIndex::load(&store)?)
         };
-        self.capture_stream_of(
-            project, document, store, captured, index, targets, follow, all, since_ms, until_ms,
-        )
+        self.capture_stream_of(store, captured, index)
     }
 
     /// Builds the capture plan from one already-loaded store, capture list, and catalog snapshot.
-    #[allow(clippy::too_many_arguments)]
     fn capture_stream_of(
         &self,
-        project: &Path,
-        document: Option<&Forkfile>,
         store: LogStore,
         captured: Vec<String>,
         index: Option<RunIndex>,
-        targets: Vec<String>,
-        follow: bool,
-        all: bool,
-        since_ms: Option<u64>,
-        until_ms: Option<u64>,
     ) -> Result<LogStream, Failure> {
+        let request = self.request;
+        let targets = &request.targets;
         if targets.is_empty() {
             let mut ids = captured;
-            if !all {
-                let services = service_ids(project, document)?;
+            if !request.all {
+                let services = service_ids(&request.project, self.document)?;
                 ids.retain(|id| services.contains(id));
             }
-            let stream = LogStream::captures(store, ids, false, follow, since_ms, until_ms);
+            let stream = request.captures(store, ids, false);
             return Ok(match index {
                 Some(index) => stream.with_catalog(index),
                 None => stream,
             });
         }
         let Some(index) = index else {
-            return Ok(LogStream::captures(
-                store, targets, true, follow, since_ms, until_ms,
-            ));
+            return Ok(request.captures(store, targets.clone(), true));
         };
         if targets.len() == 1 {
             let target = &targets[0];
             match TargetPlan::resolve(&store, &index, &captured, &[], target) {
                 TargetPlan::Run(record) => {
-                    return Ok(LogStream::run_replay(
-                        store,
-                        record.run_id.clone(),
-                        Some(record),
-                        since_ms,
-                        until_ms,
-                    ));
+                    return Ok(request.run_replay(store, record.run_id.clone(), Some(record)));
                 }
                 TargetPlan::Unknown => return Err(unknown_target(target)),
                 TargetPlan::Live | TargetPlan::Capture => {}
             }
         } else {
-            for target in &targets {
+            for target in targets {
                 if matches!(
                     TargetPlan::resolve(&store, &index, &captured, &[], target),
                     TargetPlan::Unknown
@@ -348,12 +260,13 @@ impl Core {
                 }
             }
         }
-        Ok(
-            LogStream::captures(store, targets, true, follow, since_ms, until_ms)
-                .with_catalog(index),
-        )
+        Ok(request
+            .captures(store, targets.clone(), true)
+            .with_catalog(index))
     }
+}
 
+impl Core {
     /// The live world's pod root, name, and `(kind, id, running)` roster.
     #[allow(clippy::type_complexity)]
     fn live_world(

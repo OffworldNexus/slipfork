@@ -249,6 +249,27 @@ on mail {
 ## 7. Services, hooks and `@<tool>` prequels
 
 - **Hooks and `run`:** `service <id>` supports `before-start`, `pre-deploy`, `post-deploy`, `failed-deploy`, and `run:` / `run { ... }` (optional with an OCI `ENTRYPOINT`/`CMD`), expanding `$port` and `$env.KEY` without shell word-splitting.
+- **`failed-deploy`:** runs once after a failed boot, so cleanup or a breadcrumb never hides the real error. If it fails, it writes a stderr line in its own `failed-deploy` row, with no `[i/n]` counter because it is not a plan row: `failed-deploy hook <owner> failed (exit N): <first error line>`, then `next: slipfork logs -r <id>`. That row prints above the original `✗` error, which is still printed unchanged and still decides the exit code.
+
+  ```forkfile
+  image api ./api {
+    env {
+      APP_NAME = "billing-api"
+    }
+
+    service api {
+      port 8000
+      pre-deploy: uv run --no-sync alembic upgrade head
+      run: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $port
+      failed-deploy: echo "deploy failed for $env.APP_NAME"
+    }
+  }
+  ```
+
+  - **Which hooks run:** when the failing step belongs to an image (its hooks, `@<tool>` prequels or services), every `failed-deploy` declared inside that image runs, image-level and service-level, in declaration order. A failing resource belongs to no image, so every declared `failed-deploy` runs.
+  - **When it never runs:** on success, on an invalid Forkfile, or when an image fails to build, because those stop before the deploy starts. A failure that is not a step failure, such as a graph cycle or a stamp write error, runs none.
+  - **Where it runs:** after in-flight steps settle and before `up` reports the failure, in the same rootfs, workdir and `$env.KEY`/`$port` expansion as the other hooks. Its output streams live as its own `failed-deploy` row.
+  - **Not part of the stamp:** editing a `failed-deploy` never moves the world epoch, so `before-start when changed(...)` and `pre-deploy` stamps and the paired warm fork stay valid. Like any `Forkfile` edit it does change the spec digest, so a running world reconciles on the next `up`. It never runs on a successful boot, so nothing it does is recorded.
 - **`on <expr>` inside command blocks:**
 
   ```forkfile
