@@ -118,8 +118,9 @@ and the recurring dead-code / owner-intent curation pass.
   Keep worktrees under `.worktrees/`, CoW snapshots/volumes under `~/.cache/slipfork`,
   `.slipfork/`, or `/var/tmp`, and use `/tmp/opencode/` only for tiny short-lived files.
   Build caches are scratch: point one `CARGO_TARGET_DIR` outside the repo/`.worktrees` (e.g.
-  `/var/tmp/<branch>-target`), reuse it across verification runs, and `rm -rf` it plus any temporary
-  worktree the moment the slice is committed. Never leave a `target/debug` or `target/release`
+  `/var/tmp/<branch>-target`), reuse it across verification runs, and `rm -rf` that directory the
+  moment the slice is committed. Temporary worktrees are removed with `git worktree remove`,
+  never `rm -rf`. Never leave a `target/debug` or `target/release`
   inside a worktree or the repo root — `tools/coverage_report.py`'s fixed `target/cov` is the one
   exception, deleted after the run — and keep per-agent scratch under ~5 GB.
 - **Python & Rust Execution:** Bare `python`, `python3`, and `pip` are denied. Use
@@ -163,6 +164,18 @@ and the recurring dead-code / owner-intent curation pass.
   `-F <file>` / `--body-file`; use literal paths in `rm`, `git -C` and `cd`. Never work
   around a denied command by another route (API calls, other tools): report it. After any
   permission edit, `uv run --no-project .opencode/bin/check-permissions.py` must pass.
+  - **Test logs (never filter `cargo test`):** run the workspace suite as
+    `cargo test --workspace --no-fail-fast > /var/tmp/<task>-test.log 2>&1`, then grep the
+    **saved** log. `<task>` is your branch name (`<n>-<slug>`; the curator uses `curator-<date>`;
+    an implementer uses the `<task>` its brief gives it). Never pipe `cargo test` through `grep`,
+    `tail` or `head`: a filter drops the panic text and the test name. `--no-fail-fast` is always
+    on, so one failing crate cannot hide the others. On any failure, paste the test name, panic
+    text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue; keep the log until the PR
+    merges, then delete it.
+  - A worktree that still holds its own `target/` (a stray build) goes away with
+    `git worktree remove`, never `rm -rf`.
+  - Before pushing a changed message, string or other wording, grep **all** tests, including the
+    live-only `critical_*` pins that run only in CI's `live` job.
 
 ## Where Things Are
 

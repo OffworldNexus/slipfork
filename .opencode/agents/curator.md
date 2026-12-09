@@ -124,6 +124,12 @@ writes the fixed `target/cov`; delete it after the run) and time each suite bina
 only through a spawned binary is measured only when that binary is instrumented: a `0.0%` row is a
 lead, not a proof.
 
+**Test logs:** every direct `cargo test` uses `--no-fail-fast > /var/tmp/curator-<date>-test.log 2>&1`
+and you grep the saved file. Never pipe a test run through
+`grep`, `tail` or `head`: the filter drops the panic text and the test name. On any failure, paste the
+test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into its flake `kind:bug` issue; keep the
+log until the PR merges (AGENTS.md, Test logs).
+
 ## 2. Dead code: delete as much as you can prove dead
 
 A candidate is code no core test reaches, or class 3 above. It is DEAD, and you delete it, only
