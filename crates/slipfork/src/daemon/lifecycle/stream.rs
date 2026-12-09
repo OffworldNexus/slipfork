@@ -12,16 +12,17 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use slipfork_forkfile::{Forkfile, SymbolKind};
-use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient, list_pods};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient};
 
 use super::super::Failure;
 use super::super::rpc::key_of;
-use super::core::{Core, World};
+use super::core::Core;
 use super::plan;
 use super::pty::shell_argv;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
 mod cwd;
+mod world;
 use cwd::PickVerb;
 
 /// Kinds a plain `exec` may target.
@@ -154,9 +155,11 @@ impl Core {
         project: PathBuf,
         kinds: &'static [PsKind],
     ) -> Result<ExecResolve, Failure> {
+        let live = self.serving_world(&project)?;
         Ok(ExecResolve {
             declared: plan::exec_targets(&project),
-            running: self.running_pods(&project)?,
+            running: live.running_pods()?,
+            world: live.name,
             project,
             kinds,
         })
@@ -229,65 +232,22 @@ impl Core {
             let plan = self.shell_plan(&resolve.project, &picked, tty)?;
             return Ok(shell_request(&resolve.project, plan.pod, plan.argv));
         }
-        let world = self.shell_world_name(&resolve.project)?;
-        let argv = shell_argv(&world, &picked, tty);
+        let argv = shell_argv(&resolve.world, &picked, tty);
         Ok(shell_request(&resolve.project, picked, argv))
-    }
-
-    /// The name of the world a one-off `shell` runs in, which its prompt shows.
-    fn shell_world_name(&mut self, project: &Path) -> Result<String, Failure> {
-        let reply = self.ps()?;
-        world_rows(&reply, project)
-            .next()
-            .map(|world| world.world.clone())
-            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))
-    }
-
-    /// The ids of the pods the live world's control socket reports running. A booting or absent
-    /// world is refused by [`Self::live_pods_dir`]; a live world whose socket does not answer is
-    /// refused here, so an unreachable world is never read as "nothing is running".
-    fn running_pods(&self, project: &Path) -> Result<Vec<String>, Failure> {
-        let pods_dir = self.live_pods_dir(project)?;
-        let pods = list_pods(&pods_dir).map_err(|error| {
-            Failure::new(
-                "world-refused",
-                format!("the live world did not list its pods: {error}"),
-            )
-        })?;
-        Ok(pods
-            .into_iter()
-            .filter(|pod| pod.running)
-            .map(|pod| pod.id)
-            .collect())
-    }
-
-    /// The live world's pod root.
-    pub(super) fn live_pods_dir(&self, project: &Path) -> Result<PathBuf, Failure> {
-        let entity = self
-            .worlds
-            .get(&key_of(project))
-            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))?;
-        match entity {
-            World::Booting { row, .. } => Err(Failure::new(
-                "world-booting",
-                format!("world `{}` is still starting", row.world_name),
-            )),
-            World::Live { row, .. } => row
-                .pods_dir
-                .clone()
-                .ok_or_else(|| Failure::new("no-world", "no world is running in this project")),
-        }
     }
 }
 
 /// One `exec` lookup: the project, the kinds the verb may target, the world plan's declared
-/// targets, and the pod ids the live world reports running. Every question about the target is
-/// answered from these; no `ps` projection is consulted.
+/// targets, the pod ids the live world reports running, and that world's name. Every question
+/// about the target is answered from these, all read from one live world; no `ps` projection is
+/// consulted.
 struct ExecResolve {
     project: PathBuf,
     kinds: &'static [PsKind],
     declared: Vec<plan::ExecDecl>,
     running: Vec<String>,
+    /// The live world's name, which a one-off `shell` prompt shows.
+    world: String,
 }
 
 impl ExecResolve {
@@ -487,6 +447,7 @@ mod tests {
                 context: None,
             }],
             running: vec!["web".to_owned(), "old".to_owned()],
+            world: "notes".to_owned(),
         };
         assert!(resolve.is_orphan("old"));
         assert!(!resolve.is_orphan("web"));
