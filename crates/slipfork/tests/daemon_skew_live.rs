@@ -15,25 +15,23 @@ use std::time::{Duration, Instant};
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::RunRoot;
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
 
 /// A disk scratch tree under `/var/tmp` (never RAM `/tmp`), removed with its daemons.
-struct Scratch(PathBuf);
+struct Scratch(RunRoot);
 
 impl Scratch {
     fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock after the epoch")
-            .as_nanos();
-        let root = PathBuf::from("/var/tmp").join(format!(
-            "slipfork-skew-{prefix}-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&root).expect("create /var/tmp scratch directory");
-        Self(root)
+        Self(RunRoot::create_plain_at(
+            PathBuf::from("/var/tmp"),
+            &format!("slipfork-skew-{prefix}"),
+        ))
     }
 
     fn path(&self) -> &Path {
@@ -59,12 +57,6 @@ impl Scratch {
             );
         }
         runtime
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

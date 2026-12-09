@@ -32,6 +32,9 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- The live suites reap everything they create under `SLIPFORK_TEST_ROOT` (run directories, Btrfs
+  subvolumes and read-only snapshots, locked directories, tmpfs runtime dirs) on pass, fail and panic,
+  so the lab VM's Btrfs scratch no longer fills up.
 - `drop` removes an empty `.forks/` after the last fork is gone, and leaves it while a fork or any
   other entry remains.
 - `slipfork ps` inside a fork prints the row as `<fork>--<root>`, the world id, not the bare

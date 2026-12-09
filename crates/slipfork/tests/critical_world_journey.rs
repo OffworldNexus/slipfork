@@ -232,12 +232,14 @@ CMD [\"python3\", \"--version\"]
 ";
 
 /// The scratch root plus its projects: `Drop` always tears both worlds down and removes the root.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Journey {
-    run: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
     projects: RefCell<Vec<PathBuf>>,
+    run: live_lab::RunRoot,
 }
 
 impl Journey {
@@ -703,6 +705,11 @@ impl Drop for Journey {
                 panic!("{message}");
             }
         }
+        if survived {
+            // A surviving world-init keeps the whole run for diagnosis; nothing under it is dropped.
+            self.run.keep();
+            return;
+        }
         let store_engine = BtrfsEngine::new(StoreLayout::at(&self.store_root));
         for world in [
             "good",
@@ -728,12 +735,6 @@ impl Drop for Journey {
             }
         }
         self.destroy_subvolumes();
-        if let Err(error) = fs::remove_dir_all(&self.run) {
-            eprintln!(
-                "journey cleanup: cannot remove `{}`: {error}",
-                self.run.display()
-            );
-        }
     }
 }
 
@@ -752,9 +753,9 @@ impl Journey {
 
     /// Sealed subvolumes (the project root included) need `SNAP_DESTROY_V2`, not `rmdir`.
     fn destroy_subvolumes(&self) {
-        let engine = BtrfsEngine::new(StoreLayout::new(&self.run));
+        let engine = BtrfsEngine::new(StoreLayout::new(self.run.to_path_buf()));
         let mut subvolumes = Vec::new();
-        let mut stack = vec![self.run.clone()];
+        let mut stack = vec![self.run.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let Ok(entries) = fs::read_dir(&dir) else {
                 continue;

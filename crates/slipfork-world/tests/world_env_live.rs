@@ -10,7 +10,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use slipfork_world::{
     BtrfsEngine, Dirtiness, ForkName, StoreLayout, WorldEngine, WorldName, is_btrfs_path,
@@ -29,7 +28,11 @@ fn scratch_root() -> PathBuf {
 }
 
 /// A fresh run directory on Btrfs, failing closed on tmpfs or a non-Btrfs mount.
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -48,13 +51,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("env-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "env")
 }
 
 /// Tears one run down even when an assertion panics first.
@@ -87,9 +84,6 @@ impl Drop for RunGuard {
                 self.run.display()
             );
         }
-        if let Err(err) = fs::remove_dir_all(&self.run) {
-            eprintln!("leak: cannot remove `{}`: {err}", self.run.display());
-        }
         // A failing assertion already unwinds; only a clean run must prove it leaked nothing.
         if !thread::panicking() {
             dropped.expect("the success path must not leak Btrfs subvolumes");
@@ -121,7 +115,7 @@ fn a_world_venv_is_kept_forks_independently_and_drops_with_its_owner() {
     let _guard = RunGuard {
         engine: engine.clone(),
         world: world.clone(),
-        run: run.clone(),
+        run: run.to_path_buf(),
         unlink: Vec::new(),
     };
     engine.create_world(&world).expect("create world");
@@ -194,7 +188,7 @@ fn a_fork_fails_closed_when_an_env_probe_errors() {
     let mut guard = RunGuard {
         engine: engine.clone(),
         world: world.clone(),
-        run: run.clone(),
+        run: run.to_path_buf(),
         unlink: Vec::new(),
     };
     engine.create_world(&world).expect("create world");
@@ -236,7 +230,7 @@ fn a_plain_file_leftover_is_replaced_by_a_subvolume() {
     let _guard = RunGuard {
         engine: engine.clone(),
         world: world.clone(),
-        run: run.clone(),
+        run: run.to_path_buf(),
         unlink: Vec::new(),
     };
     engine.create_world(&world).expect("create world");
@@ -269,7 +263,7 @@ fn concurrent_ensure_env_adopts_one_subvolume() {
     let _guard = RunGuard {
         engine: engine.clone(),
         world: world.clone(),
-        run: run.clone(),
+        run: run.to_path_buf(),
         unlink: Vec::new(),
     };
     engine.create_world(&world).expect("create world");

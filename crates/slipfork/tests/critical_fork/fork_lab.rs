@@ -1,18 +1,21 @@
 //! A second isolated real-Btrfs lab for the fork journeys, with plain and root-context checkouts.
 
+use super::live_lab::RunRoot;
 use super::*;
 
 /// One isolated real-Btrfs scratch world shared by both fork journeys: an owner-shaped checkout,
 /// a tmpfs daemon runtime, and an isolated `$XDG_STATE_HOME` (its own SQLite ledger and lock).
 /// `plain()` is a checkout without a `Dockerfile` (the `fork` copy path); `root_context()` holds
 /// `.git` at the context root, where a `fork` branch switch is a real build-input test.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 pub(super) struct ForkLab {
-    pub(super) root: PathBuf,
     pub(super) runtime: PathBuf,
     pub(super) store_root: PathBuf,
     pub(super) project: PathBuf,
     pub(super) world: String,
     pub(super) daemons: StopOnDrop,
+    pub(super) root: RunRoot,
 }
 
 pub(super) const PLAIN_FORKFILE: &str = "# forkfile: 0.1\nimage app from python:3.13-slim {\n  service web {\n    run: python3 -m http.server 8000\n  }\n}\n";
@@ -74,7 +77,7 @@ impl ForkLab {
         let store_root = mount_store_for(&test_root);
         let name = WorldName::parse(world).expect("valid world");
         let _ = BtrfsEngine::new(StoreLayout::at(&store_root)).drop_world(&name);
-        let root = test_root.join(format!("{prefix}-{}", unique_suffix()));
+        let root = RunRoot::create_at(test_root.clone(), prefix);
         let project = root.join(world);
         fs::create_dir_all(&project).expect("create the checkout");
         fs::create_dir_all(root.join("state/slipfork")).expect("create the isolated state dir");
@@ -295,6 +298,5 @@ impl Drop for ForkLab {
         if let Ok(world) = WorldName::parse(&self.world) {
             let _ = engine.drop_world(&world);
         }
-        let _ = fs::remove_dir_all(&self.root);
     }
 }

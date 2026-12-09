@@ -1,6 +1,5 @@
 //! One real daemon, one real Btrfs store, and the raw RPC helpers the lab journey shares.
 use serde_json::{Value, json};
-use slipfork_world::{BtrfsEngine, Dirtiness, StoreLayout, WorldEngine};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -9,6 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[path = "../support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::RunRoot;
+
 pub fn lab_root() -> PathBuf {
     let root = std::env::var_os("SLIPFORK_TEST_ROOT")
         .filter(|root| !root.is_empty())
@@ -37,13 +41,14 @@ pub fn lab_root() -> PathBuf {
     );
     root
 }
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 pub struct Lab {
-    pub root: PathBuf,
     pub project: PathBuf,
     pub runtime: PathBuf,
     pub state: PathBuf,
     pub nonce: String,
     child: Option<Child>,
+    pub root: RunRoot,
 }
 impl Lab {
     pub fn new() -> Self {
@@ -52,7 +57,7 @@ impl Lab {
             .expect("clock reads after the epoch")
             .as_nanos();
         let nonce = format!("{}{nanos}", std::process::id());
-        let root = lab_root().join(format!("slipfork-image-rpc-{nonce}"));
+        let root = RunRoot::create_at(lab_root(), "slipfork-image-rpc");
         let project = root.join("project");
         let runtime = root.join("run");
         let state = root.join("state");
@@ -86,7 +91,7 @@ impl Lab {
             .arg("__daemon")
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", &self.state)
-            .env("XDG_DATA_HOME", &self.root)
+            .env("XDG_DATA_HOME", &*self.root)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -110,7 +115,7 @@ impl Lab {
             .current_dir(&self.project)
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", &self.state)
-            .env("XDG_DATA_HOME", &self.root)
+            .env("XDG_DATA_HOME", &*self.root)
             .env("NO_COLOR", "1");
         command
     }
@@ -134,25 +139,12 @@ impl Lab {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let engine = BtrfsEngine::new(StoreLayout::at(&self.root));
-        reap_subvolumes(&engine, &self.root);
-        let _ = fs::remove_dir_all(&self.root);
+        // `root` is a RunRoot: it reaps the subvolumes and folders after this body returns.
     }
 }
 impl Drop for Lab {
     fn drop(&mut self) {
         self.reap();
-    }
-}
-fn reap_subvolumes(engine: &BtrfsEngine, path: &Path) {
-    let Ok(entries) = fs::read_dir(path) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        reap_subvolumes(engine, &entry.path());
-    }
-    if slipfork_world::is_subvolume_path(path).unwrap_or(false) {
-        let _ = engine.destroy(path, Dirtiness::Dirty, true);
     }
 }
 fn send(stream: &mut UnixStream, id: &str, method: &str, params: &Value) {

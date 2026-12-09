@@ -21,6 +21,11 @@ mod lab_daemons;
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::RunRoot;
+
 const RUN_TIMEOUT: Duration = Duration::from_secs(240);
 
 /// Isolated daemon runtime (`tmpfs`) and state directory (`SLIPFORK_TEST_ROOT` disk). Dropping it
@@ -32,7 +37,8 @@ struct LabEnv {
 }
 
 impl LabEnv {
-    fn isolated(root: &Path) -> Self {
+    /// The runtime dir is adopted by `run`, and the state dir lives inside it: one owner reaps both.
+    fn isolated(run: &mut RunRoot) -> Self {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/dev/shm/slipfork-live-runtime"));
@@ -40,9 +46,10 @@ impl LabEnv {
         let base = fs::canonicalize(&base).unwrap_or(base);
         let pid = std::process::id();
         let runtime = base.join(format!("r{pid}-heads"));
-        let state = root.join(format!(".state-{pid}-heads"));
+        let state = run.join(format!(".state-{pid}-heads"));
         fs::create_dir_all(&runtime).expect("create the isolated runtime directory");
         fs::create_dir_all(&state).expect("create the isolated state directory");
+        run.adopt(runtime.clone());
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &state));
         Self {
             runtime,
@@ -224,11 +231,12 @@ fn sealed(path: &Path) -> bool {
 /// One journey: seal, re-plan warm, then refuse unsealed/corrupt/missing heads.
 #[test]
 fn heads_seal_warm_reuse_and_refuse_unsealed_corrupt_or_missing_files() {
-    let root = test_root();
-    let env = LabEnv::isolated(&root);
+    // Declared before `env`, so the daemons stop before this run's directories are reaped.
+    let mut scratch = RunRoot::create_at(test_root(), "heads");
+    let env = LabEnv::isolated(&mut scratch);
     let nonce = unique_suffix();
     let world = format!("heads{nonce}");
-    let project = root.join(&world);
+    let project = scratch.join(&world);
     fs::create_dir_all(&project).expect("create the project");
     fs::write(
         project.join("Forkfile"),
@@ -349,9 +357,11 @@ fn supervise(project: &Path, env: &LabEnv, world: &str, heads: &Path) -> Output 
 #[test]
 fn unchanged_head_restarts_two_pods_in_place_then_up_is_idle() {
     let root = test_root();
-    let env = LabEnv::isolated(&root);
+    // Declared before `env`, so the daemons stop before this run's directories are reaped.
+    let mut scratch = RunRoot::create_at(root.clone(), "restart");
+    let env = LabEnv::isolated(&mut scratch);
     let world = format!("restart{}", unique_suffix());
-    let project = root.join(&world);
+    let project = scratch.join(&world);
     fs::create_dir_all(&project).expect("create the restart project");
     fs::write(
         project.join("Forkfile"),

@@ -12,7 +12,6 @@ use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 const MOUNT_REMEDY: &str = "mount -o user_subvol_rm_allowed,noatime <device> <mount>";
 /// Success-path reconcile with a silent progress sink; failure paths stay explicit.
 macro_rules! run {
@@ -35,7 +34,11 @@ fn scratch_root() -> PathBuf {
         .expect("fail closed: HOME is unset; export SLIPFORK_TEST_ROOT=<btrfs dir>");
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -54,13 +57,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("snapshot-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "snapshot")
 }
 fn node(key: NodeKey, kind: NodeKind, parents: Vec<NodeKey>, canon: &str, line: u32) -> Node {
     Node {

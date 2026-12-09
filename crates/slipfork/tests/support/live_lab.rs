@@ -92,21 +92,23 @@ pub fn btrfs_scratch() -> PathBuf {
 }
 
 /// A fresh `<prefix>-<pid>-<nanos>` run directory under the Btrfs `scratch` root.
-pub fn live_run_root_at(scratch: PathBuf, prefix: &str) -> PathBuf {
-    let run = btrfs_checked(scratch).join(format!("{prefix}-{}-{}", std::process::id(), nanos()));
-    create_dir_or_fail(&run);
-    run
+pub fn live_run_root_at(scratch: PathBuf, prefix: &str) -> RunRoot {
+    RunRoot::create_at(scratch, prefix)
 }
 
 /// A fresh `<prefix>-<pid>-<nanos>` run directory under `SLIPFORK_TEST_ROOT`.
-pub fn live_run_root(prefix: &str) -> PathBuf {
+pub fn live_run_root(prefix: &str) -> RunRoot {
     live_run_root_at(scratch_root(), prefix)
 }
 
 /// A fresh `<prefix>-<pid>-<nanos>` run directory under `scratch_root_or_home_cache`.
-pub fn live_run_root_or_home_cache(prefix: &str) -> PathBuf {
+pub fn live_run_root_or_home_cache(prefix: &str) -> RunRoot {
     live_run_root_at(scratch_root_or_home_cache(), prefix)
 }
+
+#[path = "run_root.rs"]
+mod run_root;
+pub use run_root::RunRoot;
 
 /// The tmpfs runtime base: `XDG_RUNTIME_DIR`, else `/run/user/<uid>`. Fails closed unless it is tmpfs.
 pub fn require_tmpfs_base() -> PathBuf {

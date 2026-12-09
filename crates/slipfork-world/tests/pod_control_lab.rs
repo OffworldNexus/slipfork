@@ -11,7 +11,6 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use slipfork_forkfile::BucketPolicy;
 use slipfork_world::uapi::{
@@ -30,16 +29,17 @@ use slipfork_world::{
     recv_fd, send_fd, write_bundle,
 };
 
-fn lab(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-world-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&root).expect("the lab needs real disk under /var/tmp");
-    root
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+/// A fresh lab directory under `/var/tmp` (plain disk), owned by its `RunRoot`: the test holds the
+/// value, so a panic at any point reaps everything under it, subvolumes included.
+fn lab(prefix: &str) -> RunRoot {
+    RunRoot::create_at(
+        PathBuf::from("/var/tmp"),
+        &format!("slipfork-world-{prefix}"),
+    )
 }
 
 /// The real calling identity: pods run as the invoking uid/gid, so the bundle must agree with it.
@@ -165,7 +165,6 @@ fn a_pod_bundle_keeps_the_world_network_and_never_leaks_secrets() {
     let mut bad_key = spec(&root);
     bad_key.env.push(PodEnv::new("BAD=KEY", "x"));
     assert!(bad_key.validate().is_err(), "env keys are validated");
-    let _ = fs::remove_dir_all(&lab);
 }
 
 /// Backing resources: bucket identities validate, policies gate anonymous reads, and the native
@@ -206,7 +205,8 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     fs::write(rootfs.join("usr/lib/postgresql/18/bin/postgres"), b"ELF").expect("seed postgres");
     fs::create_dir_all(rootfs.join("usr/local/bin")).expect("rootfs bin dir");
     fs::write(rootfs.join("usr/local/bin/valkey-server"), b"ELF").expect("seed valkey-server");
-    let store = StoreLayout::at(lab("resources-store"));
+    let scratch = lab("resources-store");
+    let store = StoreLayout::at(scratch.to_path_buf());
     let world = WorldName::parse("demo").expect("valid world");
     let facts = ImageFacts {
         env: vec!["PATH=/usr/local/bin:/usr/bin".to_owned()],
@@ -238,8 +238,6 @@ fn backing_resource_specs_validate_and_native_s3_has_no_pod() {
     assert!(cache.argv.iter().any(|arg| arg == "127.0.0.1"));
     assert_eq!(cache.binds[0].destination, "/data");
     assert!(cache.validate().is_ok());
-    let _ = fs::remove_dir_all(&rootfs);
-    let _ = fs::remove_dir_all(store.store_root());
 }
 
 /// Store layout, tmpfs runtime roots, and namespace identity are derived, never global.
@@ -281,14 +279,15 @@ fn layout_runtime_and_namespace_roots_are_injected_and_fail_closed() {
     assert_eq!(long_world.as_str(), "b");
     assert!(StoreLayout::parse_fork_world(std::ffi::OsStr::new("demo")).is_none());
 
+    let mut runtime_owner = lab("runtime-roots");
     let shm = Path::new("/dev/shm").join(format!("slipfork-rt-{}", std::process::id()));
+    runtime_owner.adopt(shm.clone());
     let pods = RuntimePods::prepare(&shm, &world).expect("prepare on real tmpfs");
     assert_eq!(pods.pod_dir("api"), pods.path().join("api"));
     assert_eq!(
         fs::metadata(pods.path()).expect("stat").mode() & 0o777,
         0o700
     );
-    let _ = fs::remove_dir_all(&shm);
     let disk = lab("runtime-disk");
     assert!(
         matches!(
@@ -308,7 +307,6 @@ fn layout_runtime_and_namespace_roots_are_injected_and_fail_closed() {
         NamespaceIdentity::read(&identity_path).expect("read identity"),
         identity
     );
-    let _ = fs::remove_dir_all(&disk);
 }
 
 /// Control framing over a real `socketpair`, plus the AF_UNIX path and dial fail-closed rules.
@@ -504,7 +502,6 @@ fn pty_requests_and_canonical_log_paths_round_trip() {
         [Stream::Stdout, Stream::Stderr],
         "the replayed rows keep their streams: {streams:?}"
     );
-    let _ = fs::remove_dir_all(&lab);
 }
 
 /// `SCM_RIGHTS` over a real socketpair: one descriptor survives, plain payloads do not invent one.
@@ -538,7 +535,6 @@ fn descriptor_passing_moves_the_payload_and_the_file() {
             .kind(),
         std::io::ErrorKind::UnexpectedEof
     );
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 /// Pod logs: private files, timestamped dividers, and a merge that orders across two pods.
@@ -591,7 +587,6 @@ fn pod_logs_merge_by_timestamp_across_two_real_files() {
         .collect();
     assert_eq!(drained, ["old"]);
     assert_eq!(window.flush().len(), 1);
-    let _ = fs::remove_dir_all(&lab);
 }
 
 /// The `.idx` stays dense and a `since` window seeks past the head of a real capture file.
@@ -670,7 +665,6 @@ fn indexed_read_range_seeks_past_the_head_of_a_real_capture() {
     assert_eq!(load_index(&lab, "api").expect("rebuilt index"), entries);
     let rebuilt = read_range(&lab, "api", Some(since), None).expect("rebuilt reader");
     assert!(rebuilt.start_offset() > 0);
-    let _ = fs::remove_dir_all(&lab);
 }
 
 /// Boot graph: dependencies gate, and a cycle is refused before any node is released.
@@ -850,6 +844,7 @@ mod pty_lab {
     use std::os::fd::AsRawFd;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use slipfork_world::{WorldHost, WorldSupervisor, WorldTools};
 
@@ -1023,8 +1018,10 @@ mod pty_lab {
         let crun = require_tool("crun");
         let unshare = require_tool("unshare");
         let slirp4netns = require_tool("slirp4netns");
+        let mut owner = lab("live-pty");
         let runtime = tmpfs_dir("rt");
-        let store = StoreLayout::new(lab("live-pty"));
+        owner.adopt(runtime.clone());
+        let store = StoreLayout::new(owner.to_path_buf());
         let world = WorldName::parse("ptylab").expect("valid world");
         let rootfs = store.world_pods(&world).join("api");
         fs::create_dir_all(&rootfs).expect("create the pod rootfs");
@@ -1190,8 +1187,6 @@ mod pty_lab {
         );
 
         drop(supervisor);
-        let _ = fs::remove_dir_all(&runtime);
-        let _ = fs::remove_dir_all(store.btrfs_mount());
     }
 
     fn launch_in_thread(
@@ -1212,8 +1207,10 @@ mod pty_lab {
         let crun = require_tool("crun");
         let unshare = require_tool("unshare");
         let slirp4netns = require_tool("slirp4netns");
+        let mut owner = lab("live-launch");
         let runtime = tmpfs_dir("rt-launch");
-        let store = StoreLayout::new(lab("live-launch"));
+        owner.adopt(runtime.clone());
+        let store = StoreLayout::new(owner.to_path_buf());
         let world = WorldName::parse("launchlab").expect("valid world");
         let rootfs = store.world_pods(&world).join("api");
         fs::create_dir_all(&rootfs).expect("create the pod rootfs");
@@ -1298,7 +1295,5 @@ mod pty_lab {
         }
 
         drop(supervisor);
-        let _ = fs::remove_dir_all(&runtime);
-        let _ = fs::remove_dir_all(store.btrfs_mount());
     }
 }

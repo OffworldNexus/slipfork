@@ -53,24 +53,27 @@ image app . {
 "#;
 
 /// The scratch root plus its projects: `Drop` always tears the world down and removes the run.
+///
+/// Drop order: the `RunRoot` is the last field, so the guards above stop before its directory is reaped.
 struct Run {
-    root: PathBuf,
     project: PathBuf,
     runtime: PathBuf,
     data_home: PathBuf,
     store_root: PathBuf,
     daemons: StopOnDrop,
+    root: live_lab::RunRoot,
 }
 
 impl Run {
     fn new() -> Self {
-        let root = live_run_root("uvdev");
+        let mut root = live_run_root("uvdev");
         let data_home = root.join("data");
         let store_root = expected_store_root(&root, &data_home);
         let project = root.join(WORLD);
         fs::create_dir_all(&project).expect("create project directory");
         let runtime =
             require_tmpfs_runtime_dir(&format!("uvdev-{}-{}", std::process::id(), nanos()), None);
+        root.adopt(runtime.clone());
         let daemons = StopOnDrop(LabDaemons::new(&runtime, &root.join("state")));
         Self {
             runtime,
@@ -109,8 +112,6 @@ impl Drop for Run {
             let _ = BtrfsEngine::new(StoreLayout::at(&self.store_root)).drop_world(&world);
         }
         self.daemons.0.stop();
-        let _ = fs::remove_dir_all(&self.root);
-        let _ = fs::remove_dir_all(&self.runtime);
     }
 }
 

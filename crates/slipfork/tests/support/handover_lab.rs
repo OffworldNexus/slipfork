@@ -8,7 +8,7 @@
 mod live_lab;
 
 use live_lab::unescape_mountinfo;
-pub use live_lab::wait_until;
+pub use live_lab::{RunRoot, wait_until};
 
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -35,7 +35,8 @@ pub struct LabEnv {
 }
 
 impl LabEnv {
-    pub fn isolated(root: &Path) -> Self {
+    /// The runtime dir is adopted by `run`, and the state dir lives inside it: one owner reaps both.
+    pub fn isolated(run: &mut RunRoot) -> Self {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/dev/shm/slipfork-live-runtime"));
@@ -43,9 +44,10 @@ impl LabEnv {
         let base = fs::canonicalize(&base).unwrap_or(base);
         let pid = std::process::id();
         let runtime = base.join(format!("h{pid}"));
-        let state = root.join(format!(".handover-state-{pid}"));
+        let state = run.join(format!(".handover-state-{pid}"));
         fs::create_dir_all(&runtime).expect("create the isolated runtime directory");
         fs::create_dir_all(&state).expect("create the isolated state directory");
+        run.adopt(runtime.clone());
         Self { runtime, state }
     }
 }
@@ -494,8 +496,7 @@ impl Drop for Guard {
             let _ = engine.drop_world(&world);
         }
         let _ = engine.destroy(&self.project, Dirtiness::Clean, true);
-        let _ = fs::remove_dir_all(&self.project);
-        let _ = fs::remove_dir_all(&self.env.runtime);
-        let _ = fs::remove_dir_all(&self.env.state);
+        // The test's `RunRoot`, declared before this guard, reaps the project, the install dir,
+        // the handover parent, the state dir and the runtime dir once this body returns.
     }
 }

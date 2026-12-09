@@ -3,15 +3,17 @@
 use super::*;
 
 pub(super) fn body() {
-    let root = test_root();
+    let mut scratch = super::live_lab::RunRoot::create_at(test_root(), "status");
+    let root = scratch.to_path_buf();
     let store_root = mount_store_for(&root);
-    let env = LabEnv::isolated(&root);
+    let env = LabEnv::isolated(&mut scratch);
     let suffix = unique_suffix();
     let world = format!("mv-{suffix}");
     let old_project = root.join(format!("mv-a-{suffix}")).join(&world);
     let new_project = root.join(format!("mv-b-{suffix}")).join(&world);
     prepare(&old_project, &store_root, &world, MOVED_FORKFILE);
     let mut guard = WorldGuard {
+        run: scratch,
         project: old_project.clone(),
         env: env.clone(),
         store_root,

@@ -1,5 +1,6 @@
 //! The real-lab fixture: one isolated daemon, world, and checkout per journey, with leak-proof teardown.
 
+use super::live_lab::RunRoot;
 use super::*;
 
 pub(super) struct Lab {
@@ -10,6 +11,8 @@ pub(super) struct Lab {
     pub(super) state_home: PathBuf,
     /// This lab's own daemons: stopped on every exit path, never another lab's.
     pub(super) daemons: StopOnDrop,
+    /// Declared last: the run directory is reaped after the daemons above stop.
+    pub(super) _run: RunRoot,
 }
 
 impl Lab {
@@ -32,8 +35,8 @@ impl Lab {
         let store_root = mount_store_for(&test_root);
         let world = WorldName::parse("demo").expect("valid world");
         let _ = BtrfsEngine::new(StoreLayout::at(&store_root)).drop_world(&world);
-        let stamp = nanos();
-        let project = test_root.join(format!("fork-live-{stamp}")).join("demo");
+        let run = RunRoot::create_at(test_root.clone(), "fork-live");
+        let project = run.join("demo");
         // This heavy fixture stays an explicit subvolume: its hundreds of MB of `uv`/`pnpm`
         // artifacts make a copied fork unmistakable, so the fork must be a real CoW snapshot.
         fs::create_dir_all(project.parent().expect("scratch root"))
@@ -41,7 +44,7 @@ impl Lab {
         BtrfsEngine::new(StoreLayout::at(&store_root))
             .create_subvolume(&project)
             .expect("create the scratch project subvolume");
-        let state_home = project.parent().expect("scratch root").join("state");
+        let state_home = run.join("state");
         fs::create_dir_all(state_home.join("slipfork")).expect("create the isolated state dir");
         let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../support/demo");
         for relative in demo_files() {
@@ -62,6 +65,7 @@ impl Lab {
             store_root,
             state_home,
             daemons,
+            _run: run,
         }
     }
 
@@ -329,14 +333,7 @@ impl Drop for Lab {
         if let Ok(world) = WorldName::parse("demo") {
             let _ = engine.drop_world(&world);
         }
-        let root = self.project.parent().unwrap_or(&self.project).to_path_buf();
-        let mut subvolumes = Vec::new();
-        collect_subvolumes(&root, &mut subvolumes);
-        subvolumes.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
-        for subvolume in subvolumes {
-            let _ = engine.destroy(&subvolume, Dirtiness::Clean, true);
-        }
-        let _ = fs::remove_dir_all(&root);
+        // `_run` reaps the subvolumes and folders of this lab after this body returns.
     }
 }
 

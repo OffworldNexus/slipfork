@@ -41,7 +41,11 @@ fn scratch_root() -> PathBuf {
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
 
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -60,13 +64,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("pod-run-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "pod-run")
 }
 
 fn require_tool(name: &str) -> PathBuf {
@@ -250,9 +248,9 @@ impl Drop for HostileUmask {
 
 #[test]
 fn pod_identity_maps_the_image_user_and_a_live_root_pod_writes_host_owned_files() {
-    let run = live_run_root();
-    let layout = StoreLayout::new(&run);
-    let engine = BtrfsEngine::new(StoreLayout::new(&run));
+    let mut run = live_run_root();
+    let layout = StoreLayout::new(run.to_path_buf());
+    let engine = BtrfsEngine::new(StoreLayout::new(run.to_path_buf()));
     engine.ensure_store().expect("create .slipfork-store");
     let world = WorldName::parse("podrun").expect("valid world");
     engine.create_world(&world).expect("create the world store");
@@ -339,6 +337,7 @@ fn pod_identity_maps_the_image_user_and_a_live_root_pod_writes_host_owned_files(
 
     // Live: the pod's container root is the invoking host user, so its file stays host-owned.
     let runtime = tmpfs_dir("rt");
+    run.adopt(runtime.clone());
     let world_host = WorldHost::new(
         WorldTools {
             crun: require_tool("crun"),
@@ -554,6 +553,4 @@ fn pod_identity_maps_the_image_user_and_a_live_root_pod_writes_host_owned_files(
     drop(supervisor);
     // The world's pod rootfs subvolumes are Btrfs, so `remove_dir_all` alone would leak them.
     engine.drop_world(&world).expect("drop the lab world");
-    let _ = fs::remove_dir_all(&runtime);
-    let _ = fs::remove_dir_all(&run);
 }

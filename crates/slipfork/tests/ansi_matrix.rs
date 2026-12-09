@@ -17,22 +17,21 @@ mod pty;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 use slipfork::surface::VERBS;
 use slipfork::ui::report::{Failure, Report, ReportRenderer, WallZone};
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::RunRoot;
+
 use slipfork::ui::{Terminal, UiMode};
 
 const ESCAPE: char = '\u{1b}';
 
-fn scratch() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root =
-        PathBuf::from("/var/tmp").join(format!("slipfork-ansi-{}-{nanos}", std::process::id()));
+fn scratch() -> RunRoot {
+    let root = RunRoot::create_plain_at(PathBuf::from("/var/tmp"), "slipfork-ansi");
     for dir in ["run", "home", "state", "config"] {
         std::fs::create_dir_all(root.join(dir)).expect("create scratch directory");
     }
@@ -115,7 +114,7 @@ fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
 
 /// One scratch root that reaps the daemon it may have started and then removes the disk tree.
 struct Lab {
-    root: PathBuf,
+    root: RunRoot,
 }
 
 impl Lab {
@@ -137,14 +136,13 @@ impl Drop for Lab {
                 "the lab's daemon or worlds {left:?} survived teardown"
             );
         }
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
 #[test]
 fn verb_table_matches_the_real_help_surface() {
     let lab = Lab::new();
-    let root = lab.root.as_path();
+    let root = &*lab.root;
     let help = run(root, &["--help"]);
     assert!(help.status.success(), "`slipfork --help` must succeed");
     let text = String::from_utf8(help.stdout).expect("help is UTF-8");
@@ -177,7 +175,7 @@ fn verb_table_matches_the_real_help_surface() {
 #[test]
 fn every_shipped_verb_is_plain_and_json_is_parseable() {
     let lab = Lab::new();
-    let root = lab.root.as_path();
+    let root = &*lab.root;
     for verb in VERBS {
         let help = [verb.name, "--help"];
         assert_plain(&run(root, &help), &help);
@@ -262,7 +260,7 @@ fn script_pty(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
 #[test]
 fn colour_appears_only_on_a_terminal_that_allows_it() {
     let lab = Lab::new();
-    let root = lab.root.as_path();
+    let root = &*lab.root;
     for args in [&["--help"][..], &["status"][..], &["ps"][..]] {
         let text = script_pty(root, args, &[]);
         assert!(
@@ -383,7 +381,7 @@ fn assert_append_only(output: &str, cols: usize) {
 #[test]
 fn vt_grid_prompt_survives_up_restart_down_and_fork() {
     let lab = Lab::new();
-    let root = lab.root.as_path();
+    let root = &*lab.root;
     std::fs::write(
         root.join("Forkfile"),
         "# forkfile: 0.1\nimage box from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n",
@@ -465,7 +463,7 @@ fn vt_grid_prompt_survives_up_restart_down_and_fork() {
 #[test]
 fn up_never_panics_the_progress_bar_and_ends_with_a_typed_failure() {
     let lab = Lab::new();
-    let root = lab.root.as_path();
+    let root = &*lab.root;
     std::fs::write(
         root.join("Forkfile"),
         "# forkfile: 0.1\nimage box from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n",
@@ -505,7 +503,7 @@ fn an_ingress_bind_failure_is_plain_and_matches_its_json_projection() {
     let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a throwaway port");
     let port = holder.local_addr().expect("read the throwaway port").port();
     let address = format!("127.0.0.1:{port}");
-    let mut command = command(root.as_path());
+    let mut command = command(&root);
     command.args(["__ingress", "--listen", &address]);
     let run = pty::run(command, None, None);
     let text = run.output.replace('\r', "");
@@ -563,5 +561,4 @@ fn an_ingress_bind_failure_is_plain_and_matches_its_json_projection() {
         "a bind failure exits non-zero: {text:?}"
     );
     drop(holder);
-    std::fs::remove_dir_all(&root).expect("remove the scratch lab tree");
 }

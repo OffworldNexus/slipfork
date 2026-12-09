@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use slipfork_image::{Architecture, ImageReference};
 use slipfork_world::is_btrfs_path;
@@ -34,9 +34,12 @@ pub fn scratch_root() -> PathBuf {
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
 
+pub mod run_root;
+pub use run_root::RunRoot;
+
 /// Creates a fresh, Btrfs-backed run directory. Panics closed when the scratch root cannot carry
 /// real subvolumes, because a skipped CoW suite hides broken snapshots forever.
-pub fn live_run_root(prefix: &str) -> PathBuf {
+pub fn live_run_root(prefix: &str) -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -55,13 +58,7 @@ pub fn live_run_root(prefix: &str) -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("{prefix}-{}-{nanos}", std::process::id()));
-    std::fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, prefix)
 }
 
 pub fn host_architecture() -> Architecture {

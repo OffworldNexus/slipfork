@@ -11,7 +11,7 @@ use std::fs::{self, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use slipfork_world::{
     BtrfsEngine, ConvergeAction, Dirtiness, ForkLedger, ForkName, ForkRequest, Lease, NodeKey,
@@ -34,7 +34,11 @@ fn scratch_root() -> PathBuf {
     PathBuf::from(home).join(".cache/slipfork/tests")
 }
 
-fn live_run_root() -> PathBuf {
+#[path = "support/run_root.rs"]
+mod run_root;
+use run_root::RunRoot;
+
+fn live_run_root() -> RunRoot {
     let scratch = scratch_root();
     assert!(
         !scratch.starts_with("/tmp"),
@@ -53,13 +57,7 @@ fn live_run_root() -> PathBuf {
             scratch.display()
         ),
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock reads before the epoch")
-        .as_nanos();
-    let run = scratch.join(format!("flat-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&run).expect("create run root");
-    run
+    RunRoot::create_at(scratch, "flat")
 }
 
 /// The fork contract's checkpoint precondition: flush the scratch fs, then time only snapshots.
@@ -214,7 +212,6 @@ fn flat_fork_family_survives_depth_drop_and_convergence() {
 
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
-    fs::remove_dir_all(&run).expect("remove the scratch run");
 }
 
 /// The real `ForkLedger` beside the real engine: a fork-of-fork records the immediate parent,
@@ -222,7 +219,7 @@ fn flat_fork_family_survives_depth_drop_and_convergence() {
 /// plan stays empty (no phantom `checkout missing`) across the whole flat family.
 #[test]
 fn ledger_lineage_chain_splices_and_plans_clean() {
-    let run = live_run_root();
+    let mut run = live_run_root();
     let store = run.join(".slipfork-store");
     let engine = BtrfsEngine::new(StoreLayout::at(store.clone()));
     engine.ensure_store().expect("create .slipfork-store");
@@ -258,6 +255,7 @@ fn ledger_lineage_chain_splices_and_plans_clean() {
         })
         .expect("register the root");
     let runtime = PathBuf::from(format!("/var/tmp/sf-{}", std::process::id()));
+    run.adopt(runtime.clone());
 
     let bonjour = ForkName::parse("bonjour").expect("valid fork name");
     let bonjour_row = ledger
@@ -454,9 +452,7 @@ fn ledger_lineage_chain_splices_and_plans_clean() {
         .destroy(&project, Dirtiness::Clean, true)
         .expect("destroy the project subvolume");
     drop(ledger);
-    let _ = fs::remove_dir_all(&runtime);
 
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
-    fs::remove_dir_all(&run).expect("remove the scratch run");
 }

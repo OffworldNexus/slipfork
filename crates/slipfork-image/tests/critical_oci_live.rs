@@ -11,7 +11,6 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use slipfork_image::{
     Error, ImageLayout, ImageReference, OciPuller, RegistryClient, RegistryCredentials,
@@ -25,7 +24,7 @@ use support::{Fixture, GZIP, OCI_MANIFEST, read_text, sha256_hex};
 #[test]
 fn real_docker_hub_pull() {
     let run = support::live_run_root("oci-hub");
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let images = ImageLayout::new(store.images_root());
@@ -66,13 +65,12 @@ fn real_docker_hub_pull() {
     engine
         .destroy(&pulled.rootfs, Dirtiness::Clean, false)
         .expect("destroy the real image rootfs");
-    std::fs::remove_dir_all(&run).expect("remove the real-pull scratch run");
 }
 
 #[test]
 fn native_oci_pull_lifecycle() {
     let run = support::live_run_root("oci");
-    let store = StoreLayout::new(&run);
+    let store = StoreLayout::new(run.to_path_buf());
     let engine = Arc::new(BtrfsEngine::new(store.clone()));
     engine.ensure_store().expect("create the Btrfs image store");
     let images = ImageLayout::new(store.images_root());
@@ -248,20 +246,11 @@ fn native_oci_pull_lifecycle() {
 
     cleanup(&engine, images.root());
     drop(fixture);
-    let _ = std::fs::remove_dir_all(&run);
 }
 
 #[test]
 fn oci_wire_protocol_reference_registry() {
-    let scratch = support::scratch_root().join(format!(
-        "oci-wire-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system clock reads before the epoch")
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&scratch).expect("create the wire scratch root");
+    let scratch = support::live_run_root("oci-wire");
     let fixture = Fixture::start();
     let arch = support::host_architecture();
     let registry = fixture.reference("library/demo").registry().to_owned();
@@ -353,8 +342,6 @@ fn oci_wire_protocol_reference_registry() {
         "expected a per-architecture OCI manifest"
     );
     assert!(!resolved.manifest.layers.is_empty());
-
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 fn partial_entries(root: &Path) -> Vec<PathBuf> {

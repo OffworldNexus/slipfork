@@ -174,7 +174,7 @@ pub(super) fn body() {
     let run = live_lab::live_run_root("fork-cost");
     let store_root = mount_store_for(&run);
     let _scratch = Scratch {
-        run: run.clone(),
+        run: run.to_path_buf(),
         store_root: store_root.clone(),
     };
     let small = Checkout::new(&run, &store_root, "cost-small", SMALL_FILES);
