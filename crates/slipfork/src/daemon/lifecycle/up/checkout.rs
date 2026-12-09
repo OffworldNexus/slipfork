@@ -11,6 +11,8 @@ use std::path::Path;
 use slipfork_world::is_btrfs_path;
 
 use crate::daemon::Failure;
+use crate::doctor::storage_remedy_for;
+use crate::world::HostEnv;
 
 /// What disk says about one checkout, read once by [`CheckoutFacts::read`].
 #[derive(Debug)]
@@ -39,8 +41,9 @@ impl CheckoutFacts {
 /// The one refusal for a checkout that fails a precondition a fresh `up` needs, or `None`.
 ///
 /// Checks run in the order a boot would hit them: the directory, its filesystem, then its
-/// `Forkfile`. The first failing check is the only one reported, so the user gets one cause.
-pub(crate) fn refusal(project: &Path, facts: &CheckoutFacts) -> Option<Failure> {
+/// `Forkfile`. The first failing check is the only one reported, so the user gets one cause. A
+/// checkout off Btrfs gets the same Storage remedy `slipfork doctor` prints, from `host`'s mounts.
+pub(crate) fn refusal(host: &HostEnv, project: &Path, facts: &CheckoutFacts) -> Option<Failure> {
     let shown = project.display();
     if !facts.is_dir {
         return Some(Failure::new(
@@ -56,7 +59,8 @@ pub(crate) fn refusal(project: &Path, facts: &CheckoutFacts) -> Option<Failure> 
             return Some(Failure::new(
                 "checkout-not-btrfs",
                 format!(
-                    "`{shown}` is not on Btrfs\nnext: move the project onto a Btrfs filesystem, e.g. under ~/, then run `slipfork up` there"
+                    "`{shown}` is not on Btrfs\nnext: {}",
+                    storage_remedy_for(host, "slipfork up")
                 ),
             ));
         }
@@ -100,8 +104,8 @@ pub(crate) fn refusal(project: &Path, facts: &CheckoutFacts) -> Option<Failure> 
 }
 
 /// Proves `project` is a usable checkout before anything is registered or built for it.
-pub(crate) fn validate(project: &Path) -> Result<(), Failure> {
-    refusal(project, &CheckoutFacts::read(project)).map_or(Ok(()), Err)
+pub(crate) fn validate(host: &HostEnv, project: &Path) -> Result<(), Failure> {
+    refusal(host, project, &CheckoutFacts::read(project)).map_or(Ok(()), Err)
 }
 
 fn first_line(text: &str) -> &str {
@@ -110,12 +114,16 @@ fn first_line(text: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
+    use slipfork_image::RegistryCredentials;
     use tempfile::TempDir;
 
     use super::{CheckoutFacts, refusal, validate};
+    use crate::mounts::parse_mount_entries;
+    use crate::world::HostEnv;
 
     const FORKFILE: &str = "# forkfile: 0.1\n\nimage box from python:3.13-slim {\n  service web {\n    port 8101\n    route /\n    run: python3 -m http.server 8101\n  }\n}\n";
 
@@ -136,6 +144,31 @@ mod tests {
         dir
     }
 
+    /// A host whose only consulted value is the mount table parsed from `mountinfo`.
+    fn host(mountinfo: &str) -> HostEnv {
+        HostEnv {
+            exe: PathBuf::from("slipfork"),
+            path: Vec::new(),
+            runtime_dir: PathBuf::from("/run/user/1000"),
+            state_dir: PathBuf::from("/var/tmp/state"),
+            mount_table: parse_mount_entries(mountinfo),
+            arch: std::env::consts::ARCH,
+            uid: 1000,
+            gid: 1000,
+            resolv_conf: PathBuf::from("/etc/resolv.conf"),
+            home: None,
+            install_root: PathBuf::from("/"),
+            display: false,
+            ssh: false,
+            color: false,
+            opener: None,
+            env: BTreeMap::new(),
+            config_dir: PathBuf::from("/var/tmp/config"),
+            registry_credentials: RegistryCredentials::default(),
+            store_override: None,
+        }
+    }
+
     fn message(failure: &super::Failure) -> &str {
         failure.message.as_str()
     }
@@ -143,32 +176,50 @@ mod tests {
     #[test]
     fn a_btrfs_checkout_with_a_compiling_forkfile_passes() {
         let dir = checkout(Some(FORKFILE));
-        assert!(refusal(dir.path(), &facts(dir.path(), Ok(true))).is_none());
+        assert!(refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true))).is_none());
     }
 
     #[test]
-    fn a_non_btrfs_checkout_is_refused_with_one_cause_and_one_remedy() {
+    fn a_non_btrfs_checkout_is_refused_with_the_doctor_remedy_for_a_listed_mount() {
         let dir = checkout(Some(FORKFILE));
-        let failure = refusal(dir.path(), &facts(dir.path(), Ok(false)))
+        let mount = TempDir::new_in("/var/tmp").expect("a writable Btrfs mount point");
+        let mountinfo = format!(
+            "31 1 7:0 / {} rw - btrfs /dev/loop0 rw\n",
+            mount.path().display()
+        );
+        let failure = refusal(&host(&mountinfo), dir.path(), &facts(dir.path(), Ok(false)))
             .expect("a non-Btrfs checkout is refused");
         assert_eq!(failure.code, "checkout-not-btrfs");
-        let text = message(&failure);
         assert_eq!(
-            text.lines().next(),
-            Some(format!("`{}` is not on Btrfs", dir.path().display()).as_str()),
-            "the first line names the path and the cause: {text}"
+            message(&failure),
+            format!(
+                "`{}` is not on Btrfs\nnext: cd {}, then run `slipfork up` there",
+                dir.path().display(),
+                mount.path().display()
+            ),
+            "one cause line and the doctor's `cd` remedy, exactly"
         );
-        assert_eq!(text.matches("next:").count(), 1, "{text}");
-        assert!(
-            !text.contains("restart"),
-            "a precondition never points at the daemon: {text}"
+    }
+
+    #[test]
+    fn a_non_btrfs_checkout_with_no_listed_mount_names_the_install_guide() {
+        let dir = checkout(Some(FORKFILE));
+        let failure = refusal(&host(""), dir.path(), &facts(dir.path(), Ok(false)))
+            .expect("a non-Btrfs checkout is refused");
+        assert_eq!(failure.code, "checkout-not-btrfs");
+        assert_eq!(
+            message(&failure),
+            format!(
+                "`{}` is not on Btrfs\nnext: mount a Btrfs workspace image (Install guide, \"Only on ext4 or XFS\"), then run `slipfork up`",
+                dir.path().display()
+            )
         );
     }
 
     #[test]
     fn a_checkout_without_a_forkfile_is_refused_before_any_build() {
         let dir = checkout(None);
-        let failure = refusal(dir.path(), &facts(dir.path(), Ok(true)))
+        let failure = refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true)))
             .expect("a checkout with no Forkfile is refused");
         assert_eq!(failure.code, "checkout-forkfile");
         assert!(message(&failure).contains("is not readable"), "{failure:?}");
@@ -178,7 +229,7 @@ mod tests {
     #[test]
     fn a_forkfile_that_does_not_compile_is_refused() {
         let dir = checkout(Some("this is not a forkfile\n"));
-        let failure = refusal(dir.path(), &facts(dir.path(), Ok(true)))
+        let failure = refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true)))
             .expect("a broken Forkfile is refused");
         assert_eq!(failure.code, "checkout-forkfile");
         assert!(
@@ -191,7 +242,7 @@ mod tests {
     fn a_missing_checkout_is_refused_as_not_a_directory() {
         let dir = checkout(None);
         let gone = dir.path().join("gone");
-        let failure = refusal(&gone, &facts(&gone, Err("not found".to_owned())))
+        let failure = refusal(&host(""), &gone, &facts(&gone, Err("not found".to_owned())))
             .expect("a missing checkout is refused");
         assert_eq!(failure.code, "checkout-missing");
         assert!(
@@ -204,6 +255,7 @@ mod tests {
     fn an_unreadable_filesystem_names_the_probe_cause() {
         let dir = checkout(Some(FORKFILE));
         let failure = refusal(
+            &host(""),
             dir.path(),
             &facts(
                 dir.path(),
@@ -222,7 +274,7 @@ mod tests {
     fn validate_refuses_a_missing_path_from_disk_alone() {
         let dir = checkout(None);
         let gone = dir.path().join("gone");
-        let failure = validate(&gone).expect_err("a path that is not there is refused");
+        let failure = validate(&host(""), &gone).expect_err("a path that is not there is refused");
         assert_eq!(failure.code, "checkout-missing");
     }
 }

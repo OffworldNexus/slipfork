@@ -4,6 +4,7 @@
 //! their remedies, and the machine-readable object. User copy never names kernel or socket jargon.
 
 pub mod probe;
+mod remedy;
 mod workspace;
 
 use std::process::ExitCode;
@@ -16,6 +17,7 @@ use crate::ui::report::{Column, ColumnWidths, Table};
 use crate::world::HostEnv;
 
 pub use probe::{Doctor, Part};
+pub(crate) use remedy::storage_remedy_for;
 
 /// One host requirement: whether it passed, what was observed, and its remedy.
 #[derive(Debug, Clone, PartialEq, Eq)]

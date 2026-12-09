@@ -17,6 +17,7 @@ use slipfork_world::{
 };
 
 use crate::commands::Session;
+use crate::doctor::storage_remedy_for;
 use crate::ui::report::{Failure, Report};
 use crate::world::features::WorldFeatures;
 use crate::world::runtime::frames::{
@@ -86,8 +87,9 @@ fn supervisor_main(
     let doc: slipfork_forkfile::ast::Forkfile = *checked.document;
     if !is_btrfs_path(project).unwrap_or(false) {
         return Err(format!(
-            "`{}` is not on Btrfs\nnext: move the project onto a Btrfs mount",
-            project.display()
+            "`{}` is not on Btrfs\nnext: {}",
+            project.display(),
+            storage_remedy_for(env, "slipfork up")
         ));
     }
     let features = WorldFeatures::load_resolved(project, &doc)

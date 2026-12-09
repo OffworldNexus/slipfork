@@ -73,6 +73,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   read-only and `/snap` mounts skipped), the remedy names one to `cd` into, and `--json` gains
   `cwd_ok` and `btrfs_mounts`. Storage no longer passes just because the state directory is on Btrfs.
 - `ps` now names `slipfork gc` beside `slipfork drop` in the `checkout missing` remedy.
+- Refusals that say the project is not on Btrfs (`up`, `fork`, `drop`, and a supervised boot) now give
+  `slipfork doctor`'s remedy: `cd` into a Btrfs mount it lists, or mount a workspace image when none is listed.
 
 ### Fixed
 

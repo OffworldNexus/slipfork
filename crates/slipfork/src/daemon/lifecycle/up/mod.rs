@@ -275,9 +275,9 @@ impl Core {
         let chain = self.chain_entries(project, requested)?;
         let root_checkout = chain[0].checkout_path.clone();
         let root_world = chain[0].world_name.clone();
-        checkout::validate(project)?;
+        checkout::validate(self.host(), project)?;
         if root_checkout != project {
-            checkout::validate(&root_checkout)?;
+            checkout::validate(self.host(), &root_checkout)?;
         }
         let adopted = self.adopt_moved(&root_checkout, &root_world)?;
         let store = adopted.map_or_else(|| self.store_root(&root_checkout), |row| row.store_root);
