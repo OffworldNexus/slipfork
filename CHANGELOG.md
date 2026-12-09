@@ -49,6 +49,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   install` rewrite your checkout's `node_modules`.
 - A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
   `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
+- `failed-deploy` hooks now run once when a world's boot fails: the original `up` error is still the one reported, and a failing hook adds its own row and `next:` line.
 
 ### Changed
 

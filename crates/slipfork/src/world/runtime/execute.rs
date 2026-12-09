@@ -28,13 +28,23 @@ impl WorldRuntime {
         index: usize,
         step: &BootStep,
     ) -> Result<StepOutcome, BootFailure> {
+        self.execute_at((index + 1, self.total_steps), step)
+    }
+
+    /// [`Self::execute`] with an explicit `(step, total)` counter on its frames: a `failed-deploy`
+    /// hook is not a plan row, so it passes `(0, 0)` and its rows print no `[i/n]`.
+    pub(in crate::world) fn execute_at(
+        &self,
+        counter: (usize, usize),
+        step: &BootStep,
+    ) -> Result<StepOutcome, BootFailure> {
         // Captured before the launch so a crash line written inside the first milliseconds is not
         // filtered out of the service's run capture by its own `since_ms` window.
         let started_ms = slipfork_world::pod_log::now_ms();
         let mut log = BootSink::for_step(
             Arc::clone(&self.emitter),
-            index + 1,
-            self.total_steps,
+            counter.0,
+            counter.1,
             &step.label,
             &step.node_name(),
         );

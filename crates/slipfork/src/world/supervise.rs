@@ -1,6 +1,6 @@
 //! Hidden detached-supervisor mode: boot the world, stream typed events, wait for the init.
 
-mod events;
+pub(in crate::world) mod events;
 mod log;
 mod sink;
 
@@ -259,6 +259,11 @@ fn supervisor_main(
         Err(error) => {
             let captured = failed_frame.lock().ok().and_then(|mut slot| slot.take());
             let failed_step = captured.as_ref().map(|(step, _)| *step);
+            // Failed-deploy hooks run once the in-flight steps settled and before the original
+            // `failed` frame: the daemon reads the first `failed` frame as the boot's message.
+            if let Some(step) = failed_step {
+                runtime.run_failed_deploy(&plan, step);
+            }
             let mut frame = captured.map(|(_, frame)| frame).unwrap_or_else(|| {
                 json!({
                     "event": "failed",
