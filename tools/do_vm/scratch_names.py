@@ -135,7 +135,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
 
 # Prefixes whose run root is under `/var/tmp` (plain disk, never the volume): never reaped here.
 OUTSIDE_STORE: dict[str, str] = {
-    "slipfork-ansi": "ansi_matrix.rs: run root under /var/tmp",
+    "slipfork": "host suites: live_lab::host_scratch run roots under /var/tmp (format! prefix)",
     "slipfork-pty-helper": "critical_status_live.rs: run root under /var/tmp",
     "slipfork-skew": "daemon_skew_live.rs: run root under /var/tmp (format! prefix)",
     "slipfork-world": "slipfork-world pod_control_lab.rs: run root under /var/tmp",
