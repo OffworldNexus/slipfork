@@ -16,6 +16,8 @@ from do_vm.doctl import Doctl
 from do_vm.down import cmd_down
 from do_vm.identity import default_identity_path
 from do_vm.proc import repo_root
+from do_vm.reap import REAP_DESCRIPTION, cmd_reap, non_negative_int
+from do_vm.reap_script import DEFAULT_MAX_ENTRIES, DEFAULT_OLDER_THAN_HOURS
 from do_vm.status import cmd_status, cmd_ssh
 from do_vm.suite import cmd_test
 from do_vm.sync import cmd_sync
@@ -151,6 +153,33 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         help="also destroy the tagged Btrfs volume and its worlds",
     )
     down.set_defaults(handler=cmd_down)
+
+    reap = commands.add_parser(
+        "reap",
+        help="remove leaked lab-VM scratch (dry-run by default)",
+        description=REAP_DESCRIPTION,
+    )
+    reap.add_argument(
+        "--older-than",
+        type=non_negative_int,
+        default=DEFAULT_OLDER_THAN_HOURS,
+        metavar="HOURS",
+        help=f"only entries whose own mtime is older than HOURS (default: {DEFAULT_OLDER_THAN_HOURS})",
+    )
+    reap.add_argument(
+        "--max",
+        type=non_negative_int,
+        default=DEFAULT_MAX_ENTRIES,
+        metavar="N",
+        help=f"remove at most N entries per run, oldest first (default: {DEFAULT_MAX_ENTRIES})",
+    )
+    reap.add_argument(
+        "--apply",
+        action="store_true",
+        help="remove the entries the dry-run table marks `remove` (absent: print the table only)",
+    )
+    _add_identity(reap, home=home)
+    reap.set_defaults(handler=cmd_reap)
     return parser
 
 
