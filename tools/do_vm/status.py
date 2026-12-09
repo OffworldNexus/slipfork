@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import argparse
-import os
-import shlex
-from do_vm.config import TAG, HarnessError
+from do_vm.config import TAG
 from do_vm.doctl import single_droplet
 from do_vm.identity import load_identity, print_fingerprints
-from do_vm.ssh import known_hosts_for, ssh_argv, owner_envelope, owner_shell_envelope
+from do_vm.proc import run_inherited
+from do_vm.ssh import (
+    forwarded_command,
+    known_hosts_for,
+    owner_command_argv,
+    owner_shell_envelope,
+    ssh_argv,
+)
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -48,13 +53,10 @@ def cmd_ssh(args: argparse.Namespace) -> int:
         args.identity[0] if args.identity else None, home=args.home
     )
     droplet = single_droplet(args.doctl)
-    forwarded = list(args.remote)
-    if forwarded and forwarded[0] == "--":
-        forwarded = forwarded[1:]
+    forwarded = forwarded_command(args.remote)
     known_hosts = known_hosts_for(root, droplet)
     if forwarded:
-        remote = owner_envelope(" ".join(shlex.quote(arg) for arg in forwarded))
-        argv = ssh_argv(droplet, known_hosts, identity, remote, batch=False)
+        argv = owner_command_argv(droplet, known_hosts, identity, forwarded)
     else:
         argv = ssh_argv(
             droplet,
@@ -64,8 +66,5 @@ def cmd_ssh(args: argparse.Namespace) -> int:
             batch=False,
             tty=True,
         )
-    try:
-        os.execvp("ssh", argv)
-    except OSError as error:
-        raise HarnessError(f"could not exec ssh: {error}") from error
-    return 0
+    # Not exec: the caller's VM gate must stay held until this ssh session ends.
+    return run_inherited(argv)

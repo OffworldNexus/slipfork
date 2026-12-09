@@ -190,7 +190,7 @@ When every sub-issue is closed:
 1. The full workspace check **once**: `cargo fmt --all -- --check && cargo clippy --workspace
    --all-targets -- -D warnings && cargo test --workspace --no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1` (grep that saved log), plus `tools/guard.py` and the epic's
    `## Acceptance` commands (live suites included when it says so; never two live/VM gates at
-   once across leads).
+   once across leads). VM runs go through `tools/do_vm.py` (`run-synced -- <command>` for a sync plus one command); the tool takes the lab VM gate itself, so no hand `flock` is needed.
 2. User-visible changes have their lines under `## Unreleased` in `CHANGELOG.md`.
 3. Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
    relabel the epic `status:review`. The conductor merges it once CI is green; merging closes the

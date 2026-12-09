@@ -1,10 +1,13 @@
-"""The argparse surface and `main` entry point for `tools/do_vm.py`."""
+"""The argparse surface and `main` entry point for `tools/do_vm.py`: the composition root."""
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+import time
 from pathlib import Path
+from typing import TextIO
 from do_vm.config import (
     DEFAULT_REGION,
     DEFAULT_SIZE,
@@ -14,14 +17,20 @@ from do_vm.config import (
 )
 from do_vm.doctl import Doctl
 from do_vm.down import cmd_down
+from do_vm.gate import DEFAULT_GATE_LOCK, DEFAULT_WAIT_SECONDS, KernelView, VmGate
 from do_vm.identity import default_identity_path
 from do_vm.proc import repo_root
 from do_vm.reap import REAP_DESCRIPTION, cmd_reap, non_negative_int
 from do_vm.reap_script import DEFAULT_MAX_ENTRIES, DEFAULT_OLDER_THAN_HOURS
-from do_vm.status import cmd_status, cmd_ssh
+from do_vm.run_synced import RUN_SYNCED_DESCRIPTION, checked_command, cmd_run_synced
+from do_vm.status import cmd_ssh, cmd_status
 from do_vm.suite import cmd_test
 from do_vm.sync import cmd_sync
 from do_vm.up import cmd_up
+
+GATE_LOCK_ENV = "SLIPFORK_VM_GATE_LOCK"
+GATE_HELD_ENV = "SLIPFORK_VM_GATE_HELD"
+GATE_TIMEOUT_ENV = "SLIPFORK_VM_GATE_TIMEOUT"
 
 
 def _add_identity(
@@ -50,12 +59,20 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         description=(
             "DigitalOcean dev-VM harness: Btrfs volume, Docker-free/Rust, :80 socket activation."
         ),
-        epilog="See specs/03-under-the-hood.md.",
+        epilog=(
+            "VM gate: sync, test, ssh, reap and run-synced hold the lab VM gate "
+            "(/var/tmp/slipfork-vm-gate.lock) for their whole run; up, down and status do not. "
+            "See specs/03-under-the-hood.md."
+        ),
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
     up = commands.add_parser(
-        "up", help="create or reconcile the tagged droplet + Btrfs volume"
+        "up",
+        help="create or reconcile the tagged droplet + Btrfs volume",
+        description=(
+            "Does not take the lab VM gate. Use `sync` or `run-synced` to change the VM tree."
+        ),
     )
     up.add_argument(
         "--region",
@@ -95,13 +112,15 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
     up.add_argument(
         "--yes", action="store_true", help="skip the cost confirmation prompt"
     )
-    up.set_defaults(handler=cmd_up)
+    up.set_defaults(handler=cmd_up, gated=False)
 
     status = commands.add_parser(
-        "status", help="report tagged droplet and volume state"
+        "status",
+        help="report tagged droplet and volume state",
+        description="Read-only. Does not take the lab VM gate.",
     )
     _add_identity(status, home=home)
-    status.set_defaults(handler=cmd_status)
+    status.set_defaults(handler=cmd_status, gated=False)
 
     sync = commands.add_parser(
         "sync",
@@ -116,7 +135,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
             "processes stop until the next `slipfork up`."
         ),
     )
-    sync.set_defaults(handler=cmd_sync)
+    sync.set_defaults(handler=cmd_sync, gated=True)
 
     test = commands.add_parser(
         "test",
@@ -129,7 +148,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         ),
     )
     _add_identity(test, home=home)
-    test.set_defaults(handler=cmd_test)
+    test.set_defaults(handler=cmd_test, gated=True)
 
     ssh = commands.add_parser("ssh", help="open an interactive root SSH session")
     _add_identity(ssh, home=home)
@@ -139,10 +158,26 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         metavar="-- <remote command>",
         help="run this command in the owner envelope instead of an interactive shell",
     )
-    ssh.set_defaults(handler=cmd_ssh)
+    ssh.set_defaults(handler=cmd_ssh, gated=True)
+
+    run_synced = commands.add_parser(
+        "run-synced",
+        help="sync, then run one command on the VM under one gate hold",
+        description=RUN_SYNCED_DESCRIPTION,
+    )
+    _add_identity(run_synced, home=home)
+    run_synced.add_argument(
+        "remote",
+        nargs=argparse.REMAINDER,
+        metavar="-- <command> ...",
+        help="the command to run on the VM after the sync, in the owner envelope",
+    )
+    run_synced.set_defaults(handler=cmd_run_synced, gated=True)
 
     down = commands.add_parser(
-        "down", help="destroy the tagged droplet (keeps the volume by default)"
+        "down",
+        help="destroy the tagged droplet (keeps the volume by default)",
+        description="Does not take the lab VM gate.",
     )
     down.add_argument(
         "--yes", action="store_true", help="skip the destructive confirmation prompt"
@@ -152,7 +187,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         action="store_true",
         help="also destroy the tagged Btrfs volume and its worlds",
     )
-    down.set_defaults(handler=cmd_down)
+    down.set_defaults(handler=cmd_down, gated=False)
 
     reap = commands.add_parser(
         "reap",
@@ -179,18 +214,85 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         help="remove the entries the dry-run table marks `remove` (absent: print the table only)",
     )
     _add_identity(reap, home=home)
-    reap.set_defaults(handler=cmd_reap)
+    reap.set_defaults(handler=cmd_reap, gated=True)
     return parser
+
+
+def _wait_seconds(raw: str) -> int:
+    if not raw:
+        return DEFAULT_WAIT_SECONDS
+    if not raw.isdigit():
+        raise HarnessError(
+            f"{GATE_TIMEOUT_ENV} must be a whole number of seconds, got {raw!r}\n"
+            f"next: unset it to wait {DEFAULT_WAIT_SECONDS}s, or set {GATE_TIMEOUT_ENV}=3600"
+        )
+    return int(raw)
+
+
+def _open_fds() -> list[int]:
+    return [int(name) for name in os.listdir("/proc/self/fd") if name.isdigit()]
+
+
+def _flock_holders() -> list[tuple[int, str]]:
+    """`(owner pid, "<major>:<minor>:<inode>")` per granted FLOCK line; empty when unreadable."""
+    try:
+        lines = Path("/proc/locks").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    holders: list[tuple[int, str]] = []
+    for line in lines:
+        # "1: FLOCK  ADVISORY  WRITE 12345 08:02:1234567 0 EOF"; waiters read "1: -> FLOCK".
+        fields = line.split()
+        if len(fields) >= 6 and fields[1] == "FLOCK" and fields[4].isdigit():
+            holders.append((int(fields[4]), fields[5]))
+    return holders
+
+
+def _parent_of(pid: int) -> int | None:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    # The comm field may hold spaces or parentheses: the fields resume after the last ")".
+    fields = stat.rsplit(")", 1)[-1].split()
+    return int(fields[1]) if len(fields) > 1 and fields[1].isdigit() else None
+
+
+def gate_from_environment(*, command: str, stream: TextIO) -> VmGate:
+    """The composition root's gate: read the variables and the /proc readers here, pass values in."""
+    env = os.environ
+    lock_path = env.get(GATE_LOCK_ENV, "").strip() or str(DEFAULT_GATE_LOCK)
+    return VmGate(
+        lock_path=Path(lock_path),
+        command=command,
+        deadline_seconds=_wait_seconds(env.get(GATE_TIMEOUT_ENV, "").strip()),
+        caller_holds=env.get(GATE_HELD_ENV, "").strip() not in {"", "0"},
+        stream=stream,
+        kernel=KernelView(
+            open_fds=_open_fds, flock_holders=_flock_holders, parent_of=_parent_of
+        ),
+        clock=time.time,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     home = Path.home()
-    args = build_parser(home).parse_args(argv)
+    parser = build_parser(home)
+    args = parser.parse_args(argv)
     try:
         args.doctl = Doctl()
         args.root = repo_root()
         args.home = home
-        return int(args.handler(args))
+        if args.command == "run-synced":
+            checked_command(args.remote)  # refuse now, before any wait on the gate
+        if not args.gated:
+            return int(args.handler(args))
+        # The holder records only the subcommand name: the lock file is world-readable.
+        gate = gate_from_environment(
+            command=f"do_vm.py {args.command}", stream=sys.stderr
+        )
+        with gate.hold():
+            return int(args.handler(args))
     except ProvisioningError as error:
         print(f"error: {error}", file=sys.stderr)
         return error.returncode

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import signal
 import subprocess
 import sys
 import time
@@ -13,6 +14,33 @@ from do_vm.config import TAG, READY_POLL_SECONDS, HarnessError
 
 
 T = TypeVar("T")
+
+
+def _pass_interrupt_to_child(_signum: int, _frame: object) -> None:
+    """A SIGINT handler that does nothing: the child on this terminal receives Ctrl-C itself."""
+
+
+def run_inherited(argv: list[str]) -> int:
+    """Run `argv` on this terminal and stdio, wait for it, and return its exit status.
+
+    A signal that ends the child is reported as 128 + its number. While the child runs, SIGINT
+    lands on the child (same foreground group) and not on this process, so the VM gate is released
+    only after the child exits. The handler is a no-op rather than SIG_IGN, because exec would
+    pass SIG_IGN down and the child would ignore Ctrl-C too.
+    """
+    previous = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGINT, _pass_interrupt_to_child)
+    try:
+        completed = subprocess.run(argv, check=False)
+    except OSError as error:
+        raise HarnessError(f"could not execute `{argv[0]}`: {error}") from error
+    finally:
+        signal.signal(
+            signal.SIGINT, previous if previous is not None else signal.SIG_DFL
+        )
+    return (
+        128 - completed.returncode if completed.returncode < 0 else completed.returncode
+    )
 
 
 def process_detail(probe: subprocess.CompletedProcess[str]) -> str:

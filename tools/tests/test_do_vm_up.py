@@ -10,7 +10,7 @@ from do_vm.identity import default_identity_path, load_identity
 
 
 class UpTests(HarnessCase):
-    def test_help_lists_exactly_the_six_commands(self):
+    def test_help_lists_exactly_the_commands(self):
         harness = self.harness
         result = harness.run("--help")
         assert result.code == 0, result.stderr
@@ -24,7 +24,16 @@ class UpTests(HarnessCase):
                 if not line.strip():
                     break
                 commands.add(line.split()[0])
-        assert commands == {"up", "status", "sync", "test", "ssh", "down", "reap"}
+        assert commands == {
+            "up",
+            "status",
+            "sync",
+            "test",
+            "ssh",
+            "run-synced",
+            "down",
+            "reap",
+        }
         assert harness.doctl_calls() == []
 
     def test_up_help_lists_identity_authorized_key_and_format_blank(self):
