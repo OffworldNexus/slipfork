@@ -38,7 +38,7 @@ mod lab_daemons;
 #[allow(dead_code)]
 mod live_lab;
 
-use live_lab::{live_run_root_or_home_cache as live_run_root, nanos};
+use live_lab::{live_run_root_or_home_cache as live_run_root, nanos, require_tool_with};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 #[path = "critical_registry/loopback.rs"]
@@ -55,20 +55,12 @@ const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const OCI_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const GZIP_LAYER: &str = "application/vnd.oci.image.layer.v1.tar+gzip";
 
-fn require_crun() {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&path)
-        .map(|directory| directory.join("crun"))
-        .find(|candidate| candidate.is_file());
-    assert!(
-        found.is_some(),
-        "fail closed: `crun` is missing, so `ImageLab::step_host` cannot resolve the live step host.\nnext: install crun (for example `apt install crun`) and rerun the live gate"
-    );
-}
-
 #[test]
 fn private_registry_login_pull_and_copy_from_build_never_leak_the_credential() {
-    require_crun();
+    require_tool_with(
+        "crun",
+        "`crun` is missing, so `ImageLab::step_host` cannot resolve the live step host.\nnext: install crun (for example `apt install crun`) and rerun the live gate",
+    );
     let nonce = format!("{}-{}", std::process::id(), nanos());
     let registry = Registry::start(&nonce);
     let lab = Lab::new("registry-live");

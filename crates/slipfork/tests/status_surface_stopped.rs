@@ -252,7 +252,7 @@ fn a_stopped_fork_renders_after_every_live_world_tree() {
 
 #[test]
 fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
-    let root = scratch("scope-down");
+    let root = host_scratch("status-scope-down", &[]);
     let demo = root.join("demo");
     let forks = demo.join(".forks");
     // A copied plain checkout is a real fork; a name `ForkName::parse` rejects is ignored.
@@ -290,7 +290,7 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
             }]
         }]
     }));
-    let options = Options::new(false).with_home(Some(root.clone()));
+    let options = Options::new(false).with_home(Some(root.to_path_buf()));
 
     // The project root shows the stopped root and the live fork; a copied plain checkout under
     // `.forks` is a real stopped fork, while an invalid name is never treated as one.
@@ -376,8 +376,6 @@ fn a_down_root_still_scopes_running_forks_and_stopped_siblings_from_disk() {
             && !text.contains("○ demo"),
         "{text}"
     );
-
-    fs::remove_dir_all(&root).expect("remove the scratch lab");
 }
 
 /// A stopped postgres row prints `stopped` (never `failed`) and its databases as grey children;
@@ -459,7 +457,7 @@ fn a_stopped_world_with_an_invalid_forkfile_names_the_problem_without_a_subtree(
 /// while the same root running keeps its row. The blocker is a real file, so no mock is involved.
 #[test]
 fn a_down_root_with_an_unlistable_forks_dir_prints_no_stray_problem() {
-    let root = scratch("scope-unlistable");
+    let root = host_scratch("status-scope-unlistable", &[]);
     let demo = root.join("demo");
     fs::create_dir_all(&demo).expect("create the lab project");
     fs::write(demo.join("Forkfile"), "# forkfile: 0.1\n").expect("write the Forkfile");
@@ -488,5 +486,4 @@ fn a_down_root_with_an_unlistable_forks_dir_prints_no_stray_problem() {
         live.lines().any(|line| line.starts_with("! ")),
         "a live root still names the unlistable `.forks`: {live}"
     );
-    fs::remove_dir_all(&root).expect("remove the scratch lab");
 }

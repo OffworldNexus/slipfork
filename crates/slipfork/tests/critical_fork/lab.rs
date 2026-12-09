@@ -1,6 +1,6 @@
 //! The real-lab fixture: one isolated daemon, world, and checkout per journey, with leak-proof teardown.
 
-use super::live_lab::RunRoot;
+use super::live_lab::{RunRoot, create_fork_branch};
 use super::*;
 use crate::spawn::SpawnExplained;
 
@@ -199,19 +199,9 @@ impl Lab {
             .unwrap_or_else(|| panic!("{label} emitted no JSON"))
     }
 
-    pub(super) fn branch(&self, project: &Path, name: &str) {
-        let status = Command::new(require_tool("git"))
-            .arg("-C")
-            .arg(project)
-            .args(["branch", "-f", name])
-            .status()
-            .expect("create the fork branch");
-        assert!(status.success(), "git branch {name} failed");
-    }
-
     /// One timed `fork` sample: `spawn` -> the fork's first `200 OK`, then `drop -f`.
     pub(super) fn sample(&self, name: &str) -> Duration {
-        self.branch(&self.project, name);
+        create_fork_branch(&self.project, name);
         let started = Instant::now();
         let fork = self.run(&["fork", name, "--json"]);
         let reply = self.json(&fork, &format!("fork {name}"));

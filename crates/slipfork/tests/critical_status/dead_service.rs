@@ -47,7 +47,7 @@ pub(super) fn body() {
             panic!("{label}: the `web` row has no boolean `running`: {row}\n{detail}")
         })
     };
-    wait_until("web to exit", Duration::from_secs(20), || {
+    wait_until_or_panic("web to exit", Duration::from_secs(20), || {
         !web_running("waiting for web")
     });
 

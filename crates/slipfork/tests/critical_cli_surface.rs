@@ -9,33 +9,21 @@
 mod spawn;
 
 use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
 #[path = "support/daemon_reap.rs"]
 mod reap;
+use lab_daemons::{LabDaemons, StopOnDrop};
+use live_lab::host_scratch;
 
 const ANSI: &str = "\u{1b}[";
-
-fn scratch(prefix: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-cli-{prefix}-{}-{nanos}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&root).expect("create /var/tmp scratch directory");
-    root
-}
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
@@ -209,14 +197,14 @@ fn help_and_version_are_the_shipped_surface() {
     );
 
     // Bare `slipfork` is the status tree; with no daemon it is the empty state, exit 0.
-    let root = scratch("bare");
+    let root = host_scratch("cli-bare", &[]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     let bare = run_isolated(&[], &root);
     assert!(bare.status.success());
     assert_eq!(
         String::from_utf8(bare.stdout).expect("status is UTF-8"),
         "○ No worlds running\n"
     );
-    let _ = std::fs::remove_dir_all(&root);
 
     // The language server is its own binary; the CLI verb is gone for good.
     let retired = run(&["lsp"]);
@@ -277,7 +265,11 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
         "`shell` must document its optional target: {shell_help}"
     );
     // A bare `shell` outside every project picks nothing: the no-project refusal, exactly one remedy.
-    let scratch_cwd = scratch("shell-no-project");
+    let scratch_cwd = host_scratch("cli-shell-no-project", &[]);
+    let _cwd_daemons = StopOnDrop(LabDaemons::new(
+        &scratch_cwd.join("run"),
+        &scratch_cwd.join("state"),
+    ));
     let bare = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("shell")
         .current_dir(&scratch_cwd)
@@ -311,7 +303,8 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
     let stderr = String::from_utf8_lossy(&exec.stderr);
     assert!(stderr.contains("needs `--`"), "{stderr}");
 
-    let root = scratch("streams");
+    let root = host_scratch("cli-streams", &[]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     for args in [
         &["logs", "--json"][..],
         &["shell", "api"][..],
@@ -335,7 +328,6 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
         assert!(!stderr.contains(ANSI), "{stderr}");
         assert!(!stdout.contains(ANSI), "{args:?} must stay plain");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -348,7 +340,8 @@ fn fork_and_drop_ship_help_and_fail_with_one_next() {
         assert!(text.contains("-h, --help"), "{text}");
         assert!(!text.contains(ANSI), "piped help must stay plain: {text}");
     }
-    let root = scratch("forkdrop");
+    let root = host_scratch("cli-forkdrop", &[]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     let run_in = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_slipfork"))
             .args(args)
@@ -383,7 +376,6 @@ fn fork_and_drop_ship_help_and_fail_with_one_next() {
             .count(),
         1
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -444,7 +436,8 @@ fn doctor_and_status_own_a_real_terminal() {
 
 #[test]
 fn piped_lifecycle_verbs_replay_plain_rows_and_fail_closed() {
-    let root = scratch("replay");
+    let root = host_scratch("cli-replay", &[]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     for args in [&["up"][..], &["restart"][..], &["down"][..]] {
         let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
             .args(args)
@@ -487,7 +480,6 @@ fn piped_lifecycle_verbs_replay_plain_rows_and_fail_closed() {
         reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
         "the daemon and its worlds must be reaped before the scratch root goes"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `logs --since/--until` rejects unparseable time values with clap's exit `2` and one remedy line.
@@ -515,7 +507,7 @@ fn logs_rejects_bad_time_windows_and_accepts_relative_and_rfc3339() {
             "piped output stays plain"
         );
     }
-    let root = scratch("logs-window");
+    let root = host_scratch("cli-logs-window", &[]);
     for value in ["30s", "5m", "2h", "1d", "2026-11-22T12:00:00Z"] {
         let output = run_isolated(&["logs", "--since", value, "--json"], &root);
         assert_ne!(
@@ -525,7 +517,6 @@ fn logs_rejects_bad_time_windows_and_accepts_relative_and_rfc3339() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `up`/`down`/`restart` take one positional target and never resurrect the retired flag.
@@ -562,7 +553,8 @@ fn lifecycle_verbs_take_a_positional_target_and_refuse_unknown_names() {
         "clap must reject the retired flag"
     );
 
-    let root = scratch("target");
+    let root = host_scratch("cli-target", &[]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     for args in [
         &["up", "ghost"][..],
         &["down", "ghost"][..],
@@ -596,5 +588,4 @@ fn lifecycle_verbs_take_a_positional_target_and_refuse_unknown_names() {
         reap::reap(&root.join("run"), &root.join("state"), &root.join("data")).is_empty(),
         "the daemon and its worlds must be reaped before the scratch root goes"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }

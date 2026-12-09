@@ -1,5 +1,6 @@
 //! An `up` in a fork registers its ancestry, and a fork of a fork succeeds.
 
+use super::live_lab::create_fork_branch;
 use super::*;
 
 pub(super) fn body() {
@@ -93,7 +94,7 @@ pub(super) fn body() {
     assert_eq!(edge.parent_id, root.id);
     assert_eq!(edge.name, "feat-plain");
 
-    lab.branch(&fork_project, "feat-salut");
+    create_fork_branch(&fork_project, "feat-salut");
     let salut = lab.run_in(&fork_project, &["fork", "feat-salut", "--json"]);
     let salut_stderr = String::from_utf8_lossy(&salut.stderr);
     assert!(salut.status.success(), "fork feat-salut: {salut_stderr}");

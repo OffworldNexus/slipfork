@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 use live_lab::{
-    expected_store_root, init_git, live_run_root, require_registry_egress,
+    assert_ready_when, expected_store_root, init_git, live_run_root, require_registry_egress,
     require_tmpfs_runtime_dir, stderr, stdout, wait_until,
 };
 use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName};
@@ -118,15 +118,6 @@ impl Drop for Run {
     }
 }
 
-fn assert_ready(up: &Output) {
-    assert!(
-        up.status.success() && stdout(up).contains("Ready"),
-        "`slipfork up` must reach Ready for the implicit image:\n{}{}",
-        stdout(up),
-        stderr(up)
-    );
-}
-
 /// `up` refuses a missing `./ghost` on its id token before any pod starts, then the same project
 /// without that block boots, and the implicit `api` image builds `./api` and answers on its port.
 #[test]
@@ -178,7 +169,7 @@ fn an_implicit_image_builds_its_folder_and_a_missing_one_refuses_before_any_pod(
 
     run.set_forkfile(&format!("# forkfile: 0.1\n\n{API_BLOCK}"));
     let up = run.slipfork(&["up"]);
-    assert_ready(&up);
+    assert_ready_when(&up, "for the implicit image");
 
     let answered = wait_until(
         || {

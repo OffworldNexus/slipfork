@@ -10,34 +10,24 @@ mod spawn;
 use crate::spawn::SpawnExplained;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::{RunRoot, host_scratch};
 
 const ANSI: &str = "\u{1b}[";
 const JARGON: [&str; 4] = ["netns", "ingress", "unprivileged user", ":80"];
 
-fn scratch() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-doctor-surface-{}-{nanos}",
-        std::process::id()
-    ));
-    for dir in ["home/demo", "run", "state", "config"] {
-        std::fs::create_dir_all(root.join(dir)).expect("create scratch directory");
-    }
-    root
-}
-
 /// One disk-backed lab with a `~/demo` project and an isolated runtime directory.
 struct Lab {
-    root: PathBuf,
+    root: RunRoot,
 }
 
 impl Lab {
     fn new() -> Self {
-        Self { root: scratch() }
+        let root = host_scratch("doctor-surface", &["home/demo", "run", "state", "config"]);
+        Self { root }
     }
 
     fn project(&self) -> PathBuf {
@@ -63,12 +53,6 @@ impl Lab {
             .env_remove("SSH_TTY")
             .stdin(Stdio::null());
         command
-    }
-}
-
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

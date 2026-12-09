@@ -17,7 +17,7 @@ use serde_json::Value;
 
 #[test]
 fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
-    let root = scratch("doctor");
+    let root = host_scratch("status-doctor", &[]);
     let injected_path = root.join("bin");
     fs::create_dir_all(&injected_path).expect("create injected PATH");
     let unshare_available = Path::new("/usr/bin/unshare").is_file();
@@ -108,7 +108,6 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
     } else {
         assert!(stdout.contains("rootless container sandboxing"), "{stdout}");
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -121,7 +120,7 @@ fn a_real_pty_stays_plain_under_no_color_and_term_dumb() {
         eprintln!("skipping PTY assertion: `script` (util-linux) is not available");
         return;
     }
-    let root = scratch("pty");
+    let root = host_scratch("status-pty", &[]);
     for envs in [vec![("NO_COLOR", "1")], vec![("TERM", "dumb")]] {
         let line = format!("'{}' status", env!("CARGO_BIN_EXE_slipfork"));
         let mut command = Command::new("script");
@@ -144,5 +143,4 @@ fn a_real_pty_stays_plain_under_no_color_and_term_dumb() {
             "{envs:?} emitted ANSI on a PTY"
         );
     }
-    let _ = fs::remove_dir_all(&root);
 }

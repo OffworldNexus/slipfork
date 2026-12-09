@@ -19,7 +19,7 @@ use slipfork_world::{ForkLedger, ForkName, ForkRequest, RootRequest, StatePaths,
 
 #[test]
 fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
-    let root = scratch("offline-ledger");
+    let root = host_scratch("status-offline-ledger", &[]);
     let project = root.join("test1");
     for name in ["bonjour", "salut", "merci", "ghost"] {
         let checkout = project.join(".forks").join(name);
@@ -108,7 +108,7 @@ fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
         merci.lineage,
         vec!["salut".to_owned(), "bonjour".to_owned(), "test1".to_owned()]
     );
-    let home = Some(root.clone());
+    let home = Some(root.to_path_buf());
     let text = status::render(&reply, &Options::new(false).with_home(home.clone()));
     assert!(
         text.contains("○ salut") && text.contains("stopped  ← bonjour ← test1"),
@@ -177,7 +177,6 @@ fn the_offline_reader_renders_the_ledger_and_splices_a_dropped_parent() {
     assert!(text.contains("stopped  ← test1"), "{text}");
 
     drop(ledger);
-    fs::remove_dir_all(&root).expect("remove the scratch lab");
 }
 
 #[test]
@@ -224,7 +223,7 @@ fn the_empty_state_is_dim_and_exits_zero() {
         false,
     );
     assert_eq!(hint, "○ No world for ~/elsewhere\n");
-    let root = scratch("empty");
+    let root = host_scratch("status-empty", &[]);
     for args in [vec![], vec!["status"], vec!["ps"]] {
         let output = isolated(&root, &args);
         assert!(output.status.success(), "empty state must exit 0: {args:?}");
@@ -233,12 +232,11 @@ fn the_empty_state_is_dim_and_exits_zero() {
             "○ No worlds running\n"
         );
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn an_unreadable_ledger_fails_closed_with_one_remedy() {
-    let root = scratch("bad-ledger");
+    let root = host_scratch("status-bad-ledger", &[]);
     // `state.db` exists but is not a database: the reader must name it, never print an empty tree.
     fs::create_dir_all(root.join("state/slipfork/state.db"))
         .expect("plant a directory at the path");
@@ -253,12 +251,11 @@ fn an_unreadable_ledger_fails_closed_with_one_remedy() {
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("the error object parses");
     assert_eq!(parsed["error"]["code"], "status-ledger");
     assert!(parsed["error"]["next"].is_string(), "{parsed}");
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn json_and_non_tty_matrix_emits_zero_ansi() {
-    let root = scratch("ansi");
+    let root = host_scratch("status-ansi", &[]);
     type Case<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
     let cases: [Case<'_>; 4] = [
         (&["status"], &[]),
@@ -289,5 +286,4 @@ fn json_and_non_tty_matrix_emits_zero_ansi() {
     let json = isolated(&root, &["status", "--json"]);
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("status --json parses");
     assert_eq!(parsed["worlds"], json!([]));
-    let _ = fs::remove_dir_all(&root);
 }

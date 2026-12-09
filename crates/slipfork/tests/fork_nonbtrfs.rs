@@ -8,26 +8,21 @@
 mod spawn;
 
 use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
-use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::host_scratch;
+#[path = "support/lab_daemons.rs"]
+#[allow(dead_code)]
+mod lab_daemons;
+use lab_daemons::{LabDaemons, StopOnDrop};
 
 const ANSI: &str = "\u{1b}[";
-
-fn scratch() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root =
-        PathBuf::from("/var/tmp").join(format!("slipfork-fork-{}-{nanos}", std::process::id()));
-    // The `.slipfork` record makes `demo` a project, so the daemon's own remedies are reached.
-    fs::create_dir_all(root.join("demo/.slipfork")).expect("create the scratch project");
-    root
-}
 
 fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
@@ -51,7 +46,9 @@ fn shutdown(root: &Path) {
 
 #[test]
 fn fork_and_drop_without_a_running_world_fail_closed() {
-    let root = scratch();
+    // The `.slipfork` record makes `demo` a project, so the daemon's own remedies are reached.
+    let root = host_scratch("fork", &["demo/.slipfork"]);
+    let _daemons = StopOnDrop(LabDaemons::new(&root.join("run"), &root.join("state")));
     let project = root.join("demo");
 
     // A `fork` with no running world must name the missing prerequisite and snapshot nothing.
@@ -103,5 +100,4 @@ fn fork_and_drop_without_a_running_world_fail_closed() {
     );
 
     shutdown(&root);
-    let _ = fs::remove_dir_all(&root);
 }

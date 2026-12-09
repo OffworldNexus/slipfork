@@ -3,16 +3,20 @@
 #![allow(dead_code)]
 
 use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use slipfork::boot::outer_widths;
 use slipfork::status::{self};
 use slipfork::ui::report::Row;
 use slipfork::ui::report::visible_width;
+
+#[path = "live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+#[allow(unused_imports)]
+pub use live_lab::host_scratch;
 
 pub const ANSI: &str = "\u{1b}[";
 
@@ -36,19 +40,6 @@ pub fn column_start(line: &str, needle: &str) -> usize {
         .find(needle)
         .unwrap_or_else(|| panic!("`{needle}` missing from `{line}`"));
     visible_width(&line[..byte])
-}
-
-pub fn scratch(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-status-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&root).expect("create /var/tmp scratch directory");
-    root
 }
 
 pub fn isolated(root: &Path, args: &[&str]) -> Output {

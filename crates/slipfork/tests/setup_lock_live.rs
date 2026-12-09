@@ -33,8 +33,8 @@ mod lab_daemons;
 mod live_lab;
 
 use live_lab::{
-    expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr,
-    stdout,
+    assert_ready_when, create_fork_branch, expected_store_root, init_git, live_run_root,
+    require_tmpfs_runtime_dir, stderr, stdout,
 };
 
 const WORLD: &str = "setuplock";
@@ -116,17 +116,6 @@ impl Run {
             manifest(version),
         )
         .expect("write package.json");
-    }
-
-    /// Creates `name` at the project's HEAD, the branch `slipfork fork <name>` switches the copy to.
-    fn branch(&self, name: &str) {
-        let status = Command::new(require_tool("git"))
-            .arg("-C")
-            .arg(&self.project)
-            .args(["branch", "-f", name])
-            .status()
-            .expect("create the fork branch");
-        assert!(status.success(), "git branch {name} failed");
     }
 
     fn slipfork(&self, args: &[&str]) -> Output {
@@ -224,15 +213,6 @@ fn wait_for_marker(child: &mut Child, marker: &Path, within: Duration) -> Result
     }
 }
 
-fn assert_ready(up: &Output, when: &str) {
-    assert!(
-        up.status.success() && stdout(up).contains("Ready"),
-        "`slipfork up` {when} must reach Ready:\n{}{}",
-        stdout(up),
-        stderr(up)
-    );
-}
-
 /// Every setup row a boot printed is `cached` or `up to date`: no setup step, and no hook, re-ran.
 fn assert_setup_rows_cached(up: &Output, when: &str) {
     let text = stdout(up);
@@ -258,7 +238,7 @@ fn a_setup_steps_own_lockfile_boots_once_and_a_real_edit_during_boot_still_fails
 
     // (1) The world's `pnpm install` writes the lockfile into the checkout, and the boot is Ready.
     let first = run.slipfork(&["up"]);
-    assert_ready(&first, "on the first boot");
+    assert_ready_when(&first, "on the first boot");
     assert!(
         lock.is_file(),
         "the world's `pnpm install` must write `{LOCKFILE}` into the checkout.\n{}{}",
@@ -287,7 +267,7 @@ fn a_setup_steps_own_lockfile_boots_once_and_a_real_edit_during_boot_still_fails
 
     // (2) A second `up` runs no setup step: no install row, and the stamps and lease do not move.
     let second = run.slipfork(&["up"]);
-    assert_ready(&second, "on the second boot");
+    assert_ready_when(&second, "on the second boot");
     assert_setup_rows_cached(&second, "on the second boot");
     assert_eq!(
         setup_stamps(&run.project),
@@ -301,7 +281,7 @@ fn a_setup_steps_own_lockfile_boots_once_and_a_real_edit_during_boot_still_fails
     );
 
     // (3) A fork cloned from that checkout re-runs no setup step either.
-    run.branch(FORK);
+    create_fork_branch(&run.project, FORK);
     let forked = run.slipfork(&["fork", FORK]);
     assert!(
         forked.status.success(),
@@ -311,7 +291,7 @@ fn a_setup_steps_own_lockfile_boots_once_and_a_real_edit_during_boot_still_fails
     );
     let fork_dir = run.project.join(".forks").join(FORK);
     let fork_up = run.slipfork_in(&fork_dir, &["up"]);
-    assert_ready(&fork_up, "on the fork");
+    assert_ready_when(&fork_up, "on the fork");
     assert_setup_rows_cached(&fork_up, "on the fork");
     assert_eq!(
         setup_stamps(&fork_dir),
@@ -348,6 +328,6 @@ fn a_setup_steps_own_lockfile_boots_once_and_a_real_edit_during_boot_still_fails
 
     // The refusal leaves a retry that boots from the edited checkout.
     let retry = run.slipfork(&["up"]);
-    assert_ready(&retry, "on the retry after the refusal");
+    assert_ready_when(&retry, "on the retry after the refusal");
     run.daemons.0.assert_none_left();
 }

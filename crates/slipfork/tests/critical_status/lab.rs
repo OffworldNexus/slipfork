@@ -2,6 +2,7 @@
 //! daemon-facing helpers every status journey shares.
 
 use super::live_lab::RunRoot;
+pub(super) use super::live_lab::{mount_store_for, wait_until_or_panic};
 use super::*;
 use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 
@@ -57,11 +58,11 @@ pub(super) fn test_root() -> PathBuf {
 /// A `{pid}-{nanos:x}` suffix so two live tests never share a project or world while keeping
 /// `AF_UNIX` `control.sock` paths well under 107 bytes.
 pub(super) fn unique_suffix() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    format!("{}-{:08x}", std::process::id(), nanos as u32)
+    format!(
+        "{}-{:08x}",
+        std::process::id(),
+        super::live_lab::nanos() as u32
+    )
 }
 
 /// Fails closed when a world's control socket path would overflow `sun_path`. It measures the real
@@ -77,50 +78,6 @@ pub(super) fn assert_socket_fits(env: &LabEnv, world: &str) {
         "digest-named control socket path is {len} bytes (AF_UNIX limit is 108): {}\nnext: shorten XDG_RUNTIME_DIR so the path fits",
         path.display()
     );
-}
-
-pub(super) fn mount_store_for(path: &Path) -> PathBuf {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    let mut best: Option<(PathBuf, usize)> = None;
-    for line in mountinfo.lines() {
-        let Some((head, _)) = line.split_once(" - ") else {
-            continue;
-        };
-        let Some(raw) = head.split_ascii_whitespace().nth(4) else {
-            continue;
-        };
-        let bytes = raw.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'\\'
-                && i + 3 < bytes.len()
-                && bytes[i + 1..=i + 3]
-                    .iter()
-                    .all(|b| (b'0'..=b'7').contains(b))
-            {
-                out.push(
-                    ((bytes[i + 1] - b'0') << 6)
-                        | ((bytes[i + 2] - b'0') << 3)
-                        | (bytes[i + 3] - b'0'),
-                );
-                i += 4;
-            } else {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-        let mount = PathBuf::from(OsString::from_vec(out));
-        if canonical.starts_with(&mount) {
-            let depth = mount.components().count();
-            if best.as_ref().is_none_or(|(_, prev)| depth >= *prev) {
-                best = Some((mount, depth));
-            }
-        }
-    }
-    best.map_or_else(|| PathBuf::from("/"), |(mount, _)| mount)
-        .join(STORE_DIR)
 }
 
 pub(super) fn binary() -> &'static str {
@@ -185,18 +142,6 @@ pub(super) fn wait_bounded(
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-}
-
-/// Polls `check` until it holds or `budget` elapses; a timeout names the exact remedy.
-pub(super) fn wait_until(what: &str, budget: Duration, mut check: impl FnMut() -> bool) {
-    let deadline = Instant::now() + budget;
-    while Instant::now() < deadline {
-        if check() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("timed out after {}s waiting for {what}", budget.as_secs());
 }
 
 pub(super) struct PtyRun {

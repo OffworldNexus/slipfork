@@ -17,7 +17,7 @@ mod pty;
 #[path = "support/spawn.rs"]
 mod spawn;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
@@ -26,20 +26,12 @@ use slipfork::ui::report::{Failure, Report, ReportRenderer, WallZone};
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
-use live_lab::RunRoot;
+use live_lab::{RunRoot, host_scratch};
 
 use slipfork::ui::{Terminal, UiMode};
 use spawn::SpawnExplained;
 
 const ESCAPE: char = '\u{1b}';
-
-fn scratch() -> RunRoot {
-    let root = RunRoot::create_plain_at(PathBuf::from("/var/tmp"), "slipfork-ansi");
-    for dir in ["run", "home", "state", "config"] {
-        std::fs::create_dir_all(root.join(dir)).expect("create scratch directory");
-    }
-    root
-}
 
 fn command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_slipfork"));
@@ -123,7 +115,9 @@ struct Lab {
 
 impl Lab {
     fn new() -> Self {
-        Self { root: scratch() }
+        Self {
+            root: host_scratch("ansi", &["run", "home", "state", "config"]),
+        }
     }
 }
 
@@ -502,7 +496,7 @@ fn up_never_panics_the_progress_bar_and_ends_with_a_typed_failure() {
 /// strings are exactly the `--json` `{"error":{code,message,next}}` projection.
 #[test]
 fn an_ingress_bind_failure_is_plain_and_matches_its_json_projection() {
-    let root = scratch();
+    let root = host_scratch("ansi", &["run", "home", "state", "config"]);
     let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a throwaway port");
     let port = holder.local_addr().expect("read the throwaway port").port();
     let address = format!("127.0.0.1:{port}");
