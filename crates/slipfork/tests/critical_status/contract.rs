@@ -238,11 +238,15 @@ pub(super) fn assert_stopped_rows_have_no_sub_rows(human: &str) {
         let block = lines[index + 1..].iter().take_while(|sub| {
             !sub.trim().is_empty() && !sub.starts_with('○') && !sub.starts_with('●')
         });
+        let mut previous = "";
         for sub in block {
+            // #239: a `!` row's remedy prints as one indented `next:` row directly under it.
+            let remedy = previous.starts_with("! ") && sub.starts_with("  next: ");
             assert!(
-                stopped_subtree_line(sub),
+                remedy || stopped_subtree_line(sub),
                 "a stopped row may print only its `support` postgres subtree, got `{sub}`:\n{human}"
             );
+            previous = *sub;
         }
     }
 }

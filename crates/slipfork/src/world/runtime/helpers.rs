@@ -190,9 +190,18 @@ fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf
     {
         return Some(roots.env.join(rest));
     }
-    // Only paths under the WORKDIR reach the live context here; `host_path` then resolves the longest
-    // overlay, so a nested destination (#230) never maps to its parent's directory.
-    strip_dir(container_path, roots.workdir)?;
+    // Only paths under the WORKDIR or a whole-context overlay (#168, #244) reach the live context here;
+    // `host_path` then resolves the longest overlay, so a nested destination (#230) never maps to its
+    // parent's directory.
+    let overlaid = roots.dev.is_some_and(|mount| {
+        mount
+            .overlays
+            .iter()
+            .any(|dest| strip_dir(container_path, dest).is_some())
+    });
+    if !overlaid {
+        strip_dir(container_path, roots.workdir)?;
+    }
     host_path(roots.dev, roots.project, container_path)
 }
 

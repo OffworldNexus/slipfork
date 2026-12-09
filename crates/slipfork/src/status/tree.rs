@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use crate::ps::{PsReply, PsWorld, PsWorldState};
 use crate::ui::report::Outcome;
 use crate::ui::report::Palette;
-use crate::ui::report::{Column, ColumnWidths, Table};
+use crate::ui::report::{Column, ColumnWidths, Table, split_remedy};
 
 use super::model::{Options, display_name, display_path, parse as decode};
 use super::rows::{DomainRows, RoutedRow, SupportRow, WorldRows, project};
@@ -227,7 +227,7 @@ fn scope_project(
     // `.forks` is a live-world diagnostic and never a `!` line under a down root.
     if let Some(problem) = problem.filter(|_| root_row.state != PsWorldState::Stopped) {
         root_row.problem = Some(match root_row.problem.take() {
-            Some(existing) => format!("{existing}; {problem}"),
+            Some(existing) => merge_problems(&existing, problem),
             None => problem.to_owned(),
         });
     }
@@ -327,7 +327,7 @@ fn render_world(
     // A stopped row names only an invalid `Forkfile` (the daemon drops any divergence `slipfork
     // down` settled), so its `!` line is the one honest problem a stopped world can show.
     if let Some(problem) = &world.problem {
-        lines.push(palette.error(&format!("! {problem}")));
+        render_problem(lines, problem, palette);
     }
 
     // A broken row is honest by itself. A stopped row keeps only its declared postgres support rows
@@ -344,6 +344,32 @@ fn render_world(
     }
     if support {
         render_support(lines, &rows.support, palette, widths);
+    }
+}
+
+/// Renders one `!` problem: its message on the `!` row, then any embedded `next: <remedy>` line as
+/// one indented `next:` row directly under it (#239), styled like every other `next:` row.
+fn render_problem(lines: &mut Vec<String>, problem: &str, palette: Palette) {
+    let (message, remedy) = split_remedy(problem);
+    lines.push(palette.error(&format!("! {message}")));
+    if let Some(remedy) = remedy {
+        lines.push(format!(
+            "  {} {}",
+            palette.meta("next:"),
+            palette.next(&remedy)
+        ));
+    }
+}
+
+/// Joins two problems into one `!` problem. The remedy stays on its own `next:` line after the
+/// joined messages, so a refusal never leaves its remedy flush-left mid-sentence (#239).
+fn merge_problems(existing: &str, problem: &str) -> String {
+    let (first, remedy) = split_remedy(existing);
+    let (second, other) = split_remedy(problem);
+    let message = format!("{first}; {second}");
+    match remedy.or(other) {
+        Some(remedy) => format!("{message}\nnext: {remedy}"),
+        None => message,
     }
 }
 

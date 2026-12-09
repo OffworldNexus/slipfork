@@ -432,6 +432,101 @@ fn a_stopped_postgres_row_names_its_databases_and_never_fails() {
     assert!(value["worlds"][0]["services"][1].get("databases").is_none());
 }
 
+/// An implicit `image ghost` with no `./ghost` folder: the one refusal the tests below render.
+const GHOST_FORKFILE: &str = "# forkfile: 0.1\n\nimage ghost {\n  service ghost {\n    run: sh -c 'exec sleep 600'\n  }\n}\n";
+
+/// The real `compile_in` refusal line (`Forkfile:L:C: msg` plus its `next:` remedy) for `project`.
+fn ghost_refusal(project: &Path) -> String {
+    match slipfork_forkfile::compile_in(GHOST_FORKFILE, project) {
+        Ok(_) => panic!("an implicit image with no folder must refuse"),
+        Err(diagnostics) => diagnostics.refusal_line(),
+    }
+}
+
+/// #239: a refusal's `next:` remedy prints as one indented row directly under its `!` row, never
+/// flush-left, in both the stopped and the live shape, with zero ANSI in plain mode.
+#[test]
+fn a_refusal_remedy_prints_as_an_indented_next_row_under_its_bang() {
+    let root = host_scratch("status-refusal-next", &[]);
+    let refusal = ghost_refusal(&root);
+    assert_eq!(
+        refusal,
+        "Forkfile:3:7: image `ghost` has no folder `./ghost`\nnext: create ./ghost, or name the folder: image ghost <dir> {"
+    );
+    let home = Options::new(false).with_home(Some(PathBuf::from("/home/me")));
+    let stopped = reply(json!({
+        "worlds": [{
+            "project": "/home/me/demo", "path": "/home/me/demo", "world": "demo",
+            "url": "http://demo.localhost", "state": "stopped", "alive": false, "booting": false,
+            "problem": refusal.as_str(), "services": []
+        }]
+    }));
+    let plain = status::render(&stopped, &home);
+    assert_eq!(
+        plain,
+        "○ demo  ~/demo  stopped\n! Forkfile:3:7: image `ghost` has no folder `./ghost`\n  next: create ./ghost, or name the folder: image ghost <dir> {\n"
+    );
+    let live = reply(json!({
+        "worlds": [{
+            "project": "/home/me/demo", "path": "/home/me/demo", "world": "demo",
+            "url": "http://demo.localhost", "supervisor_pid": 11, "alive": true,
+            "booting": false, "problem": refusal.as_str(), "services": []
+        }]
+    }));
+    let shown = status::render(&live, &home);
+    assert!(
+        shown.contains(
+            "\n! Forkfile:3:7: image `ghost` has no folder `./ghost`\n  next: create ./ghost, or name the folder: image ghost <dir> {\n"
+        ),
+        "the live `!` row keeps its indented remedy under it: {shown}"
+    );
+    for text in [&plain, &shown] {
+        assert!(
+            !text.contains('\u{1b}'),
+            "plain status is ANSI-free: {text:?}"
+        );
+        assert!(
+            text.lines().all(|line| !line.starts_with("next:")),
+            "no `next:` row is flush-left: {text}"
+        );
+    }
+}
+
+/// #239: a refusal beside an unlistable `.forks` merges into one `!` problem whose remedy keeps its
+/// own indented `next:` row, never a flush-left tail after the `; ` join. The blocker is a real file.
+#[test]
+fn a_refusal_beside_an_unlistable_forks_keeps_its_remedy_on_its_own_row() {
+    let root = host_scratch("status-refusal-scope", &[]);
+    let demo = root.join("demo");
+    fs::create_dir_all(&demo).expect("create the lab project");
+    fs::write(demo.join("Forkfile"), GHOST_FORKFILE).expect("write the Forkfile");
+    fs::write(demo.join(".forks"), "not a directory").expect("write the blocking file");
+    let refusal = ghost_refusal(&demo);
+    let project = demo.display().to_string();
+    let live = reply(json!({
+        "worlds": [{
+            "project": project.as_str(), "path": project.as_str(), "world": "demo",
+            "url": "http://demo.localhost", "supervisor_pid": 11, "alive": true,
+            "booting": false, "problem": refusal.as_str(), "services": []
+        }]
+    }));
+    let scope = slipfork_world::ProjectScope::resolve(&demo);
+    let shown = status::render(&status::scope(&live, &scope), &Options::new(false));
+    let lines: Vec<&str> = shown.lines().collect();
+    let bang = lines.iter().position(|line| {
+        line.starts_with("! Forkfile:3:7: image `ghost` has no folder `./ghost`; ")
+    });
+    assert!(
+        bang.is_some_and(|index| lines.get(index + 1)
+            == Some(&"  next: create ./ghost, or name the folder: image ghost <dir> {")),
+        "the merged `!` row is followed by its own indented `next:` row: {shown}"
+    );
+    assert!(
+        lines.iter().all(|line| !line.starts_with("next:")),
+        "no `next:` row is flush-left: {shown}"
+    );
+}
+
 /// A stopped world whose `Forkfile` cannot project shows its `○` row and one `!` line, no subtree.
 #[test]
 fn a_stopped_world_with_an_invalid_forkfile_names_the_problem_without_a_subtree() {

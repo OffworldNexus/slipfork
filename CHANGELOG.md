@@ -32,6 +32,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 ### Fixed
 
+- `slipfork status` prints the `next:` remedy of a `!` Forkfile refusal as an indented row directly
+  under that `!` row, instead of flush-left.
 - A missing implicit image folder `./<id>` is now refused with the same `Forkfile:line:col` line and `next:` by every verb that reads the `Forkfile` (`ps`, `logs`, `fork`, `features`, reconcile, checkout), not only the first one you run.
 - A root-context image with `WORKDIR /app` no longer lets a pod read or write the host's `node_modules` through `/project` or a whole-context `COPY` destination.
 - A nested whole-context `COPY` destination inside `WORKDIR` no longer creates a stray `node_modules` directory in the host checkout (#230).

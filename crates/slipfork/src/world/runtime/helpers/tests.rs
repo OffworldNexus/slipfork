@@ -152,6 +152,38 @@ fn host_backing_resolves_a_nested_overlay_to_the_context_root() {
     );
 }
 
+/// #168, #244: a whole-context `COPY . /srv/copy` outside the `WORKDIR` backs its subtree with the
+/// context root, as the nested #230 case does. The sibling `/srv/copybook` shares only a string
+/// prefix, not a path component, so it never resolves through that overlay.
+#[test]
+fn host_backing_resolves_a_non_nested_copy_to_the_context_root() {
+    let project = std::path::Path::new("/var/tmp/demo");
+    let dev = super::DevMount {
+        image: "app".to_owned(),
+        workdir: "/app".to_owned(),
+        context: std::path::PathBuf::from("/var/tmp/demo"),
+        context_rel: String::new(),
+        overlays: vec!["/app".to_owned(), "/srv/copy".to_owned()],
+    };
+    let roots = LaunchRoots {
+        project,
+        dev: Some(&dev),
+        env: std::path::Path::new("/var/tmp/store/envs/w/app"),
+        workdir: "/app",
+        rootfs: std::path::Path::new("/var/tmp/rootfs"),
+        nodes: &[],
+    };
+    assert_eq!(
+        super::host_backing(&roots, "/srv/copy/node_modules"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/node_modules"))
+    );
+    assert_eq!(
+        super::host_backing(&roots, "/srv/copy/front/src/x"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/front/src/x"))
+    );
+    assert_eq!(super::host_backing(&roots, "/srv/copybook/x"), None);
+}
+
 #[test]
 fn merge_path_prefers_a_declared_forkfile_path_then_the_image_path() {
     let declared = vec![PodEnv::new("PATH", "/declared/bin")];
