@@ -6,12 +6,16 @@
 //! unix-socket server speaking the canonical `slipfork_world::control` frames. A world is never
 //! booted here: the control plane, the registry, `ps`, and child reaping are proven without Btrfs.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
 #[path = "support/reference_control.rs"]
 mod reference_control;
 
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use lab_daemons::LabDaemons;
 
 #[path = "support/live_lab.rs"]
@@ -92,8 +96,7 @@ fn daemon_command(runtime: &Path, state: &Path) -> Child {
         .stderr(Stdio::from(
             fs::File::create(state.join("slipfork/daemon.stderr")).expect("daemon stderr log"),
         ))
-        .spawn()
-        .expect("the slipfork binary must start the daemon")
+        .spawn_explained(SLIPFORK_HINT)
 }
 
 fn wait_for_socket(socket: &Path, log: &Path, daemon: &mut Child) {
@@ -541,8 +544,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("status must run");
+        .output_explained("status must run");
     assert!(status.status.success(), "{status:?}");
     assert!(!String::from_utf8_lossy(&status.stdout).contains('\u{1b}'));
     let parsed: serde_json::Value =
@@ -555,8 +557,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("ps must run");
+        .output_explained("ps must run");
     assert!(scoped.status.success(), "{scoped:?}");
     let parsed: serde_json::Value = serde_json::from_slice(&scoped.stdout).expect("ps --json");
     assert_eq!(parsed["worlds"].as_array().map(Vec::len), Some(1));
@@ -568,8 +569,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("logs must run");
+        .output_explained("logs must run");
     assert!(logs.status.success(), "{logs:?}");
     let logs_text = String::from_utf8_lossy(&logs.stdout);
     assert!(!logs_text.contains('\u{1b}'));
@@ -603,8 +603,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
-        .output()
-        .expect("exec must run");
+        .output_explained("exec must run");
     assert_eq!(
         exec.status.code(),
         Some(7),
@@ -625,8 +624,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("piped exec must start");
+        .spawn_explained("piped exec must start");
     piped
         .stdin
         .take()
@@ -651,8 +649,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("NO_COLOR", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("logs -f must start");
+        .spawn_explained("logs -f must start");
     thread::sleep(Duration::from_millis(400));
     // SAFETY: `kill(2)` targets the child we spawned.
     unsafe {
@@ -689,8 +686,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("human logs must run");
+        .output_explained("human logs must run");
     assert!(human.status.success(), "{human:?}");
     let human_text = String::from_utf8_lossy(&human.stdout);
     assert!(!human_text.contains('\u{1b}'), "{human_text:?}");
@@ -704,8 +700,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("bare logs must run");
+        .output_explained("bare logs must run");
     assert!(default_logs.status.success(), "{default_logs:?}");
     let default_text = String::from_utf8_lossy(&default_logs.stdout);
     assert!(!default_text.contains('\u{1b}'), "{default_text:?}");
@@ -724,8 +719,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("explicit resource logs must run");
+        .output_explained("explicit resource logs must run");
     assert!(pg_logs.status.success(), "{pg_logs:?}");
     let pg_text = String::from_utf8_lossy(&pg_logs.stdout);
     assert!(!pg_text.contains('\u{1b}'), "{pg_text:?}");
@@ -741,8 +735,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("explicit bucket logs must run");
+        .output_explained("explicit bucket logs must run");
     assert_eq!(bucket_logs.status.code(), Some(1), "{bucket_logs:?}");
     let bucket_err = String::from_utf8_lossy(&bucket_logs.stderr);
     assert!(!bucket_err.contains('\u{1b}'), "{bucket_err:?}");
@@ -766,8 +759,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("logs -a must run");
+        .output_explained("logs -a must run");
     assert!(all_logs.status.success(), "{all_logs:?}");
     let all_text = String::from_utf8_lossy(&all_logs.stdout);
     assert!(!all_text.contains('\u{1b}'), "{all_text:?}");
@@ -793,8 +785,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
-        .output()
-        .expect("a target-less exec must run");
+        .output_explained("a target-less exec must run");
     assert_eq!(ambiguous.status.code(), Some(1), "{ambiguous:?}");
     assert!(ambiguous.stdout.is_empty(), "{ambiguous:?}");
     let ambiguous_err = String::from_utf8_lossy(&ambiguous.stderr);
@@ -819,8 +810,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
         .env("XDG_STATE_HOME", &state)
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
-        .output()
-        .expect("a target-less shell must run");
+        .output_explained("a target-less shell must run");
     assert_eq!(missing.status.code(), Some(1), "{missing:?}");
     assert!(missing.stdout.is_empty(), "{missing:?}");
     let missing_err = String::from_utf8_lossy(&missing.stderr);

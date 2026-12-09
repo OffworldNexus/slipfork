@@ -7,6 +7,9 @@
 //! runs on every host. The Btrfs journey is in `dead_root_btrfs.rs` (feature `live`).
 //! Run as a non-root user: the unreadable-store test relies on a 0o000 folder binding this user.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;

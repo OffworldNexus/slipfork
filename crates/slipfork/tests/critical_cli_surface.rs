@@ -5,6 +5,10 @@
 //! `TERM=dumb`. The PTY assertion reports a skip message when `script` is absent;
 //! it never substitutes a mock.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -25,8 +29,7 @@ fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .args(args)
         .env("NO_COLOR", "1")
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 fn run_isolated(args: &[&str], root: &Path) -> Output {
@@ -35,8 +38,7 @@ fn run_isolated(args: &[&str], root: &Path) -> Output {
         .env("NO_COLOR", "1")
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 fn help_text() -> String {
@@ -275,8 +277,7 @@ fn streaming_verbs_ship_help_and_fail_with_next() {
         .env("XDG_STATE_HOME", scratch_cwd.join("state"))
         .env("NO_COLOR", "1")
         .stdin(std::process::Stdio::null())
-        .output()
-        .expect("a target-less shell must run");
+        .output_explained("a target-less shell must run");
     assert_eq!(bare.status.code(), Some(1), "{bare:?}");
     let stderr = String::from_utf8_lossy(&bare.stderr);
     assert!(
@@ -349,8 +350,7 @@ fn fork_and_drop_ship_help_and_fail_with_one_next() {
             .env("TERM", "dumb")
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("XDG_STATE_HOME", root.join("state"))
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     };
     for args in [&["fork", "feat-auth"][..], &["drop", "feat-auth"][..]] {
         let output = run_in(args);
@@ -447,8 +447,7 @@ fn piped_lifecycle_verbs_replay_plain_rows_and_fail_closed() {
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("XDG_STATE_HOME", root.join("state"))
             .stdin(std::process::Stdio::null())
-            .output()
-            .expect("the slipfork binary must be runnable");
+            .output_explained(SLIPFORK_HINT);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         for text in [&stdout, &stderr] {

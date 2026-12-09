@@ -9,6 +9,7 @@ mod live_lab;
 
 pub use live_lab::{RunRoot, wait_until};
 
+use crate::spawn::SpawnExplained;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -138,8 +139,7 @@ pub fn spawn_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> CliR
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("the installed slipfork binary must run");
+        .spawn_explained("the installed slipfork binary must run");
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     CliRun {

@@ -10,6 +10,9 @@
 //! Feature `live` only (`make live-test`, which provisions `SLIPFORK_TEST_ROOT` on a Btrfs mount).
 //! It fails closed when that root is not Btrfs.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;

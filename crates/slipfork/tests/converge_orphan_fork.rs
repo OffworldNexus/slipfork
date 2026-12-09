@@ -7,6 +7,9 @@
 //! starts, so every verb that starts one settles the store first. The daemon's stderr, where every
 //! converge note goes, is `<state>/daemon.log`.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;

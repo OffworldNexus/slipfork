@@ -5,6 +5,10 @@
 //! daemon is consulted and names `slipfork shell web`; `exec web -- <cmd>` with the world down
 //! names `slipfork up` and nothing else.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -29,8 +33,7 @@ fn run(root: &Path, args: &[&str]) -> Output {
         .env("TERM", "dumb")
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 fn shutdown(root: &Path) {

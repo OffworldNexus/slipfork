@@ -12,6 +12,9 @@
 //! giving 2-vCPU GitHub Actions loop-Btrfs headroom (one discarded warm-up + three samples).
 //! Every missing host capability FAILS CLOSED.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

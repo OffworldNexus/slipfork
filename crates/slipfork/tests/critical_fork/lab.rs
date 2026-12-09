@@ -2,6 +2,7 @@
 
 use super::live_lab::{RunRoot, create_fork_branch};
 use super::*;
+use crate::spawn::SpawnExplained;
 
 pub(super) struct Lab {
     pub(super) project: PathBuf,
@@ -101,8 +102,7 @@ impl Lab {
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", &self.state_home)
             .env("TERM", "dumb")
-            .output()
-            .expect("run slipfork")
+            .output_explained("run slipfork")
     }
 
     /// Runs one command inside a live pod through the real `slipfork exec` control path.

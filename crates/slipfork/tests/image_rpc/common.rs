@@ -1,4 +1,5 @@
 //! One real daemon, one real Btrfs store, and the raw RPC helpers the lab journey shares.
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -96,8 +97,7 @@ impl Lab {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(log))
-            .spawn()
-            .expect("the slipfork binary must start the daemon");
+            .spawn_explained(SLIPFORK_HINT);
         self.child = Some(child);
         let socket = self.runtime.join("daemon.sock");
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -16,10 +16,14 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
 
+use crate::spawn::SpawnExplained;
 use live_lab::MOUNT_REMEDY;
 
 use std::ffi::CString;
@@ -92,8 +96,7 @@ impl Run {
             .env("HOME", self.root.join("home"))
             .env("NO_COLOR", "1")
             .env_remove("XDG_CONFIG_HOME")
-            .output()
-            .expect("doctor must run")
+            .output_explained("doctor must run")
     }
 
     fn json(&self, cwd: &Path) -> Value {
