@@ -208,17 +208,40 @@ fn env_refs_timeout_option_arguments_are_skipped_before_the_shell() {
     );
 }
 
+/// `timeout` option recognition is pure text: no process is spawned, so every platform runs it.
+#[test]
+fn env_refs_timeout_option_words_are_skipped_before_the_shell() {
+    for command in [
+        r#"timeout 5 sh -c "printf '%s|' $env.K""#,
+        r#"timeout -k 1 5 sh -c "printf '%s|' $env.K""#,
+        r#"timeout -s KILL 5 sh -c "printf '%s|' $env.K""#,
+        r#"timeout --kill-after=1 --foreground 5 sh -c "printf '%s|' $env.K""#,
+        r#"timeout --signal KILL -v 5 sh -c "printf '%s|' $env.K""#,
+    ] {
+        let lowered = EnvRefs::lower(command);
+        assert!(
+            lowered
+                .text
+                .ends_with(r#"sh -c "printf '%s|' \"\${SLIPFORK_ENV_K}\"""#),
+            "{command}: {}",
+            lowered.text
+        );
+        assert_eq!(lowered.keys, ["K"]);
+    }
+}
+
+/// `nohup` and `exec` exist on macOS and Linux alike, so this runs the quote layer for real on
+/// every unix host, through wrapper words the scanner already skips.
 #[cfg(unix)]
 #[test]
-fn env_refs_timeout_option_arguments_are_one_word_in_a_real_shell() {
-    // `timeout` must exist on the host: a missing binary fails the shell run, it does not skip.
+fn env_refs_nohup_and_exec_wrappers_are_one_word_in_a_real_shell() {
     for value in VALUES {
         assert_eq!(
-            run_lowered(r#"timeout -k 1 5 sh -c "printf '%s|' $env.K""#, value),
+            run_lowered(r#"nohup sh -c "printf '%s|' $env.K""#, value),
             format!("{value}|")
         );
         assert_eq!(
-            run_lowered(r#"timeout -s KILL 5 sh -c "printf '%s|' $env.K""#, value),
+            run_lowered(r#"exec sh -c "printf '%s|' $env.K""#, value),
             format!("{value}|")
         );
     }
