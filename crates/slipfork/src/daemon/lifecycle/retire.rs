@@ -432,7 +432,7 @@ impl Core {
                 doomed.dirtiness,
                 doomed.force,
             )
-            .map_err(|error| btrfs_failure(&error, &doomed.root_checkout))?;
+            .map_err(|error| btrfs_failure(&error))?;
         // A stopped fork's pod root is not part of the deletion's contract: a leftover one is
         // reported on stderr, and never refuses the drop or the sweep.
         if let Err(error) = RuntimePods::purge(&self.host.runtime_dir, &forked) {

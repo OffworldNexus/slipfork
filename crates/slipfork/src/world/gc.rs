@@ -59,10 +59,7 @@ impl Session {
             }
             Err(error) => {
                 tui.finish();
-                let next = match error.code.as_str() {
-                    "not-btrfs" => "mount the Btrfs store, then retry `slipfork gc`",
-                    _ => "run `slipfork gc` to retry, or `slipfork status` to inspect the worlds",
-                };
+                let next = "run `slipfork gc` to retry, or `slipfork status` to inspect the worlds";
                 self.lifecycle_failure(
                     Failure::remedied(error.code.clone(), error.message.clone(), next.to_owned()),
                     args.json,
@@ -235,7 +232,18 @@ pub(crate) fn render_gc(reply: &Value, dry_run: bool, palette: Palette) -> Vec<S
                 ]
             })
             .collect();
-        lines.extend(table(&rows).into_iter().map(|line| format!("  {line}")));
+        // A store refusal names its cause and its `next:` under its own row; every other row is one line.
+        for (entry, line) in kept.iter().zip(table(&rows)) {
+            lines.push(format!("  {line}"));
+            if let Some(detail) = entry["detail"].as_str() {
+                lines.push(format!("    {}", palette.warn(detail)));
+                lines.push(format!(
+                    "    {} {}",
+                    palette.meta("next:"),
+                    palette.next(str_of(entry, "next"))
+                ));
+            }
+        }
     }
 
     // The reason is the daemon's own words. A held lock ends when the boot does; any other reason

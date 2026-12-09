@@ -52,6 +52,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   install` rewrite your checkout's `node_modules`.
 - A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
   `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
+- `slipfork gc` now says why it kept a world on a store that is not Btrfs, is unreadable, or is unmounted: one cause line and one `next:` under the kept row, and `detail` and `next` on that entry in `--json`. `slipfork fork` on a store that is not Btrfs now names the store, not your checkout.
 
 ### Changed
 

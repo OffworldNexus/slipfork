@@ -177,7 +177,6 @@ impl Session {
                 tui.finish();
                 let next = match error.code.as_str() {
                     "dirty-fork" => format!("slipfork drop {} -f", args.name),
-                    "not-btrfs" => storage_remedy_for(self.host(), "slipfork drop"),
                     "no-fork" => "run `slipfork ps` to list this world's forks".to_owned(),
                     _ => "run `slipfork status` to inspect the world".to_owned(),
                 };

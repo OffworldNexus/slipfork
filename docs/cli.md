@@ -158,6 +158,8 @@ $ slipfork gc --dry-run
 | `fork-outside-root` | A fork's checkout sits outside its gone root |
 | `store-unusable` | The store is not Btrfs, is unreadable, or its disk is unmounted |
 
+A `store-unusable` row also prints its cause line and one `next:` line under it, naming the store and `slipfork gc` as the retry.
+
 **Image nodes.** After the worlds, `gc` clears every cached image node that no running world uses, with no grace period. A dry run names the first 20 nodes and then prints `… and N more`; the dry run above has 10 nodes, so that line does not appear in it.
 
 !!! info "A stopped world with a checkout restarts cold"
@@ -198,7 +200,7 @@ $ slipfork gc
 - `worlds`: `{checkout, forks, kind, world}`; `kind` is `root` or `fork`, and `forks` is a count.
 - `nodes`: `{key, kind}`.
 - `cold`: `{checkout, kind, world}`.
-- `kept`: `{reason, world}`.
+- `kept`: `{reason, world}`; a `store-unusable` entry also has `detail` (its cause line) and `next` (its remedy).
 - `nodes_skipped`: `true` when the node sweep was skipped.
 - `nodes_skipped_reason`: a string, or `null`.
 - `elapsed_ms`: the run's duration in milliseconds.
