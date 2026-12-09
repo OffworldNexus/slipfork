@@ -559,7 +559,8 @@ The one root-family delete is `StateDb::retire_family` (`ledger/db/family.rs`, n
 - **Convergence vs DDL:** Data divergence (missing checkouts, leases, or untracked forks) is settled by `plan_converge` (§7.4), never by resetting schema; if a future migration cannot represent old rows, its `up` deletes only those rows and logs one stderr line.
 - **Manual recovery (last resort, never a code path):** Stop the daemon and run `rm "$XDG_STATE_HOME/slipfork/state.db"`; the next start creates a fresh schema via `Migrator::up` and re-derives stopped worlds from disk and snapshots.
 - **Process crash mid-transaction:** Mutations hold zero DB transactions across Btrfs ioctls, `CHECKPOINT`, or `git`, so uncommitted `-wal` frames lack a commit marker and are ignored on `SIGKILL`.
-- **Machine crash or power loss:** `WAL` + `synchronous(Full)` (`fdatasync` on commit, `~0.3–1.2ms`) + Btrfs CoW checksums preserve every committed row across power loss, and startup convergence settles `Creating`/`Deleting` rows.
+- **Drop crash order (`deleting` first):** A fork's deletion writes `deleting` durably before its first subvolume is destroyed, then destroys its subvolumes, then deletes its row; a `SIGKILL` anywhere in between leaves a `deleting` row that never reads as running. `drop <fork>` and `gc` resume forward, and every step tolerates a subvolume that is already gone.
+- **Machine crash or power loss:** `WAL` + `synchronous(Full)` (`fdatasync` on commit, `~0.3–1.2ms`) + Btrfs CoW checksums preserve every committed row across power loss, and startup convergence settles `Creating` rows while each `Deleting` fork waits for `drop` or `gc`.
 
 ### 7.3 `ForkLedger`, flat `<root>/.forks/<name>` storage & lineage
 
@@ -609,7 +610,8 @@ stateDiagram-v2
   broken --> stopped: checkout restored, or `down` on missing root (unlink lease)
   broken --> deleting: mark_deleting (slipfork drop <fork>)
   stopped --> deleting: mark_deleting (slipfork drop <fork>, dirty check passed)
-  deleting --> [*]: fork snapshots unlinked + delete_world_row
+  deleting --> deleting: resumed by drop <fork> or gc (idempotent)
+  deleting --> [*]: last subvolume gone + delete_world_row
 ```
 
 `creating`, `deleting`, and `delete_world_row` are **enforced** as fork-only (`delete_world_row` refuses any root row, and `BtrfsEngine::drop_world` refuses while forks exist with `next: slipfork drop <fork>`); Slipfork never unlinks a root's `checkout_path`. A root's `worlds/<root>` is destroyed only by `drop` on a root whose checkout is gone; `down` settles such a root at `stopped` with its data, and removes it only when its store is wholly absent (nothing to destroy).
@@ -618,7 +620,8 @@ On a `broken` root, `slipfork down <root>` unlinks `worlds/<root>/.slipfork-leas
 
 | Observed Divergence (within a registered `<root>` family) | Action (`ConvergeExecutor`) | End State & `next:` (when user action needed) |
 | :--- | :--- | :--- |
-| Fork row in `creating` (never reached `ready`) or `deleting` (`drop` interrupted) | Reap `supervisor_pid` + `-pgid` tree, sweep pod dirs. If `<root>/.forks/<name>` holds work (any entry other than a `.partial-*` stage), mark `broken` and keep the row, checkout, and `worlds/<fork>--<root>*`. Otherwise destroy `worlds/<fork>--<root>*` + `<root>/.forks/<name>` + `.partial-*` and `delete_world_row` (splicing children). | **Deleted** when no work is on disk (atomic fork rollback across crashes); otherwise **`stopped`** with `next: slipfork drop <fork>`. Root `checkout_path` is never touched. |
+| Fork row in `creating` (never reached `ready`) | Reap `supervisor_pid` + `-pgid` tree, sweep pod dirs. If `<root>/.forks/<name>` holds work (any entry other than a `.partial-*` stage), mark `broken` and keep the row, checkout, and `worlds/<fork>--<root>*`. Otherwise destroy `worlds/<fork>--<root>*` + `<root>/.forks/<name>` + `.partial-*` and `delete_world_row` (splicing children). | **Deleted** when no work is on disk (atomic fork rollback across crashes); otherwise **`stopped`** with `next: slipfork drop <fork>`. Root `checkout_path` is never touched. |
+| Fork row in `deleting` (`drop` or `gc` interrupted) | Reap `supervisor_pid` + `-pgid` tree only when one is recorded or alive, and sweep pod dirs. No snapshot, checkout, or row is touched. | **Left `deleting`**: `drop <fork>` and `gc` finish it, and `up` and `fork` refuse it with `next: slipfork drop <fork>`. |
 | Row in `booting` or `stopping`, or `live` whose `supervisor_pid` / `control.sock` is dead | Reap surviving `-pgid` / `world_init` / `slirp4netns` tree (`reap_world_tree`), sweep `<runtime_dir>/pods/<world>` + `<store>/pods/<world>`, clear `supervisor_pid`. | **`stopped`** (checkout and `worlds/<world>` data preserved). |
 | `live` row (root or fork) or `stopped` fork row + checkout missing on disk | Reap supervisor + pods immediately so **no service stays `running`**; if `worlds/<world>` is also gone on a fork, `delete_world_row`; else keep `worlds/<world>` data and mark `stopped`. | **`stopped`** (or **Deleted** when fork data is gone); fork: `next: slipfork drop <fork>`, root: `next: restore <path> or run slipfork drop <world>` (`drop` deletes the family's data and rows once nothing runs; `down` keeps them). `ps` also names `slipfork gc` beside each remedy (§5 of `specs/02`). |
 | Row in `broken` + checkout restored on disk | Clear `problem` and preserve `worlds/<world>` + `.slipfork-lease.json`. | **`stopped`** (ready for warm `slipfork up`). |

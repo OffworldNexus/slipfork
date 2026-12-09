@@ -4,8 +4,8 @@
 //! projects the rows the ledger already owns through the shared [`assemble_reply`] tree, and hands
 //! the pure renderer the same typed `PsReply` the daemon would send. Nothing can be proven live
 //! without a supervisor, so every row renders grey (`meta`) `○`; only a row the ledger itself
-//! settled
-//! `broken` carries the one `!` remedy. Duplicate rows sharing a world name collapse to one.
+//! settled `broken` carries the one `!` remedy, and a row a crashed `drop` left `deleting` renders
+//! as one grey `deleting` row. Duplicate rows sharing a world name collapse to one.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,12 +41,15 @@ fn reply(rows: &LedgerRows) -> PsReply {
         .collect();
     let mut built: BTreeMap<i64, PsWorld> = BTreeMap::new();
     for row in &rows.worlds {
-        if matches!(row.state, WorldState::Creating | WorldState::Deleting) {
+        // A `creating` row is a boot the daemon has not settled, so it is not listed offline.
+        if row.state == WorldState::Creating {
             continue;
         }
         let fork = fork_names.get(&row.id).map(String::as_str);
         let mut world = PsWorld::stopped(&row.checkout_path, &row.world_name, fork);
-        if row.state == WorldState::Broken {
+        if row.state == WorldState::Deleting {
+            world.state = PsWorldState::Deleting;
+        } else if row.state == WorldState::Broken {
             let problem = row
                 .problem
                 .clone()

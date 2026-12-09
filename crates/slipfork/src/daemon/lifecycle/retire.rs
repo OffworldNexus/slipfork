@@ -26,79 +26,9 @@ use crate::daemon::now_ms;
 use crate::daemon::rpc::{key_of, scan_supervisors};
 use crate::world::elapsed_ms;
 
-/// The one decision that keeps a world's data, shared by `drop` and `slipfork gc`.
-///
-/// Each variant is one refusal; [`Refusal::reason`] is the `kept` word `gc` prints and
-/// [`Refusal::failure`] the one line `drop` prints, so the two verbs can never disagree.
-pub(crate) enum Refusal {
-    /// The world is serving: its supervisor is alive or its row says it is running.
-    Running { world: String },
-    /// A fork of the family is still active.
-    ForkActive { fork: String, root: String },
-    /// A fork of the family still has its checkout under the family root.
-    ForkCheckout {
-        fork: String,
-        root: String,
-        checkout: PathBuf,
-    },
-    /// A fork's checkout sits outside its gone root: work `drop` never deletes.
-    ForkOutsideRoot { fork: String, checkout: PathBuf },
-    /// The world's store is not usable: not Btrfs, unreadable, or its disk unmounted.
-    StoreUnusable(Failure),
-    /// The ledger could not be read, so no world can be decided: the verb fails.
-    Ledger(Failure),
-}
+mod refusal;
 
-impl Refusal {
-    /// The `kept` reason `slipfork gc --json` reports for this refusal.
-    pub(crate) const fn reason(&self) -> &'static str {
-        match self {
-            Self::Running { .. } => "running",
-            Self::ForkActive { .. } => "fork-active",
-            Self::ForkCheckout { .. } => "fork-checkout",
-            Self::ForkOutsideRoot { .. } => "fork-outside-root",
-            Self::StoreUnusable(_) => "store-unusable",
-            Self::Ledger(_) => "ledger",
-        }
-    }
-
-    /// The one failure `drop` prints for this refusal, with its `next:` remedy.
-    pub(crate) fn failure(self) -> Failure {
-        match self {
-            Self::Running { world } => Failure::new(
-                "world-running",
-                format!(
-                    "world `{world}` is still running\nnext: run `slipfork down {world}`, then retry `slipfork drop {world}`"
-                ),
-            ),
-            Self::ForkActive { fork, root } => Failure::new(
-                "world-running",
-                format!(
-                    "fork `{fork}` of `{root}` is still active\nnext: run `slipfork down {fork}` first"
-                ),
-            ),
-            Self::ForkCheckout {
-                fork,
-                root,
-                checkout,
-            } => Failure::new(
-                "fork-checkout",
-                format!(
-                    "fork `{fork}` of `{root}` still has its checkout at `{}`\nnext: move or drop that fork first, then retry `slipfork drop {root}`",
-                    checkout.display()
-                ),
-            ),
-            Self::ForkOutsideRoot { fork, checkout } => Failure::new(
-                "fork-outside-root",
-                format!(
-                    "fork `{fork}` has its checkout at `{}`, outside its gone root\nnext: move or delete that checkout yourself, then retry `slipfork drop {fork}`",
-                    checkout.display()
-                ),
-            ),
-            Self::StoreUnusable(failure) | Self::Ledger(failure) => failure,
-        }
-    }
-}
+pub(crate) use refusal::Refusal;
 
 /// What a root's store is, as far as removing its family needs to know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,8 +201,13 @@ impl Core {
             .filter(|fork| fork.root_id == root.id)
             .map(|fork| fork.world_id)
             .collect();
+        // A fork already `deleting` is being finished by this very family removal, so it is not
+        // an active fork that refuses it.
         if let Some(refusal) = active_fork(&root, &rows, |row| {
-            !matches!(row.state, WorldState::Stopped | WorldState::Broken)
+            !matches!(
+                row.state,
+                WorldState::Stopped | WorldState::Broken | WorldState::Deleting
+            )
         }) {
             return Err(refusal);
         }
@@ -324,6 +259,15 @@ impl Core {
     /// fallible step runs before the first row leaves, so a failure keeps the family for a retry.
     pub(crate) fn destroy_family(&mut self, family: &Family) -> Result<(), Failure> {
         let root = family.root.world_name.as_str();
+        // Every fork is marked `deleting` before the first snapshot goes, so a crash leaves each
+        // half-removed fork visible and resumable. The root row keeps its state until retirement.
+        for member in family
+            .members
+            .iter()
+            .filter(|member| member.row.id != family.root.id)
+        {
+            self.begin_deletion(member.row.id)?;
+        }
         let mut by_newest: Vec<&Member> = family.members.iter().collect();
         by_newest.sort_by_key(|member| std::cmp::Reverse(member.row.id));
         for member in &by_newest {
@@ -405,14 +349,28 @@ pub(crate) struct ForkDoomed {
 }
 
 impl Core {
+    /// The one writer of the `deleting` transition: every fork deletion marks through here before its
+    /// first snapshot is destroyed, so `drop`, `gc`, and a family removal agree on it.
+    fn begin_deletion(&self, id: i64) -> Result<(), Failure> {
+        self.ledger
+            .mark_deleting(id, now_ms())
+            .map_err(ledger_failure)
+    }
+
     /// Deletes one fork's Btrfs snapshots, its pod root, and its ledger row, in that order.
     ///
     /// Every fallible step runs before the row leaves, so a failure keeps the row for a retry.
     /// `drop <fork>` and the bulk `gc` both reach a fork's deletion only through here.
     pub(crate) fn destroy_fork(&mut self, doomed: ForkDoomed) -> Result<(), Failure> {
+        // The first write: `deleting` is durable before any snapshot is destroyed, so a crash
+        // anywhere below leaves a row `drop` and `gc` resume rather than a fork that looks healthy.
+        if let Some(id) = doomed.row_id {
+            self.begin_deletion(id)?;
+        }
         let forked = StoreLayout::fork_world_name(&doomed.root_world, &doomed.fork);
         Self::report_retain(self.retain_runs(&doomed.root_checkout, forked.as_str()));
         BtrfsEngine::new(doomed.layout)
+            .with_drop_fault(self.host.drop_fault)
             .drop_fork(
                 &doomed.root_checkout,
                 &doomed.root_world,

@@ -272,6 +272,10 @@ impl Core {
         project: &Path,
         requested: Option<&str>,
     ) -> Result<WorldRow, Failure> {
+        // A fork a crashed `drop` left `deleting` is refused before any registration or boot.
+        if let Some(refusal) = self.deleting_refusal(project, requested)? {
+            return Err(refusal.failure());
+        }
         let chain = self.chain_entries(project, requested)?;
         let root_checkout = chain[0].checkout_path.clone();
         let root_world = chain[0].world_name.clone();

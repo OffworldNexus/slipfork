@@ -188,6 +188,7 @@ mod tests {
             config_dir: root.join("config"),
             registry_credentials: RegistryCredentials::default(),
             store_override: Some(root.join("store")),
+            drop_fault: None,
         }
     }
 

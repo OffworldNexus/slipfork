@@ -11,11 +11,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use slipfork_vcs::Dirty;
 use slipfork_world::snapshot::{
     GcOutcome, GcPlanOutcome, LOCKED_REASON, LeaseScope, PrunedNode, SnapshotStore,
 };
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, ForkName, LedgerRows, StoreLayout, WorldName, WorldRow,
+    BtrfsEngine, Dirtiness, ForkName, LedgerRows, StoreLayout, WorldName, WorldRow, WorldState,
 };
 
 use super::core::{Core, ledger_failure};
@@ -251,11 +252,11 @@ impl Core {
             }
         }
 
-        for fork in rows
-            .worlds
-            .iter()
-            .filter(|row| fork_ids.contains(&row.id) && gone(row))
-        {
+        // A fork goes when its checkout is gone, or when a crashed `drop` left it `deleting` (its
+        // checkout is then still here, and only a clean one is discarded).
+        for fork in rows.worlds.iter().filter(|row| {
+            fork_ids.contains(&row.id) && (gone(row) || row.state == WorldState::Deleting)
+        }) {
             let Some(edge) = rows.forks.iter().find(|edge| edge.world_id == fork.id) else {
                 continue;
             };
@@ -264,6 +265,13 @@ impl Core {
             }
             if is_serving(fork) {
                 kept.push((edge.name.clone(), running_reason(fork)));
+                continue;
+            }
+            if !gone(fork) && !matches!(self.vcs.dirtiness(&fork.checkout_path), Ok(Dirty::Clean)) {
+                let refusal = Refusal::Dirty {
+                    fork: edge.name.clone(),
+                };
+                kept.push((edge.name.clone(), refusal.reason()));
                 continue;
             }
             let store = match probe_store(&fork.store_root, &fork.world_name) {

@@ -321,9 +321,15 @@ impl ForkLedger {
         )
     }
 
-    /// Marks `deleting` before `drop` destroys snapshots.
+    /// Marks a fork `deleting` before `drop` or `gc` destroys its first snapshot; the write is
+    /// durable on return, and a root row is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::RootRow`] for a root, [`LedgerError::Invalid`] for a fork that is still
+    /// running or booting, and [`LedgerError::UnknownRow`] for an id the ledger never had.
     pub fn mark_deleting(&self, id: i64, now_ms: i64) -> LedgerResult<()> {
-        self.db.set_state(
+        self.db.mark_fork_deleting(
             id,
             WorldPatch::state(WorldState::Deleting)
                 .clear_supervisor()

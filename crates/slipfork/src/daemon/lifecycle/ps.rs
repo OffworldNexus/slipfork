@@ -66,7 +66,11 @@ impl Core {
             let probes = self.liveness(row, fact, &supervisors);
             let checkout_missing = !row.checkout_path.is_dir();
             let ledger_live = row.state == WorldState::Live;
-            let state = if (probes.live || ledger_live) && checkout_missing {
+            // A `deleting` row is never shown as running, even when a supervisor still answers:
+            // `drop <fork>` or `gc` stops and finishes it.
+            let state = if row.state == WorldState::Deleting {
+                PsWorldState::Deleting
+            } else if (probes.live || ledger_live) && checkout_missing {
                 // Serving (or ledger-live) without a checkout is broken, never reaped: `ps` only
                 // reports the divergence and its one remedy.
                 PsWorldState::Broken
@@ -105,9 +109,9 @@ impl Core {
                     Some(broken_problem(row, fork, probes.live, checkout_missing))
                 }
                 PsWorldState::Live => world.problem.take(),
-                PsWorldState::Stopped => view.stopped_problem.clone(),
+                PsWorldState::Stopped | PsWorldState::Deleting => view.stopped_problem.clone(),
             };
-            if state == PsWorldState::Broken {
+            if matches!(state, PsWorldState::Broken | PsWorldState::Deleting) {
                 world.services.clear();
             }
             world.lineage = lineage(&rows, row.id);
