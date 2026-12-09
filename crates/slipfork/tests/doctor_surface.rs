@@ -262,24 +262,26 @@ fn fs_type(path: &std::path::Path) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Runtime names that mark container storage when they appear as a path component under a
-/// runtime root, mirroring `doctor/workspace.rs`.
-const NOISE_COMPONENTS: [&str; 4] = ["overlay", "docker", "containerd", "podman"];
+/// Container-runtime and snap storage roots, matched as whole-component path prefixes the way
+/// `doctor/workspace.rs` does, so `/snapshots` and `/run/media/u/docker` are not storage.
+const STORAGE_ROOTS: [&str; 10] = [
+    "/snap",
+    "/var/lib/snapd",
+    "/var/lib/docker",
+    "/var/lib/containers",
+    "/var/lib/containerd",
+    "/var/lib/podman",
+    "/run/containers",
+    "/run/containerd",
+    "/run/docker",
+    "/run/podman",
+];
 
-/// Whether a listed mount is container or snap storage: anything under `/snap`, or a runtime name
-/// as a whole component under `/var/lib` or `/run`. Component matching, so `/snapshots` passes.
+/// Whether a listed mount is container or snap storage; keep `STORAGE_ROOTS` equal to
+/// `NOISE_PREFIXES` in `doctor/workspace.rs` (the rootless `/run/user/<uid>/containers` store
+/// is a per-user path that the live list check does not cover).
 fn is_container_or_snap_storage(path: &std::path::Path) -> bool {
-    let runtime_root = ["/var/lib", "/run"]
-        .iter()
-        .any(|root| path.starts_with(root));
-    let runtime_component = runtime_root
-        && path.components().any(|component| {
-            component
-                .as_os_str()
-                .to_str()
-                .is_some_and(|name| NOISE_COMPONENTS.contains(&name))
-        });
-    path.starts_with("/snap") || runtime_component
+    STORAGE_ROOTS.iter().any(|root| path.starts_with(root))
 }
 
 /// Checks that the `Btrfs mounts:` line is consistent across working directories. A populated

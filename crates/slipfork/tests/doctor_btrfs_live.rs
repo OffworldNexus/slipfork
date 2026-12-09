@@ -34,11 +34,12 @@ use slipfork_world::is_btrfs_path;
 /// Storage the doctor never offers a project, whatever backs it.
 const HIDDEN_ROOTS: [&str; 2] = ["/snap", "/var/lib/snapd"];
 /// The doctor's documented noise: container-runtime and per-user storage, never a project home.
-const RUNTIME_ROOTS: [&str; 8] = [
+const RUNTIME_ROOTS: [&str; 9] = [
     "/var/lib/docker",
     "/var/lib/containers",
     "/var/lib/containerd",
     "/var/lib/podman",
+    "/run/containers",
     "/run/docker",
     "/run/containerd",
     "/run/podman",
