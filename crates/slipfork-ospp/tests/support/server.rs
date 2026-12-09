@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,6 +38,8 @@ use tungstenite::{WebSocket, accept_hdr};
 
 const POLL_SLICE: Duration = Duration::from_millis(25);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Kernel send buffer for dump streams; the kernel doubles it, so about 128 KiB is queued.
+const DUMP_SEND_BUFFER: libc::c_int = 64 * 1024;
 const MAX_HTTP_HEADERS: usize = 16 * 1024;
 const SECRET_INFO: &[u8] = b"ospp-v1-secret";
 const DUMP_INFO: &[u8] = b"ospp-v1-dump";
@@ -114,6 +117,8 @@ pub struct ServerState {
     pub frames: Vec<String>,
     /// Number of `dump_request` frames served with a URL.
     pub dump_urls: usize,
+    /// Dump connections that ended early, one reason each; never carries a bearer token.
+    pub dump_failures: Vec<String>,
 }
 
 /// A running reference server.
@@ -127,6 +132,14 @@ pub struct ReferenceOsppServer {
 impl ReferenceOsppServer {
     /// Bind loopback WebSocket and dump listeners and serve until dropped.
     pub fn start(config: ReferenceServerConfig) -> Self {
+        Self::start_with_dump_write_timeout(config, IO_TIMEOUT)
+    }
+
+    /// As [`Self::start`], with the write timeout that bounds a stalled dump client.
+    pub fn start_with_dump_write_timeout(
+        config: ReferenceServerConfig,
+        dump_write_timeout: Duration,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind reference ospp listener");
         let port = listener.local_addr().expect("ws local addr").port();
         let http_listener = TcpListener::bind("127.0.0.1:0").expect("bind reference dump listener");
@@ -148,6 +161,7 @@ impl ReferenceOsppServer {
             dumps: Mutex::new(BTreeMap::new()),
             decisions: Mutex::new(BTreeSet::new()),
             http_addr,
+            dump_write_timeout,
             stop: Arc::clone(&stop),
         });
 
@@ -237,6 +251,7 @@ struct Shared {
     dumps: Mutex<BTreeMap<String, DumpEntry>>,
     decisions: Mutex<BTreeSet<String>>,
     http_addr: SocketAddr,
+    dump_write_timeout: Duration,
     stop: Arc<AtomicBool>,
 }
 
@@ -255,6 +270,27 @@ struct DumpEntry {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Set `SO_SNDBUF` on a dump stream. Test support only: the libc call stays in the test crate.
+fn set_send_buffer(stream: &TcpStream, bytes: libc::c_int) -> std::io::Result<()> {
+    let length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the fd is a live socket owned by `stream` for the whole call, and the option
+    // value is a `c_int` that outlives it, with `length` its exact byte size.
+    let status = unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            std::ptr::from_ref(&bytes).cast(),
+            length,
+        )
+    };
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 impl Shared {
@@ -327,6 +363,17 @@ impl Shared {
 
     fn handle_dump(self: &Arc<Self>, mut stream: TcpStream) {
         let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+        // A client that stops reading must not park the single dump thread: a blocked
+        // write fails after `dump_write_timeout` and the next connection is served.
+        let _ = stream.set_write_timeout(Some(self.dump_write_timeout));
+        // Pin the kernel send buffer: a stalled reader then wedges after a few hundred KiB
+        // on every host, instead of after whatever `tcp_wmem` autotuning allows.
+        if let Err(error) = set_send_buffer(&stream, DUMP_SEND_BUFFER) {
+            lock(&self.state)
+                .dump_failures
+                .push(format!("dump socket setup failed: {error}"));
+            return;
+        }
         // Each sealed frame is one write; Nagle would hold its tail segment for
         // the peer's delayed ACK and stall a streamed dump between frames.
         let _ = stream.set_nodelay(true);
@@ -373,11 +420,27 @@ impl Shared {
         // headers leave immediately and the client reads frames as they are produced
         // instead of waiting on the whole payload to be sealed first.
         let length = sealer.content_length(entry.bytes.len());
-        if Self::write_head(&mut stream, 200, length).is_err() {
+        if let Err(error) = Self::write_head(&mut stream, 200, length) {
+            self.record_dump_failure(&error);
             return;
         }
-        let _ = sealer.write_to(&mut stream, &entry.bytes);
+        if let Err(error) = sealer.write_to(&mut stream, &entry.bytes) {
+            self.record_dump_failure(&error);
+            return;
+        }
         let _ = stream.flush();
+    }
+
+    /// Record why one dump connection ended early. The reason never carries the token.
+    fn record_dump_failure(&self, error: &std::io::Error) {
+        let reason = match error.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => format!(
+                "dump write timeout of {:?} elapsed: the client stopped reading",
+                self.dump_write_timeout
+            ),
+            _ => format!("dump write failed: {error}"),
+        };
+        lock(&self.state).dump_failures.push(reason);
     }
 
     /// Drop a subscription from both the live push table and the observed state.
