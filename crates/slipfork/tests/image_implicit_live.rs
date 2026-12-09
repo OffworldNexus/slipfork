@@ -9,6 +9,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -16,7 +20,7 @@ use std::time::Duration;
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 use live_lab::{
-    expected_store_root, init_git, live_run_root, require_registry_egress,
+    assert_ready_when, expected_store_root, init_git, live_run_root, require_registry_egress,
     require_tmpfs_runtime_dir, stderr, stdout, wait_until,
 };
 use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName};
@@ -100,8 +104,7 @@ impl Run {
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_DATA_HOME", &self.data_home)
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     }
 }
 
@@ -113,15 +116,6 @@ impl Drop for Run {
         }
         self.daemons.0.stop();
     }
-}
-
-fn assert_ready(up: &Output) {
-    assert!(
-        up.status.success() && stdout(up).contains("Ready"),
-        "`slipfork up` must reach Ready for the implicit image:\n{}{}",
-        stdout(up),
-        stderr(up)
-    );
 }
 
 /// `up` refuses a missing `./ghost` on its id token before any pod starts, then the same project
@@ -175,7 +169,7 @@ fn an_implicit_image_builds_its_folder_and_a_missing_one_refuses_before_any_pod(
 
     run.set_forkfile(&format!("# forkfile: 0.1\n\n{API_BLOCK}"));
     let up = run.slipfork(&["up"]);
-    assert_ready(&up);
+    assert_ready_when(&up, "for the implicit image");
 
     let answered = wait_until(
         || {

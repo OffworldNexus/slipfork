@@ -10,7 +10,7 @@ use slipfork_world::{BindSource, PodEnv};
 #[test]
 fn only_a_dev_world_binds_the_live_project() {
     let source = "# forkfile: 0.1\n\nimage base from python:3.13-slim {\n  service api {\n    run: sleep 3600\n  }\n}\n";
-    let checked = slipfork_forkfile::compile(source).expect("compile the fixture");
+    let checked = slipfork_forkfile::compile_unrooted(source).expect("compile the fixture");
     let dev = checked.document.default_features();
     assert!(dev.contains("dev"));
     let binds = project_binds(&dev, std::path::Path::new("/var/tmp/demo"));
@@ -32,7 +32,7 @@ fn only_a_dev_world_binds_the_live_project() {
 /// `COPY . .` stage keeps one `/app` overlay.
 #[test]
 fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
-    let checked = slipfork_forkfile::compile("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
+    let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
         .expect("compile the fixture");
     let dev = checked.document.default_features();
     let project = std::path::Path::new("/var/tmp/demo");
@@ -120,6 +120,36 @@ fn path_of(launch: &ServiceLaunch) -> String {
         .find(|entry| entry.key == "PATH")
         .map(|entry| entry.value.clone())
         .expect("resolved launch carries PATH")
+}
+
+/// #230: `host_backing` resolves a path under a nested overlay through the longest overlay, so a
+/// container path under `/app/src` backs the context root's own file, never `src/` beneath it.
+#[test]
+fn host_backing_resolves_a_nested_overlay_to_the_context_root() {
+    let project = std::path::Path::new("/var/tmp/demo");
+    let dev = super::DevMount {
+        image: "app".to_owned(),
+        workdir: "/app".to_owned(),
+        context: std::path::PathBuf::from("/var/tmp/demo"),
+        context_rel: String::new(),
+        overlays: vec!["/app".to_owned(), "/app/src".to_owned()],
+    };
+    let roots = LaunchRoots {
+        project,
+        dev: Some(&dev),
+        env: std::path::Path::new("/var/tmp/store/envs/w/app"),
+        workdir: "/app",
+        rootfs: std::path::Path::new("/var/tmp/rootfs"),
+        nodes: &[],
+    };
+    assert_eq!(
+        super::host_backing(&roots, "/app/src/x"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/x"))
+    );
+    assert_eq!(
+        super::host_backing(&roots, "/app/y"),
+        Some(std::path::PathBuf::from("/var/tmp/demo/y"))
+    );
 }
 
 #[test]

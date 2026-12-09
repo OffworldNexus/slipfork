@@ -14,8 +14,10 @@ mod daemon_reap;
 mod lab_daemons;
 #[path = "support/pty.rs"]
 mod pty;
+#[path = "support/spawn.rs"]
+mod spawn;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
@@ -24,19 +26,12 @@ use slipfork::ui::report::{Failure, Report, ReportRenderer, WallZone};
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
-use live_lab::RunRoot;
+use live_lab::{RunRoot, host_scratch};
 
 use slipfork::ui::{Terminal, UiMode};
+use spawn::SpawnExplained;
 
 const ESCAPE: char = '\u{1b}';
-
-fn scratch() -> RunRoot {
-    let root = RunRoot::create_plain_at(PathBuf::from("/var/tmp"), "slipfork-ansi");
-    for dir in ["run", "home", "state", "config"] {
-        std::fs::create_dir_all(root.join(dir)).expect("create scratch directory");
-    }
-    root
-}
 
 fn command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_slipfork"));
@@ -64,19 +59,12 @@ fn command_pipe(root: &Path) -> Command {
     command
 }
 
-/// `Command::output` for every probe in this file; a refused spawn panics with its diagnosis.
-fn output_or_explain(command: &mut Command, hint: &str) -> Output {
-    command
-        .output()
-        .unwrap_or_else(|error| pty::explain_spawn(command, &error, hint))
-}
-
 const BINARY_HINT: &str =
     "the slipfork binary (CARGO_BIN_EXE_slipfork) or the probe's working directory is missing";
 const SCRIPT_HINT: &str = "the ANSI matrix needs `script`(1) for its PTY probe";
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    output_or_explain(command(root).args(args), BINARY_HINT)
+    command(root).args(args).output_explained(BINARY_HINT)
 }
 
 fn assert_plain(output: &Output, args: &[&str]) {
@@ -127,7 +115,9 @@ struct Lab {
 
 impl Lab {
     fn new() -> Self {
-        Self { root: scratch() }
+        Self {
+            root: host_scratch("ansi", &["run", "home", "state", "config"]),
+        }
     }
 }
 
@@ -188,7 +178,7 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
         let help = [verb.name, "--help"];
         assert_plain(&run(root, &help), &help);
         assert_plain(
-            &output_or_explain(command_pipe(root).args(help), BINARY_HINT),
+            &command_pipe(root).args(help).output_explained(BINARY_HINT),
             &help,
         );
 
@@ -198,7 +188,7 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
         }
         assert_plain(&run(root, &bare), &bare);
         assert_plain(
-            &output_or_explain(command_pipe(root).args(&bare), BINARY_HINT),
+            &command_pipe(root).args(&bare).output_explained(BINARY_HINT),
             &bare,
         );
 
@@ -235,7 +225,9 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
 
 /// Runs `args` under a real PTY; fails (never passes vacuously) when `script` is unavailable.
 fn script_pty(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
-    let available = output_or_explain(Command::new("script").arg("--version"), SCRIPT_HINT)
+    let available = Command::new("script")
+        .arg("--version")
+        .output_explained(SCRIPT_HINT)
         .status
         .success();
     assert!(
@@ -257,7 +249,7 @@ fn script_pty(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
     for (key, value) in envs {
         command.env(key, value);
     }
-    let output = output_or_explain(&mut command, SCRIPT_HINT);
+    let output = command.output_explained(SCRIPT_HINT);
     assert!(output.status.success(), "pty run of {args:?} must succeed");
     String::from_utf8_lossy(&output.stdout).replace('\r', "")
 }
@@ -504,7 +496,7 @@ fn up_never_panics_the_progress_bar_and_ends_with_a_typed_failure() {
 /// strings are exactly the `--json` `{"error":{code,message,next}}` projection.
 #[test]
 fn an_ingress_bind_failure_is_plain_and_matches_its_json_projection() {
-    let root = scratch();
+    let root = host_scratch("ansi", &["run", "home", "state", "config"]);
     let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a throwaway port");
     let port = holder.local_addr().expect("read the throwaway port").port();
     let address = format!("127.0.0.1:{port}");

@@ -208,6 +208,7 @@ mod tests {
             kinds: ANY,
             declared,
             running: Vec::new(),
+            world: "notes".to_owned(),
         }
     }
 

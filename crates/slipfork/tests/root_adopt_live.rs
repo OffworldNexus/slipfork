@@ -9,6 +9,10 @@
 //! its supervisor answers. The lab is fail-closed: `SLIPFORK_TEST_ROOT` must be a Btrfs mount root
 //! (the `make live-test` recipe), and `/var/tmp` must be a non-Btrfs disk.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -102,8 +106,7 @@ fn run(cwd: &Path, env: &LabEnv, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", &env.state)
         .env("NO_COLOR", "1")
         .env("TERM", "dumb")
-        .output()
-        .expect("the slipfork binary must run")
+        .output_explained(SLIPFORK_HINT)
 }
 
 fn text(output: &Output) -> String {

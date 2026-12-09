@@ -81,7 +81,7 @@ pub(crate) fn reconcile(plan: Reconcile) {
 /// must re-sync even when the head and bundles match. Any unreadable input answers `false`, so the
 /// `up` reconciles and reports the real error from the boot.
 pub(crate) fn setup_envs_ready(host: &HostEnv, project: &Path, world: &WorldName) -> bool {
-    let Ok((_, features, plan)) = lease::compile(project) else {
+    let Ok((_, features, plan)) = lease::compile_checkout(project) else {
         return false;
     };
     let Ok(heads) = WorldHeads::load(&WorldHeads::path(&host.runtime_dir, world)) else {
@@ -112,7 +112,7 @@ pub(super) fn services_bundled(project: &Path, pods_dir: &Path) -> bool {
 fn declared_ids(project: &Path) -> Option<Vec<String>> {
     let document = fs::read_to_string(project.join("Forkfile"))
         .ok()
-        .and_then(|source| slipfork_forkfile::compile(&source).ok())?;
+        .and_then(|source| slipfork_forkfile::compile_in(&source, project).ok())?;
     let features = WorldFeatures::load_resolved(project, &document.document).ok()?;
     Some(
         document
@@ -159,13 +159,34 @@ mod tests {
     use slipfork_world::{NodeKey, StoreLayout, WorldName};
     use tempfile::TempDir;
 
-    use super::setup_envs_ready;
+    use super::{services_bundled, setup_envs_ready};
     use crate::world::{HEADS_VERSION, HostEnv, ImageHead, WorldHeads};
     use slipfork_forkfile::node_env_name;
 
     const PNPM_FORKFILE: &str = "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @pnpm exec vite dev\n  }\n}\n";
 
     const FORKFILE: &str = "# forkfile: 0.1\n\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    port 8080\n    route /\n    run: @uv run granian --interface wsgi app:app\n  }\n}\n";
+
+    /// `services_bundled` reads the declared ids through the folder-aware compile: a missing `./<id>`
+    /// declares nothing, so its bundle does not count; the folder makes the same bundle count.
+    #[test]
+    fn services_bundled_refuses_a_missing_image_folder_and_counts_it_once_present() {
+        let root = TempDir::new_in("/var/tmp").expect("disk-backed checkout");
+        let project = root.path().join("app");
+        fs::create_dir_all(&project).expect("create the checkout");
+        fs::write(
+            project.join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+        )
+        .expect("write the Forkfile");
+        let pods = root.path().join("pods");
+        fs::create_dir_all(pods.join("api")).expect("create the pod bundle");
+        fs::write(pods.join("api").join("config.json"), "{}").expect("write the bundle");
+
+        assert!(!services_bundled(&project, &pods));
+        fs::create_dir(project.join("api")).expect("create ./api");
+        assert!(services_bundled(&project, &pods));
+    }
 
     fn host(root: &Path) -> HostEnv {
         HostEnv {

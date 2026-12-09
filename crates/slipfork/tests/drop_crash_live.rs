@@ -23,6 +23,8 @@ mod lab_daemons;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
+#[path = "support/spawn.rs"]
+mod spawn;
 
 use std::fs;
 use std::path::Path;

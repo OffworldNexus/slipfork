@@ -3,6 +3,10 @@
 //! Real disk under `/var/tmp`, a real `git init`, and the shipped binary as a
 //! subprocess. No mocks, no in-memory filesystems, no PTY theater.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -59,9 +63,7 @@ impl Lab {
         for (key, value) in envs {
             command.env(key, value);
         }
-        command
-            .output()
-            .expect("the slipfork binary must be runnable")
+        command.output_explained(SLIPFORK_HINT)
     }
 }
 

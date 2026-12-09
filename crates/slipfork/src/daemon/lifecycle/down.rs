@@ -36,7 +36,7 @@ impl Core {
         let key = key_of(&project);
         // A root whose checkout is gone is probed before anything moves: a refusal (an active fork,
         // an unreadable or unmounted store) leaves every row and every process untouched.
-        let gone = self.gone_root(&project)?;
+        let gone = self.gone_root(&project, "slipfork down")?;
         if !self.worlds.contains_key(&key) {
             // A row this daemon does not own is either a survivor (prove it, then stop it) or a
             // settled/broken row the user explicitly asked `down` to clear.
@@ -289,8 +289,8 @@ impl Core {
         // fork stays stopped with its data and the one `drop` remedy. The store is probed before any
         // side effect, so a refusal keeps the lease and the row.
         let fork = self.fork_name(row.id);
-        let keeps_data =
-            fork.is_some() && probe_store(&row.store_root, &row.world_name)? != StoreKind::Absent;
+        let keeps_data = fork.is_some()
+            && probe_store(&row.store_root, &row.world_name, "slipfork down")? != StoreKind::Absent;
         // `removed` is true exactly when the row leaves the ledger, so the frame and the reply say so.
         let removed = fork.is_some() && !keeps_data;
         self.remove_lease(&row.checkout_path, &row.world_name);

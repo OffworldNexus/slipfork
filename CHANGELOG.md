@@ -33,7 +33,10 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 ### Fixed
 
 - `drop` and `gc` mark a fork `deleting` before they destroy its first snapshot, so a crash mid-delete leaves a grey `deleting` row that `up` and `fork` refuse with `next: slipfork drop <fork>` until `drop <fork>` or `gc` finishes it.
+- A missing implicit image folder `./<id>` is now refused with the same `Forkfile:line:col` line and `next:` by every verb that reads the `Forkfile` (`ps`, `logs`, `fork`, `features`, reconcile, checkout), not only the first one you run.
 - A root-context image with `WORKDIR /app` no longer lets a pod read or write the host's `node_modules` through `/project` or a whole-context `COPY` destination.
+- A nested whole-context `COPY` destination inside `WORKDIR` no longer creates a stray `node_modules` directory in the host checkout (#230).
+- A dev world refuses a node install whose lockfile directory is a pnpm, npm, yarn or bun workspace root, with a `next:` remedy, instead of sharing each package's `node_modules` with the host checkout (#229).
 - A `postgres` resource declaring `version 17` (or any other major) now runs that image, and gets its own golden template (`templates/postgres-17`) instead of seeding from one image and adopting the default's `postgres-18` template. Existing default-version templates are kept, not rebuilt.
 - `$env.KEY` is quoted for the inner shell in `sudo -u USER sh -c "…"` and `env -u NAME sh -c "…"` scripts, an escaped `\$env.KEY` stays literal text, and `$env.KEY` inside `env -S` is refused at check time with `Forkfile:line:col` and a `next:` line.
 - An `env` value that reads a service declared only under an inactive `on` branch (for example `API_URL = worker.url` while `dev` is off) fails at `Forkfile:line:col` with a `next:` line, instead of pointing at a port nothing listens on.
@@ -50,9 +53,12 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   install` rewrite your checkout's `node_modules`.
 - A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
   `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
+- `failed-deploy` hooks now run once when a world's boot fails: the original `up` error is still the one reported, and a failing hook adds its own row and `next:` line.
 
 ### Changed
 
+- A store that is not on Btrfs (or whose disk is unmounted) now refuses `up`, `down`, `drop` and `gc`
+  with one cause and one `next:` that names the store to mount and the command to retry.
 - A masked secret (`[REDACTED]` in `secret list` and `env`) now has its own violet colour instead of
   dim yellow, so it no longer reads as a warning; a value shown with `--reveal` stays plain bold.
 - Project verbs find the project like `git` finds `.git`: from a subfolder such as `notes/api`,
@@ -99,6 +105,8 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
 - `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
   nested `sh -c "…"`, with no word-splitting or re-parsing.
+- The language server no longer treats an escaped `\$env.KEY` or a `$env.KEY` inside `env -S` as
+  an environment reference: go-to and hover skip both, and `env -S` shows the compiler's refusal.
 
 ## [0.2.0] - 2026-11-29
 

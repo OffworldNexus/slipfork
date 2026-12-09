@@ -26,6 +26,8 @@ mod lab_daemons;
 mod live_lab;
 #[path = "support/pty.rs"]
 mod pty;
+#[path = "support/spawn.rs"]
+mod spawn;
 
 use live_lab::stdout;
 

@@ -67,16 +67,15 @@ impl Session {
                 );
             }
         };
-        let checked = match slipfork_forkfile::compile(&source) {
+        let checked = match slipfork_forkfile::compile_in(&source, project) {
             Ok(checked) => checked,
             Err(diagnostics) => {
-                let first = diagnostics.first();
-                let message = first.map_or_else(
-                    || "invalid Forkfile".to_owned(),
-                    |item| format!("Forkfile:{}: {}", item.span.line(), item.message),
+                return self.report(
+                    "forkfile",
+                    &diagnostics.refusal_line(),
+                    "fix the Forkfile",
+                    args.json,
                 );
-                let next = first.map_or("fix the Forkfile", |item| item.next.as_str());
-                return self.report("forkfile", &message, next, args.json);
             }
         };
         let doc = &checked.document;

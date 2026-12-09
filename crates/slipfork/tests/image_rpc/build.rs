@@ -1,5 +1,6 @@
 //! Cold-to-warm typed frames, typed refusals with `next:`, `--json`, and a broken `| head` pipe.
 use crate::common::{Lab, stderr_of};
+use crate::spawn::SpawnExplained;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -52,8 +53,7 @@ pub fn cold_then_warm(lab: &Lab) {
     let output = lab
         .command()
         .args(["--json", "docker", "build", "app"])
-        .output()
-        .expect("run the JSON CLI against the warm daemon");
+        .output_explained("run the JSON CLI against the warm daemon");
     assert!(
         output.status.success(),
         "{}",
@@ -115,8 +115,7 @@ pub fn broken_pipe(lab: &Lab) {
         .args(["docker", "build", "--no-cache", "app"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn the streaming CLI");
+        .spawn_explained("spawn the streaming CLI");
     let pid = child.id();
     let stdout = child.stdout.take().expect("the CLI stdout is piped");
     let mut reader = BufReader::new(stdout);

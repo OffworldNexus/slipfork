@@ -1,8 +1,12 @@
 //! Status surface: the `doctor` rows and the real-PTY plain output.
 #![recursion_limit = "256"]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/status_surface.rs"]
 mod support;
+use crate::spawn::SpawnExplained;
 use support::*;
 
 use std::fs;
@@ -13,7 +17,7 @@ use serde_json::Value;
 
 #[test]
 fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
-    let root = scratch("doctor");
+    let root = host_scratch("status-doctor", &[]);
     let injected_path = root.join("bin");
     fs::create_dir_all(&injected_path).expect("create injected PATH");
     let unshare_available = Path::new("/usr/bin/unshare").is_file();
@@ -36,8 +40,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("NO_COLOR", "1")
-        .output()
-        .expect("doctor must run");
+        .output_explained("doctor must run");
     let stdout = String::from_utf8(output.stdout).expect("doctor is UTF-8");
     assert_eq!(row_count(&stdout), 4, "{stdout}");
     assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -64,8 +67,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("HOME", root.join("home"))
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .output()
-        .expect("doctor --json must run");
+        .output_explained("doctor --json must run");
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("doctor --json parses");
     assert_eq!(parsed["ready"], false);
     let checks = parsed["checks"].as_array().expect("checks is an array");
@@ -89,8 +91,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("NO_COLOR", "1")
-        .output()
-        .expect("doctor must run");
+        .output_explained("doctor must run");
     let stdout = String::from_utf8(ready.stdout).expect("doctor is UTF-8");
     assert_eq!(row_count(&stdout), 4, "{stdout}");
     let ready_line = stdout.starts_with("✓ Ready");
@@ -107,7 +108,6 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
     } else {
         assert!(stdout.contains("rootless container sandboxing"), "{stdout}");
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn a_real_pty_stays_plain_under_no_color_and_term_dumb() {
         eprintln!("skipping PTY assertion: `script` (util-linux) is not available");
         return;
     }
-    let root = scratch("pty");
+    let root = host_scratch("status-pty", &[]);
     for envs in [vec![("NO_COLOR", "1")], vec![("TERM", "dumb")]] {
         let line = format!("'{}' status", env!("CARGO_BIN_EXE_slipfork"));
         let mut command = Command::new("script");
@@ -143,5 +143,4 @@ fn a_real_pty_stays_plain_under_no_color_and_term_dumb() {
             "{envs:?} emitted ANSI on a PTY"
         );
     }
-    let _ = fs::remove_dir_all(&root);
 }

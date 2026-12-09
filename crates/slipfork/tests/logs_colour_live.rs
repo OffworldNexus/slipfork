@@ -11,6 +11,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -135,8 +139,7 @@ impl Lab {
         self.command(Path::new(env!("CARGO_BIN_EXE_slipfork")))
             .args(args)
             .stdin(std::process::Stdio::null())
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     }
 
     /// Runs one verb under a real PTY via `util-linux script`; stdout carries the terminal bytes.

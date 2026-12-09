@@ -86,20 +86,12 @@ pub(crate) fn refusal(host: &HostEnv, project: &Path, facts: &CheckoutFacts) -> 
             ));
         }
     };
-    match slipfork_forkfile::compile(source) {
+    match slipfork_forkfile::compile_in(source, project) {
         Ok(_) => None,
-        Err(diagnostics) => {
-            let cause = diagnostics
-                .first()
-                .map_or("invalid Forkfile", |item| first_line(&item.message));
-            Some(Failure::new(
-                "checkout-forkfile",
-                format!(
-                    "`{}` does not compile: {cause}\nnext: fix that Forkfile, then run `slipfork up` again",
-                    forkfile.display()
-                ),
-            ))
-        }
+        Err(diagnostics) => Some(Failure::new(
+            "checkout-forkfile",
+            diagnostics.refusal_line(),
+        )),
     }
 }
 
@@ -170,6 +162,25 @@ mod tests {
         }
     }
 
+    const MISSING_IMAGE: &str =
+        "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n";
+
+    /// A checkout whose `Forkfile` names an implicit image with no `./<id>` folder is refused on the
+    /// same one-line `Forkfile:L:C` error every boot path prints, and the folder makes it pass.
+    #[test]
+    fn a_missing_image_folder_is_refused_with_the_one_line_forkfile_error() {
+        let dir = checkout(Some(MISSING_IMAGE));
+        let Some(failure) = refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true))) else {
+            panic!("the missing ./api folder must refuse the checkout");
+        };
+        assert_eq!(
+            message(&failure),
+            "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+        );
+        fs::create_dir(dir.path().join("api")).expect("create ./api");
+        assert!(refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true))).is_none());
+    }
+
     fn message(failure: &super::Failure) -> &str {
         failure.message.as_str()
     }
@@ -233,8 +244,9 @@ mod tests {
         let failure = refusal(&host(""), dir.path(), &facts(dir.path(), Ok(true)))
             .expect("a broken Forkfile is refused");
         assert_eq!(failure.code, "checkout-forkfile");
-        assert!(
-            message(&failure).contains("does not compile"),
+        assert_eq!(
+            message(&failure),
+            "Forkfile:1:1: missing `# forkfile: 0.1` header\nnext: add `# forkfile: 0.1` as line 1",
             "{failure:?}"
         );
     }

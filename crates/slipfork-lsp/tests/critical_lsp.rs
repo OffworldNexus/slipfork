@@ -1,10 +1,9 @@
 //! Protected end-to-end journey: the real standalone `slipfork-lsp` child over
 //! stdio.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::Duration;
+mod common;
 
+use common::Client;
 use serde_json::{Value, json};
 use slipfork_forkfile::{keywords, self_properties};
 
@@ -19,115 +18,6 @@ const DOMAIN_URI: &str = "file:///lab/Domain.Forkfile";
 const DOMAIN_SOURCE: &str = "# forkfile: 0.1\ndomain main\nenv common {\n  URL = main.url\n  SECRET_KEY = secret(SECRET_KEY) ?? random_string(50)\n}\n";
 const POLICY_URI: &str = "file:///lab/Policy.Forkfile";
 const POLICY_SOURCE: &str = "# forkfile: 0.1\n\ns3 uploads\ns3 assets { policy public-read }\n\nenv common {\n  PRIVATE_URL = uploads.url\n  PUBLIC_URL = assets.url\n  SECRET = uploads.secret_key\n}\n";
-
-struct Client {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    next_id: i64,
-}
-
-impl Client {
-    fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork-lsp"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn `slipfork-lsp`");
-        let stdin = child.stdin.take().expect("stdin");
-        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        Self {
-            child,
-            stdin,
-            stdout,
-            next_id: 1,
-        }
-    }
-
-    fn send(&mut self, message: &Value) {
-        let body = serde_json::to_vec(message).expect("encode");
-        write!(self.stdin, "Content-Length: {}\r\n\r\n", body.len()).expect("header");
-        self.stdin.write_all(&body).expect("body");
-        self.stdin.flush().expect("flush");
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }));
-        loop {
-            let message = self.read();
-            if message.get("id").and_then(Value::as_i64) == Some(id) {
-                return message.get("result").cloned().unwrap_or(Value::Null);
-            }
-        }
-    }
-
-    fn notify(&mut self, method: &str, params: Value) {
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }));
-    }
-
-    fn notification(&mut self, method: &str) -> Value {
-        loop {
-            let message = self.read();
-            if message.get("method").and_then(Value::as_str) == Some(method) {
-                return message.get("params").cloned().unwrap_or(Value::Null);
-            }
-        }
-    }
-
-    fn read(&mut self) -> Value {
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            let read = self.stdout.read_line(&mut line).expect("stdout line");
-            assert!(read > 0, "server closed stdout before replying");
-            let header = line.trim_end_matches(['\r', '\n']);
-            if header.is_empty() {
-                break;
-            }
-            if let Some((name, value)) = header.split_once(':')
-                && name.eq_ignore_ascii_case("Content-Length")
-            {
-                length = Some(value.trim().parse::<usize>().expect("length"));
-            }
-        }
-        let length = length.expect("Content-Length");
-        let mut body = vec![0_u8; length];
-        self.stdout.read_exact(&mut body).expect("body");
-        serde_json::from_slice(&body).expect("json")
-    }
-
-    fn finish(mut self) {
-        assert_eq!(self.request("shutdown", Value::Null), Value::Null);
-        self.notify("exit", Value::Null);
-        let _ = self.stdin.flush();
-        drop(self.stdin);
-        for _ in 0..100 {
-            if let Some(status) = self.child.try_wait().expect("wait") {
-                assert!(status.success(), "`slipfork-lsp` exited with {status}");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.child.kill();
-        let mut stderr = String::new();
-        if let Some(mut pipe) = self.child.stderr.take() {
-            let _ = pipe.read_to_string(&mut stderr);
-        }
-        panic!("`slipfork-lsp` did not exit after `exit`; stderr:\n{stderr}");
-    }
-}
 
 #[test]
 fn live_stdio_journey_publishes_diagnostics_hover_definition_and_formatting() {

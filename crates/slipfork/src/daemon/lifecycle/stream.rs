@@ -12,16 +12,17 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use slipfork_forkfile::{Forkfile, SymbolKind};
-use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient, list_pods};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient};
 
 use super::super::Failure;
 use super::super::rpc::key_of;
-use super::core::{Core, World};
+use super::core::Core;
 use super::plan;
 use super::pty::shell_argv;
 use crate::ps::{PsKind, PsReply, PsWorld};
 
 mod cwd;
+mod world;
 use cwd::PickVerb;
 
 /// Kinds a plain `exec` may target.
@@ -154,9 +155,11 @@ impl Core {
         project: PathBuf,
         kinds: &'static [PsKind],
     ) -> Result<ExecResolve, Failure> {
+        let live = self.serving_world(&project)?;
         Ok(ExecResolve {
             declared: plan::exec_targets(&project),
-            running: self.running_pods(&project)?,
+            running: live.running_pods()?,
+            world: live.name,
             project,
             kinds,
         })
@@ -229,65 +232,22 @@ impl Core {
             let plan = self.shell_plan(&resolve.project, &picked, tty)?;
             return Ok(shell_request(&resolve.project, plan.pod, plan.argv));
         }
-        let world = self.shell_world_name(&resolve.project)?;
-        let argv = shell_argv(&world, &picked, tty);
+        let argv = shell_argv(&resolve.world, &picked, tty);
         Ok(shell_request(&resolve.project, picked, argv))
-    }
-
-    /// The name of the world a one-off `shell` runs in, which its prompt shows.
-    fn shell_world_name(&mut self, project: &Path) -> Result<String, Failure> {
-        let reply = self.ps()?;
-        world_rows(&reply, project)
-            .next()
-            .map(|world| world.world.clone())
-            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))
-    }
-
-    /// The ids of the pods the live world's control socket reports running. A booting or absent
-    /// world is refused by [`Self::live_pods_dir`]; a live world whose socket does not answer is
-    /// refused here, so an unreachable world is never read as "nothing is running".
-    fn running_pods(&self, project: &Path) -> Result<Vec<String>, Failure> {
-        let pods_dir = self.live_pods_dir(project)?;
-        let pods = list_pods(&pods_dir).map_err(|error| {
-            Failure::new(
-                "world-refused",
-                format!("the live world did not list its pods: {error}"),
-            )
-        })?;
-        Ok(pods
-            .into_iter()
-            .filter(|pod| pod.running)
-            .map(|pod| pod.id)
-            .collect())
-    }
-
-    /// The live world's pod root.
-    pub(super) fn live_pods_dir(&self, project: &Path) -> Result<PathBuf, Failure> {
-        let entity = self
-            .worlds
-            .get(&key_of(project))
-            .ok_or_else(|| Failure::new("no-world", "no world is running in this project"))?;
-        match entity {
-            World::Booting { row, .. } => Err(Failure::new(
-                "world-booting",
-                format!("world `{}` is still starting", row.world_name),
-            )),
-            World::Live { row, .. } => row
-                .pods_dir
-                .clone()
-                .ok_or_else(|| Failure::new("no-world", "no world is running in this project")),
-        }
     }
 }
 
 /// One `exec` lookup: the project, the kinds the verb may target, the world plan's declared
-/// targets, and the pod ids the live world reports running. Every question about the target is
-/// answered from these; no `ps` projection is consulted.
+/// targets, the pod ids the live world reports running, and that world's name. Every question
+/// about the target is answered from these, all read from one live world; no `ps` projection is
+/// consulted.
 struct ExecResolve {
     project: PathBuf,
     kinds: &'static [PsKind],
     declared: Vec<plan::ExecDecl>,
     running: Vec<String>,
+    /// The live world's name, which a one-off `shell` prompt shows.
+    world: String,
 }
 
 impl ExecResolve {
@@ -385,12 +345,15 @@ fn noun(select: Option<PsKind>) -> &'static str {
     }
 }
 
-/// The `Forkfile` loaded through the one compile path, when it is present and valid.
-pub(super) fn load_document(project: &Path) -> Option<Forkfile> {
-    let source = fs::read_to_string(project.join("Forkfile")).ok()?;
-    slipfork_forkfile::compile(&source)
-        .ok()
-        .map(|checked| *checked.document)
+/// The `Forkfile` loaded through the folder-aware compile: `None` when the file is absent or
+/// unreadable (nothing to resolve), and the one-line refusal when it is present but cannot boot.
+pub(super) fn load_document(project: &Path) -> Result<Option<Forkfile>, String> {
+    let Ok(source) = fs::read_to_string(project.join("Forkfile")) else {
+        return Ok(None);
+    };
+    slipfork_forkfile::compile_in(&source, project)
+        .map(|checked| Some(*checked.document))
+        .map_err(|diagnostics| diagnostics.refusal_line())
 }
 
 pub(super) fn project_param(params: &Value) -> Result<PathBuf, Failure> {
@@ -440,8 +403,35 @@ pub(crate) fn finish(
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ANY, ExecResolve, plan};
+    use super::{ANY, ExecResolve, load_document, plan};
     use crate::ps::PsKind;
+
+    /// A Forkfile whose missing `./<id>` folder cannot boot surfaces the one-line refusal to its
+    /// callers; an absent Forkfile loads nothing, and the folder makes the same Forkfile load.
+    #[test]
+    fn a_missing_image_folder_surfaces_the_refusal_and_the_folder_loads() {
+        let root = tempfile::Builder::new()
+            .prefix("stream-compile-in")
+            .tempdir_in("/var/tmp")
+            .expect("create a disk temp directory");
+        assert!(matches!(load_document(root.path()), Ok(None)));
+
+        std::fs::write(
+            root.path().join("Forkfile"),
+            "# forkfile: 0.1\n\nimage api {\n  service api {\n    port 8000\n  }\n}\n",
+        )
+        .expect("write the Forkfile");
+        let Err(message) = load_document(root.path()) else {
+            panic!("the missing ./api folder must refuse the stream document");
+        };
+        assert_eq!(
+            message,
+            "Forkfile:3:7: image `api` has no folder `./api`\nnext: create ./api, or name the folder: image api <dir> {"
+        );
+
+        std::fs::create_dir(root.path().join("api")).expect("create ./api");
+        assert!(matches!(load_document(root.path()), Ok(Some(_))));
+    }
 
     /// A live pod the Forkfile no longer declares is an orphan, never a target; a declared running
     /// service is a target, and an id nothing runs is neither.
@@ -457,6 +447,7 @@ mod tests {
                 context: None,
             }],
             running: vec!["web".to_owned(), "old".to_owned()],
+            world: "notes".to_owned(),
         };
         assert!(resolve.is_orphan("old"));
         assert!(!resolve.is_orphan("web"));

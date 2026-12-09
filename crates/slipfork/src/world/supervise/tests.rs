@@ -54,7 +54,7 @@ fn hook_plan(command: &str, lock: Option<&str>) -> WorldPlan {
 }
 
 fn fixture_features() -> (FeatureSet, FeatureSet) {
-    let checked = slipfork_forkfile::compile("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
+    let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
         .expect("compile minimal feature fixture");
     let dev = checked.document.default_features();
     let prod = checked

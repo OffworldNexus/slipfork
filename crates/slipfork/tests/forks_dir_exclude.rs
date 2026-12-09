@@ -4,6 +4,9 @@
 //! `/var/tmp`, so they need no Btrfs. The git exclude lines are proven in `slipfork-vcs` and by the
 //! live `forks_exclude_live` suite.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;

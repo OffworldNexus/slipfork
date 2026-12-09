@@ -93,6 +93,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
     _run("run-root-panic", "crates/slipfork/tests/run_root_live.rs"),
     _run("svcprops", "crates/slipfork/tests/service_props_live.rs"),
     _run("setuplock", "crates/slipfork/tests/setup_lock_live.rs"),
+    _run("faildeploy", "crates/slipfork/tests/failed_deploy_live.rs"),
     _run("uvdev", "crates/slipfork/tests/uv_dev_live.rs"),
     _run("pgkey", "crates/slipfork/tests/pg_template_key_live.rs"),
     _run("fork-cost", "crates/slipfork/tests/critical_fork/fork_cost.rs"),
@@ -135,7 +136,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
 
 # Prefixes whose run root is under `/var/tmp` (plain disk, never the volume): never reaped here.
 OUTSIDE_STORE: dict[str, str] = {
-    "slipfork-ansi": "ansi_matrix.rs: run root under /var/tmp",
+    "slipfork": "host suites: live_lab::host_scratch run roots under /var/tmp (format! prefix)",
     "slipfork-pty-helper": "critical_status_live.rs: run root under /var/tmp",
     "slipfork-skew": "daemon_skew_live.rs: run root under /var/tmp (format! prefix)",
     "slipfork-world": "slipfork-world pod_control_lab.rs: run root under /var/tmp",

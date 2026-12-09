@@ -1,6 +1,7 @@
 //! The shipped binary in an isolated root, plus the secret-scan and transcript helpers.
 
 use super::*;
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 
 // ---------------------------------------------------------------------------------------------
 // The shipped binary in an isolated root.
@@ -126,7 +127,7 @@ impl Lab {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("the slipfork binary must run");
+        let mut child = command.spawn_explained(SLIPFORK_HINT);
         if let Some(secret) = stdin_line {
             let mut stdin = child.stdin.take().expect("login stdin");
             stdin

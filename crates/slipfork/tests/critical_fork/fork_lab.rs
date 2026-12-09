@@ -2,6 +2,7 @@
 
 use super::live_lab::RunRoot;
 use super::*;
+use crate::spawn::SpawnExplained;
 
 /// One isolated real-Btrfs scratch world shared by both fork journeys: an owner-shaped checkout,
 /// a tmpfs daemon runtime, and an isolated `$XDG_STATE_HOME` (its own SQLite ledger and lock).
@@ -132,8 +133,7 @@ impl ForkLab {
             .env("TERM", "dumb")
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", self.root.join("state"))
-            .output()
-            .expect("run slipfork")
+            .output_explained("run slipfork")
     }
 
     /// Runs one command inside a live pod through the real `slipfork exec` control path.
@@ -173,17 +173,6 @@ impl ForkLab {
         self.frames(output, label)
             .pop()
             .unwrap_or_else(|| panic!("{label} emitted no JSON"))
-    }
-
-    /// Creates `name` in `project`'s repository so a nested `fork` has a branch to switch to.
-    pub(super) fn branch(&self, project: &Path, name: &str) {
-        let status = Command::new(require_tool("git"))
-            .arg("-C")
-            .arg(project)
-            .args(["branch", "-f", name])
-            .status()
-            .expect("create the fork branch");
-        assert!(status.success(), "git branch {name} failed");
     }
 
     /// Stops the lab daemon so the ledger writer is released for a raw mutation.

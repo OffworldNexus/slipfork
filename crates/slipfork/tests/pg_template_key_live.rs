@@ -10,6 +10,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -108,9 +112,7 @@ impl Run {
     }
 
     fn slipfork(&self, project: &Path, args: &[&str]) -> Output {
-        self.command(project, args)
-            .output()
-            .expect("the slipfork binary must be runnable")
+        self.command(project, args).output_explained(SLIPFORK_HINT)
     }
 
     fn layout(&self) -> StoreLayout {

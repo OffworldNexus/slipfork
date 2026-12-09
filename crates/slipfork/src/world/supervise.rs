@@ -1,10 +1,9 @@
 //! Hidden detached-supervisor mode: boot the world, stream typed events, wait for the init.
 
-mod events;
+pub(in crate::world) mod events;
 mod log;
 mod sink;
 
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -77,13 +76,7 @@ fn supervisor_main(
     no_cache: bool,
 ) -> Result<(), String> {
     let world = WorldName::parse(world).map_err(|error| error.to_string())?;
-    let source = fs::read_to_string(project.join("Forkfile"))
-        .map_err(|error| format!("read Forkfile: {error}"))?;
-    let checked = slipfork_forkfile::compile(&source).map_err(|diagnostics| {
-        diagnostics
-            .first()
-            .map_or("invalid Forkfile".to_owned(), |item| item.message.clone())
-    })?;
+    let checked = crate::daemon::lease::load_checked(project)?;
     let doc: slipfork_forkfile::ast::Forkfile = *checked.document;
     if !is_btrfs_path(project).unwrap_or(false) {
         return Err(format!(
@@ -259,6 +252,11 @@ fn supervisor_main(
         Err(error) => {
             let captured = failed_frame.lock().ok().and_then(|mut slot| slot.take());
             let failed_step = captured.as_ref().map(|(step, _)| *step);
+            // Failed-deploy hooks run once the in-flight steps settled and before the original
+            // `failed` frame: the daemon reads the first `failed` frame as the boot's message.
+            if let Some(step) = failed_step {
+                runtime.run_failed_deploy(&plan, step);
+            }
             let mut frame = captured.map(|(_, frame)| frame).unwrap_or_else(|| {
                 json!({
                     "event": "failed",

@@ -7,6 +7,7 @@ mod commands;
 mod env_refs;
 mod format;
 mod inactive_services;
+mod live_env_refs;
 mod parser;
 mod service_addresses;
 

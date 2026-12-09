@@ -6,7 +6,7 @@ use slipfork_world::{BootEvent, BootState};
 use crate::ui::report::{Counter, Outcome};
 use crate::world::runtime::frames::failure_facts;
 
-pub(super) fn boot_event_json(event: &BootEvent, total: usize) -> Value {
+pub(in crate::world) fn boot_event_json(event: &BootEvent, total: usize) -> Value {
     match event {
         BootEvent::Plan { rows } => json!({
             "event": "plan",

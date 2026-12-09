@@ -1,5 +1,6 @@
 //! Fork journey 1: cold and warm boot, the live seed, the pre-fork CHECKPOINT, and the fork itself.
 
+use super::live_lab::create_fork_branch;
 use super::*;
 
 pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
@@ -158,7 +159,7 @@ pub(super) fn phase(lab: &Lab) -> (PathBuf, PathBuf) {
         .modified()
         .expect("mtime");
 
-    lab.branch(&lab.project, "feat-auth");
+    create_fork_branch(&lab.project, "feat-auth");
     let fork_started = Instant::now();
     let fork = lab.run(&["fork", "feat-auth", "--json"]);
     let fork_reply = lab.json(&fork, "fork feat-auth");

@@ -4,6 +4,10 @@
 //! Real binary, real `__daemon` spawned by the verb, real `/var/tmp` scratch project, no mocks and
 //! no Btrfs lab: the verb only reads the Forkfile and the vault, so no world boots.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::SpawnExplained;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -57,8 +61,7 @@ impl Lab {
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("SSH_CONNECTION")
             .env_remove("SSH_TTY")
-            .output()
-            .expect("run slipfork")
+            .output_explained("run slipfork")
     }
 }
 

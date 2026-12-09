@@ -17,6 +17,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
@@ -31,7 +32,7 @@ pub struct RunRoot {
 }
 
 impl RunRoot {
-    /// A fresh `<prefix>-<pid>-<nanos>` directory under `scratch`, on whatever filesystem it is.
+    /// A fresh `<prefix>-<pid>-<nanos>-<seq>` directory under `scratch`, on whatever filesystem it is.
     /// Btrfs-only suites check Btrfs before calling this. The final component is made with
     /// `create_dir`, so an entry that already exists fails closed.
     pub fn create_at(scratch: PathBuf, prefix: &str) -> Self {
@@ -39,7 +40,13 @@ impl RunRoot {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         fs::create_dir_all(&scratch).expect("create the run root's parent");
-        let root = scratch.join(format!("{prefix}-{}-{nanos}", std::process::id()));
+        // A process-wide sequence keeps two runs in one clock tick apart; the pid keeps processes apart.
+        static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        let root = scratch.join(format!(
+            "{prefix}-{}-{nanos}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&root).expect("create the run root (it must not exist)");
         Self {
             root,

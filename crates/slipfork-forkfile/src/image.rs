@@ -23,8 +23,8 @@ impl Image {
 }
 
 /// Refuses every implicit `image <id>` whose `./<id>` is not a folder under `project`, one
-/// diagnostic per image on its id token. Only the root-aware compile calls this, so `fmt`,
-/// `features`, and the root-less `compile` never read the disk.
+/// diagnostic per image on its id token. Only `compile_in` calls this, so `fmt` and
+/// `compile_unrooted` never read the disk.
 pub(crate) fn refuse_missing_folders(doc: &Forkfile, project: &Path) -> Result<(), Diagnostics> {
     let mut images = Vec::new();
     for item in &doc.items.items {

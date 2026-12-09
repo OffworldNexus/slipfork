@@ -249,6 +249,27 @@ on mail {
 ## 7. Services, hooks and `@<tool>` prequels
 
 - **Hooks and `run`:** `service <id>` supports `before-start`, `pre-deploy`, `post-deploy`, `failed-deploy`, and `run:` / `run { ... }` (optional with an OCI `ENTRYPOINT`/`CMD`), expanding `$port` and `$env.KEY` without shell word-splitting.
+- **`failed-deploy`:** runs once after a failed boot, so cleanup or a breadcrumb never hides the real error. If it fails, it writes a stderr line in its own `failed-deploy` row, with no `[i/n]` counter because it is not a plan row: `failed-deploy hook <owner> failed (exit N): <first error line>`, then `next: slipfork logs -r <id>`. That row prints above the original `✗` error, which is still printed unchanged and still decides the exit code.
+
+  ```forkfile
+  image api ./api {
+    env {
+      APP_NAME = "billing-api"
+    }
+
+    service api {
+      port 8000
+      pre-deploy: uv run --no-sync alembic upgrade head
+      run: uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $port
+      failed-deploy: echo "deploy failed for $env.APP_NAME"
+    }
+  }
+  ```
+
+  - **Which hooks run:** when the failing step belongs to an image (its hooks, `@<tool>` prequels or services), every `failed-deploy` declared inside that image runs, image-level and service-level, in declaration order. A failing resource belongs to no image, so every declared `failed-deploy` runs.
+  - **When it never runs:** on success, on an invalid Forkfile, or when an image fails to build, because those stop before the deploy starts. A failure that is not a step failure, such as a graph cycle or a stamp write error, runs none.
+  - **Where it runs:** after in-flight steps settle and before `up` reports the failure, in the same rootfs, workdir and `$env.KEY`/`$port` expansion as the other hooks. Its output streams live as its own `failed-deploy` row.
+  - **Not part of the stamp:** editing a `failed-deploy` never moves the world epoch, so `before-start when changed(...)` and `pre-deploy` stamps and the paired warm fork stay valid. Like any `Forkfile` edit it does change the spec digest, so a running world reconciles on the next `up`. It never runs on a successful boot, so nothing it does is recorded.
 - **`on <expr>` inside command blocks:**
 
   ```forkfile
@@ -273,7 +294,7 @@ on mail {
 - **`before-start when changed(...)`:** hashes inputs against `.slipfork/` stamps, so an unchanged step skips in under 1 ms and the stamps travel into every fork.
 - **`@<tool>` auto-prequels:** `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go` and `@cargo` synthesize one deduplicated `(image, lockfile_dir)` install node.
 - **`@uv` writes the world's env, never the checkout:** the prequel syncs into `envs/<world>/<image>`, bound at `/opt/slipfork/venv`, and pods pin `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`, so they run the image's own Python. A `requires-python` the image cannot satisfy fails setup with one cause line plus `next:`.
-- **`@pnpm` / `@npm` / `@yarn` / `@bun` write the world's `node_modules`, never the checkout's:** in a `dev` world each install syncs into `envs/<world>/<image>.node[.<lockdir>]`, overmounted at the in-pod path of `<lockdir>/node_modules` in every pod of that image, so a pod's `pnpm install` never replaces the host's tree and no pod reads a host `node_modules`. The overmount covers every path the context shows (the overlaid `WORKDIR`, each whole-context `COPY`/`ADD` destination, and `/project`), so a pod reads and writes the world's tree wherever it looks. A host `pnpm install` is fine and is never read by a pod. The next `up` re-installs in the pods when `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml` (for example `allowBuilds`) or `.npmrc` changes, or when the env's install marker is missing. Pods pin their package-manager caches to the store-level `<store>/cache/node`, never their own `$HOME`. A non-`dev` world binds no checkout, so it gets no overmount.
+- **`@pnpm` / `@npm` / `@yarn` / `@bun` write the world's `node_modules`, never the checkout's:** in a `dev` world each install syncs into `envs/<world>/<image>.node[.<lockdir>]`, overmounted at the in-pod path of `<lockdir>/node_modules` in every pod of that image, so a pod's `pnpm install` never replaces the host's tree and no pod reads a host `node_modules`. The overmount covers every path the context shows (the overlaid `WORKDIR`, each whole-context `COPY`/`ADD` destination, and `/project`), so a pod reads and writes the world's tree wherever it looks. A nested whole-context destination, such as `COPY . /app/src` under `WORKDIR /app`, resolves to the context root: a pod path resolves through the longest overlay that holds it. A host `pnpm install` is fine and is never read by a pod. A dev world refuses an install whose lockfile directory is a workspace root (`pnpm-workspace.yaml` with `packages`, or a `package.json` `workspaces`) before anything runs, because each package's `node_modules` would sit beside the host's; the remedy is one lockfile per package or `-F -dev`. The next `up` re-installs in the pods when `pnpm-lock.yaml`, `package.json`, `pnpm-workspace.yaml` (for example `allowBuilds`) or `.npmrc` changes, or when the env's install marker is missing. Pods pin their package-manager caches to the store-level `<store>/cache/node`, never their own `$HOME`. A non-`dev` world binds no checkout, so it gets no overmount.
 - **`@<tool>` means "sync at boot":** the prequel marker belongs inside `on dev`, because it always synthesizes that deduplicated `uv sync` / `pnpm install` node — including dev dependencies. A hook treats `@<tool>` only as that boot-time prequel marker; the hook runner never rewrites it to a direct binary.
 - **Slipfork never rewrites `uv`:** `uv run` executes verbatim, so it syncs per `uv`'s own rules. A non-`dev` world should write `uv run --no-sync …` explicitly in `run:` and in `before-start`/`pre-deploy`/`post-deploy`/`failed-deploy`; `slipfork exec` is passed through untouched too.
 
