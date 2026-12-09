@@ -2,6 +2,8 @@
 //! its first destroyed subvolume) leaves its fork `deleting`: `ps` shows that one grey row with no
 //! services and no problem, `up` and `fork` refuse it with the `fork-deleting` code and the literal
 //! `next:` remedy, and `drop <fork>` or a second `gc` finishes it with nothing left behind.
+//! After a daemon crash (SIGKILL stops no world), `drop <fork>` ends the surviving supervisor and
+//! its whole process group, and leaves nothing behind, with or without a stale `stopped` row.
 //!
 //! Feature `live` only (`make live-test`, which provisions `SLIPFORK_TEST_ROOT` on a Btrfs mount).
 //! Every missing host capability FAILS CLOSED. The crash point is armed by `SLIPFORK_LAB_DROP_FAULT`,
@@ -27,16 +29,25 @@ mod live_lab;
 mod spawn;
 
 use std::fs;
-use std::path::Path;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::time::Duration;
 
-use dead_root::{Scratch, is_btrfs, run, run_with_env, runtime_of, stop_daemon, text};
+use dead_root::{
+    NOW, Scratch, is_btrfs, ledger, rows, run, run_with_env, runtime_of, stop_daemon, text,
+};
 use gc_fixtures::{SharedWorlds, project, scratch_base};
-use live_lab::mount_store_for;
+use live_lab::{mount_store_for, wait_until};
 use serde_json::Value;
+use slipfork_world::WorldState;
 
 /// The lab's crash point: the daemon aborts after its first destroyed subvolume.
 const CRASH: (&str, &str) = ("SLIPFORK_LAB_DROP_FAULT", "abort-after-subvolume");
+
+/// How long a crashed daemon or a dropped survivor's group may take before the journey fails.
+const SURVIVOR_GONE: Duration = Duration::from_secs(20);
 
 /// The `ps --json` row of the fork `name`, found through the nested `forks` tree.
 fn fork_row(root: &Path, cwd: &Path, name: &str) -> Option<Value> {
@@ -200,6 +211,136 @@ fn names_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Whether `pid` is a running process: a zombie has exited and released its locks, so it does not
+/// count. Same rule as `stop_daemon`.
+fn process_runs(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        !matches!(
+            stat.rsplit(')')
+                .next()
+                .and_then(|rest| rest.trim_start().chars().next()),
+            Some('Z' | 'X')
+        )
+    })
+}
+
+/// Crashes the daemon `run()` left on `scratch` with SIGKILL, the unclean death a real crash is.
+/// Unlike the typed `shutdown`, which stops every world, SIGKILL stops none: the supervisors are
+/// detached (`setsid`, no parent-death signal) and keep serving. The pid comes from a `ping`, read
+/// the way `stop_daemon` reads it, and the call waits (bounded, 20s) until that process is gone, so
+/// the state lock is released. The socket file is left stale on purpose: the next CLI verb spawns a
+/// fresh daemon, as `daemon_skew_live` proves for a killed daemon.
+fn crash_daemon(scratch: &Scratch) {
+    let socket = runtime_of(scratch.root()).join("daemon.sock");
+    let mut stream = UnixStream::connect(&socket).unwrap_or_else(|error| {
+        panic!(
+            "the crash needs a running daemon at `{}`: {error}\nnext: run a verb first, then crash it",
+            socket.display()
+        )
+    });
+    stream
+        .write_all(b"{\"v\":1,\"id\":\"crash-pid\",\"method\":\"ping\"}\n")
+        .expect("ping the daemon");
+    let mut line = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut line)
+        .expect("read the ping reply");
+    let pid = serde_json::from_str::<Value>(&line).expect("the ping reply is JSON")["ok"]["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .expect("the daemon reports its pid");
+    let signal = i32::try_from(pid).expect("a pid fits in i32");
+    // SAFETY: `kill(2)` on the daemon pid this test's own `ping` reply just named; no other process
+    // is signalled, and the wait below proves the daemon is gone.
+    unsafe {
+        libc::kill(signal, libc::SIGKILL);
+    }
+    assert!(
+        wait_until(|| !process_runs(pid), SURVIVOR_GONE),
+        "daemon {pid} of `{}` did not die 20s after SIGKILL",
+        scratch.root().display()
+    );
+}
+
+/// The pids of every live process whose process group is `pgid` (`/proc/<pid>/stat` field 5). A
+/// zombie has exited and does not count. A supervisor is its own group leader (`setsid`), so its
+/// group is its pid.
+fn group_members(pgid: u32) -> Vec<u32> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+            // `pid (comm) state ppid pgrp ...`: `comm` may hold spaces or parentheses, so the fields
+            // are read after the last `)`, where the state is first and the group fourth.
+            let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+            let state = fields.next()?;
+            let group: u32 = fields.nth(1)?.parse().ok()?;
+            (group == pgid && !matches!(state, "Z" | "X")).then_some(pid)
+        })
+        .collect()
+}
+
+/// The ledger id and the recorded supervisor pid of the fork world `forked` (`<fork>--<root>`).
+/// A fork whose supervisor is not recorded fails closed: the survivor journey needs one to adopt.
+fn recorded_supervisor(scratch: &Scratch, forked: &str) -> (i64, u32) {
+    let row = rows(&scratch.state())
+        .worlds
+        .into_iter()
+        .find(|row| row.world_name == forked)
+        .unwrap_or_else(|| panic!("`{forked}` keeps a ledger row"));
+    let pid = row
+        .supervisor_pid
+        .and_then(|pid| u32::try_from(pid).ok())
+        .unwrap_or_else(|| panic!("`{forked}` records its live supervisor pid"));
+    (row.id, pid)
+}
+
+/// The ledger's state, supervisor pid and pod root for the fork world `forked`, read from disk.
+fn ledger_view(scratch: &Scratch, forked: &str) -> (WorldState, Option<i64>, Option<PathBuf>) {
+    let row = rows(&scratch.state())
+        .worlds
+        .into_iter()
+        .find(|row| row.world_name == forked)
+        .unwrap_or_else(|| panic!("`{forked}` keeps a ledger row"));
+    (row.state, row.supervisor_pid, row.pods_dir)
+}
+
+/// After the daemon crashed, `supervisor` still leads its live process group: the fork's pods
+/// keep running, so the restarted daemon has a survivor that `drop` must end.
+fn assert_survives_crash(supervisor: u32, fork: &str) {
+    let members = group_members(supervisor);
+    assert!(
+        members.contains(&supervisor),
+        "the daemon's crash leaves the supervisor {supervisor} of `{fork}` serving its group: {members:?}"
+    );
+}
+
+/// Once `drop <fork>` has returned: the surviving supervisor and every process of its group are gone,
+/// the row is gone, and nothing of the fork is left on disk, in the ledger, or in the runtime.
+fn assert_survivor_dropped(
+    root: &Path,
+    cwd: &Path,
+    store: &Path,
+    fork: &str,
+    keep: &str,
+    supervisor: u32,
+) {
+    assert!(
+        wait_until(|| group_members(supervisor).is_empty(), SURVIVOR_GONE),
+        "drop ends the surviving supervisor {supervisor} of `{fork}` and its process group: still alive {:?}",
+        group_members(supervisor)
+    );
+    assert!(
+        fork_row(root, cwd, fork).is_none(),
+        "drop deleted the row of `{fork}`"
+    );
+    assert_nothing_left(root, cwd, store, fork, keep);
+}
+
 /// A drop or gc killed after its `deleting` mark leaves a row that never reads as running, refuses
 /// `up` and `fork`, and is finished by `drop <fork>` or by `gc`. The crash is the daemon's own abort
 /// after its first destroyed subvolume, armed by the lab's environment variable.
@@ -217,6 +358,7 @@ fn a_killed_delete_resumes_through_drop_and_gc() {
     let tag = scratch.world_name();
     let keep = format!("{tag}k");
     let (a, b, c) = (format!("{tag}a"), format!("{tag}b"), format!("{tag}c"));
+    let (d, e) = (format!("{tag}d"), format!("{tag}e"));
     // Declared after `scratch`, so it drops first: a failing assertion still reaps the daemon and
     // deletes the shared-store worlds this journey creates.
     let _shared = SharedWorlds {
@@ -227,6 +369,8 @@ fn a_killed_delete_resumes_through_drop_and_gc() {
             format!("{a}--{keep}"),
             format!("{b}--{keep}"),
             format!("{c}--{keep}"),
+            format!("{d}--{keep}"),
+            format!("{e}--{keep}"),
         ],
     };
     let keep_dir = root.join("work").join(&keep);
@@ -308,4 +452,72 @@ fn a_killed_delete_resumes_through_drop_and_gc() {
         "the second gc destroyed the world data"
     );
     assert_nothing_left(&root, &keep_dir, &store, &c, &keep);
+
+    // `d`: the daemon crashes while the fork's pods still run. SIGKILL leaves the supervisor serving,
+    // and the ledger still reads the row live with that pid. `drop <fork>` must end the supervisor,
+    // its whole process group, the pods, the row and the snapshots.
+    let up = run(&root, &keep_dir, &["up"]);
+    assert_eq!(up.status.code(), Some(0), "{}", text(&up));
+    let fork = run(&root, &keep_dir, &["fork", &d]);
+    assert_eq!(fork.status.code(), Some(0), "{}", text(&fork));
+    let (_, supervisor) = recorded_supervisor(&scratch, &format!("{d}--{keep}"));
+    crash_daemon(&scratch);
+    assert_survives_crash(supervisor, &d);
+    let (state, pid, _) = ledger_view(&scratch, &format!("{d}--{keep}"));
+    assert_eq!(
+        state,
+        WorldState::Live,
+        "the crash leaves the ledger row of `{d}` live"
+    );
+    assert_eq!(
+        pid,
+        Some(i64::from(supervisor)),
+        "the ledger row of `{d}` still names its supervisor"
+    );
+    // The first verb after the crash respawns the daemon, which converges and adopts the surviving
+    // `keep` world; nothing is booted a second time.
+    let dropped = run(&root, &keep_dir, &["drop", &d]);
+    assert_eq!(
+        dropped.status.code(),
+        Some(0),
+        "drop finishes `{d}` after the crash: {}",
+        text(&dropped)
+    );
+    assert_survivor_dropped(&root, &keep_dir, &store, &d, &keep, supervisor);
+
+    // `e`: the same survivor, but its ledger row is rewritten to a stale `stopped` (no pid, no pod
+    // root) while its supervisor still serves. The daemon is crashed first, so the row is written
+    // with no daemon holding the state lock, and the stale state is read back before any daemon runs.
+    let up = run(&root, &keep_dir, &["up"]);
+    assert_eq!(up.status.code(), Some(0), "{}", text(&up));
+    let fork = run(&root, &keep_dir, &["fork", &e]);
+    assert_eq!(fork.status.code(), Some(0), "{}", text(&fork));
+    let (row_id, supervisor) = recorded_supervisor(&scratch, &format!("{e}--{keep}"));
+    crash_daemon(&scratch);
+    {
+        // The daemon is dead, so `ledger` finds no socket to stop and opens the writer directly.
+        let writer = ledger(&scratch);
+        writer
+            .mark_stopped(row_id, NOW)
+            .expect("publish the stale stopped row over the live supervisor");
+    }
+    let (state, pid, pods) = ledger_view(&scratch, &format!("{e}--{keep}"));
+    assert_eq!(
+        state,
+        WorldState::Stopped,
+        "the stale row of `{e}` reads stopped"
+    );
+    assert_eq!(pid, None, "the stale row of `{e}` forgets its supervisor");
+    assert_eq!(pods, None, "the stale row of `{e}` forgets its pod root");
+    assert_survives_crash(supervisor, &e);
+    // The first verb after the crash respawns the daemon, which converges and adopts the surviving
+    // `keep` world; nothing is booted a second time.
+    let dropped = run(&root, &keep_dir, &["drop", &e]);
+    assert_eq!(
+        dropped.status.code(),
+        Some(0),
+        "drop finishes `{e}` under the stale stopped row: {}",
+        text(&dropped)
+    );
+    assert_survivor_dropped(&root, &keep_dir, &store, &e, &keep, supervisor);
 }
