@@ -7,6 +7,9 @@
 //! request must carry the minted bearer token; the credential never appears in any stream, the
 //! build report, or the sealed rootfs. A non-Btrfs host or a missing `crun` FAILS CLOSED.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;

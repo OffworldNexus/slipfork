@@ -2,6 +2,10 @@
 //! the way git finds `.git`: the real `slipfork` binary, real folders under `/var/tmp`, and no
 //! daemon. Every refusal happens before a daemon is contacted, so nothing here is mocked.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -59,9 +63,7 @@ impl Lab {
         if no_color {
             command.env("NO_COLOR", "1");
         }
-        command
-            .output()
-            .expect("the slipfork binary must be runnable")
+        command.output_explained(SLIPFORK_HINT)
     }
 }
 

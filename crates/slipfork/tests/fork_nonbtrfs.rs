@@ -4,6 +4,10 @@
 //! booted. `fork` refuses with `no-world` before touching the checkout, and `drop` refuses with
 //! `no-fork` for a fork this world has never created. No engine is faked and no world is booted.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -33,8 +37,7 @@ fn run(root: &Path, args: &[&str]) -> Output {
         .env("TERM", "dumb")
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 fn shutdown(root: &Path) {

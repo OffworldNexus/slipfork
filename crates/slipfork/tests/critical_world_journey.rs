@@ -7,6 +7,10 @@
 //! leaves the world running, `restart`/`down`, and zero leaked containers, processes, or run
 //! subvolumes. Every missing host capability FAILS CLOSED with a remedy instead of skipping.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::cell::RefCell;
 use std::fs;
 use std::fs::{File, OpenOptions};
@@ -315,8 +319,7 @@ impl Journey {
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", self.run.join("state"))
             .env("XDG_DATA_HOME", &self.data_home)
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     }
 
     /// Runs one verb with `key` set (or removed) in the host environment, as the operator's shell.
@@ -339,9 +342,7 @@ impl Journey {
             Some(value) => command.env(key, value),
             None => command.env_remove(key),
         };
-        command
-            .output()
-            .expect("the slipfork binary must be runnable")
+        command.output_explained(SLIPFORK_HINT)
     }
 
     /// Runs one verb with a piped stdin, as a script would.
@@ -356,8 +357,7 @@ impl Journey {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .expect("the slipfork binary must be runnable");
+            .spawn_explained(SLIPFORK_HINT);
         child
             .stdin
             .as_mut()
@@ -385,8 +385,7 @@ impl Journey {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .expect("the slipfork binary must be runnable");
+            .spawn_explained(SLIPFORK_HINT);
         {
             let stdout = child.stdout.take().expect("piped stdout");
             let mut reader = BufReader::new(stdout);
@@ -502,7 +501,7 @@ impl Pty {
                 }
                 Ok(())
             });
-            let child = command.spawn().expect("spawn slipfork on the harness PTY");
+            let child = command.spawn_explained("spawn slipfork on the harness PTY");
             Self {
                 master,
                 slave,
@@ -3889,8 +3888,7 @@ fn help_lists_the_daily_verbs() {
     let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("--help")
         .env("NO_COLOR", "1")
-        .output()
-        .expect("help runs");
+        .output_explained("help runs");
     let help = stdout(&output);
     for verb in ["up", "down", "restart"] {
         assert!(

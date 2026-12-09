@@ -6,6 +6,10 @@
 //! file, and a missing file — each with exactly one `next:` remedy. The lab is opt-in and fails
 //! closed without `SLIPFORK_TEST_ROOT`, a Btrfs mount, `btrfs`, and `crun`.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -111,8 +115,7 @@ fn run(project: &Path, env: &LabEnv, args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("the slipfork binary must run");
+        .spawn_explained(SLIPFORK_HINT);
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let out = std::thread::spawn(move || {

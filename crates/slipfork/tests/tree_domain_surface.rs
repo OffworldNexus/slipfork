@@ -4,6 +4,10 @@
 //! service domain, two S3 bucket domains, a `support` group, and one flat fork. Every row must
 //! stay aligned, carry no port or age, and style only through the named palette roles.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -246,8 +250,7 @@ fn a_piped_status_emits_no_escape_bytes() {
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env_remove("NO_COLOR")
         .env("TERM", "xterm-256color")
-        .output()
-        .expect("the slipfork binary must run");
+        .output_explained(SLIPFORK_HINT);
     let stdout = String::from_utf8(output.stdout).expect("status is UTF-8");
     assert_eq!(stdout, "○ No worlds running\n");
     assert!(!stdout.contains(ESCAPE), "a pipe must never carry ANSI");

@@ -2,6 +2,7 @@
 //! `slipfork` binary, and real ledger rows on disk. Nothing here is a mock.
 #![allow(dead_code)]
 
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -159,8 +160,7 @@ pub fn run(root: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("XDG_RUNTIME_DIR", runtime_of(root))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("XDG_DATA_HOME", root.join("data"))
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 pub fn text(output: &Output) -> String {

@@ -10,6 +10,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -130,9 +134,7 @@ impl Run {
     }
 
     fn slipfork_in(&self, dir: &Path, args: &[&str]) -> Output {
-        self.command_in(dir, args)
-            .output()
-            .expect("the slipfork binary must be runnable")
+        self.command_in(dir, args).output_explained(SLIPFORK_HINT)
     }
 
     fn spawn_in(&self, dir: &Path, args: &[&str]) -> Child {
@@ -140,8 +142,7 @@ impl Run {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .expect("the slipfork binary must be runnable")
+            .spawn_explained(SLIPFORK_HINT)
     }
 
     fn command_in(&self, dir: &Path, args: &[&str]) -> Command {

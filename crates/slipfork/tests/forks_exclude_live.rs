@@ -8,6 +8,10 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -78,8 +82,7 @@ impl Run {
             .env("XDG_RUNTIME_DIR", &self.runtime)
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_DATA_HOME", &self.data_home)
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     }
 
     /// `git status --porcelain` of the project, as git prints it.

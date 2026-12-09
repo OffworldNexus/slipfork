@@ -1,6 +1,9 @@
 //! Status surface: stopped forks, honest problems, and the down-root tree.
 #![recursion_limit = "256"]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/status_surface.rs"]
 mod support;
 use support::*;

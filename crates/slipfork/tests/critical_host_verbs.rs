@@ -3,6 +3,10 @@
 //! Real `0600` vault under an injected state directory, real `/var/tmp` executables — no mocks
 //! anywhere.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::SpawnExplained;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -75,7 +79,7 @@ impl Lab {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("run slipfork")
+        self.command(args).output_explained("run slipfork")
     }
 
     fn run_with_stdin(&self, args: &[&str], stdin: &str) -> Output {
@@ -84,8 +88,7 @@ impl Lab {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn slipfork");
+            .spawn_explained("spawn slipfork");
         child
             .stdin
             .take()
@@ -220,8 +223,7 @@ fn open_prints_the_url_when_headless_and_runs_a_real_opener_when_displayed() {
     let headless = lab
         .command(&["open"])
         .env("SSH_TTY", "/dev/pts/0")
-        .output()
-        .expect("headless open");
+        .output_explained("headless open");
     assert!(headless.status.success(), "{}", text(&headless));
     assert!(
         text(&headless).contains("http://project.localhost"),
@@ -246,8 +248,7 @@ fn open_prints_the_url_when_headless_and_runs_a_real_opener_when_displayed() {
         .command(&["open"])
         .env("DISPLAY", ":0")
         .env("PATH", &bin)
-        .output()
-        .expect("displayed open");
+        .output_explained("displayed open");
     assert!(displayed.status.success(), "{}", text(&displayed));
     assert_eq!(
         fs::read_to_string(&log).expect("opener ran"),

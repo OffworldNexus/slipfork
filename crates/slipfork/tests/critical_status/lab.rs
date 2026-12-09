@@ -3,6 +3,7 @@
 
 use super::live_lab::RunRoot;
 use super::*;
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 
 /// Isolated daemon runtime (`tmpfs`, short `< 107`-byte `AF_UNIX` path) and state directory
 /// (`SLIPFORK_TEST_ROOT` disk) so the suite never shares `~/.local/state/slipfork/worlds.json`
@@ -139,8 +140,7 @@ pub(super) fn run(project: &Path, env: &LabEnv, args: &[&str]) -> Output {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("the slipfork binary must run");
+        .spawn_explained(SLIPFORK_HINT);
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let out = std::thread::spawn(move || {

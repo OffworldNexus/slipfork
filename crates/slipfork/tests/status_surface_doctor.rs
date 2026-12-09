@@ -1,8 +1,12 @@
 //! Status surface: the `doctor` rows and the real-PTY plain output.
 #![recursion_limit = "256"]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/status_surface.rs"]
 mod support;
+use crate::spawn::SpawnExplained;
 use support::*;
 
 use std::fs;
@@ -36,8 +40,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("NO_COLOR", "1")
-        .output()
-        .expect("doctor must run");
+        .output_explained("doctor must run");
     let stdout = String::from_utf8(output.stdout).expect("doctor is UTF-8");
     assert_eq!(row_count(&stdout), 4, "{stdout}");
     assert_eq!(output.status.code(), Some(1), "{stdout}");
@@ -64,8 +67,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("HOME", root.join("home"))
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .output()
-        .expect("doctor --json must run");
+        .output_explained("doctor --json must run");
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("doctor --json parses");
     assert_eq!(parsed["ready"], false);
     let checks = parsed["checks"].as_array().expect("checks is an array");
@@ -89,8 +91,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("NO_COLOR", "1")
-        .output()
-        .expect("doctor must run");
+        .output_explained("doctor must run");
     let stdout = String::from_utf8(ready.stdout).expect("doctor is UTF-8");
     assert_eq!(row_count(&stdout), 4, "{stdout}");
     let ready_line = stdout.starts_with("✓ Ready");

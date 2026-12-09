@@ -18,6 +18,8 @@
 #[allow(dead_code)]
 #[path = "support/lab_daemons.rs"]
 mod lab_daemons;
+#[path = "support/spawn.rs"]
+mod spawn;
 
 #[allow(dead_code)]
 #[path = "support/ingress_probe.rs"]

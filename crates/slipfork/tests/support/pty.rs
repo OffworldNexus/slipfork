@@ -12,14 +12,14 @@ pub use self::vt::Screen;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::spawn::SpawnExplained;
 
 /// The lab terminal is 120 columns so a full panel line never wraps.
 pub const COLS: u16 = 120;
@@ -85,67 +85,6 @@ pub fn run_typing(command: Command, typing: Typing<'_>) -> PtyRun {
     drive(command, None, None, Some(typing))
 }
 
-/// Panics with every fact that tells a refused spawn apart. `NotFound` is either a missing
-/// executable or a working directory `chdir` cannot enter, and `spawn` reports both the same way;
-/// any other error keeps its own text. `hint` names the remedy for this call site. Every spawn in
-/// the ANSI matrix funnels here.
-pub fn explain_spawn(command: &Command, error: &std::io::Error, hint: &str) -> ! {
-    let exe = Path::new(command.get_program());
-    if error.kind() != std::io::ErrorKind::NotFound {
-        panic!("cannot spawn {}: {error:?}\n  hint: {hint}", exe.display());
-    }
-    let cwd = command.get_current_dir().map_or_else(
-        || std::env::current_dir().unwrap_or_default(),
-        Path::to_path_buf,
-    );
-    // A bare name (`script`) is resolved through PATH; its cwd-relative facts would describe the
-    // wrong file, so they are only gathered for a path-qualified executable.
-    let facts = match exe.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        None => "exe: bare name, PATH lookup not checked (exists()/metadata skipped)".to_string(),
-        Some(parent) => {
-            let entry = match fs::symlink_metadata(exe) {
-                Ok(meta) => format!(
-                    "len={} mode={:o} nlink={} ino={} mtime={}",
-                    meta.len(),
-                    meta.mode(),
-                    meta.nlink(),
-                    meta.ino(),
-                    meta.mtime()
-                ),
-                Err(why) => format!("absent ({why})"),
-            };
-            let listing = match fs::read_dir(parent) {
-                Ok(entries) => format!(
-                    "{} read_dir ok, {} entries",
-                    parent.display(),
-                    entries.count()
-                ),
-                Err(why) => format!("{} read_dir err: {why}", parent.display()),
-            };
-            format!(
-                "exe.exists()={} read_link={:?}\n  exe: {entry}\n  exe parent: {listing}",
-                exe.exists(),
-                fs::read_link(exe)
-            )
-        }
-    };
-    let loadavg = fs::read_to_string("/proc/loadavg").map_or_else(
-        |why| format!("unreadable ({why})"),
-        |text| {
-            text.split_whitespace()
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" ")
-        },
-    );
-    panic!(
-        "cannot spawn {}: {error:?}\n  cwd: {} is_dir={}\n  {facts}\n  loadavg: {loadavg}\n  hint: {hint}",
-        exe.display(),
-        cwd.display(),
-        cwd.is_dir(),
-    );
-}
-
 /// The one PTY driver behind [`run`] and [`run_typing`].
 fn drive(
     mut command: Command,
@@ -196,13 +135,8 @@ fn drive(
             Ok(())
         });
     }
-    let mut child = command.spawn().unwrap_or_else(|error| {
-        explain_spawn(
-            &command,
-            &error,
-            "the PTY child's executable or working directory is missing",
-        )
-    });
+    let mut child =
+        command.spawn_explained("the PTY child's executable or working directory is missing");
     // `Command` still owns the parent's three slave descriptors; until it is dropped the master
     // never sees EOF, so closing them here is what lets the reader finish.
     drop(command);

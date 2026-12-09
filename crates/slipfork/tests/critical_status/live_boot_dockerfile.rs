@@ -1,6 +1,7 @@
 //! Journey 4: a multi-step Dockerfile streams one live row per instruction.
 
 use super::*;
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 
 pub(super) fn phase(project: &Path, env: &LabEnv) {
     // 6. A real multi-step Dockerfile streams one row per instruction as it happens; the failing
@@ -27,8 +28,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("the slipfork binary must run");
+        .spawn_explained(SLIPFORK_HINT);
     let pipe = child.stdout.take().expect("piped stdout");
     let sink = Arc::clone(&arrived);
     let reader = std::thread::spawn(move || {

@@ -1,6 +1,9 @@
 //! Status surface: boot rows, the live boot pane, and the mountinfo parser.
 #![recursion_limit = "256"]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/status_surface.rs"]
 mod support;
 use support::*;

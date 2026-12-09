@@ -1,8 +1,12 @@
 //! Status surface: the offline ledger reader, ports and ages, the empty state, and the ANSI matrix.
 #![recursion_limit = "256"]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/status_surface.rs"]
 mod support;
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use support::*;
 
 use std::fs;
@@ -276,7 +280,7 @@ fn json_and_non_tty_matrix_emits_zero_ansi() {
         for (key, value) in envs {
             command.env(key, value);
         }
-        let output = command.output().expect("the slipfork binary must run");
+        let output = command.output_explained(SLIPFORK_HINT);
         assert!(
             !String::from_utf8_lossy(&output.stdout).contains(ANSI),
             "{args:?} with {envs:?} emitted ANSI"

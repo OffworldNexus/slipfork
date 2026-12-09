@@ -7,6 +7,7 @@
 #[allow(clippy::duplicate_mod)]
 mod live_lab;
 
+use crate::spawn::SpawnExplained;
 use live_lab::unescape_mountinfo;
 pub use live_lab::{RunRoot, wait_until};
 
@@ -165,8 +166,7 @@ pub fn spawn_as(exe: &Path, project: &Path, env: &LabEnv, args: &[&str]) -> CliR
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("the installed slipfork binary must run");
+        .spawn_explained("the installed slipfork binary must run");
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     CliRun {

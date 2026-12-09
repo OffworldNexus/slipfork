@@ -1,4 +1,7 @@
 //! One real daemon over a socket: typed builds, refusals, broken pipe, and a moving tag.
+#[path = "../support/spawn.rs"]
+mod spawn;
+
 mod build;
 mod common;
 mod pull;

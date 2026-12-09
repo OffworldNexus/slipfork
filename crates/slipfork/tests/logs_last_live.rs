@@ -11,6 +11,9 @@
 
 #![cfg(feature = "live")]
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
@@ -19,6 +22,7 @@ mod lab_daemons;
 #[allow(dead_code)]
 mod live_lab;
 
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use live_lab::{
     btrfs_scratch, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr, stdout,
 };
@@ -108,8 +112,7 @@ impl Lab {
         self.command(Path::new(env!("CARGO_BIN_EXE_slipfork")))
             .args(args)
             .stdin(Stdio::null())
-            .output()
-            .expect("the slipfork binary must be runnable")
+            .output_explained(SLIPFORK_HINT)
     }
 
     fn marker(&self) -> PathBuf {
@@ -201,8 +204,7 @@ fn last_tails_history_and_follow_defaults_to_twenty() {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn the followed stream");
+        .spawn_explained("spawn the followed stream");
     std::thread::sleep(Duration::from_secs(2));
     fs::write(lab.marker(), b"go\n").expect("release the live lines");
     std::thread::sleep(Duration::from_secs(2));
@@ -240,8 +242,7 @@ fn last_tails_history_and_follow_defaults_to_twenty() {
             ),
         ])
         .stdin(Stdio::null())
-        .output()
-        .expect("run the piped viewer");
+        .output_explained("run the piped viewer");
     assert!(
         piped.status.success(),
         "`logs --last 25 | head` must stay quiet:\n{}\n{}",

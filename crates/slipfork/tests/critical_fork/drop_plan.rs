@@ -1,6 +1,7 @@
 //! `drop` prints one two-row plan, and its JSON mirrors the plan.
 
 use super::*;
+use crate::spawn::SpawnExplained;
 
 pub(super) fn body() {
     let _guard = LAB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -135,8 +136,7 @@ pub(super) fn body() {
         .env("XDG_RUNTIME_DIR", &dead)
         .env("XDG_STATE_HOME", &lab.state_home)
         .env("TERM", "dumb")
-        .output()
-        .expect("run slipfork drop without a control plane");
+        .output_explained("run slipfork drop without a control plane");
     assert_eq!(
         unreachable_control_plane.status.code(),
         Some(1),

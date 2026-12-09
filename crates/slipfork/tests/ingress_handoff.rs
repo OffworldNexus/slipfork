@@ -3,6 +3,10 @@
 //! The descriptor handoff itself is proven by the protected `critical_daemon.rs` journey,
 //! which forwards real loopback connections through a live daemon socket.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
+use crate::spawn::SpawnExplained;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -27,8 +31,7 @@ fn unknown_arguments_fail_with_exactly_one_error_and_next_line() {
     let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .args(["__ingress", "--bogus"])
         .env("XDG_RUNTIME_DIR", &root)
-        .output()
-        .expect("run the ingress usage check");
+        .output_explained("run the ingress usage check");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     let lines: Vec<&str> = stderr.lines().collect();

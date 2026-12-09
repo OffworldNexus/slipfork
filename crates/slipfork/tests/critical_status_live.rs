@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/pty.rs"]
 mod pty;
+#[path = "support/spawn.rs"]
+mod spawn;
 
 // This suite only needs `stop`; `assert_none_left` and `StopOnDrop` serve the other live suites.
 #[allow(dead_code)]

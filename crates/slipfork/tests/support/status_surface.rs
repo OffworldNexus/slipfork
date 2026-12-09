@@ -2,6 +2,7 @@
 //! and the `doctor` probes. Nothing here mocks: every helper runs real code or real processes.
 #![allow(dead_code)]
 
+use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -64,8 +65,7 @@ pub fn isolated_in(root: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_STATE_HOME", root.join("state"))
         .env("NO_COLOR", "1")
-        .output()
-        .expect("the slipfork binary must be runnable")
+        .output_explained(SLIPFORK_HINT)
 }
 
 pub fn reply(value: Value) -> slipfork::ps::PsReply {

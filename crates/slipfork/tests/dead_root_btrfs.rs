@@ -7,6 +7,9 @@
 //! The store is `<scratch>/store`, never the host's mount-derived store, and the world name is
 //! unique to the scratch root.
 
+#[path = "support/spawn.rs"]
+mod spawn;
+
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
 mod daemon_reap;
