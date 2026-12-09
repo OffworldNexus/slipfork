@@ -120,6 +120,11 @@ impl WorldRuntime {
             &features,
         );
         dev_mounts.preflight()?;
+        // A dev world overmounts one `node_modules` per install. A workspace root's packages keep theirs
+        // beside the host's, which no overmount covers, so `up` refuses it before any pod exists (#229).
+        if features.contains("dev") {
+            nodes::refuse_workspace_installs(project, &nodes::node_install_dirs(&plan.steps))?;
+        }
         // The Dockerfile owner answers each image's final-stage `USER`: the same answer the build's
         // `RUN` identity resolves. An unresolvable one fails its own step and never boots as root.
         let identities = ImageIdentities::load(

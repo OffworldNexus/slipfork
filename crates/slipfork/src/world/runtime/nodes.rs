@@ -94,6 +94,41 @@ pub(super) fn node_install_dirs(steps: &[BootStep]) -> Vec<(String, String)> {
     pairs
 }
 
+/// Refuses a dev world whose node install sits in a workspace root (#229). Each package of a workspace
+/// keeps its own `node_modules` beside the host's, and no overmount covers those, so a pod would read
+/// and write the host's tree through them. Only the lockdirs' manifests are read, before anything runs.
+pub(super) fn refuse_workspace_installs(
+    project: &Path,
+    dirs: &[(String, String)],
+) -> Result<(), String> {
+    for (_, lockdir) in dirs {
+        let dir = project.join(lockdir);
+        let pnpm = read_manifest(&dir.join("pnpm-workspace.yaml"))?;
+        let package = read_manifest(&dir.join("package.json"))?;
+        if let Some(file) =
+            slipfork_forkfile::declared_workspace(pnpm.as_deref(), package.as_deref())
+        {
+            return Err(format!(
+                "node install in `{lockdir}` is a workspace (`{}` declares its packages), so its per-package `node_modules` would be shared with the host checkout\nnext: keep each package in its own lockfile directory with no workspace file, or run with `-F -dev`",
+                Path::new(lockdir).join(file).display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The text of a manifest beside a lockfile, `None` when the file is absent.
+fn read_manifest(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!(
+            "read `{}`: {error}\nnext: make the manifest readable, then run `slipfork up`",
+            path.display()
+        )),
+    }
+}
+
 /// The `NODE_POD_ENV` entries a node pod pins, owner-set so no `Forkfile` `env` entry overrides them.
 pub(super) fn node_pod_env() -> Vec<PodEnv> {
     NODE_POD_ENV
