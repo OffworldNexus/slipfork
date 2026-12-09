@@ -195,7 +195,7 @@ fn a_forty_character_fork_name_never_shears() {
 
 #[test]
 fn scoping_the_project_root_keeps_the_three_deep_tree_once() {
-    let root = scratch("scope-lineage");
+    let root = host_scratch("status-scope-lineage", &[]);
     let demo = root.join("demo");
     let forks = demo.join(".forks");
     for path in [
@@ -265,7 +265,10 @@ fn scoping_the_project_root_keeps_the_three_deep_tree_once() {
         "one fork only: {inside:?}"
     );
     assert_eq!(inside.worlds[0].fork.as_deref(), Some("salut"));
-    let text = status::render(&scoped, &Options::new(false).with_home(Some(root.clone())));
+    let text = status::render(
+        &scoped,
+        &Options::new(false).with_home(Some(root.to_path_buf())),
+    );
     let headers = |name: &str| {
         text.lines()
             .filter(|line| {
@@ -276,7 +279,6 @@ fn scoping_the_project_root_keeps_the_three_deep_tree_once() {
     for name in ["bonjour", "salut", "merci"] {
         assert_eq!(headers(name), 1, "{name} renders exactly once: {text}");
     }
-    fs::remove_dir_all(&root).expect("remove the scratch lab");
 }
 
 #[test]

@@ -175,17 +175,6 @@ impl ForkLab {
             .unwrap_or_else(|| panic!("{label} emitted no JSON"))
     }
 
-    /// Creates `name` in `project`'s repository so a nested `fork` has a branch to switch to.
-    pub(super) fn branch(&self, project: &Path, name: &str) {
-        let status = Command::new(require_tool("git"))
-            .arg("-C")
-            .arg(project)
-            .args(["branch", "-f", name])
-            .status()
-            .expect("create the fork branch");
-        assert!(status.success(), "git branch {name} failed");
-    }
-
     /// Stops the lab daemon so the ledger writer is released for a raw mutation.
     pub(super) fn shutdown_daemon(&self) {
         if let Ok(mut stream) = UnixStream::connect(self.runtime.join("daemon.sock")) {

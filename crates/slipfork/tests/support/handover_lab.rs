@@ -7,7 +7,6 @@
 #[allow(clippy::duplicate_mod)]
 mod live_lab;
 
-use live_lab::unescape_mountinfo;
 pub use live_lab::{RunRoot, wait_until};
 
 use std::fs::{self, FileTimes, OpenOptions};
@@ -20,9 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::lab_daemons::LabDaemons;
-use slipfork_world::{
-    BtrfsEngine, Dirtiness, STORE_DIR, StoreLayout, WorldEngine, WorldName, is_btrfs_path,
-};
+use slipfork_world::{BtrfsEngine, Dirtiness, StoreLayout, WorldEngine, WorldName, is_btrfs_path};
 
 /// Longest any CLI invocation may take before the harness kills it.
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(240);
@@ -73,30 +70,6 @@ pub fn test_root() -> PathBuf {
         root.display()
     );
     root
-}
-
-/// The store directory of the deepest mount that holds `path`, as the shipped CLI derives it.
-pub fn store_for(path: &Path) -> PathBuf {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mountinfo = fs::read_to_string("/proc/self/mountinfo").expect("read /proc/self/mountinfo");
-    let mut best: Option<(PathBuf, usize)> = None;
-    for line in mountinfo.lines() {
-        let Some((head, _)) = line.split_once(" - ") else {
-            continue;
-        };
-        let Some(raw) = head.split_ascii_whitespace().nth(4) else {
-            continue;
-        };
-        let mount = unescape_mountinfo(raw);
-        if canonical.starts_with(&mount) {
-            let depth = mount.components().count();
-            if best.as_ref().is_none_or(|(_, prev)| depth >= *prev) {
-                best = Some((mount, depth));
-            }
-        }
-    }
-    best.map_or_else(|| PathBuf::from("/"), |(mount, _)| mount)
-        .join(STORE_DIR)
 }
 
 /// A `{pid}-{nanos:x}` suffix so two runs never share a project, world, or install path.

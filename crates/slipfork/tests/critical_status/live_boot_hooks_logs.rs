@@ -237,7 +237,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
         "follower `up` failed: {}",
         String::from_utf8_lossy(&up.stderr)
     );
-    wait_until(
+    wait_until_or_panic(
         "the follower to replay the next boot",
         Duration::from_secs(60),
         || {
@@ -268,7 +268,7 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
 
     let stopped = run(project, env, &["down"]);
     assert!(stopped.status.success(), "{stopped:?}");
-    wait_until(
+    wait_until_or_panic(
         "every world to report stopped",
         Duration::from_secs(60),
         || {

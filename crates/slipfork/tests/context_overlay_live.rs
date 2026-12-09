@@ -17,8 +17,8 @@ use std::process::{Command, Output};
 
 use lab_daemons::{LabDaemons, StopOnDrop};
 use live_lab::{
-    expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir, require_tool, stderr,
-    stdout,
+    assert_ready_when, expected_store_root, init_git, live_run_root, require_tmpfs_runtime_dir,
+    require_tool, stderr, stdout,
 };
 use slipfork_forkfile::node_env_name;
 use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine, WorldName};
@@ -155,15 +155,6 @@ fn host_pnpm(pnpm: &Path, dir: &Path, args: &[&str]) -> Output {
     output
 }
 
-fn assert_ready(up: &Output, when: &str) {
-    assert!(
-        up.status.success() && stdout(up).contains("Ready"),
-        "`slipfork up` {when} must reach Ready:\n{}{}",
-        stdout(up),
-        stderr(up)
-    );
-}
-
 /// The entries of `/project` as one pod of `image` sees it.
 fn project_entries(run: &Run, image: &str) -> Vec<String> {
     let output = run.slipfork(&["exec", image, "--", "sh", "-c", "ls -a /project"]);
@@ -231,7 +222,7 @@ fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
     let venv_inode = fs::metadata(&venv).expect("stat .venv").ino();
 
     let up = run.slipfork(&["up"]);
-    assert_ready(&up, "with two subfolder contexts");
+    assert_ready_when(&up, "with two subfolder contexts");
 
     // Each pod's `/project` is its own context, not the whole checkout.
     let api_entries = project_entries(&run, API);

@@ -14,33 +14,25 @@ mod reference_control;
 
 use lab_daemons::LabDaemons;
 
+#[path = "support/live_lab.rs"]
+#[allow(dead_code)]
+mod live_lab;
+use live_lab::host_scratch;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use reference_control::ReferenceWorldControl;
 use slipfork_world::{
     ForkLedger, ForkName, ForkRequest, LiveFork, PodStatus, RootRequest, StatePaths, WorldName,
 };
-
-fn scratch(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    let root = PathBuf::from("/var/tmp").join(format!(
-        "slipfork-daemon-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&root).expect("create /var/tmp scratch directory");
-    root
-}
 
 /// The canonical `Lease` JSON: a zero head is the lowercase hex digest, never a byte array.
 fn seed_lease(world: &str, origin: &str) -> Vec<u8> {
@@ -237,8 +229,8 @@ fn flattened(worlds: &[serde_json::Value], out: &mut Vec<serde_json::Value>) {
 
 #[test]
 fn daemon_control_plane_and_status_tree_lifecycle() {
-    let runtime = scratch("rt");
-    let state = scratch("state");
+    let runtime = host_scratch("daemon-rt", &[]);
+    let state = host_scratch("daemon-state", &[]);
     let socket = runtime.join("daemon.sock");
     let state_root = state.join("slipfork");
     fs::create_dir_all(&state_root).expect("create the state directory");
@@ -360,7 +352,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
             root_id: kept.id,
             parent_id: kept.id,
             name: ForkName::parse("bonjour").expect("valid fork name"),
-            runtime_dir: runtime.clone(),
+            runtime_dir: runtime.to_path_buf(),
             branch: String::new(),
             now_ms: 1_700_000_000_000,
         })
@@ -370,7 +362,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
             root_id: kept.id,
             parent_id: temporary_parent.world_id,
             name: ForkName::parse("merci").expect("valid fork name"),
-            runtime_dir: runtime.clone(),
+            runtime_dir: runtime.to_path_buf(),
             branch: String::new(),
             now_ms: 1_700_000_000_000,
         })
@@ -909,6 +901,4 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     );
 
     drop(control);
-    let _ = fs::remove_dir_all(&runtime);
-    let _ = fs::remove_dir_all(&state);
 }
