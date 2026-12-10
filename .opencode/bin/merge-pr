@@ -5,15 +5,21 @@
 # this script instead, so the merge conditions live in code, not in a prompt:
 #   - open, not a draft, base `develop`, head not `release/*` (release PRs: the owner merges and tags)
 #   - GitHub reports it MERGEABLE (no conflicts)
-#   - at least one check ran, none failed, none still pending
 #   - no "changes requested" review
+#   - develop's latest completed CI run did not fail, cancel or time out
+#   - the PR and origin/develop did not both change a file since their merge base: git merges edits
+#     to different hunks of one file cleanly, yet together they can break develop (#254 and #256)
+#   - at least one check ran, none failed, none still pending
+# Overrides, for the conductor's fix PR only: MERGE_PR_ALLOW_RED=1 merges into a red develop, and a
+# head named `fix-develop*` is exempt from the red-develop check for the same reason.
 # Prints one line saying why it merged or refused; exit 0 merged, 1 refused, 2 usage error.
 set -euo pipefail
 
 repo="OffworldNexus/slipfork"
+ci_workflow="CI"
 pr="${1:-}"
 if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
-  echo "usage: .opencode/bin/merge-pr <pr-number>" >&2
+  echo "usage: .opencode/bin/merge-pr <pr-number>  (env MERGE_PR_ALLOW_RED=1 for a fix PR)" >&2
   exit 2
 fi
 
@@ -22,13 +28,13 @@ refuse() {
   exit 1
 }
 
-fields='state,isDraft,baseRefName,headRefName,mergeable,reviewDecision'
+fields='state,isDraft,baseRefName,headRefName,mergeable,reviewDecision,headRefOid'
 # Right after develop moves GitHub reports mergeable=UNKNOWN while it recomputes: wait for it.
 for attempt in 1 2 3 4 5 6; do
   info=$(gh pr view "$pr" -R "$repo" 2>/dev/null --json "$fields" \
-    --jq '[.state, .isDraft, .baseRefName, .headRefName, .mergeable, (if (.reviewDecision // "") == "" then "NONE" else .reviewDecision end)] | @tsv') \
+    --jq '[.state, .isDraft, .baseRefName, .headRefName, .mergeable, (if (.reviewDecision // "") == "" then "NONE" else .reviewDecision end), .headRefOid] | @tsv') \
     || refuse "gh pr view failed"
-  IFS=$'\t' read -r state draft base head mergeable review <<<"$info"
+  IFS=$'\t' read -r state draft base head mergeable review sha <<<"$info"
   [[ "$mergeable" == "UNKNOWN" ]] || break
   sleep 5
 done
@@ -39,6 +45,36 @@ done
 [[ "$head" != release/* ]] || refuse "release PR: the owner merges it and tags the release"
 [[ "$mergeable" == "MERGEABLE" ]] || refuse "mergeable=$mergeable (conflicts or not computed yet: merge origin/develop into the branch)"
 [[ "$review" != "CHANGES_REQUESTED" ]] || refuse "the owner requested changes"
+
+# Nothing lands on a red develop. Only completed runs count: an in-progress run ahead of them is ignored.
+if [[ "${MERGE_PR_ALLOW_RED:-0}" != "1" && "$head" != fix-develop* ]]; then
+  develop_ci=$(gh run list -R "$repo" --branch develop --workflow "$ci_workflow" --limit 5 \
+    --json status,conclusion \
+    --jq '[.[] | select(.status == "completed")][0].conclusion // ""') \
+    || refuse "could not list develop CI runs; next: check gh auth, re-run"
+  case "$develop_ci" in
+    failure|cancelled|timed_out)
+      refuse "develop is red (latest completed CI run failed); next: fix develop first (a fix PR needs MERGE_PR_ALLOW_RED=1 from the conductor), re-run" ;;
+  esac
+fi
+
+git fetch -q origin 2>/dev/null || refuse "could not fetch origin; next: check the network, re-run"
+git cat-file -e "$sha^{commit}" 2>/dev/null || refuse "head $head was not fetched (${sha:0:7} unknown locally); next: git fetch origin, re-run"
+
+# A PR that already contains develop is current. Otherwise refuse when both sides changed a common
+# file since their merge base: git merges such edits cleanly, yet together they can break develop.
+if ! git merge-base --is-ancestor origin/develop "$sha" 2>/dev/null; then
+  base=$(git merge-base origin/develop "$sha" 2>/dev/null) || refuse "head $head shares no history with origin/develop; next: check the branch's base"
+  shared=$(comm -12 <(git diff --name-only "$base" origin/develop | sort) <(git diff --name-only "$base" "$sha" | sort))
+  if [[ -n "$shared" ]]; then
+    mapfile -t files <<<"$shared"
+    list=$(printf '%s, ' "${files[@]:0:5}")
+    list=${list%, }
+    more=""
+    if (( ${#files[@]} > 5 )); then more=" (+$(( ${#files[@]} - 5 )) more)"; fi
+    refuse "head $head and origin/develop both changed $list$more; next: merge origin/develop into $head (resume its lead), re-run, push"
+  fi
+fi
 
 # One line per check: its bucket (pass, fail, pending, skipping, cancel).
 buckets=$(gh pr checks "$pr" -R "$repo" --json bucket --jq '.[].bucket' 2>/dev/null || true)

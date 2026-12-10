@@ -34,7 +34,11 @@ flowchart LR
    gate. If `develop` moved: `git -C <worktree> merge origin/develop`, never a rebase.
 3. **Merging:** the `conductor` merges feature PRs with `.opencode/bin/merge-pr <n>` (one at a time)
    as soon as CI is green; the script refuses drafts, red or pending checks, conflicts, a "changes
-   requested" review and `release/*` heads. PRs never wait for a human review to merge.
+   requested" review and `release/*` heads. PRs never wait for a human review to merge. It also
+   refuses when the PR and `origin/develop` changed a common file (its lead merges `origin/develop`
+   into the branch, re-runs, pushes) and while develop's latest completed CI run is red
+   (`MERGE_PR_ALLOW_RED=1` is the conductor's override for a fix PR); after each merge the next PR is
+   re-checked, one at a time.
 4. **Releases:** `release/<version>` PRs contain only the version bump (`Cargo.toml`, `Cargo.lock`)
    and the dated `CHANGELOG.md` heading renaming `## Unreleased`. The owner merges them and creates
    the annotated `v<version>` tag; `packages.yml` publishes on the tag. Feature PRs never change the

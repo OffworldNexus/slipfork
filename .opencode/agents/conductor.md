@@ -302,6 +302,7 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    tail (`gh pr checks <n>`, `gh run view <run> --log-failed`); "still running" -> next pass. A job
    that never got a runner is still a failure to investigate (flaky CI is a `kind:bug`), never a
    reason to merge red.
+   The script also refuses when the PR and `origin/develop` changed a common file (resume that PR's `lead` to merge `origin/develop` into the branch, re-run, push) and while develop's latest completed CI run is red (`MERGE_PR_ALLOW_RED=1` is the override for a fix PR, set by you only); after each merge the next PR is re-checked, one at a time.
 4. **Clean up merged work:** for every worktree under `.worktrees/` whose PR is `MERGED`:
    `git worktree remove .worktrees/<branch>`, `git branch -D <branch>`, and
    `rm -rf /var/tmp/<branch>-target` (its Cargo target dir). `.worktrees/_develop` is never removed: it is the read-only develop checkout, not a PR branch.
