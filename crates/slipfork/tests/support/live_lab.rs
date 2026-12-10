@@ -9,8 +9,9 @@ use std::fs;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use slipfork_world::{LogStore, STORE_DIR, is_btrfs_path};
@@ -331,6 +332,40 @@ pub fn wait_until_or_panic(what: &str, budget: Duration, check: impl FnMut() -> 
         "timed out after {}s waiting for {what}",
         budget.as_secs()
     );
+}
+
+/// The longest a freshly spawned daemon may take to bind its control socket. It mirrors production's
+/// `STARTUP_CEILING` (`crates/slipfork/src/daemon/client/mod.rs`): a live daemon that is slow under
+/// load (its state ledger opens with `synchronous=FULL` before the bind) is not dead, so this bounds
+/// only a daemon that is alive but hung.
+pub const DAEMON_STARTUP_CEILING: Duration = Duration::from_secs(70);
+
+/// Waits for the freshly spawned `daemon` to accept a connection on `socket`, polling the real
+/// socket every 25 ms. A daemon that exits first fails at once with its `log`; one still alive at
+/// [`DAEMON_STARTUP_CEILING`] fails with the same `log`.
+pub fn wait_for_daemon_socket(socket: &Path, log: &Path, daemon: &mut Child) {
+    let bound = wait_until_every(
+        || {
+            if UnixStream::connect(socket).is_ok() {
+                return true;
+            }
+            if let Some(status) = daemon.try_wait().expect("poll the daemon") {
+                let detail = fs::read_to_string(log).unwrap_or_default();
+                panic!("the daemon exited with {status} before binding: {detail}");
+            }
+            false
+        },
+        DAEMON_STARTUP_CEILING,
+        Duration::from_millis(25),
+    );
+    if !bound {
+        let detail = fs::read_to_string(log).unwrap_or_default();
+        panic!(
+            "the daemon never bound `{}` within {}s: {detail}",
+            socket.display(),
+            DAEMON_STARTUP_CEILING.as_secs()
+        );
+    }
 }
 
 /// Creates `name` at `project`'s HEAD, the branch `slipfork fork <name>` switches the copy to.
