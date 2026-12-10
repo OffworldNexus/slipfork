@@ -66,6 +66,13 @@ pub enum Error {
     Init { message: String },
     /// The container runtime rejected a pod launch inside a booted world.
     PodLaunch { message: String },
+    /// A pod's container runtime could not start, and the init reported the OS error behind it.
+    PodSpawn {
+        /// The one-line action the init reported.
+        message: String,
+        /// The OS error the init's spawn carried.
+        source: io::Error,
+    },
     /// The NDJSON control protocol was violated.
     Protocol { message: String },
     /// The world's `slirp4netns` forwarder exited, or its `tap0` never came up.
@@ -126,6 +133,18 @@ impl Error {
             action,
             path: path.to_path_buf(),
             source,
+        }
+    }
+
+    /// The OS error behind a failed spawn or file operation, so the composition root can classify
+    /// it without parsing this type's message.
+    #[must_use]
+    pub fn io_source(&self) -> Option<&io::Error> {
+        match self {
+            Self::Io { source, .. }
+            | Self::FlushStore { source, .. }
+            | Self::PodSpawn { source, .. } => Some(source),
+            _ => None,
         }
     }
 }
@@ -204,6 +223,10 @@ impl fmt::Display for Error {
             Self::Init { message } => write!(
                 f,
                 "world init failed: {message}\nnext: check `unshare --user --map-current-user -- true` works for this user"
+            ),
+            Self::PodSpawn { message, .. } => write!(
+                f,
+                "{message}\nnext: install crun (e.g. `apt install crun`) and confirm `crun --version` runs, then retry"
             ),
             Self::PodLaunch { message } => write!(
                 f,

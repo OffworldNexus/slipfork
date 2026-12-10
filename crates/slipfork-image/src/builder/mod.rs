@@ -308,6 +308,7 @@ impl NativeImageBuilder {
                         message: failure.cause.to_string(),
                         exit_code: None,
                         runtime: None,
+                        os_errno: None,
                         next: "fix the failing Dockerfile step and re-run; sealed nodes are reused"
                             .to_owned(),
                     });

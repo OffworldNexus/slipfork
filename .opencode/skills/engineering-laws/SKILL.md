@@ -5,7 +5,7 @@ description: MANDATORY for all Slipfork design, coding, planning, and review tas
 
 # The Five Non-Negotiable Engineering Laws
 
-Every slice in Slipfork passes the parallel **Triad Review Gate** (`review-arch`, `review-tests`, `review-ux`). Internalize these laws before designing or writing code.
+Every slice in Slipfork passes the diff-scoped **Triad Review Gate** (`review-arch`, `review-tests`, `review-ux`, the ones its diff kind selects per skill `dispatch`). Internalize these laws before designing or writing code.
 
 ---
 
@@ -46,5 +46,5 @@ Every slice in Slipfork passes the parallel **Triad Review Gate** (`review-arch`
 ## Law 5: Adaptive Scope & Batched Execution Economy
 
 1. **1-Call Discovery & Zero Meta-Snooping:** Batch initial file discovery into 1 call; never inspect `.opencode/**`, `candidate_meta.json`, `tools/*.py` source, `.gitignore`, or `git log`.
-2. **Complete Authoring & Targeted Verification:** Write complete, clippy-clean files in 1 `write` per file over chained micro-`edit`s; run targeted crate checks per slice and the full workspace check (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`) once at the epic gate; write **zero `RESULT.md` essays**.
+2. **Complete Authoring & Targeted Verification:** Write complete, clippy-clean files in 1 `write` per file over chained micro-`edit`s; run targeted crate checks per slice and leave the full workspace suite to CI (`lint-test` and `live` green on the PR, skill `dispatch`); write **zero `RESULT.md` essays**.
 3. **Coarse Vertical Slices:** Decompose epics into 2–6 cohesive vertical slices with native blocked-by edges serializing shared files (`cli.rs`, `main.rs`, `Cargo.toml`), splitting dynamically (`STATUS: needs_split`) only when a leaf breaks across `>= 4` subsystems.

@@ -15,6 +15,24 @@ pub struct ControlError {
     pub code: String,
     /// One human line; never contains secret values.
     pub message: String,
+    /// The OS error number behind a spawn failure, so the client classifies it without the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errno: Option<i32>,
+}
+
+impl ControlError {
+    /// The typed error a failed reply carries. This is the one place an errno becomes
+    /// [`Error::PodSpawn`]; any other failure takes `otherwise`, so each caller keeps its variant.
+    #[must_use]
+    pub fn into_error(self, message: String, otherwise: impl FnOnce(String) -> Error) -> Error {
+        match self.errno {
+            Some(errno) => Error::PodSpawn {
+                message,
+                source: std::io::Error::from_raw_os_error(errno),
+            },
+            None => otherwise(message),
+        }
+    }
 }
 
 /// Which stream one [`InitFrame::Output`] line came from.

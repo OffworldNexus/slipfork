@@ -18,7 +18,7 @@ Work is tracked in GitHub issues on `OffworldNexus/slipfork` (skill `issue-track
 `.opencode/state/AUTOPILOT` is `on`, the hierarchy runs unattended: `claude-agent/sonnet`
 orchestrates (`conductor`, `lead`), `claude-agent/haiku` executes coarse vertical slices
 (`implementer`, `writer`, `planner`, `researcher`) and runs the parallel **Triad Review Gate**
-(`review-arch` + `review-tests` + `review-ux`), and `claude-agent/opus` (`architect`, `strategist`,
+(the reviewers its diff kind selects: `review-arch`, `review-tests`, `review-ux`), and `claude-agent/opus` (`architect`, `strategist`,
 `expert`, `curator`) handles upward architecture crossroads, milestone gates, hard kernel rescues
 and the recurring dead-code / owner-intent curation pass.
 
@@ -97,7 +97,7 @@ and the recurring dead-code / owner-intent curation pass.
      per worktree; serialize shared `cli.rs`/`main.rs`/`Cargo.toml` edits with native blocked-by edges; return
      `STATUS: needs_split` if a leaf explodes across `>= 4` subsystems). `lead` runs the parallel
      **Triad Review Gate**, filters cosmetic nits into at most 1 consolidated fix pass, runs
-     targeted crate tests per slice, and runs the full workspace check once at the epic gate.
+     targeted crate tests per slice, and leaves the full workspace suite to CI: the epic gate is `lint-test` and `live` green on the PR (skill `dispatch`, Lead standard procedure).
 
 ---
 
@@ -144,7 +144,9 @@ and the recurring dead-code / owner-intent curation pass.
   (`git add -- <explicit files>`): `lead`, `architect`/`strategist`/`curator` on their own branch,
   `conductor` for release PRs or a push a lead was denied. The `conductor` merges green PRs through
   `.opencode/bin/merge-pr` (it refuses drafts, red or pending CI, conflicts and `release/*`).
-  `release/<version>` PRs carry only the version bump and dated `CHANGELOG.md`; the owner merges
+  Feature PRs add a fragment `changelog.d/<issue>-<slug>.md` and never edit `CHANGELOG.md`;
+  `release/<version>` PRs carry only the version bump and the dated `CHANGELOG.md` that
+  `tools/changelog_release.py` assembles from the fragments. The owner merges
   them and tags `v<version>` (publishing is tag-driven). Never push to `develop`, force-push, tag,
   or run `gh pr merge` directly. The owner is the human who reviews and merges releases through
   GitHub; they do not use this folder, so nothing is ever "left for the owner" in it.
@@ -169,11 +171,9 @@ and the recurring dead-code / owner-intent curation pass.
   around a denied command by another route (API calls, other tools): report it. After any
   permission edit, `uv run --no-project .opencode/bin/check-permissions.py` must pass.
   - **Test logs (never filter `cargo test`):** run the workspace suite as
-    `cargo test --workspace --no-fail-fast > /var/tmp/<task>-test.log 2>&1`, then grep the
-    **saved** log. `<task>` is your branch name (`<n>-<slug>`; the curator uses `curator-<date>`;
-    an implementer uses the `<task>` its brief gives it). Never pipe `cargo test` through `grep`,
+    `cargo test --workspace --no-fail-fast`, logged to the path skill `dispatch` gives (Lead standard procedure, item 5), then grep the **saved** log. Never pipe `cargo test` through `grep`,
     `tail` or `head`: a filter drops the panic text and the test name. `--no-fail-fast` is always
-    on, so one failing crate cannot hide the others. On any failure, paste the test name, panic
+    on, so one failing crate cannot hide the others. A host-resource verdict is an environment fault, not a flaky test (dispatch item 5). On any failure, paste the test name, panic
     text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue; keep the log until the PR
     merges, then delete it.
   - A worktree that still holds its own `target/` (a stray build) goes away with

@@ -251,7 +251,7 @@ Options:
 | `slipfork status` | Every world as one tree; bare `slipfork` is the same verb |
 | `slipfork ps` | The same tree for the project's world or fork |
 | `slipfork open` | Open the world or service URL; prints it when headless |
-| `slipfork doctor` | Four plain-English rows: Storage, Containers, Daemon, Domains; Storage checks this folder and lists the Btrfs mounts you could use |
+| `slipfork doctor` | Five plain-English rows: Storage, Containers, Daemon, Domains, Process limits; Storage checks this folder and lists the Btrfs mounts you could use |
 | `slipfork logs` | Merged service logs, or one recorded step run |
 
 ```text
@@ -569,8 +569,10 @@ instead of a log command that resolves nowhere.
 
 !!! info "`doctor` leads with a verdict"
 
-    Four rows only: Storage, Containers, Daemon, Domains. A clean host prints `✓ Ready`; otherwise
-    the first line counts issues and each failing row carries its own `next:` command.
+    Five rows: Storage, Containers, Daemon, Domains, Process limits. A clean host prints `✓ Ready`; otherwise
+    the first line counts issues and each failing row carries its own `next:` command. A `⚠` row warns about
+    a host near a task, process or open-file limit and still exits `0`; only a `✗` row counts toward the issues. `--json` adds
+    `warn` and `limits` to the `Process limits` entry.
 
     Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
 

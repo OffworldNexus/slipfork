@@ -8,6 +8,8 @@ use std::fmt;
 pub struct DaemonError {
     pub code: String,
     pub message: String,
+    /// Container-runtime plumbing (the raw OS error text), shown only under `-v`.
+    pub runtime: Option<String>,
 }
 
 impl DaemonError {
@@ -15,7 +17,15 @@ impl DaemonError {
         Self {
             code: code.to_owned(),
             message: message.into(),
+            runtime: None,
         }
+    }
+
+    /// Attaches the raw OS error text that only `-v` shows.
+    #[must_use]
+    pub(crate) fn with_runtime(mut self, runtime: impl Into<String>) -> Self {
+        self.runtime = Some(runtime.into());
+        self
     }
 }
 

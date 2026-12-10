@@ -110,7 +110,9 @@ pub fn demo_reply() -> slipfork::ps::PsReply {
 
 pub fn row_count(text: &str) -> usize {
     text.lines()
-        .filter(|line| line.starts_with("  ✓") || line.starts_with("  ✗"))
+        .filter(|line| {
+            line.starts_with("  ✓") || line.starts_with("  ✗") || line.starts_with("  ⚠")
+        })
         .count()
 }
 

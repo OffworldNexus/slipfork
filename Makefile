@@ -2,6 +2,10 @@ CARGO ?= cargo
 UV ?= uv
 UVX ?= uvx
 
+# Full logs of test runs (tools/keep_log.py): unfiltered, on disk, never RAM /tmp. CI points KEEP_LOG_DIR at runner.temp.
+KEEP_LOG_DIR ?= /var/tmp
+KEEP_LOG = $(UV) run --no-project tools/keep_log.py run
+
 # One canonical build dir, honouring a redirected CARGO_TARGET_DIR (CI caches, agent builds).
 # The binary always comes from this checkout; only a `make SLIPFORK_BIN=...` command-line
 # override wins, never an inherited environment value.
@@ -75,7 +79,7 @@ clippy:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 test:
-	$(CARGO) test --workspace
+	$(KEEP_LOG) --log $(KEEP_LOG_DIR)/slipfork-test.log -- $(CARGO) test --workspace --no-fail-fast
 
 # Local line coverage only: this builds and runs the suites that need no `live`
 # feature. Rows whose proving story lives in §2/§5/§6 (Btrfs, crun, OSPP live)
@@ -92,7 +96,7 @@ check:
 	$(CARGO) fmt --all -- --check
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) clippy -p slipfork -p slipfork-world -p slipfork-image --all-targets --features slipfork/live,slipfork-world/live,slipfork-image/live -- -D warnings
-	$(CARGO) test --workspace
+	$(KEEP_LOG) --log $(KEEP_LOG_DIR)/slipfork-check.log -- $(CARGO) test --workspace --no-fail-fast
 	$(CARGO) test -p slipfork -p slipfork-world -p slipfork-image --features slipfork/live,slipfork-world/live,slipfork-image/live --no-run
 	bash editors/zed/check.sh
 	$(MAKE) packages-check
@@ -237,7 +241,7 @@ live-test:
 	@# Each suite gets the shortest possible numbered runtime slot (1…16) because pod control.sock
 	@# paths sit close to the 108-byte sun_path limit; the reap above clears a crashed run's __daemon.
 	@root=$$(readlink -f "$(SLIPFORK_TEST_ROOT)"); \
-	live_cargo_home="$${CARGO_HOME:-$$HOME/.cargo}"; \
+	live_cargo_home="$${CARGO_HOME:-$$HOME/.cargo}"; log="$(KEEP_LOG_DIR)/live-test.log"; rm -f "$$log"; \
 	live_rustup_home="$${RUSTUP_HOME:-$$HOME/.rustup}"; \
 	passed=0; failed=0; total=0; \
 	store="$$root/.slipfork-store"; \
@@ -253,7 +257,7 @@ live-test:
 		case " $(LIVE_COLD_SUITES) " in *" $$suite "*) purge_store;; esac; \
 		install -d -m 700 "$(LIVE_RUNTIME_DIR)/$$slot"; \
 		printf '[live] RUN %s %s\n' "$$pkg" "$$test"; \
-		HOME="$$root/.live/home" TMPDIR="$$root/.live/tmp" \
+		$(KEEP_LOG) --no-retry --log "$$log" -- env HOME="$$root/.live/home" TMPDIR="$$root/.live/tmp" \
 			CARGO_HOME="$$live_cargo_home" RUSTUP_HOME="$$live_rustup_home" \
 			XDG_RUNTIME_DIR="$(LIVE_RUNTIME_DIR)/$$slot" SLIPFORK_TEST_ROOT="$$root" \
 			SLIPFORK_WORLD_INIT="$(abspath $(LIVE_WORLD_INIT))" \
@@ -265,7 +269,7 @@ live-test:
 			failed=$$((failed + 1)); printf '[live] FAIL %s %s (exit %s)\n' "$$pkg" "$$test" "$$rc"; \
 		fi; \
 	done; \
-	if [ "$$failed" -ne 0 ]; then echo "live-test: FAILED $$passed/$$total — see the FAIL lines above" >&2; exit 1; fi; \
+	if [ "$$failed" -ne 0 ]; then echo "live-test: FAILED $$passed/$$total — see the FAIL lines above" >&2; echo "live-test: full log $$log (every suite's output, unfiltered)" >&2; exit 1; fi; \
 	echo "live-test: $$passed/$$total suites passed"
 
 # ---------------------------------------------------------------------------

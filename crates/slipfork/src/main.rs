@@ -10,6 +10,7 @@ mod commands;
 mod compose;
 mod daemon;
 mod doctor;
+mod host;
 mod mounts;
 #[path = "daemon/ps.rs"]
 mod ps;

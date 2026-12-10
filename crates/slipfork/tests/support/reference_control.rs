@@ -95,6 +95,7 @@ fn handle(
                         error: Some(slipfork_world::ControlError {
                             code: "no-pod".to_owned(),
                             message: format!("pod `{target}` is not running"),
+                            errno: None,
                         }),
                     };
                     return send(stream, &reply);

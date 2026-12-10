@@ -108,13 +108,14 @@ pub fn run_once(
                     ..
                 } if reply_id == id => {
                     if let Some(error) = error {
-                        return Err(Error::PodLaunch {
-                            message: if error.message.is_empty() {
-                                error.code
-                            } else {
-                                error.message
-                            },
-                        });
+                        let message = if error.message.is_empty() {
+                            error.code.clone()
+                        } else {
+                            error.message.clone()
+                        };
+                        return Err(
+                            error.into_error(message, |message| Error::PodLaunch { message })
+                        );
                     }
                     return ok
                         .and_then(|ok| ok.get("exit_code").and_then(serde_json::Value::as_i64))

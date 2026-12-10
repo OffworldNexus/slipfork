@@ -70,6 +70,14 @@ impl Fault {
         self.timeout
     }
 
+    /// The OS error number behind this fault, if its source is an `io::Error`.
+    pub(crate) fn errno(&self) -> Option<i32> {
+        self.source
+            .as_deref()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .and_then(io::Error::raw_os_error)
+    }
+
     /// Single-line form for the NDJSON reply; `Display` adds the remedy on a second line.
     pub(crate) fn summary(&self) -> String {
         match self.source.as_deref() {
@@ -112,6 +120,7 @@ pub(crate) fn failure_frame(id: String, code: &str, fault: &Fault) -> InitFrame 
         error: Some(slipfork_world::ControlError {
             code: code.to_owned(),
             message: fault.summary(),
+            errno: fault.errno(),
         }),
     }
 }

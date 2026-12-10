@@ -14,10 +14,11 @@ $ slipfork doctor
 
 ```text
 ✓ Ready
-  ✓  Storage     ~ · on Btrfs · this folder works
-  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
-  ✓  Daemon      running · background user service active
-  ✓  Domains     http://*.localhost · local domain routing active
+  ✓  Storage         ~ · on Btrfs · this folder works
+  ✓  Containers      crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon          running · background user service active
+  ✓  Domains         http://*.localhost · local domain routing active
+  ✓  Process limits  81/12288 tasks · nofile 1048576
 ```
 
 The check above reports Ready when every check passes, and a count of issues when one fails.

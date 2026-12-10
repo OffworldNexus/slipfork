@@ -52,6 +52,8 @@ always invoked after an `Escalated to strategist: <reason>.` comment.
 
 Load skills `dx-first`, `engineering-laws`, `issue-tracker` and `testing`.
 
+Read repo files (`specs/`, `TESTING_PLAN.md`, code) from `/home/remy/offworld-nexus/slipfork/.worktrees/_develop`, never the main checkout or a lead worktree.
+
 ## Modes
 
 1. **Core Architecture Acceptance:** verify the `specs/` suite (`01-forkfile.md`, `02-cli-ux.md`,
@@ -62,11 +64,11 @@ Load skills `dx-first`, `engineering-laws`, `issue-tracker` and `testing`.
    `not planned` with `Superseded by #<n>: <why>.`, rewrite the charter and milestone description,
    and file one coarse cleanup slice so no dead crate, `#[deprecated]` alias, fallback type or
    stale doc lingers.
-3. **Milestone Gate:** on `develop`, run the full workspace check (`cargo fmt --all -- --check &&
+3. **Milestone Gate:** from `_develop` (detached `origin/develop`), run the full workspace check with `CARGO_TARGET_DIR=/var/tmp/develop-target` (`cargo fmt --all -- --check &&
    cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`) +
    `uv run --no-project tools/guard.py`, check every exit criterion of the milestone against
    merged work, audit Triad quality (zero mock theater, consolidated real lab E2E coverage, honest
-   visual docs, real CoW numbers), verify `CHANGELOG.md` `## Unreleased`, and either report
+   visual docs, real CoW numbers), verify that the `changelog.d/` fragments cover the user-visible changes, and either report
    `RELEASE_READY: <version>` or file each gap as a ready issue under the milestone.
 
 Owner questions you cannot settle from `specs/` and the owner's recorded decisions become one
