@@ -16,7 +16,7 @@ use std::process::Command;
 use serde_json::Value;
 
 #[test]
-fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
+fn doctor_has_five_plain_rows_and_fails_closed_on_missing_tools() {
     let root = host_scratch("status-doctor", &[]);
     let injected_path = root.join("bin");
     fs::create_dir_all(&injected_path).expect("create injected PATH");
@@ -42,14 +42,20 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("NO_COLOR", "1")
         .output_explained("doctor must run");
     let stdout = String::from_utf8(output.stdout).expect("doctor is UTF-8");
-    assert_eq!(row_count(&stdout), 4, "{stdout}");
+    assert_eq!(row_count(&stdout), 5, "{stdout}");
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(
         stdout.starts_with(&format!("✗ {expected_issues} issue(s) found")),
         "{stdout}"
     );
     assert_eq!(next_count(&stdout), expected_issues, "{stdout}");
-    for name in ["Storage", "Containers", "Daemon", "Domains"] {
+    for name in [
+        "Storage",
+        "Containers",
+        "Daemon",
+        "Domains",
+        "Process limits",
+    ] {
         assert!(stdout.contains(name), "missing {name}: {stdout}");
     }
     assert!(stdout.contains("crun not installed"), "{stdout}");
@@ -71,15 +77,24 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
     let parsed: Value = serde_json::from_slice(&json.stdout).expect("doctor --json parses");
     assert_eq!(parsed["ready"], false);
     let checks = parsed["checks"].as_array().expect("checks is an array");
-    assert_eq!(checks.len(), 4);
+    assert_eq!(checks.len(), 5);
     let names: Vec<&str> = checks
         .iter()
         .map(|check| check["name"].as_str().expect("check name"))
         .collect();
-    assert_eq!(names, ["Storage", "Containers", "Daemon", "Domains"]);
+    assert_eq!(
+        names,
+        [
+            "Storage",
+            "Containers",
+            "Daemon",
+            "Domains",
+            "Process limits"
+        ]
+    );
     assert!(!String::from_utf8_lossy(&json.stdout).contains(ANSI));
 
-    // With real tools on PATH the four rows stay four and the verdict matches the header.
+    // With real tools on PATH the five rows stay five and the verdict matches the header.
     let crun_available = Command::new("/usr/bin/crun")
         .arg("--version")
         .output()
@@ -93,7 +108,7 @@ fn doctor_has_four_plain_rows_and_fails_closed_on_missing_tools() {
         .env("NO_COLOR", "1")
         .output_explained("doctor must run");
     let stdout = String::from_utf8(ready.stdout).expect("doctor is UTF-8");
-    assert_eq!(row_count(&stdout), 4, "{stdout}");
+    assert_eq!(row_count(&stdout), 5, "{stdout}");
     let ready_line = stdout.starts_with("✓ Ready");
     assert_eq!(
         ready.status.code(),

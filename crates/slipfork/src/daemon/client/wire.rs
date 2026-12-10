@@ -39,6 +39,7 @@ pub(super) fn parse_response(
         return Err(DaemonError {
             code: error.code,
             message: error.message,
+            runtime: None,
         });
     }
     Ok(Some(response.ok.unwrap_or(Value::Null)))

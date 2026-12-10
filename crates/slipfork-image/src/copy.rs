@@ -437,6 +437,7 @@ fn step_next(message: String, next: impl Into<String>) -> Error {
         message,
         exit_code: None,
         runtime: None,
+        os_errno: None,
         next: next.into(),
     }
 }

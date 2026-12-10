@@ -312,9 +312,10 @@ pub fn finish(
     error: Option<ControlError>,
 ) -> Result<serde_json::Value> {
     match (error, ok) {
-        (Some(error), _) => Err(Error::Protocol {
-            message: format!("{}: {}", error.code, error.message),
-        }),
+        (Some(error), _) => {
+            let message = format!("{}: {}", error.code, error.message);
+            Err(error.into_error(message, |message| Error::Protocol { message }))
+        }
         (None, Some(value)) => Ok(value),
         (None, None) => Err(Error::Protocol {
             message: "the world sent an empty streaming reply".to_owned(),

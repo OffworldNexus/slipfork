@@ -6,10 +6,11 @@ remedy that matches the failing row.
 ```console
 $ slipfork doctor
 ✓ Ready
-  ✓  Storage     ~/slipfork/demo · on Btrfs · this folder works
-  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
-  ✓  Daemon      running · background user service active
-  ✓  Domains     http://*.localhost · local domain routing active
+  ✓  Storage         ~/slipfork/demo · on Btrfs · this folder works
+  ✓  Containers      crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon          running · background user service active
+  ✓  Domains         http://*.localhost · local domain routing active
+  ✓  Process limits  81/12288 tasks · nofile 1048576
 ```
 
 ```mermaid
@@ -20,9 +21,10 @@ flowchart TD
   D -->|"✗ Containers"| N["install crun, or enable rootless containers"]
   D -->|"✗ Daemon"| R["enable the user service (block below)"]
   D -->|"✗ Domains"| S["enable the :80 ingress socket (block below)"]
+  D -->|"✗ or ⚠ Process limits"| P["raise the task cap (section below)"]
 ```
 
-## The four doctor rows
+## The five doctor rows
 
 | Row | When it fails, it says | Remedy |
 | :--- | :--- | :--- |
@@ -33,6 +35,8 @@ flowchart TD
 | `Containers` | `crun <ver> · … sandboxing unavailable` | Raise the user namespace limit (the user namespaces block below) |
 | `Daemon` | `not running · slipfork up starts it automatically` | Enable the user service (the Daemon block below) |
 | `Domains` | `http://*.localhost · local domain routing inactive` | Enable the `:80` ingress socket (the Domains block below) |
+| `Process limits` `⚠` | `nproc soft 1500 (below 2048)` | A warning only: `doctor` still exits `0`; read [Out of process slots](#out-of-process-slots) |
+| `Process limits` `✗` | `pids 3900/4096 (95%)` | Raise the task cap (the [Out of process slots](#out-of-process-slots) section) |
 
 **Blocked by AppArmor.** This changes a kernel setting until the next reboot.
 
@@ -77,16 +81,20 @@ The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can wri
 $ cd ~
 $ slipfork doctor
 ✗ 1 issue(s) found
-  ✗  Storage     ~ · not on Btrfs · this folder is on ext4
+  ✗  Storage         ~ · not on Btrfs · this folder is on ext4
      Btrfs mounts: ~/slipfork · /mnt/data
      next: cd ~/slipfork, then run `slipfork up` there
-  ✓  Containers  crun 1.14.1 · rootless container sandboxing enabled
-  ✓  Daemon      running · background user service active
-  ✓  Domains     http://*.localhost · local domain routing active
+  ✓  Containers      crun 1.14.1 · rootless container sandboxing enabled
+  ✓  Daemon          running · background user service active
+  ✓  Domains         http://*.localhost · local domain routing active
+  ✓  Process limits  81/12288 tasks · nofile 1048576
 ```
 
-`doctor` exits non-zero when any row fails, so it is safe inside a setup script. Its `--json` form
-carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words; `cwd_ok` is the Storage verdict for this folder.
+`doctor` exits non-zero when any `✗` row fails, so it is safe inside a setup script. A `⚠` row still exits `0`.
+
+Its `--json` form carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words. `cwd_ok` is the Storage verdict for this folder.
+
+The `Process limits` entry adds `warn` and its raw `limits`.
 
 !!! info "Not on Btrfs yet?"
 
@@ -146,6 +154,61 @@ slipfork gc                    # delete what it can
     Running `slipfork up` as root puts the world outside your session and breaks the per-user
     socket.
 
+## Out of process slots
+
+When the kernel refuses a new task, the command stops with one line:
+
+```text
+error: the host ran out of process slots: the per-user process limit was reached
+next: slipfork doctor
+```
+
+Your session's cgroup has a `pids.max` cap on how many processes and threads it may run. Every world, pod, build step and test run counts against it, so many at once can fill it.
+
+The line names that cgroup and its count only when it is at least 95% full, because then the cap is what refused the spawn. Otherwise another limit refused it, such as the per-user `RLIMIT_NPROC`: check the `nproc soft` fact in the `Process limits` row.
+
+Run `slipfork doctor` to read the `Process limits` row. It warns (`⚠`) or fails (`✗`) on these facts:
+
+| Fact | Warn `⚠` | Fail `✗` |
+| :--- | :--- | :--- |
+| Task cap (`pids.max`) | below 2048 | — |
+| Process soft limit (`nproc`) | below 2048 | — |
+| Tasks in use | 80% or more | 95% or more |
+| Refused spawns | more than 0 | — |
+| Open-file soft limit (`nofile`) | below 1024 | — |
+| `pid_max`, `threads-max` | below 32768 | — |
+
+A warning row looks like this, and it still exits `0`:
+
+```console
+  ⚠  Process limits  nproc soft 1500 (below 2048)
+     next: see https://offworldnexus.github.io/slipfork/troubleshooting/#out-of-process-slots
+```
+
+Raise the task cap for your user manager. This needs root and persists across reboots.
+
+```bash
+# System scope, so use sudo and not `systemctl --user`.
+# $(id -u) is your numeric user id; 16384 is an example value above your task count.
+sudo systemctl set-property user@$(id -u).service TasksMax=16384
+systemctl show user@$(id -u).service -p TasksMax
+```
+
+Raise the open-file limit for new login sessions. Log out and back in after editing.
+
+```bash
+# Check the hard limit first with `ulimit -Hn`; this line raises the current shell only.
+ulimit -n 1048576
+```
+
+```text
+# /etc/security/limits.d/90-slipfork.conf
+# replace your-user with your login name
+your-user  soft  nofile  1048576
+```
+
+Then run `slipfork doctor` and boot again with `slipfork up`.
+
 ## Daemon and domain failures
 
 | Symptom | Remedy |
@@ -192,6 +255,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | Symptom | Remedy |
 | :--- | :--- |
 | `the slipfork daemon did not answer at …` (then `see daemon.log`) | Enable the user service and restart it (the Daemon blocks above) |
+| `error: the host ran out of process slots: …` | Raise the task cap (the [Out of process slots](#out-of-process-slots) section) |
 | `` error: no image's build context holds the project root `` | Run `shell` or `exec` from a folder inside an image's build context, or name the target (block below) |
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then run the doctor (block below) |
 | `the running daemon is … (…); this CLI is …` from `status` or `logs` | Boot again: the boot hands the older daemon over to this build |

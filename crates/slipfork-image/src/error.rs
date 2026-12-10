@@ -80,6 +80,9 @@ pub enum Error {
         exit_code: Option<i32>,
         /// Container-runtime plumbing (`crun exited with code 3`); shown only under `-v`.
         runtime: Option<Box<str>>,
+        /// The OS error number the failed spawn or file operation carried, so the daemon can name
+        /// a host that ran out of process slots without reading the message.
+        os_errno: Option<i32>,
         next: String,
     },
     /// A `--from` stage or `stage <name>` target does not exist.
@@ -116,6 +119,16 @@ impl Error {
             action,
             path: path.to_path_buf(),
             source,
+        }
+    }
+
+    /// The OS error number behind this failure, when a spawn or file operation carried one.
+    #[must_use]
+    pub fn os_errno(&self) -> Option<i32> {
+        match self {
+            Self::StepFailed { os_errno, .. } => *os_errno,
+            Self::Io { source, .. } => source.raw_os_error(),
+            _ => None,
         }
     }
 

@@ -117,6 +117,7 @@ impl ExternalFrom {
             message: format!("pull `{}` failed: {}", self.reference, error.cause()),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next: error
                 .remedy()
                 .unwrap_or_else(|| "check the reference and retry".to_owned()),

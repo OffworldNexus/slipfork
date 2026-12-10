@@ -21,6 +21,7 @@ impl From<IdentityError> for Error {
                 message: format!("`{spec}` is not a valid user spec"),
                 exit_code: None,
                 runtime: None,
+                os_errno: None,
                 next: "write `<name>[:<group>]` or a numeric `<uid>[:<gid>]`".to_owned(),
             },
         }

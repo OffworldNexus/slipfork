@@ -50,6 +50,8 @@ pub struct Session {
     columns: ColumnSource,
     host: HostEnv,
     wall: WallZone,
+    /// `-v`: every renderer this session builds shows the verbose-only rows.
+    verbose: bool,
 }
 
 impl Session {
@@ -104,13 +106,21 @@ impl Session {
             columns,
             host,
             wall,
+            verbose: false,
         }
     }
 
     /// The one report renderer for this invocation.
     #[must_use]
     pub(crate) fn renderer(&self) -> ReportRenderer {
-        ReportRenderer::new(self.terminal, self.wall.clone())
+        ReportRenderer::new(self.terminal, self.wall.clone()).with_verbose(self.verbose)
+    }
+
+    /// Carries the global `-v` flag into every renderer this session builds.
+    #[must_use]
+    pub(crate) fn with_verbose(mut self, verbose: bool) -> Self {
+        self.verbose = verbose;
+        self
     }
 
     /// The one daemon connect sink: the ephemeral hint prints here exactly once.

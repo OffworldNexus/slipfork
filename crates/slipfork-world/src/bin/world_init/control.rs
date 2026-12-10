@@ -285,6 +285,7 @@ fn dial(stream: &mut UnixStream, port: u16) -> Result<(), Fault> {
             let error = slipfork_world::ControlError {
                 code: "dial-refused".to_owned(),
                 message: format!("cannot connect to 127.0.0.1:{port}: {source}"),
+                errno: None,
             };
             let mut payload = vec![1_u8];
             payload.extend(
