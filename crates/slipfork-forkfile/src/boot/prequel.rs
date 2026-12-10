@@ -28,9 +28,6 @@ pub struct PrequelTool {
     pub lockfile: &'static str,
     /// Other names the same tool's lockfile can carry, read after `lockfile` in the same folder.
     pub alternate_lockfiles: &'static [&'static str],
-    /// Whether a project that uses this tool must carry one of its lockfiles. `up` refuses such a
-    /// project at check time, rather than plan an install with no input to stamp.
-    pub requires_lockfile: bool,
     /// The direct-bin rewrite this tool supports, if `specs/03` documents one.
     pub exec: Option<ToolExec>,
     /// Pod environment the owner pins on every pod of a world that uses this tool. Owner-set, so
@@ -45,7 +42,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "uv sync",
         lockfile: "uv.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: Some(ToolExec {
             subcommand: "run",
             bin_dir: "/opt/slipfork/venv/bin",
@@ -57,7 +53,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "poetry install",
         lockfile: "poetry.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: None,
         pod_env: &[],
     },
@@ -66,7 +61,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "pnpm install",
         lockfile: "pnpm-lock.yaml",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: Some(ToolExec {
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
@@ -78,7 +72,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "npm install",
         lockfile: "package-lock.json",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: Some(ToolExec {
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
@@ -90,7 +83,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "yarn install",
         lockfile: "yarn.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: Some(ToolExec {
             subcommand: "exec",
             bin_dir: "node_modules/.bin",
@@ -102,7 +94,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "bun install",
         lockfile: "bun.lock",
         alternate_lockfiles: &["bun.lockb"],
-        requires_lockfile: true,
         exec: None,
         pod_env: &[],
     },
@@ -111,7 +102,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "composer install",
         lockfile: "composer.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: None,
         pod_env: &[],
     },
@@ -120,7 +110,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "bundle install",
         lockfile: "Gemfile.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: None,
         pod_env: &[],
     },
@@ -129,7 +118,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "go mod download",
         lockfile: "go.sum",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: None,
         pod_env: &[],
     },
@@ -138,7 +126,6 @@ pub const PREQUEL_TOOLS: &[PrequelTool] = &[
         install: "cargo fetch",
         lockfile: "Cargo.lock",
         alternate_lockfiles: &[],
-        requires_lockfile: false,
         exec: None,
         pod_env: &[],
     },

@@ -220,3 +220,26 @@ fn a_pyproject_edit_stales_the_uv_install_stamp() {
         "a pyproject-only edit must stale the install that the head already counts"
     );
 }
+
+/// A `@bun` project with no lockfile compiles, and its first install is planned on `bun.lock` in the
+/// image folder: the same first-install path every other manager takes, so the install writes it.
+#[test]
+fn a_bun_project_with_no_lockfile_plans_its_install_on_bun_lock() {
+    let dir = tempfile::Builder::new()
+        .prefix("slipfork-bun-first-install-")
+        .tempdir_in(crate::scratch_base())
+        .expect("disk-backed root");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("app")).expect("the image folder");
+    let source = "# forkfile: 0.1\n\nimage app ./app {\n    service app-web {\n        port 8000\n        pre-deploy: @bun install\n        run: node server.js\n    }\n}\n";
+    let checked = crate::compile_in(source, root).expect("a bun project with no lockfile compiles");
+    let plan = boot_plan(&checked.document, root);
+    let install = plan
+        .nodes
+        .iter()
+        .find(|node| node.tool.as_deref() == Some("bun"))
+        .expect("the bun install is planned");
+    assert_eq!(install.command, "bun install");
+    assert_eq!(install.directory, PathBuf::from("app"));
+    assert_eq!(install.patterns, vec![PathBuf::from("app/bun.lock")]);
+}
