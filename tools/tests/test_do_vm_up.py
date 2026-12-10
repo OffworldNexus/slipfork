@@ -32,6 +32,7 @@ class UpTests(HarnessCase):
             "status",
             "sync",
             "test",
+            "suite",
             "ssh",
             "run-synced",
             "down",

@@ -32,6 +32,7 @@ keeps it unless `--delete-volume` is given.
   tools/do_vm.py status  [--identity PATH ...]
   tools/do_vm.py sync
   tools/do_vm.py test    [--identity PATH ...]
+  tools/do_vm.py suite   [--identity PATH ...] [--repeat N] -- <cargo test args> ...
   tools/do_vm.py ssh     [--identity PATH ...] [-- <remote command> ...]
   tools/do_vm.py run-synced [--identity PATH ...] -- <command> ...
   tools/do_vm.py down    [--yes] [--delete-volume]
@@ -47,9 +48,11 @@ mount point and no mount under it; and no process has it open or as its cwd or r
 entries (default 50) are removed per run, oldest first. The store `.slipfork-store`, the ready marker,
 `.live` and `home-slipfork` are never touched, and `/mnt` loop mounts are only reported, never unmounted.
 
-The lab VM gate is an exclusive `flock` on `/var/tmp/slipfork-vm-gate.lock` (`SLIPFORK_VM_GATE_LOCK` overrides the path). `sync`, `test`, `ssh`, `reap` and `run-synced` hold it for their whole run, while `up`, `down` and `status` do not; `SLIPFORK_VM_GATE_HELD=1` says the caller already holds it, and `SLIPFORK_VM_GATE_TIMEOUT` (seconds, default 3600) bounds the wait.
+The lab VM gate is an exclusive `flock` on `/var/tmp/slipfork-vm-gate.lock` (`SLIPFORK_VM_GATE_LOCK` overrides the path). `sync`, `test`, `suite`, `ssh`, `reap` and `run-synced` hold it for their whole run, while `up`, `down` and `status` do not; `SLIPFORK_VM_GATE_HELD=1` says the caller already holds it, and `SLIPFORK_VM_GATE_TIMEOUT` (seconds, default 3600) bounds the wait.
 
-`run-synced -- <command>` takes the gate once, runs one `sync`, then runs the command on the VM in the owner envelope under that same hold. `sync` restarts `slipfork.service`: one sync per hold, and never hold the gate idle.
+`suite -- <cargo test args>` is how a lead runs live suites on the VM. It takes the gate once, runs one `sync`, then runs `cargo test <args>` as the `slipfork` suite user, in the same environment `test` uses, and reaps lab daemons at the end. `--repeat N` (1 to 10, default 1) runs the same command N times in that one hold: a failed run does not stop the next, the exit is the first failing run's, and a repeated run ends with `N runs: P passed, F failed`. Each run streams live under a `[step/total]` header.
+
+`run-synced -- <command>` takes the gate once, runs one `sync`, then runs the command on the VM as **root**, in the owner envelope, under that same hold. It is the escape hatch for owner-envelope commands; live suites use `suite`, not `run-synced`, because they must run as the suite user. `sync` restarts `slipfork.service`: one sync per hold, and never hold the gate idle.
 
 `sync` is also the install step: it refreshes `support/demo` at `/home/slipfork/demo` from the
 tracked template and commits `sync <short-rev>` on every run (a tree without that template skips
