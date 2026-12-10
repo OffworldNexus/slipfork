@@ -132,10 +132,10 @@ writes the fixed `target/cov`; delete it after the run) and time each suite bina
 only through a spawned binary is measured only when that binary is instrumented: a `0.0%` row is a
 lead, not a proof.
 
-**Test logs:** every direct `cargo test` uses `--no-fail-fast`, logged to the path skill `dispatch` gives (Lead standard procedure, item 5)
+**Test logs:** every direct `cargo test` runs as skill `dispatch` item 5 says (`tools/keep_log.py`)
 and you grep the saved file. Never pipe a test run through
 `grep`, `tail` or `head`: the filter drops the panic text and the test name. On any failure, paste the
-test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into its flake `kind:bug` issue; keep the log per dispatch item 5.
+test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into its flake `kind:bug` issue; keep the log per dispatch item 5; a host-resource verdict is not a flake (same item).
 
 ## 2. Dead code: delete as much as you can prove dead
 

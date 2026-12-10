@@ -171,7 +171,7 @@ and the recurring dead-code / owner-intent curation pass.
   - **Test logs (never filter `cargo test`):** run the workspace suite as
     `cargo test --workspace --no-fail-fast`, logged to the path skill `dispatch` gives (Lead standard procedure, item 5), then grep the **saved** log. Never pipe `cargo test` through `grep`,
     `tail` or `head`: a filter drops the panic text and the test name. `--no-fail-fast` is always
-    on, so one failing crate cannot hide the others. On any failure, paste the test name, panic
+    on, so one failing crate cannot hide the others. A host-resource verdict is an environment fault, not a flaky test (dispatch item 5). On any failure, paste the test name, panic
     text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue; keep the log until the PR
     merges, then delete it.
   - A worktree that still holds its own `target/` (a stray build) goes away with

@@ -40,7 +40,7 @@ worktree, branch, paths, acceptance and what is task-specific. `<branch>` is `<n
    `sync`, `test`, `ssh` and `reap` take the gate themselves: no wrapper `flock`.
 5. **Test gate (CI-first):** in the worktree run `cargo fmt --all -- --check`,
    `cargo clippy -p <touched crates> --all-targets -- -D warnings`,
-   `cargo test -p <touched crates and their dependents> --no-fail-fast > /var/tmp/<branch>-target/test.log 2>&1` (create that dir first with `mkdir -p`; the log goes with it)
+   `uv run --no-project tools/keep_log.py run --log /var/tmp/<branch>-target/test.log -- cargo test -p <touched crates and their dependents> --no-fail-fast` (it keeps the unfiltered log, creates the dir and names the `pids:` line on failure)
    (grep that saved log: a pipe through `grep`, `tail` or `head` drops the panic text),
    `uv run --no-project tools/guard.py`, `uv run --no-project tools/critical_guard.py --base <base> --issue <task>`,
    `uv run --no-project tools/check_docs_honesty.py` when docs change, and each touched live suite
@@ -49,7 +49,7 @@ worktree, branch, paths, acceptance and what is task-specific. `<branch>` is `<n
    on a loop-mounted Btrfs with crun). Run `cargo test --workspace` locally only when the diff touches
    >= 3 crates, `Cargo.toml` or workspace config, a protected `crates/*/tests/critical_*.rs` or
    `**/tests/critical/**` test, or when CI is red and you need the log. On a failure, paste the test
-   name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue.
+   name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue, unless keep_log names a host-resource failure: then quote its `pids:` line and file no flake issue.
 6. **Review scaling:** write the diff once, `git -C <worktree> diff <base> > /var/tmp/<branch>.diff`,
    and give each reviewer that path and the issue number. Reviewers read the diff and only the files
    it touches. Spawn the union of the rows that match:
@@ -65,6 +65,7 @@ worktree, branch, paths, acceptance and what is task-specific. `<branch>` is `<n
 7. **Reports and waiting:** workers reply with the Report Template below; a lead returns <= 25 lines.
    Prefer a blocking `shell` call with a timeout to ending your turn when the command finishes on its
    own. End the turn only to wait for subagent reports.
+8. **Merge:** `merge-pr` refuses drafts, conflicts, changes-requested reviews, a red develop, a file both the PR and develop changed since the merge base, and any red or pending check; act on the reason, never bypass it.
 
 ## Parallel Triad Review Gate (per task, diff-scoped)
 
