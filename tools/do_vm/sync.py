@@ -82,8 +82,13 @@ def _stream_tar(root: Path, paths: list[PurePosixPath], ssh: list[str]) -> None:
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
+    return sync_tree(args, identity_path=None)
+
+
+def sync_tree(args: argparse.Namespace, *, identity_path: str | None) -> int:
+    """The `sync` steps. `run-synced` calls this with its own identity; `main` holds the gate."""
     root = args.root
-    identity = load_identity(None, home=args.home)
+    identity = load_identity(identity_path, home=args.home)
     droplet = single_droplet(args.doctl)
     sync_paths = _pruned(_git_files(root, "--cached", "--others", "--exclude-standard"))
     _refuse_secrets(sync_paths)

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import re
+import unittest
 
 from do_vm_support import HarnessCase, _deletions, _droplet_state, do_vm_source
 
@@ -59,48 +59,35 @@ class DownSshTests(HarnessCase):
 
     def test_ssh_uses_identity_and_owner_envelope(self):
         harness = self.harness
-        monkeypatch = self.monkeypatch
         harness.write_state("droplet.json", _droplet_state())
         identity = harness.materialize_identity()
-        recorded: list[list[str]] = []
-        monkeypatch.setattr(
-            os, "execvp", lambda _file, argv: recorded.append(list(argv))
-        )
+        # The interactive session is one ssh call with a tty; the fake records its argv and exits.
         result = harness.run("ssh")
         assert result.code == 0, result.stderr
-        argv = recorded[0]
-        assert argv[0] == "ssh"
-        assert f"-i {identity}" in " ".join(argv)
-        assert "-t" in argv
-        assert "BatchMode=yes" not in argv
-        remote = argv[-1]
-        assert "HOME=/var/lib/slipfork/root-home" in remote
-        assert "TMPDIR=/var/lib/slipfork/root-home/tmp" in remote
-        assert "CARGO_HOME=/home/slipfork/.cargo" in remote
-        assert "RUSTUP_HOME=/home/slipfork/.rustup" in remote
-        assert "exec bash --noprofile --norc" in remote
-        assert "command -v slipfork" in remote
+        [call] = harness.ssh_calls()
+        assert f"-i {identity}" in call
+        assert "-t root@203.0.113.10" in call
+        assert "BatchMode=yes" not in call
+        assert "HOME=/var/lib/slipfork/root-home" in call
+        assert "TMPDIR=/var/lib/slipfork/root-home/tmp" in call
+        assert "CARGO_HOME=/home/slipfork/.cargo" in call
+        assert "RUSTUP_HOME=/home/slipfork/.rustup" in call
+        assert "exec bash --noprofile --norc" in call
+        assert "command -v slipfork" in call
 
-    def test_ssh_forwards_remote_command(self):
+    def test_ssh_forwards_remote_command_and_its_exit_status(self):
         harness = self.harness
-        monkeypatch = self.monkeypatch
         harness.write_state("droplet.json", _droplet_state())
         harness.materialize_identity()
-        recorded: list[list[str]] = []
-        monkeypatch.setattr(
-            os, "execvp", lambda _file, argv: recorded.append(list(argv))
-        )
-        result = harness.run(
-            "ssh", "--", "findmnt", "-no", "OPTIONS", "/var/lib/slipfork"
-        )
-        assert result.code == 0, result.stderr
-        argv = recorded[0]
-        assert "-t" not in argv
-        remote = argv[-1]
-        assert "findmnt -no OPTIONS /var/lib/slipfork" in remote
-        assert "command -v slipfork" not in remote
-        assert "exec bash" not in remote
-        assert "HOME=/var/lib/slipfork/root-home" in remote
+        # The fake runs the owner envelope for real, so the forwarded command's status is ssh's.
+        result = harness.run("ssh", "--", "sh", "-c", "exit 3")
+        assert result.code == 3, result.stderr
+        [call] = harness.ssh_calls()
+        assert "-t root@" not in call
+        assert "sh -c 'exit 3'" in call
+        assert "command -v slipfork" not in call
+        assert "exec bash" not in call
+        assert "HOME=/var/lib/slipfork/root-home" in call
 
     def test_no_shell_true_anywhere(self):
         """No subprocess runs through a shell: the source never names `shell=`, and `up` reaches
@@ -110,6 +97,7 @@ class DownSshTests(HarnessCase):
         result = harness.run("up", "--yes")
         assert result.code == 0, result.stderr
         assert any("compute droplet create" in call for call in harness.doctl_calls())
+
 
 if __name__ == "__main__":
     unittest.main()
