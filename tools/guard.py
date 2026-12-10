@@ -50,8 +50,6 @@ SPEC_ROOTS = frozenset({"specs", "docs"})
 # A feature PR adds changelog.d/<issue>-<slug>.md; only release/* branches edit CHANGELOG.md.
 CHANGELOG_PATH = "CHANGELOG.md"
 DEVELOP_REF = "origin/develop"
-# transition (#280): remove once the open PRs of #246, #272 and #278 have merged
-TRANSITION_BRANCH_PREFIXES = ("246-", "272-", "278-")
 
 # One `print`-family macro invocation; lexical only, no `#[cfg(test)]` exemption.
 RAW_PRINT_RE = re.compile(r"\b(?:println|eprintln|print|eprint)!\s*\(")
@@ -243,9 +241,9 @@ def _ref_resolves(root: Path, ref: str) -> bool:
 
 
 def _changelog_checked(branch: str) -> bool:
-    """False for branches that may edit CHANGELOG.md: release, develop, main, detached, transition."""
+    """False for branches that may edit CHANGELOG.md: release/*, develop, main and a detached HEAD."""
     return branch not in {"HEAD", "develop", "main"} and not branch.startswith(
-        ("release/", *TRANSITION_BRANCH_PREFIXES)
+        "release/"
     )
 
 
