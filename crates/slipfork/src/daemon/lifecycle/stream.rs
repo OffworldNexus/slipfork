@@ -12,14 +12,18 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use slipfork_forkfile::{Forkfile, SymbolKind};
-use slipfork_world::control::{PROTOCOL_VERSION, Request, StreamClient};
+use slipfork_world::control::{
+    ControlError, OneOffRefusal, PROTOCOL_VERSION, Request, StreamClient,
+};
 
 use super::super::Failure;
 use super::super::rpc::key_of;
 use super::core::Core;
 use super::plan;
 use super::pty::shell_argv;
+use crate::host::{self, ProcessSlots};
 use crate::ps::{PsKind, PsReply, PsWorld};
+use crate::world::HostEnv;
 
 mod cwd;
 mod world;
@@ -385,6 +389,32 @@ pub(super) fn world_rows<'a>(
         .iter()
         .flat_map(|world| std::iter::once(world).chain(world.forks.iter()))
         .filter(move |world| world.project == project)
+}
+
+/// The friendly out-of-process-slots failure for a world refusal that carries an OS error, when the
+/// host ran out of process slots. Any other refusal is `None`, so its caller keeps its own text.
+pub(crate) fn slot_failure(host: &HostEnv, errno: Option<i32>) -> Option<Failure> {
+    let line = ProcessSlots::read(host).line(errno)?;
+    Some(Failure::new(host::CODE, line.message).with_runtime(Some(line.runtime)))
+}
+
+/// The daemon failure for an `exec` into a one-off pod that could not start.
+pub(crate) fn one_off_failure(host: &HostEnv, refusal: OneOffRefusal) -> Failure {
+    slot_failure(host, refusal.errno)
+        .unwrap_or_else(|| Failure::new("oneoff-failed", refusal.message))
+}
+
+/// `finish` for `exec` and PTY replies: a spawn that ran out of process slots is named by the host.
+pub(crate) fn finish_exec(
+    host: &HostEnv,
+    ok: Option<Value>,
+    error: Option<ControlError>,
+) -> Result<Value, Failure> {
+    match error {
+        Some(error) => Err(slot_failure(host, error.errno)
+            .unwrap_or_else(|| Failure::new("world-refused", error.message))),
+        None => finish(ok, None),
+    }
 }
 
 /// Turns the world's final reply into the daemon's `ok` payload.

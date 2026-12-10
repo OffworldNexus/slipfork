@@ -19,7 +19,7 @@ use slipfork_world::control::{
 use super::super::frames::{FrameReader, write_frame};
 use super::super::{Daemon, Failure, wire};
 use super::pty::PtyLink;
-use super::stream::{ExecLookup, ExecTarget, finish};
+use super::stream::{ExecLookup, ExecTarget, finish_exec, one_off_failure};
 
 /// A one-off pod this `exec` started: the door that made it, its id, and the grey (`meta`) line
 /// it prints.
@@ -70,8 +70,10 @@ impl Daemon {
             ExecLookup::OneOff(spec) => {
                 let note = spec.note();
                 let pods_dir = self.core()?.live_pods_dir(&spec.project)?;
-                let pod = launch_one_off(&pods_dir, &spec.subject, &spec.image)
-                    .map_err(|error| Failure::new("oneoff-failed", error))?;
+                let pod = match launch_one_off(&pods_dir, &spec.subject, &spec.image) {
+                    Ok(pod) => pod,
+                    Err(refusal) => return Err(one_off_failure(&self.core()?.host, refusal)),
+                };
                 let target = ExecTarget {
                     project: spec.project,
                     pod: pod.clone(),
@@ -163,7 +165,7 @@ impl Daemon {
                             }
                         }
                         Ok(Some(StreamFrame::Reply { ok, error })) => {
-                            let value = finish(ok, error)?;
+                            let value = finish_exec(&self.core()?.host, ok, error)?;
                             let code = value.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
                             return Ok(json!({ "exit": code }));
                         }
@@ -261,7 +263,7 @@ impl Daemon {
                     })?;
                     match slipfork_world::control::decode_init_frame(text.trim()) {
                         Ok(InitFrame::Reply { ok, error, .. }) => {
-                            let value = finish(ok, error)?;
+                            let value = finish_exec(&self.core()?.host, ok, error)?;
                             let code = value.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
                             return Ok(json!({ "exit": code }));
                         }

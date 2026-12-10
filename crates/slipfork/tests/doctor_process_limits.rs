@@ -265,4 +265,28 @@ fn a_spawn_refused_for_want_of_a_slot_prints_one_friendly_line() {
         verbose_stderr.contains(&format!("error: {OUT_OF_SLOTS}")),
         "-v keeps the friendly line: {verbose_stderr}"
     );
+    // The `runtime:` row sits between the friendly line and its one `next:`, and stays plain.
+    let runtime_at = verbose_stderr.find("runtime:").unwrap_or(usize::MAX);
+    let next_at = verbose_stderr.find("next:").unwrap_or(0);
+    assert!(
+        runtime_at < next_at,
+        "the runtime row comes before next: {verbose_stderr}"
+    );
+    assert!(
+        !verbose_stderr.contains(ANSI),
+        "-v stays plain under a pipe: {verbose_stderr:?}"
+    );
+
+    // `--json` never carries the runtime row, even under `-v`.
+    let verbose_json = under_one_task(&root, &["-v", "gc", "--dry-run", "--json"]);
+    let verbose_value: Value =
+        serde_json::from_slice(&verbose_json.stdout).expect("a failure is one JSON object");
+    assert!(
+        verbose_value["error"].get("runtime").is_none(),
+        "--json has no runtime key: {verbose_value}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&verbose_json.stdout).contains("os error"),
+        "--json hides the raw OS error even under -v: {verbose_value}"
+    );
 }

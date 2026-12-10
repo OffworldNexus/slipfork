@@ -145,6 +145,16 @@ pub(crate) fn step_frame(image: &str, event: &StepEvent<'_>) -> Value {
     frame
 }
 
+/// The `-v` plumbing row of a failed frame: the raw OS error when the failure carries one, else the
+/// command the step ran.
+pub(crate) fn failure_plumbing(frame: &Value) -> Option<String> {
+    frame["os_errno"]
+        .as_i64()
+        .and_then(|errno| i32::try_from(errno).ok())
+        .map(crate::host::raw_os_error)
+        .or_else(|| frame["command"].as_str().map(str::to_owned))
+}
+
 /// Adds the typed facts a failure envelope needs: the instruction that ran, its source line, the
 /// child exit code, exactly one `next:`, and the `-v`-only plumbing kept out of `message`.
 ///

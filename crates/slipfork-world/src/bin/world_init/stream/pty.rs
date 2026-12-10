@@ -28,7 +28,7 @@ use crate::pod::{WorldShared, reap_zombies};
 use crate::shared::wait_child;
 use crate::{Fault, REMEDY_CRUN, REMEDY_PROTOCOL, REMEDY_RUNTIME};
 
-use super::lines::{TempProcessSpec, refuse, reply};
+use super::lines::{TempProcessSpec, refuse, refuse_fault, reply};
 
 /// How long `crun` may take to dial the console socket before the exec is refused.
 const CONSOLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -80,14 +80,14 @@ pub(crate) fn serve_exec_pty(
         Ok(file) => file,
         Err(fault) => {
             eprintln!("world init: {fault}");
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     let console = match ConsoleSocket::bind(shared.pods_root(), seq) {
         Ok(socket) => socket,
         Err(fault) => {
             eprintln!("world init: {fault}");
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     let mut command = shared.crun_command();
@@ -110,7 +110,7 @@ pub(crate) fn serve_exec_pty(
                 source,
             );
             eprintln!("world init: {fault}");
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     let child_pid = i32::try_from(child.id()).unwrap_or_default();
@@ -123,7 +123,7 @@ pub(crate) fn serve_exec_pty(
         Err(fault) => {
             eprintln!("world init: {fault}");
             abort(&shared, &mut child, child_pid);
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     // The initial size must be set before the caller reads `stty size` through its descriptor.
@@ -131,7 +131,7 @@ pub(crate) fn serve_exec_pty(
         let fault = Fault::cause("PTY initial window size", REMEDY_RUNTIME, source);
         eprintln!("world init: {fault}");
         abort(&shared, &mut child, child_pid);
-        return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+        return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
     }
     if send_fd(&stream, b"pty", Some(master.as_fd())).is_err() {
         // The caller vanished before it could receive the terminal; tear the child down.

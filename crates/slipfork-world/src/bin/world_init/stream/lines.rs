@@ -137,6 +137,29 @@ pub(super) fn refuse(
     )
 }
 
+/// Refuses one request with the fault's action line and, when the fault carries an OS error, its
+/// errno, so the daemon classifies the refusal without parsing the message.
+pub(super) fn refuse_fault(
+    stream: &mut UnixStream,
+    request_id: &str,
+    code: &str,
+    fault: &Fault,
+) -> Result<(), Fault> {
+    reply(
+        stream,
+        &InitFrame::Reply {
+            v: PROTOCOL_VERSION,
+            id: request_id.to_owned(),
+            ok: None,
+            error: Some(ControlError {
+                code: code.to_owned(),
+                message: fault.summary(),
+                errno: fault.errno(),
+            }),
+        },
+    )
+}
+
 pub(super) fn reply(stream: &mut UnixStream, frame: &InitFrame) -> Result<(), Fault> {
     let bytes = control::encode(frame)
         .map_err(|source| Fault::cause("stream frame encode", REMEDY_PROTOCOL, source))?;

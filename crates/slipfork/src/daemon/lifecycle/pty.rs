@@ -92,12 +92,17 @@ impl Core {
             )
         })?;
         let Some(master) = master else {
+            let text = String::from_utf8_lossy(&payload);
+            if let Ok(slipfork_world::control::InitFrame::Reply {
+                error: Some(error), ..
+            }) = slipfork_world::control::decode_init_frame(text.trim())
+                && let Some(failure) = super::stream::slot_failure(&self.host, error.errno)
+            {
+                return Err(failure);
+            }
             return Err(Failure::new(
                 "world-unavailable",
-                format!(
-                    "the world answered `{}` without a PTY descriptor",
-                    String::from_utf8_lossy(&payload)
-                ),
+                format!("the world answered `{text}` without a PTY descriptor"),
             ));
         };
         Ok(PtyLink { socket, master })

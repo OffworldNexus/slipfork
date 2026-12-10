@@ -47,6 +47,8 @@ pub(in crate::daemon::reconcile) struct AttemptFailure {
     pub(super) exit_code: Option<i32>,
     /// The engine's raw one-line cause, so a comment-less replay explains itself.
     pub(super) reason: Option<String>,
+    /// The raw OS error of a host that ran out of process slots, shown only under `-v`.
+    pub(super) runtime: Option<String>,
 }
 
 impl AttemptFailure {
@@ -57,6 +59,7 @@ impl AttemptFailure {
             note: None,
             exit_code: None,
             reason: None,
+            runtime: None,
         }
     }
 
@@ -71,6 +74,21 @@ impl AttemptFailure {
             note: note.map(Box::new),
             exit_code: error.exit_code(),
             reason: Some(error.cause()),
+            runtime: None,
+        }
+    }
+
+    /// A failure for a host that ran out of process slots: the friendly line, the raw OS error for
+    /// `-v`, and no streamed engine cause, since the raw text now lives on the runtime row.
+    pub(in crate::daemon::reconcile) fn slots(
+        message: impl Into<String>,
+        error: &slipfork_image::Error,
+        runtime: Option<String>,
+    ) -> Self {
+        Self {
+            reason: None,
+            runtime,
+            ..Self::engine(message, error, None)
         }
     }
 }

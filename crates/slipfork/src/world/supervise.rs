@@ -116,17 +116,20 @@ fn supervisor_main(
             emitter.send(frame);
         }
     }
-    let runtime = Arc::new(WorldRuntime::new(WorldBoot {
-        project,
-        world: world.clone(),
-        doc: &doc,
-        plan: &plan,
-        features: features.clone(),
-        heads: &heads,
-        no_cache,
-        env,
-        emitter: Arc::clone(&emitter),
-    })?);
+    let runtime = Arc::new(
+        WorldRuntime::new(WorldBoot {
+            project,
+            world: world.clone(),
+            doc: &doc,
+            plan: &plan,
+            features: features.clone(),
+            heads: &heads,
+            no_cache,
+            env,
+            emitter: Arc::clone(&emitter),
+        })
+        .map_err(boot_failure_message)?,
+    );
     let pods_dir = runtime.pods_dir().to_path_buf();
     let world_dir = runtime.world_dir();
     // The one-off door answers `exec` into a service that is not running, or an image, for as long
@@ -284,7 +287,7 @@ fn supervisor_main(
             {
                 frame["exit_code"] = json!(code);
             }
-            let plumbing = frame["command"].as_str().map(str::to_owned);
+            let plumbing = crate::world::runtime::frames::failure_plumbing(&frame);
             failure_facts(&mut frame, record.as_ref(), plumbing.as_deref(), None);
             if !runtime.has_live_world() {
                 // Zero resources or services entered the world (a cold image `RUN` or pre-pod
@@ -305,6 +308,15 @@ fn supervisor_main(
     }
     // `down` reaches the init, which stops every pod and exits; this process follows.
     runtime.await_exit_and_cleanup()
+}
+
+/// The supervisor's exit message for a boot that failed before any step ran: the failure's message,
+/// then its remedy as a `next:` line when it has one. A failure with no remedy is its text, byte for byte.
+fn boot_failure_message(failure: BootFailure) -> String {
+    match failure.remedy {
+        Some(remedy) => format!("{}\nnext: {remedy}", failure.message),
+        None => failure.message,
+    }
 }
 
 /// The stamp store this boot may trust: only a checkpoint whose `world_epoch` matches the planned

@@ -97,7 +97,7 @@ pub(super) struct WorldBoot<'a> {
 }
 
 impl WorldRuntime {
-    pub(super) fn new(boot: WorldBoot<'_>) -> Result<Self, String> {
+    pub(super) fn new(boot: WorldBoot<'_>) -> Result<Self, slipfork_world::BootFailure> {
         let WorldBoot {
             project,
             world,
@@ -180,12 +180,9 @@ impl WorldRuntime {
             env.gid,
             Some(env.resolv_conf.clone()),
         );
-        // The boot's typed OS error is classified before it is flattened into the boot message.
-        let supervisor = WorldSupervisor::boot(host, &world).map_err(|error| {
-            crate::host::ProcessSlots::read(env)
-                .world(&error)
-                .unwrap_or_else(|| error.to_string())
-        })?;
+        // The supervisor's own `unshare`/init spawn classifies through the same path as a pod.
+        let supervisor = WorldSupervisor::boot(host, &world)
+            .map_err(|error| pods::boot_failure_of(env, &error))?;
         let pods_dir = supervisor.pods_dir().to_path_buf();
         let pod_host = supervisor.pod_host();
         let boot_timeout = supervisor.boot_timeout();
@@ -257,7 +254,7 @@ impl WorldRuntime {
                 &features,
             );
             if let Some(error) = failure.into_inner() {
-                return Err(format!("{}\nnext: {}", error.message, error.next));
+                return Err(format!("{}\nnext: {}", error.message, error.next).into());
             }
             resolved
         };

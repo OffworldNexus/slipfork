@@ -436,7 +436,8 @@ impl Core {
             .spawn()
             .map_err(
                 |error| match crate::host::ProcessSlots::read(&self.host).spawn(&error) {
-                    Some(message) => Failure::new(crate::host::CODE, message),
+                    Some(line) => Failure::new(crate::host::CODE, line.message)
+                        .with_runtime(Some(line.runtime)),
                     None => Failure::new(
                         "supervisor-spawn",
                         format!("cannot start `__supervise`: {error}"),
