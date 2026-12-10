@@ -52,7 +52,7 @@ One or two sentences of user-visible outcome.
 
 ## Acceptance
 - [ ] <observable behaviour + the exact command that proves it>
-- [ ] slice checks green (task) / full workspace check green (epic gate)
+- [ ] slice checks green (task) / CI `lint-test` and `live` green on the PR (epic gate, skill `dispatch`)
 ```
 
 `## Paths` is enforced: `tools/critical_guard.py --base <sha> --issue <n>` lets a slice modify or

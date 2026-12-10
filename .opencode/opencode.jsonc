@@ -261,8 +261,9 @@
     { "action": "shell", "resource": "rm -rf /*", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf ~*", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf /tmp/opencode/*", "effect": "allow" },
-    // Scratch build targets, logs and loop images live on disk under /var/tmp (AGENTS.md); agents must clean them.
-    { "action": "shell", "resource": "rm -rf /var/tmp/*", "effect": "allow" },
+    // No blanket /var/tmp delete. Each agent file re-allows only its own literal `<n>-<slug>-target`
+    // dir (lead, conductor, curator) and the review `.diff` (lead, conductor), listed after this rule.
+    { "action": "shell", "resource": "rm -rf /var/tmp/*", "effect": "deny" },
     // Never through `..`, a variable, or a command substitution (agents that re-allow rm patterns repeat these).
     { "action": "shell", "resource": "rm -rf *..*", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf *$*", "effect": "deny" },
@@ -308,6 +309,10 @@
     { "action": "edit", "resource": "~/offworld-nexus/slipfork/.opencode/state/**", "effect": "allow" },
     // Never through `..` (a worktree path must not climb back into the main checkout).
     { "action": "edit", "resource": "~/offworld-nexus/slipfork/*..*", "effect": "deny" },
+    // #279: the detached `_develop` worktree is read-only for every agent. Only the conductor moves its
+    // HEAD (`git -C .worktrees/_develop switch --detach origin/develop`, its agent file), never an edit.
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.worktrees/_develop/*", "effect": "deny" },
+    { "action": "edit", "resource": "~/offworld-nexus/slipfork/.worktrees/_develop/**", "effect": "deny" },
     // Scratch: issue/PR/commit bodies under /tmp/opencode or the session scratchpad.
     { "action": "external_directory", "resource": "/tmp/opencode/*", "effect": "allow" },
     { "action": "external_directory", "resource": "/tmp/opencode/**", "effect": "allow" },

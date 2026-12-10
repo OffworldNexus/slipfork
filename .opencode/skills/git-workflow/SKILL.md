@@ -1,6 +1,6 @@
 ---
 name: Git & PR Workflow
-description: One branch, one worktree and one PR into develop per epic (or standalone task/bug), named after its issue; explicit file staging; per-slice checks vs the epic-gate workspace check; the conductor merges green PRs through .opencode/bin/merge-pr; release/<version> PRs carry only the version bump and are merged and tagged by the owner.
+description: One branch, one worktree and one PR into develop per epic (or standalone task/bug), named after its issue; explicit file staging; per-slice checks plus CI green as the epic gate; the conductor merges green PRs through .opencode/bin/merge-pr; release/<version> PRs carry only the version bump and are merged and tagged by the owner.
 ---
 
 # Git & PR Workflow
@@ -9,7 +9,7 @@ description: One branch, one worktree and one PR into develop per epic (or stand
 flowchart LR
   E["epic #42 status:ready"] -->|lead| W["worktree .worktrees/42-fork-gc<br/>branch 42-fork-gc from origin/develop"]
   W -->|one commit per task| P["PR into develop: Closes #42"]
-  P -->|epic gate: workspace check| R["PR ready, #42 status:review"]
+  P -->|epic gate: CI green + acceptance| R["PR ready, #42 status:review"]
   R -->|CI green: conductor runs merge-pr| D[develop]
   D -->|milestone gate RELEASE_READY| V["release/0.3.0 PR: version + dated CHANGELOG"]
   V -->|owner merges, tags v0.3.0| PUB["packages.yml publishes"]
@@ -23,6 +23,11 @@ flowchart LR
    builds use `CARGO_TARGET_DIR=/var/tmp/<branch>-target`, removed after the epic gate or merge.
    Workers get absolute worktree paths; before reporting, the lead checks
    `git -C /home/remy/offworld-nexus/slipfork status --short` prints nothing.
+   `.worktrees/_develop` is the read-only develop checkout: detached at `origin/develop`, created by
+   the conductor (`git worktree add --detach .worktrees/_develop origin/develop`) and refreshed at boot
+   and after each merge. Planners, strategists, researchers, curators and the conductor read repo
+   files there, never from the main checkout (it may sit on another branch) or a stale lead worktree.
+   Nobody edits or commits in it, and it is never removed.
 2. **Branches and PRs:** `<issue>-<slug>` (e.g. `42-fork-gc`), from `origin/develop`, one PR per
    epic into `develop`, title = the epic's title, body starting `Closes #<epic>` and listing the
    tasks. A draft while tasks remain (a standalone task or bug opens ready); ready after the epic
@@ -43,13 +48,12 @@ flowchart LR
    `git add`, `git commit`, `git push` or PR mutations (denied in their agent files).
 6. **Explicit staging:** `git -C <worktree> status --short` first, then
    `git -C <worktree> add -- <explicit files>`; never `git add .`, `-A` or broad globs.
-7. **Two-speed checks:**
-   - per task (`lead`): `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`,
-     `cargo test -p <touched crates>`, `uv run --no-project tools/guard.py`,
-     `uv run --no-project tools/critical_guard.py --base <base> --issue <task>`,
-     `tools/check_docs_honesty.py` when docs change;
-   - per epic, milestone and release: the full workspace check
-     (`... && cargo test --workspace`) plus `guard.py`, once.
+7. **Checks:** the per-task test gate (CI-first) is defined once, in skill `dispatch` (Lead standard
+   procedure, item 5); this skill does not repeat it. The epic gate is CI's `lint-test` and `live`
+   jobs green on the PR, plus the epic's `## Acceptance` commands, `tools/guard.py` and its
+   `CHANGELOG.md` lines. Milestone and release gates run the full workspace check
+   (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`)
+   and `guard.py`, once.
 8. **Commits:** message written to a file, `git -C <worktree> commit -F <file>`:
    `<title> (#<task>)`, 2–4 lines of what and why, `Reviewed-by:` naming only reviews that ran on
    that diff. Push as its own call: `git -C <worktree> push -u origin <branch>` (a bare `git push`

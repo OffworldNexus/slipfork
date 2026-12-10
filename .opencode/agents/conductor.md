@@ -94,6 +94,10 @@ permissions:
   - action: shell
     resource: "git -C /home/remy/offworld-nexus/slipfork pull --ff-only"
     effect: allow
+  # #279: the conductor's only write to the read-only _develop worktree (its detached HEAD follows origin/develop)
+  - action: shell
+    resource: "git -C /home/remy/offworld-nexus/slipfork/.worktrees/_develop switch --detach origin/develop"
+    effect: allow
   - action: shell
     resource: "git -C /home/remy/offworld-nexus/slipfork restore -- *"
     effect: allow
@@ -148,9 +152,20 @@ permissions:
   - action: shell
     resource: "rm -rf /*/.worktrees/*/site"
     effect: allow
+  # KNOWN LIMIT: `/var/tmp/?*-target` also admits a literal glob such as `/var/tmp/*-target`; the
+  # matcher cannot tell a wildcard from a name. Remove only your own literal `<branch>-target`.
   - action: shell
-    resource: "rm -rf /var/tmp/*-target"
+    resource: "rm -rf /var/tmp/?*-target"
     effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/?*.diff"
+    effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/tmp*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /var/tmp/"
+    effect: deny
   - action: shell
     resource: "rm -rf *..*"
     effect: deny
@@ -163,6 +178,38 @@ permissions:
   - action: shell
     resource: "rm -rf * ?*"
     effect: deny
+  # #279: the lead watchdog. Only the two literals are allowed. The general deny stops any other
+  # argument, and the metacharacter denies stop a chained or substituted command (last match wins).
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads *"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*;*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*&*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*|*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*$*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*`*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*>*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads*<*"
+    effect: deny
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads"
+    effect: allow
+  - action: shell
+    resource: "uv run --no-project .opencode/bin/active-leads --json"
+    effect: allow
   - action: shell
     resource: "gh repo edit --description *"
     effect: allow
@@ -246,10 +293,11 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    `reset --hard`, `clean`, `stash`, `rebase` stay denied). You never develop in it: no commits,
    no edits to tracked files, no feature branches; work happens in `.worktrees/**` through leads.
    Nobody else touches it, and the owner does not use this folder: they review releases on GitHub.
+   The read-only develop checkout `.worktrees/_develop` (detached at `origin/develop`; nobody edits it) is created once, if missing: `git worktree add --detach .worktrees/_develop origin/develop`. Otherwise, after the fetch, refresh it: `git -C /home/remy/offworld-nexus/slipfork/.worktrees/_develop switch --detach origin/develop`.
 3. **Merge what is green:** for every open, non-draft PR into `develop`, run
    `.opencode/bin/merge-pr <n>`, **one PR per call, never in parallel** (concurrent merges race on
    `develop`), oldest first. It merges only when CI is fully green, the PR is mergeable, not a
-   draft, not `release/*`, and the owner requested no changes; otherwise it prints why. Act on the
+   draft, not `release/*`, and the owner requested no changes; otherwise it prints why. After each merge, refresh `_develop`: `git fetch origin --prune --tags`, then `git -C /home/remy/offworld-nexus/slipfork/.worktrees/_develop switch --detach origin/develop` (one call each). Act on the
    reason: failing checks or conflicts -> resume that PR's `lead` with the failing job and its log
    tail (`gh pr checks <n>`, `gh run view <run> --log-failed`); "still running" -> next pass. A job
    that never got a runner is still a failure to investigate (flaky CI is a `kind:bug`), never a
@@ -257,7 +305,7 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    The script also refuses when the PR and `origin/develop` changed a common file (resume that PR's `lead` to merge `origin/develop` into the branch, re-run, push) and while develop's latest completed CI run is red (`MERGE_PR_ALLOW_RED=1` is the override for a fix PR, set by you only); after each merge the next PR is re-checked, one at a time.
 4. **Clean up merged work:** for every worktree under `.worktrees/` whose PR is `MERGED`:
    `git worktree remove .worktrees/<branch>`, `git branch -D <branch>`, and
-   `rm -rf /var/tmp/<branch>-target` (its Cargo target dir).
+   `rm -rf /var/tmp/<branch>-target` (its Cargo target dir). `.worktrees/_develop` is never removed: it is the read-only develop checkout, not a PR branch.
 5. **Owner answers:** `gh issue list --label kind:human --state open --json number,title,comments`.
    For each the owner answered (last comment by the owner, or closed by the owner): apply it
    (relabel what it blocked `status:ready`, or dispatch `strategist`/`architect`/`planner` when it
@@ -269,18 +317,18 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    since the date in `.opencode/state/curator-last` (missing = never ran), spawn `curator` and
    write today's date there. Flakes it reports are top-priority bugs.
 8. Read `specs/README.md` once per session, and the current milestone's charter issue.
+9. **Watchdog:** run `uv run --no-project .opencode/bin/active-leads` (`--json` for machines; `--stale-minutes N` changes the 90-minute threshold). Each active issue gets a row: WORKTREE (`no worktree` when it has none), TREE (minutes since the worktree's last commit or file change) and COMMENT (minutes since its last issue comment). STATE is `STALE` only when TREE and COMMENT are both older than the threshold, so a lead that commits without commenting is alive; a worktree-less issue is judged by COMMENT alone; `NO ACTIVITY` means it has neither, so it is not STALE. Resume a `STALE` lead (the same lead, through its session) only when it is flagged `STALE` on two consecutive wake-ups: keep the count in `.opencode/state/stale-<n>` (write `1` on the first flag, `0` once it is not STALE). Never start a second lead in a worktree while a process still runs there (`ps` shows `cargo`, `rustc` or `do_vm` for that branch). Note every `STALE` lead for Main loop item 1.3.
 
 ## Main loop (never ends while autopilot is on)
 
 1. **Pick work**, in this order. Skip anything blocked by an open issue or labelled `owner:human`:
    1. flaky tests and flaky CI legs (`kind:bug`), then every other `kind:bug` with `status:ready`;
    2. open PRs that are red or conflicting (their lead fixes them: a red PR is unfinished work);
-   3. epics with `status:active` whose lead is not running (resume them);
+   3. epics with `status:active` that Boot step 9 lists as `STALE` and whose lead is not running: resume that lead as Boot step 9 says;
    4. the lowest open milestone's ready epics and standalone tasks, spec slices (`owner:writer`,
       `owner:architect`) before the code slices that implement them;
    5. only when no feature work is actionable: refactors, tech-debt and follow-ups.
-   A lead is "running" if you launched it this session and have not had its final report, or,
-   after a compaction, if its issue is `status:active` with a comment from the last 2 hours.
+   A lead is "running" if you launched it this session and have not had its final report. After a compaction you cannot know, so `active-leads` decides (item 3).
 2. **Map it:**
    - **A milestone with no open epics left and every epic PR merged:** comment
      `Escalated to strategist: milestone gate.` on its charter and spawn `strategist` in Milestone

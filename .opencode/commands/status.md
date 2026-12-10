@@ -13,4 +13,6 @@ Summarize the project status for the owner in <= 20 lines using only the output 
 
 !`git worktree list`
 
+!`uv run --no-project .opencode/bin/active-leads`
+
 !`cat .opencode/state/AUTOPILOT 2>/dev/null || echo off`

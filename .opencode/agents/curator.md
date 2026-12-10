@@ -32,9 +32,17 @@ permissions:
   - action: shell
     resource: "rm -rf /*/.worktrees/*/site"
     effect: allow
+  # KNOWN LIMIT: `/var/tmp/?*-target` also admits a literal glob such as `/var/tmp/*-target`; the
+  # matcher cannot tell a wildcard from a name. Remove only your own literal `curator-<date>-target`.
   - action: shell
-    resource: "rm -rf /var/tmp/*-target"
+    resource: "rm -rf /var/tmp/?*-target"
     effect: allow
+  - action: shell
+    resource: "rm -rf /var/tmp/tmp*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /var/tmp/"
+    effect: deny
   - action: shell
     resource: "rm -rf *..*"
     effect: deny
@@ -85,7 +93,7 @@ what is worth doing and review what they produce.
 1. `git fetch origin --prune`; branch `curator-<YYYY-MM-DD>` in `.worktrees/curator-<YYYY-MM-DD>`
    from `origin/develop`; `CARGO_TARGET_DIR=/var/tmp/curator-target` for every Cargo command. If a
    `curator-*` PR is already open, stop and report that.
-2. Use `git log --since=<previous pass>` (`.opencode/state/curator-last`) for what changed.
+2. Use `git log --since=<previous pass>` (`.opencode/state/curator-last`) for what changed. Repo reads (`rg`, `git log`, history) run in `/home/remy/offworld-nexus/slipfork/.worktrees/_develop`, never the main checkout; edits and Cargo runs happen only in your own `.worktrees/curator-<YYYY-MM-DD>`.
 
 ## Owner intent: the test behind every deletion and every challenge
 
@@ -124,11 +132,10 @@ writes the fixed `target/cov`; delete it after the run) and time each suite bina
 only through a spawned binary is measured only when that binary is instrumented: a `0.0%` row is a
 lead, not a proof.
 
-**Test logs:** every direct `cargo test` runs through `uv run --no-project tools/keep_log.py run --log /var/tmp/curator-<date>-test.log -- cargo test ... --no-fail-fast`
+**Test logs:** every direct `cargo test` runs as skill `dispatch` item 5 says (`tools/keep_log.py`)
 and you grep the saved file. Never pipe a test run through
 `grep`, `tail` or `head`: the filter drops the panic text and the test name. On any failure, paste the
-test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into its flake `kind:bug` issue; keep the
-log until the PR merges (AGENTS.md, Test logs). A `host-resource failure` verdict is not a flaky test (the helper already retried once): quote its `pids:` line and file no flake issue.
+test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into its flake `kind:bug` issue; keep the log per dispatch item 5; a host-resource verdict is not a flake (same item).
 
 ## 2. Dead code: delete as much as you can prove dead
 
@@ -167,7 +174,7 @@ Each becomes an issue with evidence (command output, run id, file:line):
 
 ## 5. Ship
 
-1. Slice checks per commit; the full workspace check once before opening the PR when code was
+1. Slice checks per commit; CI runs the full suite on the PR; `cargo test --workspace` locally only under dispatch item 5's conditions, when code was
    deleted; `tools/critical_guard.py` refuses changes to existing critical tests unless the curator
    issue's `## Paths` covers them (file one first when a critical test must change).
 2. `review-arch`, `review-tests` and `review-ux` in parallel on the diff; one fix pass for genuine
