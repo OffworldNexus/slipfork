@@ -63,7 +63,27 @@ jobs:
           node-version: "22"
       - uses: oven-sh/setup-bun@v2
       - name: make check
+        env:
+          KEEP_LOG_DIR: ${{ runner.temp }}/slipfork-logs
         run: make check
+      - name: Host pid limit and full test logs (failure only)
+        if: failure()
+        env:
+          KEEP_LOG_DIR: ${{ runner.temp }}/slipfork-logs
+        run: |
+          pids=$(uv run --no-project tools/keep_log.py pids || true)
+          {
+            echo "### make check failed"
+            if [ -n "$pids" ]; then echo '```text'; echo "$pids"; echo '```'; fi
+            echo "Full logs uploaded as artifact \`test-logs-check\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload full test logs (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-check
+          path: ${{ runner.temp }}/slipfork-logs
+          if-no-files-found: ignore
 
   live:
     name: 'live: Btrfs loop mount + crun + /dev/shm tmpfs'
@@ -138,7 +158,27 @@ jobs:
         with:
           version: "12.25.1"
       - name: Live suites (make live-test)
+        env:
+          KEEP_LOG_DIR: ${{ runner.temp }}/slipfork-logs
         run: SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test
+      - name: Host pid limit and full live logs (failure only)
+        if: failure()
+        env:
+          KEEP_LOG_DIR: ${{ runner.temp }}/slipfork-logs
+        run: |
+          pids=$(uv run --no-project tools/keep_log.py pids || true)
+          {
+            echo "### make live-test failed"
+            if [ -n "$pids" ]; then echo '```text'; echo "$pids"; echo '```'; fi
+            echo "Full logs uploaded as artifact \`test-logs-live\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload full live logs (failure only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-live
+          path: ${{ runner.temp }}/slipfork-logs
+          if-no-files-found: ignore
       - name: Unmount the loop file
         if: always()
         run: |

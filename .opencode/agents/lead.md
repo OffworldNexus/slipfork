@@ -163,7 +163,7 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
 
 1. Slice checks, in the worktree, with your `CARGO_TARGET_DIR`:
    `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings`,
-   `cargo test -p <touched crates> --no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1` (grep that saved log), `uv run --no-project tools/guard.py`,
+   `uv run --no-project tools/keep_log.py run --log /var/tmp/<n>-<slug>-test.log -- cargo test -p <touched crates> --no-fail-fast` (grep that saved log), `uv run --no-project tools/guard.py`,
    `uv run --no-project tools/critical_guard.py --base <base> --issue <task>`, and
    `uv run --no-project tools/check_docs_honesty.py` when `README.md` or `docs/` changed.
 2. Spawn **`review-arch`, `review-tests` and `review-ux` in parallel** against `<base>`.
@@ -188,7 +188,7 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
 When every sub-issue is closed:
 
 1. The full workspace check **once**: `cargo fmt --all -- --check && cargo clippy --workspace
-   --all-targets -- -D warnings && cargo test --workspace --no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1` (grep that saved log), plus `tools/guard.py` and the epic's
+   --all-targets -- -D warnings && uv run --no-project tools/keep_log.py run --log /var/tmp/<n>-<slug>-test.log -- cargo test --workspace --no-fail-fast` (grep that saved log), plus `tools/guard.py` and the epic's
    `## Acceptance` commands (live suites included when it says so; never two live/VM gates at
    once across leads). VM runs go through `tools/do_vm.py` (`run-synced -- <command>` for a sync plus one command); the tool takes the lab VM gate itself, so no hand `flock` is needed.
 2. User-visible changes have their lines under `## Unreleased` in `CHANGELOG.md`.
@@ -198,10 +198,10 @@ When every sub-issue is closed:
 4. `rm -rf /var/tmp/<n>-<slug>-target`. Never bump the version. If this epic completes a
    milestone's scope, report `RELEASE_READY: <version>`.
 
-**Test logs, every gate:** each `cargo test` (slice or workspace) runs with `--no-fail-fast > /var/tmp/<n>-<slug>-test.log 2>&1`,
+**Test logs, every gate:** each `cargo test` (slice or workspace) runs through `uv run --no-project tools/keep_log.py run --log /var/tmp/<n>-<slug>-test.log -- cargo test ... --no-fail-fast`,
 and you grep the saved file. Never pipe `cargo test` through a filter: it drops the panic text and the
 test name. On any failure, paste the test name, panic text and `cut -d' ' -f1-3 /proc/loadavg` into the
-flake issue; keep the log until the PR merges (AGENTS.md, Test logs), then delete it.
+flake issue; keep the log until the PR merges (AGENTS.md, Test logs), then delete it. A `host-resource failure` verdict is not a flaky test (the helper already retried once): quote its `pids:` line and file no flake issue.
 
 ## Permission denials
 

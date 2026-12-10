@@ -169,11 +169,11 @@ and the recurring dead-code / owner-intent curation pass.
   around a denied command by another route (API calls, other tools): report it. After any
   permission edit, `uv run --no-project .opencode/bin/check-permissions.py` must pass.
   - **Test logs (never filter `cargo test`):** run the workspace suite as
-    `cargo test --workspace --no-fail-fast > /var/tmp/<task>-test.log 2>&1`, then grep the
+    `uv run --no-project tools/keep_log.py run --log /var/tmp/<task>-test.log -- cargo test --workspace --no-fail-fast`, then grep the
     **saved** log. `<task>` is your branch name (`<n>-<slug>`; the curator uses `curator-<date>`;
     an implementer uses the `<task>` its brief gives it). Never pipe `cargo test` through `grep`,
     `tail` or `head`: a filter drops the panic text and the test name. `--no-fail-fast` is always
-    on, so one failing crate cannot hide the others. On any failure, paste the test name, panic
+    on, so one failing crate cannot hide the others. A `host-resource failure` verdict (the helper retried once; its `pids:` line names the tightest pid cap above this run) is an environment fault, not a flaky test: quote that line and file no flake issue. On any failure, paste the test name, panic
     text and `cut -d' ' -f1-3 /proc/loadavg` into the flake issue; keep the log until the PR
     merges, then delete it.
   - A worktree that still holds its own `target/` (a stray build) goes away with

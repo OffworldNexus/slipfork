@@ -57,6 +57,8 @@ import time
 from pathlib import Path
 from typing import TextIO
 
+from keep_log import PidFacts, append_log, default_log_dir
+
 TARGET_DIR = Path("target/cov")
 PROFRAW_DIR = TARGET_DIR / "profraw"
 PASSED = re.compile(r"(\d+) passed")
@@ -89,10 +91,15 @@ def _capture(argv: list[str], env: dict[str, str]) -> str:
 
 
 def _pump(
-    pipe: TextIO, echo: bool, collected: list[str] | None, started: float
+    pipe: TextIO,
+    echo: bool,
+    collected: list[str] | None,
+    merged: list[str],
+    started: float,
 ) -> None:
-    """Drain one child pipe, optionally echoing each line with its elapsed stamp."""
+    """Drain one child pipe: keep every line in `merged`, echo it when asked."""
     for line in iter(pipe.readline, ""):
+        merged.append(line)
         if collected is not None:
             collected.append(line)
         if echo:
@@ -100,9 +107,16 @@ def _pump(
 
 
 def _spawn(
-    argv: list[str], env: dict[str, str], *, echo_stdout: bool
+    argv: list[str],
+    env: dict[str, str],
+    *,
+    echo_stdout: bool,
+    log: Path | None = None,
 ) -> tuple[int, str, float]:
-    """Run one slow child, streaming both pipes live; return (exit, stdout, seconds)."""
+    """Run one slow child, streaming both pipes live; return (exit, stdout, seconds).
+
+    With `log`, the child's full stdout and stderr (unfiltered, in arrival order) are appended to it.
+    """
     started = time.monotonic()
     process = subprocess.Popen(
         argv,
@@ -113,14 +127,17 @@ def _spawn(
         stderr=subprocess.PIPE,
     )
     stdout: list[str] = []
+    merged: list[str] = []
     readers = [
         threading.Thread(
             target=_pump,
-            args=(process.stdout, echo_stdout, stdout, started),
+            args=(process.stdout, echo_stdout, stdout, merged, started),
             daemon=True,
         ),
         threading.Thread(
-            target=_pump, args=(process.stderr, True, None, started), daemon=True
+            target=_pump,
+            args=(process.stderr, True, None, merged, started),
+            daemon=True,
         ),
     ]
     for reader in readers:
@@ -128,7 +145,15 @@ def _spawn(
     code = process.wait()
     for reader in readers:
         reader.join()
+    if log is not None:
+        append_log(log, f"==== {shlex.join(argv)} ====\n", merged)
     return code, "".join(stdout), time.monotonic() - started
+
+
+def _failure_note(log: Path) -> str:
+    """The full log path, then the host's pid-limit line when one binds."""
+    pids = PidFacts().line()
+    return f"full log: {log}" + (f"; {pids}" if pids else "")
 
 
 def _phase(message: str) -> None:
@@ -170,11 +195,13 @@ def _build_targets(
         "(first run rebuilds the dependency graph)…"
     )
     argv = ["cargo", "test", *tests, "--no-run", "--locked", "--message-format=json"]
-    code, output, seconds = _spawn(argv, env, echo_stdout=False)
+    log = default_log_dir(env) / "slipfork-coverage-build.log"
+    log.unlink(missing_ok=True)
+    code, output, seconds = _spawn(argv, env, echo_stdout=False, log=log)
     if code != 0:
         raise CoverageError(
             f"cargo test --no-run exited {code} after {_clock_done(seconds)}; "
-            "next: fix the build error printed above"
+            f"{_failure_note(log)}; next: fix the build error printed above"
         )
     _phase(f"instrumented build finished in {_clock_done(seconds)}")
     executables: list[Path] = []
@@ -215,13 +242,17 @@ def _run_tests(executables: list[Path], env: dict[str, str]) -> int:
     """Run every test binary under the profraw sink and count passing tests."""
     passed = 0
     total = len(executables)
+    log = default_log_dir(env) / "slipfork-coverage-tests.log"
+    log.unlink(missing_ok=True)
     for index, executable in enumerate(executables, start=1):
         _phase(f"[{index}/{total}] running {executable.name}")
-        code, output, seconds = _spawn([str(executable)], env, echo_stdout=True)
+        code, output, seconds = _spawn(
+            [str(executable)], env, echo_stdout=True, log=log
+        )
         if code != 0:
             raise CoverageError(
                 f"{executable.name} exited {code} after {_clock_done(seconds)}; "
-                "next: fix the failing test printed above"
+                f"{_failure_note(log)}; next: fix the failing test printed above"
             )
         passed += sum(int(count) for count in PASSED.findall(output))
     return passed
