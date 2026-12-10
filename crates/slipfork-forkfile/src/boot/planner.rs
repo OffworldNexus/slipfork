@@ -140,10 +140,10 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// The workspace `tool` installs in for `image_dir`: the nearest folder holding one of its lockfiles,
-/// or, when none exists, `image_dir` with the tool's preferred lockfile name as a first install plans
-/// it. Both are root-relative. `up` refuses a `requires_lockfile` tool with no lockfile before this
-/// runs, so only the first-install fallback reaches the stamp.
+/// The workspace `tool` installs in for `image_dir`: the nearest folder holding one of its lockfiles.
+/// When no folder up to the root holds one (a fresh project), the workspace is `image_dir` and the
+/// lockfile is the tool's preferred name there: the install writes that file, and every later boot
+/// reads it. Both are root-relative.
 fn workspace_dir(root: &Path, image_dir: &Path, tool: &PrequelTool) -> (PathBuf, PathBuf) {
     tool.find_workspace(root, image_dir).unwrap_or_else(|| {
         (

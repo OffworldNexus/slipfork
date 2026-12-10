@@ -61,61 +61,6 @@ pub(crate) fn refuse_missing_folders(doc: &Forkfile, project: &Path) -> Result<(
     }
 }
 
-/// Refuses every `@bun` command whose image folder has neither `bun.lock` nor `bun.lockb` in it or in
-/// a folder above it up to `project`: one diagnostic per image, on the `@bun` command's own span. Only
-/// `compile_in` calls this. The walk is static, so a command behind an `on` branch that is off refuses
-/// too, as the folder test does.
-pub(crate) fn refuse_missing_lockfiles(doc: &Forkfile, project: &Path) -> Result<(), Diagnostics> {
-    let mut images = Vec::new();
-    for item in &doc.items.items {
-        collect_images(item, &mut images);
-    }
-    let mut diagnostics = Diagnostics::new();
-    for image in images {
-        let commands = crate::gate::declared_commands(&image.body.items);
-        let dir = crate::boot::clean(&image.context_dir());
-        for command in commands {
-            let Some(tool) = command
-                .tool
-                .as_ref()
-                .and_then(|tool| crate::boot::PrequelTool::lookup(&tool.name))
-            else {
-                continue;
-            };
-            if !tool.requires_lockfile || tool.find_workspace(project, &dir).is_some() {
-                continue;
-            }
-            let names: Vec<String> = tool
-                .lockfile_names()
-                .map(|name| format!("`{name}`"))
-                .collect();
-            let folder = if dir.as_os_str() == "." {
-                "the project root".to_owned()
-            } else {
-                format!("./{}", dir.display())
-            };
-            diagnostics.push(Diagnostic::new(
-                command.span,
-                format!(
-                    "`@{}` needs {} in {folder} or a folder above it",
-                    tool.name,
-                    names.join(" or ")
-                ),
-                format!(
-                    "run `{}` once in {folder} and commit the lockfile it writes",
-                    tool.install
-                ),
-            ));
-            break;
-        }
-    }
-    if diagnostics.is_empty() {
-        Ok(())
-    } else {
-        Err(diagnostics)
-    }
-}
-
 /// Every `image` declared under `item`, including those inside `on` branches. The folder test is
 /// static, so an image behind a feature that is off still refuses a missing folder.
 fn collect_images<'a>(item: &'a TopItem, images: &mut Vec<&'a Image>) {
