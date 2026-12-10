@@ -21,7 +21,7 @@ use lab_daemons::LabDaemons;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
-use live_lab::{host_scratch, wait_for_daemon_socket};
+use live_lab::{DAEMON_STARTUP_CEILING, host_scratch, wait_for_daemon_socket};
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -82,6 +82,9 @@ fn record_stale_pods(db_path: &Path, pods_dir: &Path) {
         ))
         .await
         .expect("record the stale pod root");
+        // Close the pool before returning: sqlx closes the last connection on a worker thread, and
+        // that checkpoint can outlast the daemon's busy timeout when the daemon starts right after.
+        db.close().await.expect("close the seed connection");
     });
 }
 
@@ -144,6 +147,12 @@ fn daemons_for(runtime: &Path) -> Vec<u32> {
     found
 }
 
+/// A reply deadline that follows production. The daemon binds its socket before it converges and
+/// starts serving, so the first `ping` can wait for convergence under load. Production's client
+/// waits on that reply with no read timeout, so a reply here is bounded only by the same ceiling
+/// as the bind.
+const REPLY_CEILING: Duration = DAEMON_STARTUP_CEILING;
+
 struct Client {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
@@ -153,8 +162,8 @@ impl Client {
     fn connect(socket: &Path) -> Self {
         let stream = UnixStream::connect(socket).expect("connect the daemon socket");
         stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("ten-second reply timeout");
+            .set_read_timeout(Some(REPLY_CEILING))
+            .expect("set the daemon reply ceiling");
         let reader = BufReader::new(stream.try_clone().expect("clone the daemon stream"));
         Self { stream, reader }
     }
@@ -167,10 +176,12 @@ impl Client {
             .expect("write the daemon request");
         self.stream.flush().expect("flush the daemon request");
         let mut line = String::new();
-        let read = self
-            .reader
-            .read_line(&mut line)
-            .expect("read the daemon reply");
+        let read = self.reader.read_line(&mut line).unwrap_or_else(|error| {
+            panic!(
+                "no reply to daemon request `{method}` (id `{id}`) within {}s: {error}",
+                REPLY_CEILING.as_secs()
+            )
+        });
         assert!(read > 0, "the daemon closed before replying to `{method}`");
         serde_json::from_str(line.trim()).expect("the daemon reply is JSON")
     }
