@@ -76,7 +76,7 @@ $ slipfork drop billing-api
 
 `slipfork fork --json` reports `snapshot_ms` (the CoW clone) and `elapsed_ms` (the whole boot), so you can see the snapshot separately from the boot.
 
-On the 4-vCPU reference VM, the snapshot typically takes a few hundred milliseconds (median about `230ms`), and it stays in the same order of magnitude as the project grows (asserted: the fork is a copy-on-write subvolume, and a checkout 128x larger costs at most 10x as much). A real 8-component `uvicorn --reload` + `vite dev` stack takes a `~5.5s` median end to end (ceiling `< 8.0s`), and the app's own first requests dominate that time.
+On the 4-vCPU reference VM, the snapshot typically takes a few hundred milliseconds (median about `230ms`), and it stays in the same order of magnitude as the project grows (asserted: the fork is a copy-on-write subvolume, and a checkout 128x larger costs at most 10x as much). A real 8-component `uvicorn --reload` + `vite dev` stack takes a `~6-7s` median end to end on the 4-vCPU dev VM (ceiling `< 15.0s`), and the app's own start-up (uvicorn bind, vite first requests) dominates that time.
 
 A fork inherits the world's pod envs (`envs/`: the `uv` venv and each pod's own `node_modules`), input stamps and the live database snapshot, so the first
 command in the new checkout does not install anything. `slipfork drop` stops the fork world before it
