@@ -120,7 +120,7 @@ image app . {
 "#;
 
 // A service whose own stderr marker must survive into `logs -r`, and whose exit code must name
-// the verdict, without waiting out the 10s readiness window.
+// the verdict, without waiting out the 30s readiness ceiling.
 const CRASH_FORKFILE: &str = r#"# forkfile: 0.1
 image app . {
   dockerfile Dockerfile
@@ -1914,7 +1914,7 @@ fn world_up_restart_down_journey() {
         stdout(&catalog)
     );
 
-    // 3a2. A service that dies while starting must fail fast (never poll the full 10s), record the
+    // 3a2. A service that dies while starting must fail fast (never poll the full 30s ceiling), record the
     // child exit on the run, and tee the service's own stderr into `logs -r` with its gutter.
     let crash = journey.project("crash", CRASH_FORKFILE);
     let crash_started = Instant::now();
@@ -1932,7 +1932,7 @@ fn world_up_restart_down_journey() {
     );
     assert!(
         crash_elapsed < Duration::from_secs(10),
-        "a crash during start must fail fast, not wait out the 10s readiness window (took {crash_elapsed:?}):\n{}",
+        "a crash during start must fail fast, not wait out the 30s readiness ceiling (took {crash_elapsed:?}):\n{}",
         up_failure(
             &journey.store_root,
             "the crashing service was slow to fail",
@@ -1941,7 +1941,7 @@ fn world_up_restart_down_journey() {
     );
     let crash_err = stderr(&crashed);
     assert!(
-        !crash_err.contains("never opened :8000 within 10s"),
+        !crash_err.contains("never opened"),
         "a crash is detected as an exit, never a readiness timeout:\n{crash_err}"
     );
     let crash_lines: Vec<&str> = crash_err
@@ -2048,7 +2048,7 @@ fn world_up_restart_down_journey() {
     );
     assert!(
         crash_record.duration_ms < 10_000,
-        "fail-fast must beat the 10s readiness window: {crash_record:?}"
+        "fail-fast must beat the 30s readiness ceiling: {crash_record:?}"
     );
     let crash_target = journey.slipfork(&crash, &["logs", "web"]);
     assert!(
