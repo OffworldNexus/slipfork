@@ -9,7 +9,7 @@ $ SLIPFORK_TEST_ROOT=/mnt/slipfork-live make live-test
 
 ```mermaid
 flowchart LR
-  Unit["Algorithm Unit Tests\n(Forkfile AST, RFC 1123, SigV4,\nDAG edges, Merkle stamps)"] --> Lab["36 Btrfs/VM Live Suites + 9 Host Critical Suites\n(Btrfs + crun + PG18 + Valkey 9 + native S3 +\nappend-only status line & shell PTY + < 8.0s 8-component fork)"]
+  Unit["Algorithm Unit Tests\n(Forkfile AST, RFC 1123, SigV4,\nDAG edges, Merkle stamps)"] --> Lab["36 Btrfs/VM Live Suites + 9 Host Critical Suites\n(Btrfs + crun + PG18 + Valkey 9 + native S3 +\nappend-only status line & shell PTY + < 15.0s 8-component fork)"]
   Lab --> Pkg["Distro & ELF Release Gate\n(.deb, .rpm, pacman, .apk, install.sh)"]
 ```
 
@@ -54,9 +54,9 @@ flowchart LR
 
 ## 3. 8-Component `slipfork fork` & Coding Agents
 
-- **Asserted `< 8.0s` CI-gated wall-clock `fork` across all 8 demo components (`critical_fork_live`):**
+- **Asserted `< 15.0s` CI-gated wall-clock `fork` across all 8 demo components (`critical_fork_live`):**
   - On the lab VM (`tools/do_vm.py`), boot the full 8-row demo fixture: **4 resources** (`pg` with seeded rows, `cache` with live Valkey 9 AOF keys, private `uploads` S3, `public-read` + CDN `assets` S3) and **4 services** (`api` and `worker` from one `Dockerfile` image, `front` from a second `Dockerfile` image, and one OCI `from <ref>` service), with `@uv`/`@pnpm` installs and a `pre-deploy` migration hook.
-  - Run **1 discarded warm-up fork then 3 timed samples**, wrapping `Command::spawn` of `slipfork fork` until all **8** rows report ready and `http://<fork>--<world>.localhost` answers `200 OK` in `std::time::Instant`; print every sample, including each `fork --json` `snapshot_ms` (reported, never gated on the clock: a loaded host stretches the one whole-filesystem `syncfs` it includes; `critical_fork/fork_cost.rs` asserts the CoW property instead), alongside the end-to-end **`median < Duration::from_secs(8)`** gate (`~5.5s` first-200 on 4 vCPU; 2-vCPU CI keeps the `< 8.0s` gate, never best-of).
+  - Run **1 discarded warm-up fork then 3 timed samples**, wrapping `Command::spawn` of `slipfork fork` until all **8** rows report ready and `http://<fork>--<world>.localhost` answers `200 OK` in `std::time::Instant`; print every sample, including each `fork --json` `snapshot_ms` (reported, never gated on the clock: a loaded host stretches the one whole-filesystem `syncfs` it includes; `critical_fork/fork_cost.rs` asserts the CoW property instead), alongside the end-to-end **`median < Duration::from_secs(15)`** gate (`~6-7s` median first-200 on the 4-vCPU dev VM, dominated by app start-up (uvicorn, vite first request), not the clone; the asserted `< 15.0s` ceiling applies to the median, never best-of).
   - Assert warm forks reuse and re-run nothing: zero `image` rebuilds (`cached` rows, never `built`/`pulled`) and zero `uv sync` / `pnpm install` / `pre-deploy` hook re-runs (`up to date`) when the `world_epoch` stamp matches.
   - Assert direct binary `exec` + zero pre-fork `CHECKPOINT` observables: pod `/proc/<pid>/cmdline` argv[0] is the absolute `postgres` / `valkey-server` binary path (no `docker-entrypoint.sh`), and parent `PGDATA` `PG_VERSION` + `pg_wal` mtimes remain unchanged across `fork` snapshot preparation.
   - Assert parent `image` subvolume reuse (`cached`) and boot-trace `[started_ms, finished_ms]` interval overlap proving a `service` `Started` before `pg` `Ready` when `world_epoch` stamps match (while a mismatched `world_epoch` or stale `pre-deploy` orders `pg` `Ready` → `pre-deploy` → `service` `Started`), plus isolated fork writes and dirty `drop` refusal without `-f`.

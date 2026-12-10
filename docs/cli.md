@@ -93,7 +93,7 @@ uncommitted changes in the fork checkout.
 
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (typically a few hundred
 milliseconds on the reference VM, median about `230ms`, in the same order of magnitude however large
-the project) and `elapsed_ms` for the full 8-component boot (`~5.5s` median, asserted `< 8.0s`). A warm fork
+the project) and `elapsed_ms` for the full 8-component boot (`~6-7s` median on the 4-vCPU dev VM, asserted `< 15.0s`; app start-up dominates, not the clone). A warm fork
 prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
 ??? note "What `drop` deletes, and what it refuses"

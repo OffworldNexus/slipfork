@@ -1,6 +1,6 @@
 # 03 — How It Works Under the Hood
 
-Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot typically takes **a few hundred milliseconds** on the 4-vCPU reference VM (median about `230ms`, and it stays in the same order of magnitude as the project grows), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~5.5s`**, asserted **`< 8.0s`** for 2-vCPU GitHub Actions loop-Btrfs runners.
+Slipfork runs your cloud environment locally in a box; CI is the clutch. It boots full-stack worlds and clones live 8-component branches on **Btrfs CoW subvolumes** (`100%` Docker-free) — Slipfork's own fork snapshot typically takes **a few hundred milliseconds** on the 4-vCPU reference VM (median about `230ms`, and it stays in the same order of magnitude as the project grows), while a full cold start of the real FastAPI (`uvicorn --reload`) + SvelteKit (`vite dev`) demo reaches first `200 OK` at a median **`~6-7s`** on the 4-vCPU dev VM (app start-up dominates, not the clone), asserted **`< 15.0s`** on the 4-vCPU dev VM.
 
 <!-- sample output -->
 ```console
@@ -10,7 +10,7 @@ $ slipfork fork feat-auth
 ✓ feat-auth (4.8s) -> http://feat-auth--demo.localhost
 ```
 
-*Sample transcript above. The CoW clone is measured, not clock-gated: `snapshot_ms` is typically a few hundred milliseconds on the 4-vCPU dev VM (median about `230ms`, one whole-filesystem `syncfs` plus the concurrent snapshot ioctls), and `critical_fork/fork_cost.rs` asserts the fork is a real Btrfs subvolume sharing the parent's extents and that a checkout 128x larger costs at most 10x as much. The end-to-end cold start is `~5.5s` measured with a `< 8.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM and 2-vCPU CI runners, via `std::time::Instant` in `critical_fork_live`.*
+*Sample transcript above. The CoW clone is measured, not clock-gated: `snapshot_ms` is typically a few hundred milliseconds on the 4-vCPU dev VM (median about `230ms`, one whole-filesystem `syncfs` plus the concurrent snapshot ioctls), and `critical_fork/fork_cost.rs` asserts the fork is a real Btrfs subvolume sharing the parent's extents and that a checkout 128x larger costs at most 10x as much. The end-to-end cold start is a median of `~6-7s` on the 4-vCPU dev VM (observed per-run medians `5.75-11.77s`, dominated by app start-up), with a `< 15.0s` asserted ceiling (1 warm-up + 3 measured samples) on the 4-vCPU dev VM, via `std::time::Instant` in `critical_fork_live`.*
 
 ---
 
@@ -131,7 +131,7 @@ flowchart LR
 | World `unshare` + `slipfork-world-init` + `ConfigureS3` `:8333` + leased image-head/effect reuse (`cached` `~1ms`) | `15–35ms` | — |
 | Parallel `crun` pod boot (direct-exec PG18 `~40ms`, Valkey `~10ms`, services spawning concurrently with `2ms` poll) + `:80` swap | `150–350ms` | — |
 | App boot inside the pods: real `uvicorn --reload` import/transform + `vite dev` first-request SSR (external to Slipfork, dominates the total) | `1.5–3.5s` | — |
-| **End-to-end (`Command::spawn` -> all 8 components ready + `http://<fork>--<world>.localhost` `200 OK`)** | **median `~5.5s`** | **`< 8.0s` (`8000ms`)** on 4-vCPU dev VM and 2-vCPU Actions loop-Btrfs |
+| **End-to-end (`Command::spawn` -> all 8 components ready + `http://<fork>--<world>.localhost` `200 OK`)** | **median `~6-7s`** | **`< 15.0s` (`15000ms`)** on 4-vCPU dev VM |
 
 ---
 

@@ -201,9 +201,11 @@ impl Lab {
 
     /// One timed `fork` sample: `spawn` -> the fork's first `200 OK`, then `drop -f`.
     pub(super) fn sample(&self, name: &str) -> Duration {
+        println!("loadavg at `{name}` start: {}", Self::loadavg());
         create_fork_branch(&self.project, name);
         let started = Instant::now();
         let fork = self.run(&["fork", name, "--json"]);
+        let cli_total = started.elapsed();
         let reply = self.json(&fork, &format!("fork {name}"));
         let world = reply["world"].as_str().expect("fork world").to_owned();
         let snapshot_ms = reply["snapshot_ms"]
@@ -224,7 +226,9 @@ impl Lab {
                 path.display()
             );
         }
+        let get_started = Instant::now();
         let response = self.get(&format!("{world}.localhost"), "/");
+        let get_root = get_started.elapsed();
         assert_object(&response, "Slipfork demo");
         let elapsed = started.elapsed();
         // After the timed GET, every shipped row must already have finished, not just `front`.
@@ -282,10 +286,62 @@ impl Lab {
             status.contains("\"counts\":"),
             "the forked API must serve `/api/status`: {status}"
         );
+        Self::report_fork_phases(name, cli_total, get_root, elapsed, &frames);
         println!("fork sample `{name}`: {elapsed:?} (snapshot_ms={snapshot_ms})");
         let drop = self.run(&["drop", name, "-f", "--json"]);
         let _ = self.json(&drop, &format!("drop {name}"));
         elapsed
+    }
+
+    /// The host load the fork samples ran under: the first three fields of `/proc/loadavg`.
+    pub(super) fn loadavg() -> String {
+        fs::read_to_string("/proc/loadavg").map_or_else(
+            |error| format!("unreadable ({error})"),
+            |text| {
+                text.split_whitespace()
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
+        )
+    }
+
+    /// One line per fork: the wall time split into the CLI run and the first `GET /` (plus the
+    /// remainder), then every settled row's own duration, slowest first, so a regression names
+    /// the phase that moved. Measurement only; no gate reads these numbers.
+    pub(super) fn report_fork_phases(
+        name: &str,
+        cli_total: Duration,
+        get_root: Duration,
+        wall: Duration,
+        frames: &[serde_json::Value],
+    ) {
+        let other = wall.saturating_sub(cli_total + get_root);
+        let mut rows: Vec<(u64, String)> = frames
+            .iter()
+            .filter(|frame| frame["event"] == "finished")
+            .filter_map(|frame| {
+                let ms = frame["duration_ms"]
+                    .as_u64()
+                    .or_else(|| frame["elapsed_ms"].as_u64())?;
+                let label = format!(
+                    "{}:{}={ms}ms",
+                    frame["kind"].as_str().unwrap_or("?"),
+                    frame["name"].as_str().unwrap_or("?")
+                );
+                Some((ms, label))
+            })
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+        let rows: Vec<String> = rows.into_iter().map(|(_, label)| label).collect();
+        println!(
+            "fork phases `{name}`: wall={}ms cli_total={}ms get_root={}ms other={}ms finished (slowest first): {}",
+            wall.as_millis(),
+            cli_total.as_millis(),
+            get_root.as_millis(),
+            other.as_millis(),
+            rows.join(" ")
+        );
     }
 
     pub(super) fn fork_project(&self) -> PathBuf {

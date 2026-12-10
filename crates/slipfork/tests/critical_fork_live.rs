@@ -8,8 +8,9 @@
 //! Dockerfile re-evaluation), re-sync nothing (`uv sync`/`pnpm install`/`*:pre-deploy` stay
 //! `up to date`), snapshot every resource clone after one `<5ms` direct-TCP pre-fork `CHECKPOINT`,
 //! survive live PG/Valkey/S3 writes, and stay a Btrfs snapshot (never a copy) whose cost does not
-//! scale with the checkout while the full 8-pod spawn-to-first-`200` median stays `< 8.0s` (measured `~5.5s` on the 4-vCPU droplet)
-//! giving 2-vCPU GitHub Actions loop-Btrfs headroom (one discarded warm-up + three samples).
+//! scale with the checkout while the full 8-pod spawn-to-first-`200` median is asserted `< 15.0s`
+//! (measured median `~6-7s` on the 4-vCPU dev VM; app start-up dominates, not the clone; one
+//! discarded warm-up + three samples).
 //! Every missing host capability FAILS CLOSED.
 
 #[path = "support/spawn.rs"]
