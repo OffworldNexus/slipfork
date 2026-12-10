@@ -51,6 +51,50 @@ fn table_matches_the_declared_at_tools_and_installs() {
     assert!(PrequelTool::lookup("python").is_none());
 }
 
+/// `bun.lock` wins over `bun.lockb` within one folder, the nearest folder holding either wins over a
+/// farther one, and a project with neither has no workspace root.
+#[test]
+fn bun_finds_its_text_or_binary_lockfile_in_the_nearest_folder() {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    let dir = tempfile::Builder::new()
+        .prefix("slipfork-bun-lockfile-")
+        .tempdir_in(crate::scratch_base())
+        .expect("disk-backed root");
+    let root = dir.path();
+    let bun = PrequelTool::lookup("bun").expect("the bun row");
+    let app = Path::new("front/app");
+    fs::create_dir_all(root.join(app)).expect("the image folder");
+    assert_eq!(
+        bun.find_workspace(root, app),
+        None,
+        "no lockfile, no workspace"
+    );
+
+    fs::write(root.join("bun.lockb"), b"binary").expect("a root binary lockfile");
+    assert_eq!(
+        bun.find_workspace(root, app),
+        Some((PathBuf::from("."), PathBuf::from("bun.lockb")))
+    );
+
+    fs::create_dir_all(root.join("front")).expect("the nearer folder");
+    fs::write(root.join("front/bun.lockb"), b"binary").expect("a nearer binary lockfile");
+    fs::write(root.join("front/bun.lock"), b"{}").expect("a nearer text lockfile");
+    assert_eq!(
+        bun.find_workspace(root, app),
+        Some((PathBuf::from("front"), PathBuf::from("front/bun.lock"))),
+        "the nearest folder wins, and within it the text lockfile is read first"
+    );
+
+    fs::remove_file(root.join("front/bun.lock")).expect("drop the text lockfile");
+    assert_eq!(
+        bun.find_workspace(root, app),
+        Some((PathBuf::from("front"), PathBuf::from("front/bun.lockb"))),
+        "with only the binary lockfile nearby, it is the workspace root"
+    );
+}
+
 /// Only uv's own interpreter-mismatch errors become the one-line cause; every other failure keeps
 /// its raw exit line.
 #[test]
