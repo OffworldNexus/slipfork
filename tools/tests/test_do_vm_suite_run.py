@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 from pathlib import Path
 
@@ -18,8 +20,11 @@ from do_vm.ssh import forwarded_command, suite_command
 from do_vm.suite import cargo_command, live_suite_args, read_live_suites
 from do_vm.suite_run import (
     MAX_REPEAT,
+    SUITE_DESCRIPTION,
     checked_suite_args,
     phase_line,
+    run_phase_steps,
+    suite_phase_total,
     summary_line,
 )
 
@@ -59,6 +64,24 @@ class SuiteArgumentTests(unittest.TestCase):
         assert args.repeat == 1
         assert args.identity == []
         assert forwarded_command(args.remote) == ["-p", "slipfork"]
+
+    def test_cold_store_defaults_off_and_is_on_when_given(self):
+        off = build_parser(HOME).parse_args(["suite", "--", "-p", "slipfork"])
+        assert off.cold_store is False
+        on = build_parser(HOME).parse_args(
+            ["suite", "--cold-store", "--", "-p", "slipfork"]
+        )
+        assert on.cold_store is True
+        assert forwarded_command(on.remote) == ["-p", "slipfork"]
+
+    def test_help_and_description_name_the_cold_store_flag(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
+            build_parser(HOME).parse_args(["suite", "--help"])
+        assert exit_.exception.code == 0
+        assert "--cold-store" in out.getvalue(), out.getvalue()
+        assert "--cold-store" in SUITE_DESCRIPTION
+        assert "default off" in SUITE_DESCRIPTION
 
 
 class SuiteRefusalTests(unittest.TestCase):
@@ -162,6 +185,86 @@ class SuiteRunTests(HarnessCase):
             for line in single.stdout.splitlines()
         )
 
+    def test_cold_store_resets_before_every_run_and_the_default_never_does(self):
+        harness = self.harness
+        harness.write_state("droplet.json", _droplet_state())
+        harness.materialize_identity()
+        (harness.root / "README.md").write_text("hello\n", encoding="utf-8")
+
+        result = harness.run(
+            "suite", "--repeat", "2", "--cold-store", "--", *SUITE_ARGS
+        )
+
+        assert result.code == 0, result.stderr
+        calls = harness.ssh_calls()
+        # Exact end match: `bash -s daemon-reap-end` (the end-of-run reap) also contains the prefix.
+        reaps = [i for i, c in enumerate(calls) if c.endswith("bash -s daemon-reap")]
+        resets = [i for i, c in enumerate(calls) if c.endswith("bash -s store-reset")]
+        suite_calls = [i for i, c in enumerate(calls) if "cargo test -p " in c]
+        assert len(reaps) == len(resets) == len(suite_calls) == 2, calls
+        for reap, reset, suite_call in zip(reaps, resets, suite_calls):
+            assert reap < reset < suite_call, calls
+        assert suite_calls[-1] < calls.index(_only(calls, "bash -s daemon-reap-end"))
+        lines = result.stdout.splitlines()
+        # 1 sync, then per run a reset phase and a run phase, then the reap: 6 phases.
+        assert any(
+            line.startswith("[2/6] run 1/2: cold store reset done (") for line in lines
+        ), result.stdout
+        assert any(line.startswith("[3/6] run 1/2: passed (") for line in lines)
+        assert any(
+            line.startswith("[4/6] run 2/2: cold store reset done (") for line in lines
+        ), result.stdout
+        assert any(line.startswith("[5/6] run 2/2: passed (") for line in lines)
+        assert lines[-1] == "2 runs: 2 passed, 0 failed", result.stdout
+
+        # Without the flag the store stays warm: this run's calls carry no reset at all.
+        before = len(harness.ssh_calls())
+        warm = harness.run("suite", "--repeat", "2", "--", *SUITE_ARGS)
+        assert warm.code == 0, warm.stderr
+        new_calls = harness.ssh_calls()[before:]
+        assert any("cargo test -p " in c for c in new_calls), new_calls
+        assert not any(
+            c.endswith(("bash -s daemon-reap", "bash -s store-reset"))
+            for c in new_calls
+        ), new_calls
+        assert not any("cold store" in line for line in warm.stdout.splitlines())
+        assert any(
+            line.startswith("[2/4] run 1/2: passed (")
+            for line in warm.stdout.splitlines()
+        )
+
+    def test_a_failed_cold_store_reset_stops_the_run_before_any_cargo_test(self):
+        harness = self.harness
+        harness.write_state("droplet.json", _droplet_state())
+        harness.materialize_identity()
+        (harness.root / "README.md").write_text("hello\n", encoding="utf-8")
+
+        # The fake `store-reset` script exits 1: `step_failed` raises a harness error, exit 2.
+        result = harness.run(
+            "suite",
+            "--repeat",
+            "2",
+            "--cold-store",
+            "--",
+            *SUITE_ARGS,
+            env={"SCRIPT_STORE_RESET_EXIT": "1"},
+        )
+
+        assert result.code == 2, result.stdout + result.stderr
+        assert "cold store reset" in result.stderr, result.stderr
+        assert any(
+            line.startswith("[2/6] run 1/2: cold store reset")
+            for line in result.stdout.splitlines()
+        ), result.stdout
+        assert not any(
+            line.startswith("[3/6]") for line in result.stdout.splitlines()
+        ), result.stdout
+        calls = harness.ssh_calls()
+        _only(calls, "bash -s store-reset")
+        # The reset is the last ssh call: no `cargo test -p` runs after it, nor in any run.
+        assert calls[-1].endswith("bash -s store-reset"), calls
+        assert not any("cargo test -p " in c for c in calls), calls
+
 
 class SuiteEnvelopeTests(unittest.TestCase):
     def test_suite_and_test_build_the_same_line_in_the_same_envelope(self):
@@ -200,6 +303,23 @@ class SuiteOutputTests(unittest.TestCase):
     def test_summary_line_is_exact_for_every_count(self):
         assert summary_line(3, 2, 1) == "3 runs: 2 passed, 1 failed"
         assert summary_line(2, 2, 0) == "2 runs: 2 passed, 0 failed"
+
+    def test_phase_total_counts_the_sync_the_runs_and_the_reap(self):
+        assert suite_phase_total(1, False) == 3
+        assert suite_phase_total(3, False) == 5
+        # With the cold-store flag each run adds its own reset phase: 1 + 2 * runs + 1.
+        assert suite_phase_total(1, True) == 4
+        assert suite_phase_total(3, True) == 8
+
+    def test_run_phase_steps_number_each_run_inside_the_total(self):
+        assert run_phase_steps(1, False) == (2, 2)
+        assert run_phase_steps(2, False) == (3, 3)
+        assert run_phase_steps(1, True) == (2, 3)
+        assert run_phase_steps(2, True) == (4, 5)
+        for runs in range(1, MAX_REPEAT + 1):
+            for cold in (False, True):
+                last = run_phase_steps(runs, cold)[1]
+                assert last == suite_phase_total(runs, cold) - 1, (runs, cold)
 
 
 if __name__ == "__main__":

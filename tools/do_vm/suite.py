@@ -192,6 +192,31 @@ def toolchain_noop(droplet: Droplet, known_hosts: Path, identity: Identity) -> N
         )
 
 
+def reset_cold_store(droplet: Droplet, known_hosts: Path, identity: Identity) -> None:
+    """Reap leaked lab daemons, then delete the suite store: the run starts from a cold image cache.
+
+    `test` runs this once before its suites. `suite --cold-store` runs it before every run, since a
+    warm store at run 2 would silently change what `critical_status_live` asserts. A failed step
+    raises a harness error, so no suite runs against a store that is not cold.
+    """
+    step_failed(
+        "leaked daemon reap",
+        run_remote_script(
+            droplet, known_hosts, identity, "daemon-reap", render_daemon_reap()
+        ),
+        droplet,
+        known_hosts,
+    )
+    step_failed(
+        "cold store reset",
+        run_remote_script(
+            droplet, known_hosts, identity, "store-reset", render_store_reset()
+        ),
+        droplet,
+        known_hosts,
+    )
+
+
 def cmd_test(args: argparse.Namespace) -> int:
     raw_identity = args.identity[0] if args.identity else None
     root = args.root
@@ -257,22 +282,7 @@ def cmd_test(args: argparse.Namespace) -> int:
     toolchain_noop(droplet, known_hosts, identity)
     build_product(droplet, known_hosts, identity)
     install_product(droplet, known_hosts, identity)
-    step_failed(
-        "leaked daemon reap",
-        run_remote_script(
-            droplet, known_hosts, identity, "daemon-reap", render_daemon_reap()
-        ),
-        droplet,
-        known_hosts,
-    )
-    step_failed(
-        "cold store reset",
-        run_remote_script(
-            droplet, known_hosts, identity, "store-reset", render_store_reset()
-        ),
-        droplet,
-        known_hosts,
-    )
+    reset_cold_store(droplet, known_hosts, identity)
 
     failed_rc = 0
     for package, test, _ in suites:

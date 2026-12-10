@@ -3,6 +3,7 @@
 Every run goes through `run_suite_command`, the one runner `do_vm.py test` uses, so no caller
 hand-writes a `runuser`/`env -i` wrapper. Runs stream live. A failed run never stops the repeats:
 a flake proof counts every run. The end-of-run lab daemon reap is `test`'s own (`suite.finish_run`).
+`--cold-store` runs `test`'s reap and store reset (`suite.reset_cold_store`) before every run.
 """
 
 from __future__ import annotations
@@ -13,7 +14,12 @@ from do_vm.config import HarnessError
 from do_vm.doctl import single_droplet
 from do_vm.identity import load_identity
 from do_vm.ssh import forwarded_command, known_hosts_for
-from do_vm.suite import cargo_command, finish_run, run_suite_command
+from do_vm.suite import (
+    cargo_command,
+    finish_run,
+    reset_cold_store,
+    run_suite_command,
+)
 from do_vm.sync import sync_tree
 
 # The VM gate is shared across leads, so one hold must stay short: the repeat count is capped.
@@ -25,8 +31,11 @@ SUITE_DESCRIPTION = (
     f"environment as `do_vm.py test`. `--repeat N` (1 to {MAX_REPEAT}, default 1) runs it N "
     "times in that one hold; a failed run does not stop the next, and the exit is the first "
     "failing run's (or 0). Lab daemons are reaped at the end, as `test` does. `suite` does not "
-    "run `test`'s preflight (the docker-absent check and the cold-store reset): the sync "
-    "provisions the toolchain and product, so use `test` for the cold-store suite. `sync` "
+    "run `test`'s docker-absent check. `--cold-store` (default off) also runs `test`'s "
+    "leaked-daemon reap and cold-store reset before every run, so each run starts from a "
+    "cold image store: the cold-store suite (`slipfork/critical_status_live`) needs that, and "
+    "a warm store at run 2 would silently change what it asserts. Without the flag the store "
+    "stays warm across runs. `sync` "
     "restarts slipfork.service: one sync per hold; never hold the gate idle."
 )
 
@@ -64,12 +73,30 @@ def summary_line(runs: int, passed: int, failed: int) -> str:
     return f"{runs} runs: {passed} passed, {failed} failed"
 
 
+def suite_phase_total(runs: int, cold_store: bool) -> int:
+    """The phase count: the sync, one phase per run (a reset phase first with `--cold-store`),
+    and the reap."""
+    per_run = 2 if cold_store else 1
+    return 1 + runs * per_run + 1
+
+
+def run_phase_steps(run: int, cold_store: bool) -> tuple[int, int]:
+    """The `(first, suite)` step numbers of 1-based run `run`: its first phase and its run phase.
+
+    Step 1 is the sync. Without `--cold-store` a run is one phase, so both numbers are equal.
+    """
+    per_run = 2 if cold_store else 1
+    first = 2 + (run - 1) * per_run
+    return first, first + per_run - 1
+
+
 def cmd_suite(args: argparse.Namespace) -> int:
     # `main` checked the arguments before the gate wait and stored them on the namespace.
     cargo_args: list[str] = args.cargo_args
     identity_path = args.identity[0] if args.identity else None
     runs = args.repeat
-    total = runs + 2  # the sync, one step per run, and the end-of-run reap
+    cold_store = args.cold_store
+    total = suite_phase_total(runs, cold_store)
     command = cargo_command(cargo_args)
     # Resolve the identity, droplet and host-key file before the sync can restart anything.
     identity = load_identity(identity_path, home=args.home)
@@ -84,7 +111,23 @@ def cmd_suite(args: argparse.Namespace) -> int:
 
     codes: list[int] = []
     for run in range(1, runs + 1):
-        step = run + 1
+        first, step = run_phase_steps(run, cold_store)
+        if cold_store:
+            print(
+                phase_line(first, total, f"run {run}/{runs}: cold store reset"),
+                flush=True,
+            )
+            started = time.monotonic()
+            reset_cold_store(droplet, known_hosts, identity)
+            print(
+                phase_line(
+                    first,
+                    total,
+                    f"run {run}/{runs}: cold store reset done",
+                    time.monotonic() - started,
+                ),
+                flush=True,
+            )
         print(phase_line(step, total, f"run {run}/{runs}: {command}"), flush=True)
         started = time.monotonic()
         result = run_suite_command(droplet, known_hosts, identity, command)

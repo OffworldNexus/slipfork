@@ -165,6 +165,14 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         help=f"run the same cargo test N times in one hold (1 to {MAX_REPEAT}; default: 1)",
     )
     suite.add_argument(
+        "--cold-store",
+        action="store_true",
+        help=(
+            "before every run, reap leaked lab daemons and reset the cold image store, as "
+            "`test` does (default: off)"
+        ),
+    )
+    suite.add_argument(
         "remote",
         nargs=argparse.REMAINDER,
         metavar="-- <cargo test args> ...",
