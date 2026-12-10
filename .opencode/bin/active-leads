@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Watchdog for the active leads: one row per open `status:active` issue.
+
+    uv run --no-project .opencode/bin/active-leads [--json] [--stale-minutes N]
+
+TREE is the minutes since the lead's worktree last changed: its newest commit or file change, a new
+untracked file included. COMMENT is the minutes since its newest issue comment. A lead is STALE when
+both are older than the threshold (default 90 minutes): a lead that keeps committing without
+commenting is alive, and so is one that comments while its tree sits still. An active issue with no
+worktree is judged by its comments alone; one with no comments either shows NO ACTIVITY, not STALE.
+
+The cost is fixed: one `gh issue list`, one `git worktree list`, then per active worktree one
+`git log -1` and one `git status`. Nothing runs for non-active issues.
+
+Exit 0 whenever it ran (STALE is information for the conductor). Exit 2 with a `next:` line on a
+usage error or when gh or git fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+REPO = "OffworldNexus/slipfork"
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_STALE_MINUTES = 90
+ISSUES_CMD = [
+    "gh", "issue", "list", "-R", REPO, "--label", "status:active", "--state", "open",
+    "--json", "number,title,labels,comments", "--limit", "500",
+]
+GH_HINT = "run `gh auth status`, then retry from the slipfork checkout"
+GIT_HINT = "run it from the slipfork checkout, where `git worktree list` works"
+BRANCH_ISSUE = re.compile(r"^(\d+)-")
+HEADER = ["ISSUE", "TITLE", "WORKTREE", "TREE (min)", "COMMENT (min)", "STATE"]
+STATE_STYLE = {"STALE": "1;31", "live": "32", "NO ACTIVITY": "2"}
+
+
+class Failure(Exception):
+    """A usage error or a failed gh/git call: printed as one line plus a `next:` remedy."""
+
+    def __init__(self, message: str, hint: str) -> None:
+        super().__init__(message)
+        self.hint = hint
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # one line, not argparse's usage dump
+        raise Failure(message, "run with --help to see the flags")
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = Parser(
+        prog="active-leads",
+        description="List the active leads and how long their trees and comments have been quiet.",
+    )
+    parser.add_argument("--json", action="store_true", help="print a JSON list of rows, no colour")
+    parser.add_argument(
+        "--stale-minutes",
+        type=int,
+        default=DEFAULT_STALE_MINUTES,
+        metavar="N",
+        help="quiet for longer than N minutes counts as STALE (default 90)",
+    )
+    args = parser.parse_args(argv)
+    if args.stale_minutes < 1:
+        raise Failure(
+            f"--stale-minutes must be at least 1, got {args.stale_minutes}",
+            "pass a whole number of minutes, e.g. --stale-minutes 90",
+        )
+    return args
+
+
+def run(cmd: list[str], hint: str) -> str:
+    """Run one command from the repo root; a failure carries the first line its stderr printed."""
+    try:
+        done = subprocess.run(
+            cmd, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError:
+        raise Failure(f"`{cmd[0]}` is not on PATH", hint) from None
+    if done.returncode != 0:
+        lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+        first = lines[0] if lines else f"exit status {done.returncode}"
+        raise Failure(f"`{' '.join(cmd[:3])}` failed: {first}", hint)
+    return done.stdout
+
+
+def worktrees_by_issue() -> dict[int, Path]:
+    """The worktree per issue number, matched by branch `<n>-<slug>`; detached ones are skipped."""
+    found: dict[int, Path] = {}
+    for block in run(["git", "worktree", "list", "--porcelain"], GIT_HINT).strip().split("\n\n"):
+        fields: dict[str, str] = {}
+        for line in block.splitlines():
+            key, _, value = line.partition(" ")
+            fields[key] = value
+        match = BRANCH_ISSUE.match(fields.get("branch", "").removeprefix("refs/heads/"))
+        if match and "worktree" in fields:
+            found.setdefault(int(match.group(1)), Path(fields["worktree"]))
+    return found
+
+
+def file_mtime(path: Path) -> float | None:
+    """A changed file's mtime; a deleted one falls back to its directory, which the deletion touched."""
+    for candidate in (path, path.parent):
+        try:
+            return os.lstat(candidate).st_mtime
+        except OSError:
+            continue
+    return None
+
+
+def tree_time(wt: Path) -> float | None:
+    """The newest of the worktree's last commit and every changed file."""
+    git = ["git", "-C", str(wt)]
+    stamps: list[float | None] = []
+    commit = run([*git, "log", "-1", "--format=%ct"], GIT_HINT).strip()
+    if commit:
+        stamps.append(float(commit))
+    # -z: NUL-separated and unquoted; --untracked-files=all lists the files inside new directories.
+    status = run([*git, "status", "--porcelain", "-z", "--untracked-files=all"], GIT_HINT)
+    fields = status.split("\0")
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":  # a rename or copy names its source in the next field
+            index += 1
+        stamps.append(file_mtime(wt / entry[3:]))
+    known = [stamp for stamp in stamps if stamp is not None]
+    return max(known, default=None)
+
+
+def parse_time(stamp: str) -> float:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def comment_time(issue: dict) -> float | None:
+    stamps = [
+        parse_time(comment["createdAt"])
+        for comment in issue.get("comments") or []
+        if comment.get("createdAt")
+    ]
+    return max(stamps, default=None)
+
+
+def minutes_since(now: float, stamp: float | None) -> int | None:
+    return None if stamp is None else int(max(0.0, now - stamp) // 60)
+
+
+def judge(now: float, tree: float | None, comment: float | None, limit_seconds: float) -> str:
+    seen = [stamp for stamp in (tree, comment) if stamp is not None]
+    if not seen:
+        return "NO ACTIVITY"
+    return "STALE" if now - max(seen) > limit_seconds else "live"
+
+
+def display(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        relative = path.relative_to(ROOT)
+    except ValueError:
+        return str(path)
+    return str(path) if relative == Path(".") else str(relative)
+
+
+def collect(stale_minutes: int, now: float) -> list[dict]:
+    try:
+        issues = json.loads(run(ISSUES_CMD, GH_HINT))
+    except json.JSONDecodeError:
+        raise Failure("`gh issue list` printed no JSON", GH_HINT) from None
+    if not isinstance(issues, list):
+        raise Failure("`gh issue list` did not print a list", GH_HINT)
+    trees = worktrees_by_issue()
+    rows = []
+    for issue in sorted(issues, key=lambda item: item["number"]):
+        number = issue["number"]
+        worktree = trees.get(number)
+        tree = tree_time(worktree) if worktree is not None else None
+        comment = comment_time(issue)
+        rows.append(
+            {
+                "number": number,
+                "title": issue.get("title", ""),
+                "worktree": display(worktree),
+                "last_activity_min": minutes_since(now, tree),
+                "last_comment_min": minutes_since(now, comment),
+                "state": judge(now, tree, comment, stale_minutes * 60),
+            }
+        )
+    return rows
+
+
+def cell(value: int | None) -> str:
+    return "-" if value is None else str(value)
+
+
+def render(rows: list[dict], color: bool) -> str:
+    """The table, widths measured on plain text; ANSI only when `color` is on."""
+    if not rows:
+        return "0 active, 0 STALE"
+    body = [
+        [
+            f"#{row['number']}",
+            row["title"],
+            row["worktree"] or "no worktree",
+            cell(row["last_activity_min"]),
+            cell(row["last_comment_min"]),
+            row["state"],
+        ]
+        for row in rows
+    ]
+    widths = [max(len(text) for text in column) for column in zip(HEADER, *body)]
+
+    def line(cells: list[str], codes: list[str]) -> str:
+        out = []
+        for index, (text, width) in enumerate(zip(cells, widths)):
+            styled = f"\x1b[{codes[index]}m{text}\x1b[0m" if color and codes[index] else text
+            if index == len(cells) - 1:
+                out.append(styled)  # the last column is not padded
+            else:
+                out.append(styled + " " * (width - len(text)) + "  ")
+        return "".join(out)
+
+    lines = [line(HEADER, ["1"] * len(HEADER))]
+    for row, cells in zip(rows, body):
+        codes = ["", "", "", "", "", STATE_STYLE.get(row["state"], "")]
+        lines.append(line(cells, codes))
+    stale = sum(row["state"] == "STALE" for row in rows)
+    lines.append(f"{len(rows)} active, {stale} STALE")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = parse_args(argv)
+        rows = collect(args.stale_minutes, time.time())
+    except Failure as failure:
+        print(f"active-leads: {failure}\nnext: {failure.hint}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+        print(render(rows, color))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

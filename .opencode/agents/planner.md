@@ -72,7 +72,7 @@ the labels, body template and exact `gh` commands; follow `AGENTS.md` shell disc
 
 1. **One batched discovery call:** `gh issue view <n> --comments`, its existing sub-issues and
    blockers, `specs/03-under-the-hood.md` (Crate & Port Map), workspace `Cargo.toml`, and exact
-   `file:line` spans of the touched modules (`rg -n`). Never snoop `.opencode/**`, `tools/*.py`
+   `file:line` spans of the touched modules (`rg -n`), all read from `/home/remy/offworld-nexus/slipfork/.worktrees/_develop` (the detached `origin/develop` checkout), never the main checkout (it may sit on another branch) or a stale lead worktree. Never snoop `.opencode/**`, `tools/*.py`
    source, `.gitignore` or `git log`. If a genuine upward DI blind spot or a missing external
    protocol blocks clean planning, stop and report `STATUS: blocked` with `BLOCK_KIND:
    direction-challenge` or `missing-input`.

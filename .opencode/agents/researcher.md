@@ -63,6 +63,8 @@ Load skill `engineering-laws`.
 
 ## Rules
 
+- **Repo reads** (`specs/`, `crates/`, `TESTING_PLAN.md`) come from `/home/remy/offworld-nexus/slipfork/.worktrees/_develop`, never the main checkout or a stale lead worktree. Write only under the worktree your brief names, never in `_develop`.
+
 - **Never guess or extrapolate (`[derived]` and `[guessed]` are forbidden by `tools/guard.py`):**
   If an external protocol, kernel ioctl, or host capability cannot be verified from official
   source/docs or a live probe, list it explicitly under `## Unverified / Requires Host Access`
