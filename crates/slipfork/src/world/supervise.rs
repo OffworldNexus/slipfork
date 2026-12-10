@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use slipfork_world::{
-    BootEvent, BootFailure, BootScheduler, BootStep, LogStore, ResourceKind, StampStore,
-    StepOutcome, WorldName, WorldStamp, WorldStampStore, is_btrfs_path, plan_epoch,
-    world_plan_with, write_pg_checkpoints,
+    BootEvent, BootFailure, BootScheduler, BootStep, LogStore, ResourceKind, SlotsErrno,
+    StampStore, StepOutcome, StoreLayout, WorldName, WorldStamp, WorldStampStore, is_btrfs_path,
+    plan_epoch, world_plan_with, write_pg_checkpoints,
 };
 
 use crate::commands::Session;
@@ -128,7 +128,10 @@ fn supervisor_main(
             env,
             emitter: Arc::clone(&emitter),
         })
-        .map_err(boot_failure_message)?,
+        .map_err(|failure| {
+            record_boot_errno(env, project, &world, failure.os_errno);
+            boot_failure_message(failure)
+        })?,
     );
     let pods_dir = runtime.pods_dir().to_path_buf();
     let world_dir = runtime.world_dir();
@@ -316,6 +319,23 @@ fn boot_failure_message(failure: BootFailure) -> String {
     match failure.remedy {
         Some(remedy) => format!("{}\nnext: {remedy}", failure.message),
         None => failure.message,
+    }
+}
+
+/// Leaves the typed errno note a boot that ran out of process slots needs: `host.boot.errno.json`
+/// beside the host log, which the daemon reads once this supervisor's stdout closes. Only the slot
+/// errno is recorded. Any other failure leaves no note, and its output stays byte for byte.
+fn record_boot_errno(env: &HostEnv, project: &Path, world: &WorldName, errno: Option<i32>) {
+    let Some(os_errno) = errno else {
+        return;
+    };
+    let path = StoreLayout::at(env.store_root_for(project)).host_boot_errno(world);
+    let note = SlotsErrno { os_errno };
+    if let Err(error) = note.write(&path) {
+        eprintln!(
+            "warning: cannot record the boot's OS error in `{}`: {error}",
+            path.display()
+        );
     }
 }
 

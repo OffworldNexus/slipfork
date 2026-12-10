@@ -4,12 +4,13 @@
 //! holds its stdout pipe, pid, and the row it publishes, so a rollback can never orphan a process.
 
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ChildStdout;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use slipfork_world::LiveFork;
+use slipfork_world::SlotsErrno;
 use slipfork_world::WorldName;
 use slipfork_world::control::{PROTOCOL_VERSION, Request, request_within};
 
@@ -18,6 +19,8 @@ use super::lease::{self, Head, Planned};
 use super::now_ms;
 use super::rpc::world_answers;
 use super::{Daemon, Failure};
+use crate::host::ProcessSlots;
+use crate::world::HostEnv;
 
 const ABORT_CALL: Duration = Duration::from_secs(5);
 const REAP_BUDGET: Duration = Duration::from_secs(5);
@@ -46,6 +49,8 @@ pub(super) struct BootPaths {
     pub(super) project: PathBuf,
     /// Store root the published lease is written under.
     pub(super) store_root: PathBuf,
+    /// The typed errno note a supervisor leaves when its boot ran out of process slots (`-v` row).
+    pub(super) errno: PathBuf,
 }
 
 /// The supervisor process one boot owns: its event stream and its process group leader.
@@ -66,6 +71,8 @@ pub(super) struct BootSession {
     paths: BootPaths,
     /// The supervisor this boot relays and stops.
     supervisor: BootSupervisor,
+    /// The host a failed boot classifies its OS error with; read only on the failure path.
+    host: HostEnv,
     /// Fork name when this boot is a fork world.
     fork: Option<String>,
     /// The daemon already streamed a merged `plan` frame (a fork's prep rows plus world steps).
@@ -80,11 +87,13 @@ impl BootSession {
         identity: BootIdentity,
         paths: BootPaths,
         supervisor: BootSupervisor,
+        host: HostEnv,
     ) -> Self {
         Self {
             identity,
             paths,
             supervisor,
+            host,
             fork: None,
             plan_announced: false,
             stopped: false,
@@ -126,20 +135,7 @@ impl BootSession {
             if read == 0 {
                 self.stop();
                 daemon.core()?.forget(&self.identity.key);
-                let kind = if self.fork.is_some() { "fork" } else { "world" };
-                let tail = self.log_tail();
-                let reason = if tail.is_empty() {
-                    format!(
-                        "the {kind} supervisor exited before `{}` was ready",
-                        self.identity.world
-                    )
-                } else {
-                    format!(
-                        "the {kind} supervisor exited before `{}` was ready:\n{tail}",
-                        self.identity.world
-                    )
-                };
-                return Err(Failure::new("supervisor-exited", reason));
+                return Err(self.supervisor_exited());
             }
             let Ok(event) = serde_json::from_str::<Value>(line.trim()) else {
                 continue;
@@ -178,6 +174,27 @@ impl BootSession {
                 _ => {}
             }
         }
+    }
+
+    /// The failure a supervisor that exited before `ready` leaves: its log tail as the reason, and the
+    /// `-v` runtime row when its errno note says the boot ran out of process slots. The EOF branch of
+    /// `run` is the only caller, so this is the one place that failure is built.
+    fn supervisor_exited(&self) -> Failure {
+        let kind = if self.fork.is_some() { "fork" } else { "world" };
+        let tail = self.log_tail();
+        let reason = if tail.is_empty() {
+            format!(
+                "the {kind} supervisor exited before `{}` was ready",
+                self.identity.world
+            )
+        } else {
+            format!(
+                "the {kind} supervisor exited before `{}` was ready:\n{tail}",
+                self.identity.world
+            )
+        };
+        let runtime = slots_runtime(&self.host, &self.paths.errno);
+        Failure::new("supervisor-exited", reason).with_runtime(runtime)
     }
 
     /// Whether the checkout still describes the planned head.
@@ -365,3 +382,25 @@ impl BootSession {
         lines[start..].join("\n")
     }
 }
+
+/// The `-v` runtime row of a boot whose supervisor left its errno note: the raw OS error of a slot
+/// exhaustion, classified by the one `ProcessSlots` owner every slot failure uses. The note is
+/// consumed here, so a later boot never reads it. A missing, malformed or non-slot note is `None`.
+fn slots_runtime(host: &HostEnv, errno: &Path) -> Option<String> {
+    let os_errno = match SlotsErrno::take(errno) {
+        Ok(os_errno) => os_errno?,
+        Err(error) => {
+            eprintln!(
+                "warning: cannot read the boot's OS error note `{}`: {error}",
+                errno.display()
+            );
+            return None;
+        }
+    };
+    ProcessSlots::read(host)
+        .line(Some(os_errno))
+        .map(|line| line.runtime)
+}
+
+#[cfg(test)]
+mod tests;

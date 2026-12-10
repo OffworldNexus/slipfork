@@ -25,9 +25,10 @@ impl super::BtrfsEngine {
     /// is the tmpfs root holding `<runtime_dir>/slipfork/pods`.
     ///
     /// Only rows whose `store_root` is this engine's store are considered, so isolated daemons
-    /// sharing a mount never settle each other's worlds. The per-user runtime pod root is shared
-    /// by every store one daemon owns, so pod orphaning is family-scoped to this store's roots and
-    /// never reports a world any row knows or a world that is serving.
+    /// sharing a mount never settle each other's worlds. The runtime pod root and `<store>/pods`
+    /// are both shared (by every store one daemon owns, and by every daemon on one mount), so pod
+    /// orphaning is family-scoped to this store's roots and never reports a world any row knows or
+    /// a world that is serving.
     ///
     /// # Errors
     ///
@@ -263,10 +264,12 @@ impl super::BtrfsEngine {
             .collect())
     }
 
-    /// Ephemeral pod directories (`specs/03` §7.4 row 6) whose world has no row in any store.
+    /// Ephemeral pod directories (`specs/03` §7.4 row 6) of this store's root families whose world
+    /// has no row in any store.
     ///
-    /// The shared tmpfs runtime root is family-scoped to this store's roots, while `<store>/pods`
-    /// is scanned for leftover world directories; both settle exactly once.
+    /// Both the shared tmpfs runtime root and `<store>/pods` are family-scoped to this store's
+    /// roots: another daemon on the same mount keeps its live pod clones under the same
+    /// `<store>/pods`, and sweeping them deletes the rootfs under its running processes.
     fn orphan_pods(
         &self,
         rows: &LedgerRows,
@@ -285,11 +288,6 @@ impl super::BtrfsEngine {
             .filter(|row| !fork_ids.contains(&row.id))
             .map(|row| row.world_name.as_str())
             .collect();
-        let in_family = |name: &str| {
-            roots.contains(name)
-                || StoreLayout::parse_fork_world(OsStr::new(name))
-                    .is_some_and(|(_, root)| roots.contains(root.as_str()))
-        };
         let store_root = self.layout.store_root();
         let mut found: BTreeMap<String, OrphanPods> = BTreeMap::new();
         let runtime_root = RuntimePods::worlds_root(runtime_dir);
@@ -299,6 +297,7 @@ impl super::BtrfsEngine {
                 return self.store_orphan_pods(
                     &mut found,
                     &known,
+                    &roots,
                     serving,
                     &store_root,
                     &runtime_root,
@@ -313,7 +312,7 @@ impl super::BtrfsEngine {
             };
             if known.contains(world.as_str())
                 || serving.contains(world.as_str())
-                || !in_family(world.as_str())
+                || !in_family(&roots, world.as_str())
             {
                 continue;
             }
@@ -331,15 +330,23 @@ impl super::BtrfsEngine {
                 },
             );
         }
-        self.store_orphan_pods(&mut found, &known, serving, &store_root, &runtime_root)
+        self.store_orphan_pods(
+            &mut found,
+            &known,
+            &roots,
+            serving,
+            &store_root,
+            &runtime_root,
+        )
     }
 
-    /// Adds `<store>/pods/<world>` leftovers absent from `found`, pairing the runtime dir when it
-    /// exists; the merged result is deterministic and deduped.
+    /// Adds this family's `<store>/pods/<world>` leftovers absent from `found`, pairing the runtime
+    /// dir when it exists; the merged result is deterministic and deduped.
     fn store_orphan_pods(
         &self,
         found: &mut BTreeMap<String, OrphanPods>,
         known: &BTreeSet<&str>,
+        roots: &BTreeSet<&str>,
         serving: &BTreeSet<String>,
         store_root: &Path,
         runtime_root: &Path,
@@ -360,6 +367,7 @@ impl super::BtrfsEngine {
             if known.contains(world.as_str())
                 || found.contains_key(world.as_str())
                 || serving.contains(world.as_str())
+                || !in_family(roots, world.as_str())
             {
                 continue;
             }
@@ -379,6 +387,13 @@ impl super::BtrfsEngine {
         }
         Ok(orphan_pods_from(found))
     }
+}
+
+/// Whether `name` is one of `roots` or a `<fork>--<root>` fork of one.
+fn in_family(roots: &BTreeSet<&str>, name: &str) -> bool {
+    roots.contains(name)
+        || StoreLayout::parse_fork_world(OsStr::new(name))
+            .is_some_and(|(_, root)| roots.contains(root.as_str()))
 }
 
 /// A directory entry whose name parses as a world id.

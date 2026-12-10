@@ -435,11 +435,16 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
     let live_checkout = tmp.path().join(".forks/live");
     fs::create_dir_all(&live_checkout).expect("create the live fork checkout");
 
-    // A ghost world owns pods on both sides but has no ledger row.
-    let ghost_runtime = runtime.join("slipfork/pods/ghost/web");
-    let ghost_store = store.join("pods/ghost/web");
+    // A ghost fork of this root owns pods on both sides but has no ledger row.
+    let ghost_runtime = runtime.join("slipfork/pods/ghost--root/web");
+    let ghost_store = store.join("pods/ghost--root/web");
     fs::create_dir_all(&ghost_runtime).expect("plant the runtime ghost pods");
     fs::create_dir_all(&ghost_store).expect("plant the store ghost pods");
+
+    // Another daemon on the same mount keeps its live pod clones in this store's `pods/`: no row
+    // here knows its world, yet sweeping it would delete the rootfs under its running pods.
+    let stranger_store = store.join("pods/stranger/web");
+    fs::create_dir_all(&stranger_store).expect("plant another daemon's store pods");
 
     // A known live fork with a real lease and real runtime pods.
     let live_world = store.join("worlds/live--root");
@@ -547,10 +552,10 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
         unreachable!("filtered above")
     };
     assert_eq!(store_root, &store, "the action names the owning store");
-    assert_eq!(world_name, "ghost");
+    assert_eq!(world_name, "ghost--root");
     let mut expected = vec![
-        store.join("pods/ghost"),
-        runtime.join("slipfork/pods/ghost"),
+        store.join("pods/ghost--root"),
+        runtime.join("slipfork/pods/ghost--root"),
     ];
     expected.sort();
     assert_eq!(pod_dirs, &expected, "both pod roots, sorted");
@@ -574,6 +579,13 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
         )),
         "another store's live world is known and never swept: {first:?}"
     );
+    assert!(
+        !first.iter().any(|action| matches!(
+            action,
+            ConvergeAction::SweepOrphanPods { world_name, .. } if world_name == "stranger"
+        )),
+        "a world outside this daemon's root families is never swept from the shared store: {first:?}"
+    );
 
     // A tiny real executor: removing each listed world pod root settles the orphan.
     for action in &first {
@@ -591,6 +603,10 @@ fn orphan_pods_sweep_is_idempotent_and_spares_known_rows() {
     assert!(
         second.is_empty(),
         "a settled store plans nothing: {second:?}"
+    );
+    assert!(
+        stranger_store.is_dir(),
+        "another daemon's pod clones survive the sweep"
     );
 }
 
@@ -804,9 +820,9 @@ fn observe_spares_a_serving_orphan_named_by_its_socket() {
         forks: Vec::new(),
     };
     // Plant both pod roots an orphan-named world would leave behind.
-    fs::create_dir_all(runtime.join("slipfork/pods/ghost/web"))
+    fs::create_dir_all(runtime.join("slipfork/pods/ghost--root/web"))
         .expect("plant the runtime ghost pods");
-    fs::create_dir_all(store.join("pods/ghost/web")).expect("plant the store ghost pods");
+    fs::create_dir_all(store.join("pods/ghost--root/web")).expect("plant the store ghost pods");
 
     let ghost_sweeps = |serving: &BTreeSet<String>| {
         engine
@@ -814,11 +830,11 @@ fn observe_spares_a_serving_orphan_named_by_its_socket() {
             .expect("observe the store")
             .orphan_pods
             .iter()
-            .filter(|pods| pods.world_name == "ghost")
+            .filter(|pods| pods.world_name == "ghost--root")
             .count()
     };
     assert_eq!(
-        ghost_sweeps(&BTreeSet::from(["ghost".to_owned()])),
+        ghost_sweeps(&BTreeSet::from(["ghost--root".to_owned()])),
         0,
         "a serving ghost is never swept"
     );
@@ -826,6 +842,90 @@ fn observe_spares_a_serving_orphan_named_by_its_socket() {
         ghost_sweeps(&BTreeSet::new()),
         1,
         "without the serving proof it is a real orphan"
+    );
+}
+
+/// §7.4 row 6, store-only: a family's ghost pods that exist only under `<store>/pods/` (no runtime
+/// root was ever created, so `observe` takes its `NotFound` path) are swept exactly once, and a second
+/// observation plans nothing. Another daemon's pods on the same store stay untouched.
+#[test]
+fn a_store_only_family_orphan_is_swept_once_and_idempotently() {
+    let tmp = tempfile::Builder::new()
+        .prefix("slipfork-ledger-store-only-orphan")
+        .tempdir_in("/var/tmp")
+        .expect("create a disk temp directory");
+    let store = tmp.path().join(".slipfork-store");
+    // The runtime root is never created: no pod of this family was ever booted on this host.
+    let runtime = tmp.path().join("runtime");
+    let engine = BtrfsEngine::new(StoreLayout::at(store.clone()));
+    let checkout = tmp.path().join("root");
+    fs::create_dir_all(&checkout).expect("create the root checkout");
+    fs::create_dir_all(store.join("pods/ghost--root/web")).expect("plant the store-only ghost");
+    let stranger = store.join("pods/stranger/web");
+    fs::create_dir_all(&stranger).expect("plant another daemon's store pods");
+
+    let rows = slipfork_world::ledger::LedgerRows {
+        worlds: vec![WorldRow {
+            id: 1,
+            checkout_path: checkout,
+            world_name: "root".to_owned(),
+            store_root: store.clone(),
+            state: WorldState::Stopped,
+            supervisor_pid: None,
+            pods_dir: None,
+            started_at_ms: None,
+            problem: None,
+            updated_at_ms: 0,
+        }],
+        forks: Vec::new(),
+    };
+    let observe = || {
+        engine
+            .observe(&rows, &BTreeSet::new(), &BTreeSet::new(), &runtime)
+            .expect("observe the store")
+    };
+
+    let first = plan_converge(&observe());
+    let sweeps: Vec<&ConvergeAction> = first
+        .iter()
+        .filter(|action| matches!(action, ConvergeAction::SweepOrphanPods { .. }))
+        .collect();
+    assert_eq!(sweeps.len(), 1, "exactly one orphan sweep: {first:?}");
+    let ConvergeAction::SweepOrphanPods {
+        store_root,
+        world_name,
+        pod_dirs,
+    } = sweeps[0]
+    else {
+        unreachable!("filtered above")
+    };
+    assert_eq!(store_root, &store, "the action names the owning store");
+    assert_eq!(world_name, "ghost--root");
+    assert_eq!(
+        pod_dirs,
+        &vec![store.join("pods/ghost--root")],
+        "no runtime root exists, so the store pod root is the only one swept"
+    );
+    assert!(
+        !first.iter().any(|action| matches!(
+            action,
+            ConvergeAction::SweepOrphanPods { world_name, .. } if world_name == "stranger"
+        )),
+        "another daemon's pods are never swept: {first:?}"
+    );
+
+    // The executor removes the listed pod roots; the next observation plans nothing.
+    for dir in pod_dirs {
+        fs::remove_dir_all(dir).expect("sweep the store-only ghost");
+    }
+    let second = plan_converge(&observe());
+    assert!(
+        second.is_empty(),
+        "a settled store plans nothing: {second:?}"
+    );
+    assert!(
+        stranger.is_dir(),
+        "another daemon's pod clones survive the sweep"
     );
 }
 
