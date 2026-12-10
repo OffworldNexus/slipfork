@@ -4,11 +4,13 @@
 //! wires edges, and [`BootScheduler`] releases every node the instant its own upstream edges
 //! resolve on an injected `tokio` runtime. Nothing here reads the environment or caches a global.
 
+mod errno_note;
 mod graph;
 mod plan;
 mod schedule;
 mod stamp;
 
+pub use errno_note::SlotsErrno;
 pub use graph::BootGraph;
 pub use plan::{world_plan, world_plan_with};
 pub use schedule::{

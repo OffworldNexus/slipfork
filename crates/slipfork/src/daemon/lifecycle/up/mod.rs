@@ -462,12 +462,14 @@ impl Core {
                 log: log_path,
                 pods_dir,
                 project,
+                errno: StoreLayout::at(&store_root).host_boot_errno(&world),
                 store_root,
             },
             BootSupervisor {
                 stdout,
                 pid: supervisor_pid,
             },
+            self.host.clone(),
         ))
     }
 }
