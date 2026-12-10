@@ -280,8 +280,28 @@ pub fn status_world(root: &Path, name: &str) -> Value {
         .unwrap_or_else(|| panic!("`{name}` is listed: {json}"))
 }
 
-/// Stops the daemon `run()` left on `scratch`, then waits (bounded, 20s) until its process has
-/// exited and released the state lock. A daemon that will not exit fails the test; no retry.
+/// Whether the process `pid` still runs, judged by every task in its thread group, not its leader.
+/// The leader can read `Z` while a sibling thread still holds the listener fd: a `connect` then
+/// queues and is reset. A process is gone once no task is running; an unreadable task is not running.
+pub fn process_runs(pid: u32) -> bool {
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return false;
+    };
+    tasks.flatten().any(|task| {
+        fs::read_to_string(task.path().join("stat")).is_ok_and(|stat| {
+            !matches!(
+                stat.rsplit(')')
+                    .next()
+                    .and_then(|rest| rest.trim_start().chars().next()),
+                Some('Z' | 'X')
+            )
+        })
+    })
+}
+
+/// Stops the daemon `run()` left on `scratch`, then waits (bounded, 20s) until its whole process
+/// has exited (see [`process_runs`]), which releases the state lock. A daemon that will not exit
+/// fails the test; no retry.
 pub fn stop_daemon(scratch: &Scratch) {
     let Ok(mut stream) = UnixStream::connect(runtime_of(scratch.root()).join("daemon.sock")) else {
         return;
@@ -295,18 +315,11 @@ pub fn stop_daemon(scratch: &Scratch) {
         .expect("read the ping reply");
     let pid = serde_json::from_str::<Value>(&line).expect("the ping reply is JSON")["ok"]["pid"]
         .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
         .expect("the daemon reports its pid");
     shutdown(scratch.root());
     let deadline = Instant::now() + Duration::from_secs(20);
-    // A zombie has exited and released its locks, so only a running state counts as alive.
-    while fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        !matches!(
-            stat.rsplit(')')
-                .next()
-                .and_then(|rest| rest.trim_start().chars().next()),
-            Some('Z' | 'X')
-        )
-    }) {
+    while process_runs(pid) {
         assert!(
             Instant::now() < deadline,
             "daemon {pid} of `{}` did not exit 20s after shutdown",

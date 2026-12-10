@@ -36,7 +36,8 @@ use std::process::Output;
 use std::time::Duration;
 
 use dead_root::{
-    NOW, Scratch, is_btrfs, ledger, rows, run, run_with_env, runtime_of, stop_daemon, text,
+    NOW, Scratch, is_btrfs, ledger, process_runs, rows, run, run_with_env, runtime_of, stop_daemon,
+    text,
 };
 use gc_fixtures::{SharedWorlds, project, scratch_base};
 use live_lab::{mount_store_for, wait_until};
@@ -209,19 +210,6 @@ fn names_in(dir: &Path) -> Vec<String> {
         .flatten()
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .collect()
-}
-
-/// Whether `pid` is a running process: a zombie has exited and released its locks, so it does not
-/// count. Same rule as `stop_daemon`.
-fn process_runs(pid: u32) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        !matches!(
-            stat.rsplit(')')
-                .next()
-                .and_then(|rest| rest.trim_start().chars().next()),
-            Some('Z' | 'X')
-        )
-    })
 }
 
 /// Crashes the daemon `run()` left on `scratch` with SIGKILL, the unclean death a real crash is.
