@@ -29,7 +29,9 @@ pub use frames::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Stream, check_version,
     decode_init_frame, encode,
 };
-pub use oneoff::{ONEOFF_TIMEOUT, OneOffAnswer, OneOffCall, discard_one_off, launch_one_off};
+pub use oneoff::{
+    ONEOFF_TIMEOUT, OneOffAnswer, OneOffCall, OneOffRefusal, discard_one_off, launch_one_off,
+};
 pub(crate) use socket::world_digest;
 pub use socket::{console_socket_path, control_socket_path, one_off_socket_path};
 pub use stream::{

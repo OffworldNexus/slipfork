@@ -37,7 +37,7 @@ impl ImageBuild<'_> {
     /// slots instead of the step's cause, and keeps the raw OS error for `-v`.
     fn engine_failure(&self, message: String, error: &slipfork_image::Error) -> AttemptFailure {
         match crate::host::ProcessSlots::read(self.host).image(error) {
-            Some(friendly) => AttemptFailure::engine(friendly, error, None),
+            Some(line) => AttemptFailure::slots(line.message, error, Some(line.runtime)),
             None => AttemptFailure::engine(message, error, None),
         }
     }

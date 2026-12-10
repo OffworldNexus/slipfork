@@ -130,7 +130,7 @@ impl WorldRuntime {
                 }
                 tail.push_back(line.to_owned());
             })
-            .map_err(|error| BootFailure::new(error.to_string()))?;
+            .map_err(|error| self.boot_failure(&error))?;
         if code == 0 {
             Ok("ok".to_owned())
         } else {
@@ -282,7 +282,7 @@ impl WorldRuntime {
             identity: Some(identity),
         };
         upsert_env(&mut spec.env, launch_env);
-        self.launch_pod(&spec).map_err(BootFailure::new)?;
+        self.launch_pod(&spec)?;
         let ready = match port {
             Some(port) => Ready::Service {
                 pods_dir: self.pods_dir.clone(),

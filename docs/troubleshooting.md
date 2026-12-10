@@ -165,6 +165,8 @@ next: slipfork doctor
 
 Your session's cgroup has a `pids.max` cap on how many processes and threads it may run. Every world, pod, build step and test run counts against it, so many at once can fill it.
 
+Add `-v` to see the raw OS error, such as `Resource temporarily unavailable (os error 11)`, on a `runtime:` row above `next:`. The plain line never shows it.
+
 The line names that cgroup and its count only when it is at least 95% full, because then the cap is what refused the spawn. Otherwise another limit refused it, such as the per-user `RLIMIT_NPROC`: check the `nproc soft` fact in the `Process limits` row.
 
 Run `slipfork doctor` to read the `Process limits` row. It warns (`⚠`) or fails (`✗`) on these facts:

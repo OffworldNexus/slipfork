@@ -16,7 +16,9 @@ use crate::pod::{WorldShared, reap_zombies};
 use crate::shared::wait_child;
 use crate::{Fault, REMEDY_CRUN, REMEDY_PROTOCOL};
 
-use super::lines::{IDLE, TempProcessSpec, peer_closed, pump_input, refuse, reply, write_output};
+use super::lines::{
+    IDLE, TempProcessSpec, peer_closed, pump_input, refuse, refuse_fault, reply, write_output,
+};
 
 /// Runs one command inside a live pod through `crun exec` and streams its stdio.
 pub(crate) fn serve_exec(
@@ -52,7 +54,7 @@ pub(crate) fn serve_exec(
         Ok(file) => file,
         Err(fault) => {
             eprintln!("world init: {fault}");
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     let mut command = shared.crun_command();
@@ -73,7 +75,7 @@ pub(crate) fn serve_exec(
                 source,
             );
             eprintln!("world init: {fault}");
-            return refuse(&mut stream, &request_id, "exec-failed", fault.summary());
+            return refuse_fault(&mut stream, &request_id, "exec-failed", &fault);
         }
     };
     let child_pid = i32::try_from(child.id()).unwrap_or_default();

@@ -22,7 +22,7 @@ impl WorldRuntime {
         &self,
         subject: &str,
         image: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, slipfork_world::BootFailure> {
         let built = self.head_for(image)?;
         let identity = self
             .identities

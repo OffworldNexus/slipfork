@@ -29,6 +29,16 @@ impl DaemonError {
     }
 }
 
+impl DaemonError {
+    /// The CLI failure this daemon refusal becomes: its code and message, the `next` fallback, and
+    /// the raw OS error that only `-v` shows.
+    #[must_use]
+    pub(crate) fn failure(&self, next: impl Into<String>) -> crate::ui::report::Failure {
+        crate::ui::report::Failure::remedied(self.code.clone(), self.message.clone(), next)
+            .with_runtime(self.runtime.clone())
+    }
+}
+
 impl fmt::Display for DaemonError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message)

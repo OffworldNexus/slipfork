@@ -333,6 +333,7 @@ impl<'a> ImageAttempt<'a> {
                 failure.reason.as_deref(),
             );
         }
+        let runtime = failure.runtime.clone();
         let (reason, next) = failure_parts(&failure.message);
         // A failed attempt that minted a run capture names that replay as its one remedy; the
         // descriptive engine message stays on the RPC error for `--json`, never as a second row.
@@ -387,7 +388,7 @@ impl<'a> ImageAttempt<'a> {
                 None => failure.message,
             }
         };
-        Failure::new("image-build", message)
+        Failure::new("image-build", message).with_runtime(runtime)
     }
 
     fn observe(&mut self, event: BuildEvent<'_>) {

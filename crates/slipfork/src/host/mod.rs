@@ -83,6 +83,14 @@ pub fn cgroup_path(text: &str) -> Option<String> {
         .map(|path| path.trim().to_owned())
 }
 
+/// A slot exhaustion as the user reads it: the one-line message (its `next:` remedy included) and the
+/// raw OS error text that only `-v` shows on the `runtime:` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SlotLine {
+    pub(crate) message: String,
+    pub(crate) runtime: String,
+}
+
 /// The one owner of spawn failure: the host's process slots, read at failure time, and the single
 /// errno rule that names a slot exhaustion for every spawn site.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,22 +118,28 @@ impl ProcessSlots {
             .map(|_| with_remedy(self.message()))
     }
 
-    /// The friendly line for a daemon, CLI or supervisor spawn that failed with `error`.
+    /// The slot line one errno names: the friendly message and the raw OS text `-v` shows. Both come
+    /// from the one errno this gate reads, so the message and the runtime row cannot disagree.
     #[must_use]
-    pub(crate) fn spawn(&self, error: &io::Error) -> Option<String> {
-        self.friendly(error.raw_os_error())
+    pub(crate) fn line(&self, errno: Option<i32>) -> Option<SlotLine> {
+        let errno = errno?;
+        let message = self.friendly(Some(errno))?;
+        Some(SlotLine {
+            message,
+            runtime: raw_os_error(errno),
+        })
     }
 
-    /// The friendly line for a typed world error, through its OS error.
+    /// The slot line for a daemon, CLI or supervisor spawn that failed with `error`.
     #[must_use]
-    pub(crate) fn world(&self, error: &slipfork_world::Error) -> Option<String> {
-        self.friendly(error.io_source().and_then(io::Error::raw_os_error))
+    pub(crate) fn spawn(&self, error: &io::Error) -> Option<SlotLine> {
+        self.line(error.raw_os_error())
     }
 
-    /// The friendly line for a typed image error, through the OS error its step or file carried.
+    /// The slot line for a typed image error, through the OS error its step or file carried.
     #[must_use]
-    pub(crate) fn image(&self, error: &slipfork_image::Error) -> Option<String> {
-        self.friendly(error.os_errno())
+    pub(crate) fn image(&self, error: &slipfork_image::Error) -> Option<SlotLine> {
+        self.line(error.os_errno())
     }
 
     /// Whether `current` tasks have reached [`SATURATED_PERCENT`] of a finite `max`: the same
@@ -155,6 +169,11 @@ impl ProcessSlots {
     }
 }
 
+/// The raw OS error text of an errno, as `-v` shows it on the `runtime:` row (`… (os error 11)`).
+pub(crate) fn raw_os_error(errno: i32) -> String {
+    io::Error::from_raw_os_error(errno).to_string()
+}
+
 fn with_remedy(message: String) -> String {
     format!("{message}\nnext: {NEXT}")
 }
@@ -162,6 +181,24 @@ fn with_remedy(message: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Limit, ProcessLimits, ProcessSlots};
+
+    #[test]
+    fn only_slot_errnos_are_named() {
+        let slots = ProcessSlots {
+            limits: ProcessLimits::default(),
+        };
+        assert_eq!(
+            slots.friendly(Some(libc::ENOENT)),
+            None,
+            "ENOENT is no slot exhaustion"
+        );
+        assert_eq!(slots.line(Some(libc::ENOENT)), None);
+        assert!(slots.friendly(Some(libc::EAGAIN)).is_some());
+        let line = slots
+            .line(Some(libc::EAGAIN))
+            .expect("EAGAIN names the slots");
+        assert_eq!(line.runtime, super::raw_os_error(libc::EAGAIN));
+    }
 
     #[test]
     fn saturation_is_the_fail_level_on_plain_numbers() {

@@ -46,6 +46,9 @@ pub struct OneOffAnswer {
     /// The refusal's cause, when the call failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The OS error behind a refusal that ran out of process slots, so the daemon classifies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub errno: Option<i32>,
 }
 
 impl OneOffAnswer {
@@ -55,6 +58,7 @@ impl OneOffAnswer {
         Self {
             pod: Some(pod),
             error: None,
+            errno: None,
         }
     }
 
@@ -64,6 +68,7 @@ impl OneOffAnswer {
         Self {
             pod: None,
             error: None,
+            errno: None,
         }
     }
 
@@ -73,6 +78,17 @@ impl OneOffAnswer {
         Self {
             pod: None,
             error: Some(cause.to_owned()),
+            errno: None,
+        }
+    }
+
+    /// The answer to a refused call whose host ran out of process slots: the errno rides along.
+    #[must_use]
+    pub fn refused_with_errno(cause: &str, errno: Option<i32>) -> Self {
+        Self {
+            pod: None,
+            error: Some(cause.to_owned()),
+            errno,
         }
     }
 
@@ -90,14 +106,25 @@ impl OneOffAnswer {
 /// # Errors
 ///
 /// Returns the door's refusal, or a transport message when the door is missing or silent.
-pub fn launch_one_off(pods_root: &Path, subject: &str, image: &str) -> Result<String, String> {
+pub fn launch_one_off(
+    pods_root: &Path,
+    subject: &str,
+    image: &str,
+) -> Result<String, OneOffRefusal> {
     let call = OneOffCall::Launch {
         subject: subject.to_owned(),
         image: image.to_owned(),
     };
-    call_door(pods_root, &call)?
-        .pod
-        .ok_or_else(|| "the one-off door answered without a pod id".to_owned())
+    let answer = call_door(pods_root, &call).map_err(OneOffRefusal::plain)?;
+    if let Some(message) = answer.error {
+        return Err(OneOffRefusal {
+            message,
+            errno: answer.errno,
+        });
+    }
+    answer.pod.ok_or_else(|| {
+        OneOffRefusal::plain("the one-off door answered without a pod id".to_owned())
+    })
 }
 
 /// Stops and reaps one one-off pod; an id this world never launched is refused.
@@ -106,13 +133,36 @@ pub fn launch_one_off(pods_root: &Path, subject: &str, image: &str) -> Result<St
 ///
 /// Returns the door's refusal, or a transport message when the door is missing or silent.
 pub fn discard_one_off(pods_root: &Path, pod: &str) -> Result<(), String> {
-    call_door(
+    let answer = call_door(
         pods_root,
         &OneOffCall::Discard {
             pod: pod.to_owned(),
         },
-    )
-    .map(|_| ())
+    )?;
+    match answer.error {
+        Some(message) => Err(message),
+        None => Ok(()),
+    }
+}
+
+/// One refused one-off call: its cause, and the OS error when the host ran out of process slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OneOffRefusal {
+    /// The refusal's cause, without any remedy line.
+    pub message: String,
+    /// The errno of a spawn that failed for want of a process slot.
+    pub errno: Option<i32>,
+}
+
+impl OneOffRefusal {
+    /// A refusal with no OS error behind it.
+    #[must_use]
+    pub fn plain(message: String) -> Self {
+        Self {
+            message,
+            errno: None,
+        }
+    }
 }
 
 /// One request line out, one answer line back, over the one-off door.
@@ -135,10 +185,7 @@ fn call_door(pods_root: &Path, call: &OneOffCall) -> Result<OneOffAnswer, String
         .map_err(|error| format!("read one-off answer: {error}"))?;
     let answer: OneOffAnswer =
         serde_json::from_str(&line).map_err(|error| format!("decode one-off answer: {error}"))?;
-    match answer.error {
-        Some(error) => Err(error),
-        None => Ok(answer),
-    }
+    Ok(answer)
 }
 
 #[cfg(test)]

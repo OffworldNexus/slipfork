@@ -116,7 +116,7 @@ fn supervisor_main(
             emitter.send(frame);
         }
     }
-    let runtime = Arc::new(WorldRuntime::new(WorldBoot {
+    let runtime = match WorldRuntime::new(WorldBoot {
         project,
         world: world.clone(),
         doc: &doc,
@@ -126,7 +126,10 @@ fn supervisor_main(
         no_cache,
         env,
         emitter: Arc::clone(&emitter),
-    })?);
+    }) {
+        Ok(runtime) => Arc::new(runtime),
+        Err(failure) => return Err(announce_boot_failure(&emitter, failure)),
+    };
     let pods_dir = runtime.pods_dir().to_path_buf();
     let world_dir = runtime.world_dir();
     // The one-off door answers `exec` into a service that is not running, or an image, for as long
@@ -284,7 +287,7 @@ fn supervisor_main(
             {
                 frame["exit_code"] = json!(code);
             }
-            let plumbing = frame["command"].as_str().map(str::to_owned);
+            let plumbing = crate::world::runtime::frames::failure_plumbing(&frame);
             failure_facts(&mut frame, record.as_ref(), plumbing.as_deref(), None);
             if !runtime.has_live_world() {
                 // Zero resources or services entered the world (a cold image `RUN` or pre-pod
@@ -305,6 +308,36 @@ fn supervisor_main(
     }
     // `down` reaches the init, which stops every pod and exits; this process follows.
     runtime.await_exit_and_cleanup()
+}
+
+/// Announces a boot that failed before any step ran: one `failed` frame that carries the message,
+/// the remedy and, for a host out of process slots, the OS error for `-v`, exactly as a step failure
+/// does. Returns the message the supervisor exits with.
+fn announce_boot_failure(emitter: &Arc<Mutex<Emitter>>, failure: BootFailure) -> String {
+    let label = failure
+        .message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let mut frame = json!({
+        "event": "failed",
+        "label": label,
+        "line": 0,
+        "message": failure.message,
+    });
+    if let Some(remedy) = &failure.remedy {
+        frame["remedy"] = json!(remedy);
+    }
+    if let Some(errno) = failure.os_errno {
+        frame["os_errno"] = json!(errno);
+    }
+    let plumbing = crate::world::runtime::frames::failure_plumbing(&frame);
+    failure_facts(&mut frame, None, plumbing.as_deref(), None);
+    if let Ok(mut emitter) = emitter.lock() {
+        emitter.send(frame);
+    }
+    failure.message
 }
 
 /// The stamp store this boot may trust: only a checkpoint whose `world_epoch` matches the planned

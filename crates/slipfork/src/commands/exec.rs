@@ -184,11 +184,23 @@ impl Session {
     pub(crate) fn exact_fail(&self, error: &DaemonError, verb: &str, json: bool) -> ExitCode {
         if json {
             let next = refusal_next(error, verb);
-            return self.report(&error.code, &error.message, &next, true);
+            return self.report_with_runtime(
+                &error.code,
+                &error.message,
+                &next,
+                error.runtime.as_deref(),
+                true,
+            );
         }
         if error.code == "shell-refused" {
             let next = refusal_next(error, verb);
-            return self.report(&error.code, &error.message, &next, false);
+            return self.report_with_runtime(
+                &error.code,
+                &error.message,
+                &next,
+                error.runtime.as_deref(),
+                false,
+            );
         }
         self.stream_fail(error, verb, false)
     }
