@@ -57,7 +57,6 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
 - `slipfork gc` now says why it kept a world on a store that is not Btrfs, is unreadable, or is unmounted: one cause line and one `next:` under the kept row, and `detail` and `next` on that entry in `--json`. `slipfork fork` on a store that is not Btrfs now names the store, not your checkout.
 - `failed-deploy` hooks now run once when a world's boot fails: the original `up` error is still the one reported, and a failing hook adds its own row and `next:` line.
-- `slipfork` no longer occasionally fails with "the slipfork daemon exited (exit status: 0) before it answered" when a CLI upgrade replaces an idle daemon on a busy machine: the handover now waits until the old daemon has released its runtime lock before starting the new one (#272).
 
 ### Changed
 
