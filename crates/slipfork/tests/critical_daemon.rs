@@ -21,7 +21,7 @@ use lab_daemons::LabDaemons;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
-use live_lab::host_scratch;
+use live_lab::{host_scratch, wait_for_daemon_socket};
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -97,21 +97,6 @@ fn daemon_command(runtime: &Path, state: &Path) -> Child {
             fs::File::create(state.join("slipfork/daemon.stderr")).expect("daemon stderr log"),
         ))
         .spawn_explained(SLIPFORK_HINT)
-}
-
-fn wait_for_socket(socket: &Path, log: &Path, daemon: &mut Child) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if UnixStream::connect(socket).is_ok() {
-            return;
-        }
-        if let Some(status) = daemon.try_wait().expect("poll daemon") {
-            let detail = fs::read_to_string(log).unwrap_or_default();
-            panic!("the daemon exited with {status} before binding: {detail}");
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the daemon never bound `{}`", socket.display());
 }
 
 /// Ends this test's daemon and its workers (TERM, then KILL) and asserts none is left on a clean exit.
@@ -392,7 +377,7 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
     let guard = DaemonGuard {
         lab: LabDaemons::new(&runtime, &state),
     };
-    wait_for_socket(&socket, &state_root.join("daemon.stderr"), &mut daemon);
+    wait_for_daemon_socket(&socket, &state_root.join("daemon.stderr"), &mut daemon);
     let daemon_pid = {
         let mut client = Client::connect(&socket);
         let ping = client.call("ping-1", "ping", "{}");

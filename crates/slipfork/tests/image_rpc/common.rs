@@ -7,8 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 #[path = "../support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
@@ -87,7 +86,8 @@ impl Lab {
         .expect("write the Dockerfile");
     }
     pub fn spawn_daemon(&mut self) {
-        let log = fs::File::create(self.state.join("daemon.stderr")).expect("daemon stderr log");
+        let log_path = self.state.join("daemon.stderr");
+        let log = fs::File::create(&log_path).expect("daemon stderr log");
         let child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
             .arg("__daemon")
             .env("XDG_RUNTIME_DIR", &self.runtime)
@@ -100,14 +100,11 @@ impl Lab {
             .spawn_explained(SLIPFORK_HINT);
         self.child = Some(child);
         let socket = self.runtime.join("daemon.sock");
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if UnixStream::connect(&socket).is_ok() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-        panic!("the daemon never bound `{}`", socket.display());
+        let daemon = self
+            .child
+            .as_mut()
+            .expect("the daemon child was just stored");
+        live_lab::wait_for_daemon_socket(&socket, &log_path, daemon);
     }
     pub fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_slipfork"));

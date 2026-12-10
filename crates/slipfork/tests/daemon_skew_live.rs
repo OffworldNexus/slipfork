@@ -14,7 +14,6 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
 
 #[path = "support/daemon_reap.rs"]
 #[allow(dead_code)]
@@ -22,7 +21,7 @@ mod daemon_reap;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
-use live_lab::RunRoot;
+use live_lab::{RunRoot, wait_for_daemon_socket};
 #[path = "support/lab_daemons.rs"]
 #[allow(dead_code)]
 mod lab_daemons;
@@ -84,21 +83,6 @@ fn daemon(exe: &Path, runtime: &Path, state: &Path) -> Child {
             fs::File::create(state.join("daemon.stderr")).expect("daemon stderr log"),
         ))
         .spawn_explained("the copied binary must start the daemon")
-}
-
-fn wait_for_socket(socket: &Path, log: &Path, child: &mut Child) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if std::os::unix::net::UnixStream::connect(socket).is_ok() {
-            return;
-        }
-        if let Some(status) = child.try_wait().expect("poll the daemon") {
-            let detail = fs::read_to_string(log).unwrap_or_default();
-            panic!("the daemon exited with {status} before binding: {detail}");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the daemon never bound `{}`", socket.display());
 }
 
 fn client(exe: &Path, runtime: &Path, state: &Path, cwd: &Path, args: &[&str]) -> Output {
@@ -276,7 +260,7 @@ fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
     let mut daemons = Daemons::new(runtime.clone());
     let socket = runtime.join("daemon.sock");
     let mut started = daemon(&alpha, &runtime, &state);
-    wait_for_socket(&socket, &state.join("daemon.stderr"), &mut started);
+    wait_for_daemon_socket(&socket, &state.join("daemon.stderr"), &mut started);
     let started_pid = started.id();
 
     let same = client(&alpha, &runtime, &state, root, &["status", "--json"]);
@@ -338,7 +322,7 @@ fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
     fs::copy(env!("CARGO_BIN_EXE_slipfork"), &rebuilt_exe).expect("install binary A");
     let rebuilt_exe = fs::canonicalize(&rebuilt_exe).expect("canonicalize binary A");
     let mut stale = daemon(&rebuilt_exe, &rebuilt_runtime, &state);
-    wait_for_socket(&rebuilt_socket, &state.join("daemon.stderr"), &mut stale);
+    wait_for_daemon_socket(&rebuilt_socket, &state.join("daemon.stderr"), &mut stale);
     let stale_pid = stale.id();
 
     // A running ELF cannot be opened for writing (`ETXTBSY`), so install the way a package
@@ -426,7 +410,7 @@ fn a_stale_daemon_is_refused_and_an_auto_spawned_one_matches() {
         ))
         .spawn_explained("the test binary must be runnable as an old-style daemon");
     let server_pid = server.id();
-    wait_for_socket(&legacy_socket, &legacy_log, &mut server);
+    wait_for_daemon_socket(&legacy_socket, &legacy_log, &mut server);
 
     // The refusal says it predates this CLI, names both sides, and kills this exact process.
     let legacy = client(&delta, &legacy_runtime, &state, root, &["status", "--json"]);
