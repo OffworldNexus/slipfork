@@ -559,3 +559,31 @@ fn an_ingress_bind_failure_is_plain_and_matches_its_json_projection() {
     );
     drop(holder);
 }
+
+/// Regression for CI run 47827573254 (#140): scratch roots taken in one clock tick shared a
+/// directory, so the first `Lab` drop reaped its sibling's working directory and spawns failed
+/// with ENOENT. Eight threads released together must each get a live root; a shared root would
+/// panic fail-closed in the creating thread (`create_dir` on an existing entry), failing this test.
+#[test]
+fn parallel_scratch_roots_never_share_a_directory() {
+    const THREADS: usize = 8;
+    let barrier = std::sync::Barrier::new(THREADS);
+    let roots: Vec<RunRoot> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    host_scratch("ansi", &["run", "home", "state", "config"])
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("a scratch thread must not panic"))
+            .collect()
+    });
+    for root in &roots {
+        assert!(root.is_dir(), "scratch root {} is missing", root.display());
+    }
+    drop(roots);
+}

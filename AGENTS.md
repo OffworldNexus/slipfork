@@ -123,6 +123,9 @@ and the recurring dead-code / owner-intent curation pass.
   never `rm -rf`. Never leave a `target/debug` or `target/release`
   inside a worktree or the repo root — `tools/coverage_report.py`'s fixed `target/cov` is the one
   exception, deleted after the run — and keep per-agent scratch under ~5 GB.
+  Delete only your own literal `/var/tmp/<branch>-target` and scratch roots, never a glob and
+  never a directory another run may use: a concurrent `cargo test` then loses its binary or cwd
+  (ENOENT on spawn, #140); reviewers delete nothing under `/var/tmp`.
 - **Python & Rust Execution:** Bare `python`, `python3`, and `pip` are denied. Use
   `uv run --no-project` for `tools/*.py`, `uvx --offline` for linters, and `cargo` for the
   workspace. Coverage runs through `uv run --no-project tools/coverage_report.py` into
