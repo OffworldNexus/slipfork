@@ -332,6 +332,8 @@ In a `dev` world, a node install (`@pnpm`, `@npm`, `@yarn`, `@bun`) writes the w
 
 The next `slipfork up` installs into the pods from the lockfile when `pnpm-lock.yaml`,
 `package.json`, `pnpm-workspace.yaml` or `.npmrc` changes. A host `pnpm add` needs nothing else.
+For `@bun`, the lockfile is `bun.lock`, or `bun.lockb` where bun writes the binary one; a project with
+neither is refused by `slipfork up` before any pod starts.
 
 An `@`-prefixed tool (`@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`,
 `@go`, `@cargo`) installs its lockfile dependencies once per image before the service starts.

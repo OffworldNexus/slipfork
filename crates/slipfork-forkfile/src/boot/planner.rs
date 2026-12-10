@@ -95,7 +95,7 @@ impl<'a> Planner<'a> {
             let mut patterns = Vec::new();
             let directory = match tool {
                 Some(tool) => {
-                    let (directory, lockfile) = workspace_dir(self.root, image_dir, tool.lockfile);
+                    let (directory, lockfile) = workspace_dir(self.root, image_dir, tool);
                     patterns.push(lockfile);
                     directory
                 }
@@ -140,33 +140,15 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// Walks up from `image_dir` for `lockfile`, returning the workspace directory
-/// (root-relative) and the root-relative lockfile path.
-fn workspace_dir(root: &Path, image_dir: &Path, lockfile: &str) -> (PathBuf, PathBuf) {
-    let start = root.join(image_dir);
-    let mut cursor = start.as_path();
-    loop {
-        if cursor.join(lockfile).is_file() {
-            return (
-                relative(root, cursor),
-                relative(root, &cursor.join(lockfile)),
-            );
-        }
-        if cursor == root {
-            break;
-        }
-        match cursor.parent() {
-            Some(parent) => cursor = parent,
-            None => break,
-        }
-    }
-    (image_dir.to_path_buf(), clean(&image_dir.join(lockfile)))
-}
-
-fn relative(root: &Path, path: &Path) -> PathBuf {
-    match path.strip_prefix(root) {
-        Ok(rest) if rest.as_os_str().is_empty() => PathBuf::from("."),
-        Ok(rest) => rest.to_path_buf(),
-        Err(_) => path.to_path_buf(),
-    }
+/// The workspace `tool` installs in for `image_dir`: the nearest folder holding one of its lockfiles,
+/// or, when none exists, `image_dir` with the tool's preferred lockfile name as a first install plans
+/// it. Both are root-relative. `up` refuses a `requires_lockfile` tool with no lockfile before this
+/// runs, so only the first-install fallback reaches the stamp.
+fn workspace_dir(root: &Path, image_dir: &Path, tool: &PrequelTool) -> (PathBuf, PathBuf) {
+    tool.find_workspace(root, image_dir).unwrap_or_else(|| {
+        (
+            image_dir.to_path_buf(),
+            clean(&image_dir.join(tool.lockfile)),
+        )
+    })
 }
