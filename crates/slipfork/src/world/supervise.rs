@@ -116,20 +116,20 @@ fn supervisor_main(
             emitter.send(frame);
         }
     }
-    let runtime = match WorldRuntime::new(WorldBoot {
-        project,
-        world: world.clone(),
-        doc: &doc,
-        plan: &plan,
-        features: features.clone(),
-        heads: &heads,
-        no_cache,
-        env,
-        emitter: Arc::clone(&emitter),
-    }) {
-        Ok(runtime) => Arc::new(runtime),
-        Err(failure) => return Err(announce_boot_failure(&emitter, failure)),
-    };
+    let runtime = Arc::new(
+        WorldRuntime::new(WorldBoot {
+            project,
+            world: world.clone(),
+            doc: &doc,
+            plan: &plan,
+            features: features.clone(),
+            heads: &heads,
+            no_cache,
+            env,
+            emitter: Arc::clone(&emitter),
+        })
+        .map_err(boot_failure_message)?,
+    );
     let pods_dir = runtime.pods_dir().to_path_buf();
     let world_dir = runtime.world_dir();
     // The one-off door answers `exec` into a service that is not running, or an image, for as long
@@ -310,34 +310,13 @@ fn supervisor_main(
     runtime.await_exit_and_cleanup()
 }
 
-/// Announces a boot that failed before any step ran: one `failed` frame that carries the message,
-/// the remedy and, for a host out of process slots, the OS error for `-v`, exactly as a step failure
-/// does. Returns the message the supervisor exits with.
-fn announce_boot_failure(emitter: &Arc<Mutex<Emitter>>, failure: BootFailure) -> String {
-    let label = failure
-        .message
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let mut frame = json!({
-        "event": "failed",
-        "label": label,
-        "line": 0,
-        "message": failure.message,
-    });
-    if let Some(remedy) = &failure.remedy {
-        frame["remedy"] = json!(remedy);
+/// The supervisor's exit message for a boot that failed before any step ran: the failure's message,
+/// then its remedy as a `next:` line when it has one. A failure with no remedy is its text, byte for byte.
+fn boot_failure_message(failure: BootFailure) -> String {
+    match failure.remedy {
+        Some(remedy) => format!("{}\nnext: {remedy}", failure.message),
+        None => failure.message,
     }
-    if let Some(errno) = failure.os_errno {
-        frame["os_errno"] = json!(errno);
-    }
-    let plumbing = crate::world::runtime::frames::failure_plumbing(&frame);
-    failure_facts(&mut frame, None, plumbing.as_deref(), None);
-    if let Ok(mut emitter) = emitter.lock() {
-        emitter.send(frame);
-    }
-    failure.message
 }
 
 /// The stamp store this boot may trust: only a checkpoint whose `world_epoch` matches the planned

@@ -502,7 +502,7 @@ A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Optio
 
     `FailureFacts { code, kind, phase, target, at, exit_code, run_id, reason, next }` projects the boot pane's failure block through `FailureFacts::boot_lines`: one `Palette`-styled `✗ <VERB> <target> failed (exit N)` verdict, the `-v`-only grey `  runtime: <plumbing>` row, and one indented `next: <cyan command>`. `--json` failures stay `{"error":{code,message,next}}`.
 
-The raw OS error of an out-of-process-slots failure rides the same `runtime:` row (§9.6), so `-v` is the only switch that shows it. The `--json` projection never carries it.
+The raw OS error of an out-of-process-slots failure rides the same `runtime:` row (§9.6) on every path except the world boot, so `-v` is the only switch that shows it. The `--json` projection never carries it.
 
 ### 9.3 Injected local wall clock (`WallZone`)
 
@@ -538,6 +538,6 @@ next: slipfork doctor
 
 Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks, `initdb`) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and image-build `crun` steps.
 
-With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On every covered path the raw `os error` text moves to the `-v` `runtime:` row (§9.2). The plain line never shows it.
+With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On every covered path except world boot the raw `os error` text moves to the `-v` `runtime:` row (§9.2), and world boot prints the friendly line alone. The plain line never shows it.
 
 `--json` failures carry `{"error":{"code":"out-of-process-slots","message":"the host ran out of process slots: …","next":"slipfork doctor"}}`.
