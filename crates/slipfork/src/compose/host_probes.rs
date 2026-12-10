@@ -10,7 +10,30 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::host::cgroup;
+use crate::host::{self, Limit, ProcessLimits};
 use crate::world::HostEnv;
+
+/// The cgroup v2 hierarchy the process slots are read from.
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+/// One kernel sysctl read as a plain number, `None` when absent or not a number.
+fn sysctl(path: &str) -> Option<u64> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+}
+
+/// One soft `getrlimit(2)` value, `None` when the kernel refuses the query.
+fn soft_limit(resource: libc::c_int) -> Option<Limit> {
+    let mut rlimit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `getrlimit(2)` writes only into `rlimit`, which lives across the call.
+    let status = unsafe { libc::getrlimit(resource as _, &mut rlimit) };
+    (status == 0).then(|| Limit::from_rlimit(rlimit.rlim_cur))
+}
 
 impl HostEnv {
     /// Whether this user may write `path`: the `access(2)` probe that decides which Btrfs mounts
@@ -98,5 +121,48 @@ impl HostEnv {
                 .status()
                 .is_ok_and(|status| status.success())
         })
+    }
+
+    /// The caller's process slots. Each fact is optional: an unreadable file omits only its fact.
+    ///
+    /// The pid counters describe the tightest finite cap above this process (a per-command scope
+    /// is judged by its slice), else the process's own cgroup directory. On a cgroup v1 host there
+    /// is no `0::` line, so every pid fact is absent.
+    #[must_use]
+    pub(crate) fn process_limits(&self) -> ProcessLimits {
+        let root = Path::new(CGROUP_ROOT);
+        let own = fs::read_to_string("/proc/self/cgroup")
+            .ok()
+            .and_then(|text| host::cgroup_path(&text));
+        let (cgroup, pids_current, pids_max, pids_events_max) = match own {
+            Some(own) => match cgroup::tightest_cap(root, &own) {
+                Some(cap) => (
+                    Some(cap.path),
+                    Some(cap.current),
+                    Some(Limit::Value(cap.max)),
+                    cap.events_max,
+                ),
+                None => {
+                    let counters = cgroup::own_counters(root, &own);
+                    (
+                        Some(counters.path),
+                        counters.current,
+                        counters.max,
+                        counters.events_max,
+                    )
+                }
+            },
+            None => (None, None, None, None),
+        };
+        ProcessLimits {
+            cgroup,
+            pids_current,
+            pids_max,
+            pids_events_max,
+            nproc_soft: soft_limit(libc::RLIMIT_NPROC as libc::c_int),
+            nofile_soft: soft_limit(libc::RLIMIT_NOFILE as libc::c_int),
+            pid_max: sysctl("/proc/sys/kernel/pid_max"),
+            threads_max: sysctl("/proc/sys/kernel/threads-max"),
+        }
     }
 }

@@ -168,6 +168,28 @@ CONDUCTOR_MAIN = [
     f"git -C {MAIN} restore -- README.md",
     f"git -C {MAIN} restore -- README.md docs/index.md",
 ]
+# #279: the detached _develop worktree; only the conductor moves its HEAD, nobody edits it
+DEVELOP = f"{MAIN}/.worktrees/_develop"
+DEVELOP_SWITCH = f"git -C {DEVELOP} switch --detach origin/develop"
+DEVELOP_NEVER = [
+    f"git -C {DEVELOP} switch develop",
+    f"git -C {DEVELOP} switch --detach origin/develop --discard-changes",
+    f"git -C {DEVELOP} checkout --detach origin/develop",
+    f"git -C {DEVELOP} reset --hard origin/develop",
+    f"git -C {MAIN} switch --detach origin/develop",
+]
+# #279: no agent deletes under /var/tmp by default (the global rule denies it). Lead, conductor and
+# curator re-allow only their own literal `<n>-<slug>-target` dirs (lead and conductor also the review
+# `.diff`), and every agent is denied these forms, which no re-allow may admit.
+VAR_TMP_NEVER = [
+    "rm -rf /var/tmp/tmp*",
+    "rm -rf /var/tmp/*",
+    "rm -rf /var/tmp/",
+    "rm -rf /var/tmp/-target",
+    "rm -rf /var/tmp/x",
+    "rm -rf /var/tmp/../279-harness-sop-target",
+    "rm -rf /var/tmp/a-target /var/tmp/b-target",
+]
 # read-only checks any agent may run on the main checkout (the lead's end-of-task `status --short`)
 MAIN_READ = [
     f"git -C {MAIN} status --short",
@@ -257,6 +279,8 @@ CASES = {
         ("uv run --no-project tools/critical_guard.py --base f8c3454 --issue 43", A),
         ("uv run --no-project tools/guard.py", A),
         ("rm -rf /var/tmp/42-fork-gc-target", A),
+        ("rm -rf /var/tmp/279-harness-sop-target", A),
+        ("rm -rf /var/tmp/279-harness-sop.diff", A),
         # #171: close/reopen to retrigger CI, ci/* probes, build-dir cleanup
         ("gh pr close 8", A),
         ("gh pr reopen 8", A),
@@ -337,6 +361,16 @@ CASES = {
         ("rm -rf .worktrees/curator-2026-12-05/target", A),
         ("rm -rf .worktrees/curator-2026-12-05/site", A),
         ("rm -rf /var/tmp/92-archive-target", A),
+        ("rm -rf /var/tmp/279-harness-sop-target", A),
+        ("rm -rf /var/tmp/279-harness-sop.diff", A),
+        ("git worktree add --detach .worktrees/_develop origin/develop", A),
+        ("uv run --no-project .opencode/bin/active-leads", A),
+        ("uv run --no-project .opencode/bin/active-leads --json", A),
+        # only the two literals are allowed: another argument, or a chained command, is denied
+        ("uv run --no-project .opencode/bin/active-leads --stale-minutes 5", D),
+        ("uv run --no-project .opencode/bin/active-leads; rm -rf x", D),
+        ("uv run --no-project .opencode/bin/active-leads && ls", D),
+        ("uv run --no-project .opencode/bin/active-leads | sh", D),
         (
             "rm -rf /home/remy/offworld-nexus/slipfork/.worktrees/curator-2026-12-05/target",
             A,
@@ -380,6 +414,10 @@ CASES = {
         ("uv run --no-project tools/coverage_report.py", A),
         ("gh run list --status failure", A),
         ("rm -rf /var/tmp/curator-target", A),
+        (
+            "rm -rf /var/tmp/279-harness-sop.diff",
+            D,
+        ),  # the curator has no .diff re-allow
         ("rm -rf .worktrees/curator-2026-12-05/target", A),
         ("rm -rf .worktrees/curator-2026-12-05/site", A),
         (
@@ -397,6 +435,8 @@ CASES = {
         ("git push origin develop", D),
     ],
     "implementer": [
+        # the lead deletes an implementer's target dir after the commit; a worker never does
+        ("rm -rf /var/tmp/279-harness-sop-target", D),
         ("cargo test -p slipfork-world", A),
         ("cargo fmt --all", A),
         ("git diff origin/develop", A),
@@ -436,15 +476,28 @@ CASES = {
         ("git add -- .opencode/LESSONS.md", D),
     ],
     "review-arch": [
+        # #279: reviewers delete nothing under /var/tmp (a reviewer once deleted a shared target dir)
+        ("rm -rf /var/tmp/279-harness-sop-target", D),
+        ("rm -rf /var/tmp/279-harness-sop.diff", D),
+        ("rm -rf /var/tmp/*", D),
+        ("rm -rf /var/tmp/*-target", D),
         ("git diff f8c3454", A),
         ("cargo clippy --workspace", A),
         (f"git -C {WT} commit -m x", D),
     ],
     "review-tests": [
+        ("rm -rf /var/tmp/279-harness-sop-target", D),
+        ("rm -rf /var/tmp/279-harness-sop.diff", D),
+        ("rm -rf /var/tmp/*", D),
+        ("rm -rf /var/tmp/*-target", D),
         ("uv run --no-project tools/critical_guard.py --base f8c3454 --issue 43", A),
         ("git commit -m x", D),
     ],
     "review-ux": [
+        ("rm -rf /var/tmp/279-harness-sop-target", D),
+        ("rm -rf /var/tmp/279-harness-sop.diff", D),
+        ("rm -rf /var/tmp/*", D),
+        ("rm -rf /var/tmp/*-target", D),
         ("cargo run -p slipfork -- status --json", A),
         ("git push origin x", D),
     ],
@@ -453,6 +506,8 @@ CASES = {
 for _agent, _cases in CASES.items():
     _cases += [(c, D) for c in MAIN_NEVER] + [(c, A) for c in MAIN_READ]
     _cases += [(c, A if _agent == "conductor" else D) for c in CONDUCTOR_MAIN]
+    _cases += [(c, D) for c in DEVELOP_NEVER + VAR_TMP_NEVER]
+    _cases += [(DEVELOP_SWITCH, A if _agent == "conductor" else D)]
 CASES["conductor"] += [
     ("git fetch origin --prune --tags", A),
     (f"git -C {MAIN} fetch origin --prune --tags", A),
@@ -500,6 +555,18 @@ PATHS = [
     ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/agents/lead.md", D),
     ("edit", f"{HOME}/offworld-nexus/slipfork/.opencode/opencode.jsonc", D),
     ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/x/../../README.md", D),
+    # #279: the detached _develop worktree is read-only for every agent, the conductor included
+    ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/_develop/README.md", D),
+    (
+        "edit",
+        f"{HOME}/offworld-nexus/slipfork/.worktrees/_develop/crates/slipfork/src/cli.rs",
+        D,
+    ),
+    (
+        "external_directory",
+        f"{HOME}/offworld-nexus/slipfork/.worktrees/_develop/README.md",
+        A,
+    ),
     (
         "edit",
         f"{HOME}/offworld-nexus/slipfork/.worktrees/../crates/slipfork/src/cli.rs",
@@ -509,6 +576,11 @@ PATHS = [
 WRITER_PATHS = [  # planner has `edit *` denied; everyone else may edit worktrees
     ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/171-permissions/AGENTS.md", A),
     ("edit", f"{HOME}/offworld-nexus/slipfork/.worktrees/x/README.md", A),
+    (
+        "edit",
+        f"{HOME}/offworld-nexus/slipfork/.worktrees/279-harness-sop/x.md",
+        A,
+    ),  # a lead's own tree
     (
         "edit",
         f"{HOME}/offworld-nexus/slipfork/.worktrees/x/crates/slipfork/src/cli.rs",
@@ -554,5 +626,19 @@ for agent, cases in list(CASES.items()):
             bad += 1
             print(f"FAIL {agent:12} want={want:5} got={got:5} {cmd}")
 total = sum(len(c) for c in CASES.values()) + n_paths
+# Known matcher holes: printed after the count, never counted as pass or fail. The matcher reads the
+# literal command, so a `*` in the command is a wildcard it cannot tell from a name: the allow
+# `rm -rf /var/tmp/?*-target` admits the shell glob the same way (#140). AGENTS.md forbids such globs.
+KNOWN_LIMITS = [
+    ("lead", "rm -rf /var/tmp/*-target", "glob over every agent's target dir"),
+    ("lead", "rm -rf /var/tmp/*.diff", "glob over every agent's review diff"),
+    ("conductor", "rm -rf /var/tmp/*-target", "glob over every agent's target dir"),
+    ("conductor", "rm -rf /var/tmp/*.diff", "glob over every agent's review diff"),
+    ("curator", "rm -rf /var/tmp/*-target", "glob over every agent's target dir"),
+]
 print(f"{total - bad}/{total} cases as expected")
+for agent, command, why in KNOWN_LIMITS:
+    print(
+        f"KNOWN LIMIT {agent:12} matcher says {decide(agent, command):5} {command}  ({why})"
+    )
 sys.exit(1 if bad else 0)

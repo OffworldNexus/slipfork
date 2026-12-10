@@ -1,18 +1,20 @@
-//! `slipfork doctor`: four plain-English host rows, the writable Btrfs mounts, and one verdict.
+//! `slipfork doctor`: five plain-English host rows, the writable Btrfs mounts, and one verdict.
 //!
 //! Host facts come from the [`HostEnv`] probe methods the composition root owns
 //! (`compose/host_probes.rs`). [`probe`] turns those injected facts into rows and remedies, and
 //! this module only renders them and the machine-readable object. User copy never names kernel or
 //! socket jargon.
 
+mod limits;
 pub mod probe;
 mod remedy;
 mod workspace;
 
 use std::process::ExitCode;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::host::ProcessLimits;
 use crate::ui::report::Palette;
 use crate::ui::report::ReportRenderer;
 use crate::ui::report::{Column, ColumnWidths, Table};
@@ -24,14 +26,21 @@ pub(crate) use remedy::storage_remedy_for;
 /// One host requirement: whether it passed, what was observed, and its remedy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
-    /// Stable plain-English row name (`Storage`, `Containers`, `Daemon`, `Domains`).
+    /// Stable plain-English row name (`Storage`, `Containers`, `Daemon`, `Domains`,
+    /// `Process limits`).
     pub name: &'static str,
-    /// The probe passed.
+    /// The probe passed. A warning row passes too: only a failing row counts toward the verdict.
     pub ok: bool,
+    /// The row passed but sits near a limit (`⚠`); always `ok` when set.
+    pub(crate) warn: bool,
     /// One plain line of evidence, used verbatim by `--json`.
     pub detail: String,
-    /// The exact remedy, only for a failing row.
+    /// The exact remedy, only for a failing or warning row.
     pub next: Option<String>,
+    /// Whether `next` is a documentation page rather than a command to run.
+    pub(crate) next_is_page: bool,
+    /// The raw numbers a `Process limits` row judged; `--json` carries them under `limits`.
+    pub(crate) limits: Option<ProcessLimits>,
     /// The same evidence split into styled roles for a terminal.
     pub(crate) parts: Vec<Part>,
 }
@@ -44,12 +53,40 @@ impl Check {
         parts: Vec<Part>,
         next: Option<String>,
     ) -> Self {
+        Self::build(name, ok, false, parts, next, false, None)
+    }
+
+    /// The `Process limits` row: its warning level, its documentation-page remedy, and the raw
+    /// numbers `--json` carries. Every field is decided here, never set afterwards.
+    pub(crate) fn limits(
+        name: &'static str,
+        ok: bool,
+        warn: bool,
+        parts: Vec<Part>,
+        next: Option<String>,
+        limits: ProcessLimits,
+    ) -> Self {
+        Self::build(name, ok, warn, parts, next, true, Some(limits))
+    }
+
+    fn build(
+        name: &'static str,
+        ok: bool,
+        warn: bool,
+        parts: Vec<Part>,
+        next: Option<String>,
+        next_is_page: bool,
+        limits: Option<ProcessLimits>,
+    ) -> Self {
         let detail = parts.iter().map(Part::text).collect::<Vec<_>>().join(" · ");
         Self {
             name,
             ok,
+            warn,
             detail,
             next,
+            next_is_page,
+            limits,
             parts,
         }
     }
@@ -68,14 +105,7 @@ pub fn run(
         let checks: Vec<_> = doctor
             .checks()
             .iter()
-            .map(|check| match &check.next {
-                Some(next) => json!({
-                    "name": check.name, "ok": check.ok, "detail": check.detail, "next": next,
-                }),
-                None => json!({
-                    "name": check.name, "ok": check.ok, "detail": check.detail,
-                }),
-            })
+            .map(|check| check_json(check))
             .collect();
         let btrfs_mounts: Vec<String> = doctor
             .mounts
@@ -105,7 +135,12 @@ pub fn run(
     // The writable Btrfs list is printed under the Storage row, before that row's remedy.
     lines.extend(doctor.mounts.line(palette, host.home.as_deref()));
     lines.extend(next_line(&doctor.storage, palette));
-    for check in [&doctor.containers, &doctor.daemon, &doctor.domains] {
+    for check in [
+        &doctor.containers,
+        &doctor.daemon,
+        &doctor.domains,
+        &doctor.limits,
+    ] {
         lines.push(check_row(check, palette, &table, &widths));
         lines.extend(next_line(check, palette));
     }
@@ -113,9 +148,24 @@ pub fn run(
     if ready { status } else { ExitCode::FAILURE }
 }
 
+/// One `checks[]` entry. The `Process limits` entry also carries `warn` and its raw `limits`.
+fn check_json(check: &Check) -> Value {
+    let mut entry = json!({ "name": check.name, "ok": check.ok, "detail": check.detail });
+    if let Some(next) = &check.next {
+        entry["next"] = json!(next);
+    }
+    if let Some(facts) = &check.limits {
+        entry["warn"] = json!(check.warn);
+        entry["limits"] = limits::limits_json(facts);
+    }
+    entry
+}
+
 /// One table row: the mark, the plain-English row name, and the styled evidence.
 fn check_row(check: &Check, palette: Palette, table: &Table, widths: &ColumnWidths) -> String {
-    let mark = if check.ok {
+    let mark = if check.warn {
+        palette.icon_warn()
+    } else if check.ok {
         palette.icon_ok()
     } else {
         palette.icon_bad()
@@ -132,10 +182,14 @@ fn check_row(check: &Check, palette: Palette, table: &Table, widths: &ColumnWidt
 
 /// The remedy line under a failing row.
 fn next_line(check: &Check, palette: Palette) -> Option<String> {
-    check
-        .next
-        .as_ref()
-        .map(|next| format!("     {} {}", palette.kind("next:"), palette.command(next)))
+    check.next.as_ref().map(|next| {
+        let remedy = if check.next_is_page {
+            palette.meta(next)
+        } else {
+            palette.command(next)
+        };
+        format!("     {} {}", palette.kind("next:"), remedy)
+    })
 }
 
 /// The three doctor columns: mark, plain-English row name, evidence.
@@ -152,16 +206,22 @@ fn widths(doctor: &Doctor) -> ColumnWidths {
 }
 
 impl Doctor {
-    /// The four rows in display order.
+    /// The five rows in display order.
     #[must_use]
-    pub fn checks(&self) -> [&Check; 4] {
-        [&self.storage, &self.containers, &self.daemon, &self.domains]
+    pub fn checks(&self) -> [&Check; 5] {
+        [
+            &self.storage,
+            &self.containers,
+            &self.daemon,
+            &self.domains,
+            &self.limits,
+        ]
     }
 
-    /// Every row passed.
+    /// Every row passed; a warning row still passes.
     #[must_use]
     pub fn is_ready(&self) -> bool {
-        self.storage.ok && self.containers.ok && self.daemon.ok && self.domains.ok
+        self.checks().iter().all(|check| check.ok)
     }
 }
 
@@ -202,6 +262,12 @@ mod tests {
                 "Domains",
                 true,
                 vec![Part::Url("http://*.localhost".to_owned())],
+                None,
+            ),
+            limits: Check::new(
+                "Process limits",
+                true,
+                vec![Part::Meta("312/20863 tasks".to_owned())],
                 None,
             ),
             mounts: BtrfsMounts::default(),

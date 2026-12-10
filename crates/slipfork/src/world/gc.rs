@@ -29,7 +29,8 @@ impl Session {
                         error.code.clone(),
                         error.message.clone(),
                         "run `slipfork status` to inspect the world",
-                    ),
+                    )
+                    .with_runtime(error.runtime.clone()),
                     args.json,
                     false,
                 );
@@ -61,7 +62,8 @@ impl Session {
                 tui.finish();
                 let next = "run `slipfork gc` to retry, or `slipfork status` to inspect the worlds";
                 self.lifecycle_failure(
-                    Failure::remedied(error.code.clone(), error.message.clone(), next.to_owned()),
+                    Failure::remedied(error.code.clone(), error.message.clone(), next.to_owned())
+                        .with_runtime(error.runtime.clone()),
                     args.json,
                     tui.failed(),
                 )

@@ -255,6 +255,12 @@ impl Palette {
         self.error_bold("✗")
     }
 
+    /// A warning mark: the yellow `⚠` a `doctor` row carries when it works but sits near a limit.
+    #[must_use]
+    pub fn icon_warn(self) -> String {
+        self.warn("⚠")
+    }
+
     /// A neutral information mark.
     #[must_use]
     pub fn icon_info(self) -> String {

@@ -131,6 +131,7 @@ pub(super) fn refuse(
             error: Some(ControlError {
                 code: code.to_owned(),
                 message,
+                errno: None,
             }),
         },
     )

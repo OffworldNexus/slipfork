@@ -1,4 +1,4 @@
-//! Real-PTY acceptance for the four-row `slipfork doctor` and clap help styling.
+//! Real-PTY acceptance for the five-row `slipfork doctor` and clap help styling.
 //!
 //! Every assertion drives the shipped binary through `script -qec` on a real terminal, or through
 //! a real pipe. No mock terminal, no captured formatter: colour must appear only where the
@@ -87,9 +87,13 @@ fn visible_rows(text: &str) -> Vec<String> {
         .filter(|line| line.starts_with("  "))
         .filter(|line| {
             let row = line.trim_start();
-            row.starts_with('✓') || row.starts_with('✗')
+            row.starts_with('✓') || row.starts_with('✗') || row.starts_with('⚠')
         })
-        .map(|line| line.trim_start_matches([' ', '✓', '✗']).trim().to_owned())
+        .map(|line| {
+            line.trim_start_matches([' ', '✓', '✗', '⚠'])
+                .trim()
+                .to_owned()
+        })
         .collect()
 }
 
@@ -122,16 +126,22 @@ fn a_packaged_socket_reads_installed_but_inactive() {
 }
 
 #[test]
-fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
+fn doctor_has_five_plain_rows_and_styled_roles_on_a_terminal() {
     let lab = Lab::new();
     let raw = pty(&lab, &["doctor"], &[]);
     let plain = console::strip_ansi_codes(&raw);
 
     let rows = visible_rows(&plain);
-    assert_eq!(rows.len(), 4, "doctor renders exactly four rows: {plain:?}");
-    for (index, name) in ["Storage", "Containers", "Daemon", "Domains"]
-        .iter()
-        .enumerate()
+    assert_eq!(rows.len(), 5, "doctor renders exactly five rows: {plain:?}");
+    for (index, name) in [
+        "Storage",
+        "Containers",
+        "Daemon",
+        "Domains",
+        "Process limits",
+    ]
+    .iter()
+    .enumerate()
     {
         assert!(
             rows[index].starts_with(name),
@@ -204,7 +214,16 @@ fn doctor_has_four_plain_rows_and_styled_roles_on_a_terminal() {
         .iter()
         .map(|check| check["name"].as_str().expect("check name"))
         .collect();
-    assert_eq!(names, ["Storage", "Containers", "Daemon", "Domains"]);
+    assert_eq!(
+        names,
+        [
+            "Storage",
+            "Containers",
+            "Daemon",
+            "Domains",
+            "Process limits"
+        ]
+    );
 
     let storage_detail = value["checks"][0]["detail"]
         .as_str()
@@ -334,7 +353,7 @@ fn doctor_mount_line_is_consistent_across_cwd() {
         let plain = String::from_utf8_lossy(&output.stdout).into_owned();
         assert_eq!(
             visible_rows(&plain).len(),
-            4,
+            5,
             "the mount line never counts as a row: {plain}"
         );
         let mount_lines: Vec<&str> = plain
@@ -359,7 +378,7 @@ fn doctor_mount_line_is_consistent_across_cwd() {
     );
     assert_eq!(
         visible_rows(&console::strip_ansi_codes(&tty)).len(),
-        4,
+        5,
         "{tty}"
     );
 }

@@ -39,6 +39,9 @@ pub struct Failure {
     pub next: String,
     /// Optional typed details inside the `--json` `error` object (`fmt`/`migrate` paths).
     pub details: Option<serde_json::Value>,
+    /// Container-runtime plumbing (the raw OS error), shown only under `-v`; never in `--json`.
+    #[serde(skip)]
+    pub runtime: Option<String>,
 }
 
 impl Failure {
@@ -59,7 +62,15 @@ impl Failure {
             message: message.into().trim().to_owned(),
             next,
             details: None,
+            runtime: None,
         }
+    }
+
+    /// Attaches the container-runtime plumbing that only `-v` shows.
+    #[must_use]
+    pub fn with_runtime(mut self, runtime: Option<String>) -> Self {
+        self.runtime = runtime;
+        self
     }
 
     /// Carries typed details inside the `--json` `error` object.
@@ -110,6 +121,12 @@ impl Failure {
     /// The exact stderr lines a human reads: `error:` body plus exactly one `next:` remedy.
     #[must_use]
     pub fn human(&self, palette: Palette) -> Vec<String> {
+        self.human_with(palette, false)
+    }
+
+    /// The `error:`/`next:` block; under `verbose` the container-runtime `runtime:` row joins it.
+    #[must_use]
+    pub fn human_with(&self, palette: Palette, verbose: bool) -> Vec<String> {
         let mut lines = self.message.lines().filter(|line| !line.trim().is_empty());
         let first = lines.next().unwrap_or("the command failed");
         let mut rows = Vec::new();
@@ -128,6 +145,12 @@ impl Failure {
             for line in lines {
                 rows.push(palette.error(line));
             }
+        }
+        if verbose && let Some(runtime) = self.runtime.as_deref().filter(|text| !text.is_empty()) {
+            rows.push(format!(
+                "  {}",
+                palette.meta(&format!("runtime: {runtime}"))
+            ));
         }
         let next = self.next.lines().next().unwrap_or_default().trim();
         if !next.is_empty() {

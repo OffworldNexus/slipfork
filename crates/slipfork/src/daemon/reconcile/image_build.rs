@@ -18,10 +18,11 @@ use slipfork_world::{ImageNode, WorldName};
 use super::progress::{AttemptFailure, ImageAttempt, ImageSettle};
 use super::{diagnosis, pulled_head};
 use crate::daemon::image::{now_ms, pull_externals};
-use crate::world::ImageHead;
+use crate::world::{HostEnv, ImageHead};
 
 /// The values one world build's image seal shares across every declared image.
 pub(super) struct ImageBuild<'a> {
+    pub(super) host: &'a HostEnv,
     pub(super) project: &'a Path,
     pub(super) doc: &'a Forkfile,
     pub(super) features: &'a FeatureSet,
@@ -32,6 +33,15 @@ pub(super) struct ImageBuild<'a> {
 }
 
 impl ImageBuild<'_> {
+    /// The engine failure the daemon reports. A host that ran out of process slots names its
+    /// slots instead of the step's cause, and keeps the raw OS error for `-v`.
+    fn engine_failure(&self, message: String, error: &slipfork_image::Error) -> AttemptFailure {
+        match crate::host::ProcessSlots::read(self.host).image(error) {
+            Some(friendly) => AttemptFailure::engine(friendly, error, None),
+            None => AttemptFailure::engine(message, error, None),
+        }
+    }
+
     /// Seals one image: a `from:` reference pulls, otherwise its Dockerfile builds natively.
     pub(super) fn build(
         &self,
@@ -51,10 +61,9 @@ impl ImageBuild<'_> {
         attempt: &mut ImageAttempt<'_>,
     ) -> Result<(ImageHead, ImageSettle, Option<StepTrace>, usize), AttemptFailure> {
         let pulled = attempt.pull(self.puller, reference).map_err(|error| {
-            AttemptFailure::engine(
+            self.engine_failure(
                 format!("pull `{reference}` failed: {}", error.cause()),
                 &error,
-                None,
             )
         })?;
         let settle = if pulled.cached {
@@ -113,13 +122,12 @@ impl ImageBuild<'_> {
                 let instruction = attempt.instruction();
                 let run_id = attempt.run_id().map(str::to_owned);
                 match diagnosis::classify(&cause, instruction.as_deref(), run_id.as_deref()) {
-                    Some(found) => AttemptFailure::engine(
+                    Some(found) => self.engine_failure(
                         format!(
                             "build `{}` failed: {}\nnext: {}",
                             node.id, found.summary, found.next
                         ),
                         &error,
-                        None,
                     ),
                     None => {
                         let next = run_id.as_deref().map_or_else(
@@ -130,10 +138,9 @@ impl ImageBuild<'_> {
                                 )
                             },
                         );
-                        AttemptFailure::engine(
+                        self.engine_failure(
                             format!("build `{}` failed: {}\nnext: {next}", node.id, cause),
                             &error,
-                            None,
                         )
                     }
                 }

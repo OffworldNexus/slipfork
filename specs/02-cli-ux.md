@@ -24,7 +24,7 @@ Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`,
 | Role | SGR | Tokens |
 | :--- | :--- | :--- |
 | Settled / live | `32` (green) | `●`, `✓`, `built`, `pulled`, `ready`, `running`, `cached`, `up to date`, `done`, closing `Ready`/`Restarted`/`Stopped`/`Dropped` |
-| Transitional / warning | `33` (yellow) | `starting`, `ps`/`status` `stopped`, `orphaned`, stderr gutter `┃` |
+| Transitional / warning | `33` (yellow) | `starting`, `ps`/`status` `stopped`, `orphaned`, `⚠` (a `doctor` warning row), stderr gutter `┃` |
 | Failure / refusal | `31` (red) | `✗`, `!`, `error:`, `failed`, `failed at i/n`, `refused` |
 | Keywords | `35` / `38;5;132` | Outer verbs (`image`, `setup`, `start`, `hook`, `RUN`) / inner Dockerfile steps (`from`, `copy`, `run`) |
 | Links & remedies | `1;4;36` / `36` | Primary `.localhost` URLs (`1;4;36`) / copyable `next:` commands (`36`) |
@@ -320,7 +320,44 @@ Several services, a tie, and no match refuse in the same one-line plus `next:` s
 
 A resource such as `app_db` is never picked by a folder, since a folder never names a database, so it still needs its name; there is no `slipfork sh` alias. A cwd outside any project keeps the existing no-project error, and a cwd inside a moved checkout that matches no image refuses `no-target` and names the valid targets.
 
-`slipfork logs [-f] [-a] [target] [--last N]` merges application `service`s by default, `-a` adds images and resources, and naming one target reads `<store>/logs/<world>/<id>.log` even after a failed `up` or `down`. `--last N` tails the last N rendered lines (a followed `-f` implies `--last 20` unless you pass one), and `slipfork doctor` leads with `✓ Ready` or `✗ N issue(s) found` across its four rows `Storage`, `Containers`, `Daemon` and `Domains`. `Storage` judges the current folder and reads the machine's mount table: a `Btrfs mounts:` line lists the Btrfs mounts you can write to (container, overlay, read-only and `/snap` mounts and pseudo filesystems are skipped), capped at five with `· +N more`.
+`slipfork logs [-f] [-a] [target] [--last N]` merges application `service`s by default, `-a` adds images and resources, and naming one target reads `<store>/logs/<world>/<id>.log` even after a failed `up` or `down`. `--last N` tails the last N rendered lines (a followed `-f` implies `--last 20` unless you pass one), and `slipfork doctor` leads with `✓ Ready` or `✗ N issue(s) found` across its five rows `Storage`, `Containers`, `Daemon`, `Domains` and `Process limits` (see Doctor: process limits below). `Storage` judges the current folder and reads the machine's mount table: a `Btrfs mounts:` line lists the Btrfs mounts you can write to (container, overlay, read-only and `/snap` mounts and pseudo filesystems are skipped), capped at five with `· +N more`.
+
+### Doctor: process limits
+
+`Process limits` is the last `doctor` row. It reads the caller's cgroup v2 `pids` counters, the `RLIMIT_NPROC` and `RLIMIT_NOFILE` soft limits, and the kernel's `pid_max` and `threads-max`, so a host near its task cap is named before a boot fails on it.
+
+On a healthy host the row is one line:
+
+```text
+✓ Process limits · 312/20863 tasks · nofile 1048576
+```
+
+Each fact has a warning level (`⚠`) and a failure level (`✗`), and the row takes the worst level of its facts. A `⚠` row exits `0` and leaves the `✓ Ready` header alone, while a `✗` row counts toward `N issue(s)` and exits `1`.
+
+```text
+⚠ Process limits · pids 312/1351 (cap below 2048) · nproc soft 1351 (below 2048)
+     next: see https://offworldnexus.github.io/slipfork/troubleshooting/#out-of-process-slots
+```
+
+The floors come from measurements on the lab VM: one world with postgres, mailpit and two s3 buckets held 26 tasks, and the full demo stack extrapolates to about 60.
+
+A `max` value means unlimited and trips nothing, and an unreadable file omits its fact without failing the row.
+
+| Fact | Warn `⚠` | Fail `✗` | Why |
+| :--- | :--- | :--- | :--- |
+| cgroup `pids.max` | `< 2048` | — | 8 worlds at about 60 tasks is about 500, a parallel `cargo test --workspace` adds about 1000, and the rest is margin |
+| `RLIMIT_NPROC` soft | `< 2048` | — | the same floor, since it caps the same user's tasks |
+| `pids.current` / `pids.max` | `≥ 80%` | `≥ 95%` | little room to start the next pod; at 95% the next spawn is likely to fail |
+| `pids.events` `max` | `> 0` | — | the cap has refused spawns since the cgroup was created; the evidence counts them |
+| `nofile` soft | `< 1024` | — | below the classic default; postgres, a dev server and s3 pods need hundreds per world |
+| `kernel.pid_max` | `< 32768` | — | a small embedded or legacy default, not the cap on a typical desktop |
+| `kernel.threads-max` | `< 32768` | — | the same as `pid_max` |
+
+When several facts trip, the evidence line lists each one short, such as `pids 1290/1351 (95%) · 46211 refusals since the cgroup started`, and every `⚠` or `✗` row points to the same page.
+
+With `--json` this row is the `checks[]` entry (§7), carrying `name`, `ok` (`true` for a warning), `detail`, `next` and `warn` (on this row only).
+
+Its `limits` object carries the raw numbers: `pids_current`, `pids_max` (`null` = unlimited), `pids_events_max`, `nproc_soft`, `nofile_soft`, `pid_max`, `threads_max` and `cgroup`. A key is omitted when its file cannot be read.
 
 ### Per-step run ids
 
@@ -404,7 +441,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, `drop`, and `gc` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]`; `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3); failures → `{"error":{code,message,next}}`.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]` (the `Process limits` entry adds `warn` and `limits`, §6); `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3); failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs
@@ -449,6 +486,7 @@ A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Optio
 | `Problem` | `!` red (`31`) | no state word; the reason lives in `target`/`command` | A `ps`/`status` health row the caller explains in place |
 | `Stopped` | `○` neutral (`38;5;244`) | `stopped` yellow (`33`) | Inactive world/fork or `○ No worlds running` in `ps`/`status` |
 | `Orphaned` | `•` yellow (`33`; omitted on indented `ps` rows) | `orphaned` yellow (`33`) | Live pod removed from `Forkfile`, awaiting next `up` |
+| `Warned` | `⚠` yellow (`33`) | no state word; the evidence lives in `target`/`command` | A `doctor` row that still works but sits near a limit; never counted by the `✗ N issue(s)` verdict, and exits `0` |
 
 ### 9.2 Single renderer ownership & impossible states
 
@@ -486,3 +524,18 @@ Unit tests pin `WallZone::from_time_zone`, `named`, and `fixed` against fixed ep
 | Wall clock | `WallZone` (`from_time_zone`/`named`/`fixed`) injected into `ReportRenderer` | `unsafe` `tzset`/`localtime_r` |
 
 **Grep gate (`tools/guard.py`):** zero `println!`, `eprintln!`, `print!`, or `eprint!` under `crates/slipfork/src/**`, with exactly four allowlisted sinks — `ui/report/render.rs`, `ui/report/exit.rs`, `daemon/**`, and `world/supervise.rs` — so no CLI module prints raw and every byte flows through the typed `Report` layer.
+
+### 9.6 Out of process slots: the friendly spawn error
+
+A spawn that fails with `EAGAIN` (`os error 11`) or `ENOMEM` (`os error 12`) from fork, clone or exec prints one line instead of the raw OS text:
+
+```text
+error: the host ran out of process slots: /user.slice/user-1000.slice/user@1000.service pids 1351/1351
+next: slipfork doctor
+```
+
+The covered spawn sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches through the world control socket (`crun`), and image-build `crun` steps. Each one routes its OS error through `host::{spawn_message, world_message, image_message}` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. Other spawn paths keep the raw message until they are wired: `run-once` pods (setup, hooks, `initdb`) and `exec`/PTY streams.
+
+With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On the daemon auto-spawn path the raw `os error` text moves to the `-v` `runtime:` row (§9.2); the other covered paths print the friendly line alone.
+
+`--json` failures carry `{"error":{"code":"out-of-process-slots","message":"the host ran out of process slots: …","next":"slipfork doctor"}}`.

@@ -219,6 +219,19 @@ resolves once (`<config>/slipfork/registries.json` at mode `0600`, plus Docker's
 fallback). It re-reads those files on every registry resolve, so a CLI `docker login` reaches the
 daemon-resident puller on its next pull without re-reading the environment or argv.
 
+**Host process slots.** `compose/host_probes.rs` adds the reads as `HostEnv` methods (`world/host.rs`): the caller's cgroup v2 `pids` counters, the `RLIMIT_NPROC` and `RLIMIT_NOFILE` soft limits, and the `pid_max` and `threads-max` sysctls.
+
+Only the `slipfork` composition root calls them, and `doctor` and the spawn-error path receive plain numbers. A missing or unreadable file omits its fact and never fails a probe.
+
+**One owner for spawn failure.** `ProcessSlots` (`crates/slipfork/src/host/mod.rs`) is the only classifier of a spawn error: `ProcessSlots::read` probes the slots at failure time, and its `friendly`, `spawn`, `world` and `image` methods apply the one errno rule (`EAGAIN` or `ENOMEM`) to the covered spawn sites. `slipfork-world` and `slipfork-image` keep the raw OS error on their own error types (`io_source`, `os_errno`) and never classify it, read `/proc`, or word the friendly line.
+
+```mermaid
+flowchart LR
+  Site["spawn site: __supervise, unshare, crun,\nslirp4netns, build step, daemon auto-spawn"] -->|"io::Error"| Slots["ProcessSlots (host/mod.rs)"]
+  Slots -->|"errno 11 or 12"| Friendly["error: out-of-process-slots line\nnext: slipfork doctor"]
+  Slots -->|"other errno"| Raw["unchanged failure"]
+```
+
 `COPY --from` accepts a stage index, a stage `AS` name, or an OCI image reference; the planner resolves the latter to a manifest digest and reconcile materializes it as an `external` node, so the network-free native builder only ever reads sealed rootfses.
 
 **Build identity: single-owner images.**

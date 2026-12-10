@@ -216,7 +216,7 @@ impl ReportRenderer {
             )?;
         }
         if let Some(Verdict::Failed(failure) | Verdict::Refused(failure)) = &report.verdict {
-            for line in failure.human(self.palette) {
+            for line in failure.human_with(self.palette, self.verbose) {
                 writeln!(err, "{line}")?;
             }
         }

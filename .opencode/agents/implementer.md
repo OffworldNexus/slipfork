@@ -64,10 +64,9 @@ You are the Slipfork **implementer**. Target **4–7 total tool calls** with zer
 4. **Cohesive Authoring, Lab-First E2E Tests & 1-Shot Verification (2–4 calls):**
    - Author complete, warning-free files in **one `write` per file** over chained micro-`edit` loops (self-auditing unused imports, `#[derive(Debug)]`, `SecretValue` `[REDACTED]`, and `clippy -D warnings` beforehand). Reuse declared `Cargo.toml` crates (`tempfile`, `httparse`, `serde_json`).
    - Write real disk (`.slipfork/`, `~/.cache/slipfork`, `/var/tmp`, or disk `tempfile` — never heavy state on RAM `/tmp`), real `git`/shell subprocess, and loopback (`127.0.0.1:0` OSPP reference server) lab tests only — **zero** `Mock*`/`Fake*`/`Recording*`/`Stub*` or `chmod 0o555` `TestTreeDriver` theater, consolidated into 1 cohesive E2E lifecycle journey.
-   - Verify in **one** batched shell call (`cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test -p <touched-crate> --no-fail-fast > /var/tmp/<task>-test.log 2>&1` (then grep that saved log) + `# Acceptance` commands + `uv run --no-project tools/guard.py` when touching docs), write **no `RESULT.md`**, and reply concisely (`<= 20` lines).
+   - Verify in **one** batched shell call (`cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings`, the touched tests run as skill `dispatch` item 5 says (then grep that saved log) + `# Acceptance` commands + `uv run --no-project tools/guard.py` when touching docs), write **no `RESULT.md`**, and reply concisely (`<= 20` lines).
 
-**Test logs:** every `cargo test` runs with `--no-fail-fast > /var/tmp/<task>-test.log 2>&1` and you grep
+**Test logs:** every `cargo test` runs with `--no-fail-fast`, logged to the path skill `dispatch` gives (Lead standard procedure, item 5), and you grep
 the saved file. Never pipe `cargo test` through `grep`, `tail` or `head`: the filter drops the panic
 text and the test name. On any failure, put the test name, panic text and
-`cut -d' ' -f1-3 /proc/loadavg` in your report (workers never run `gh`); keep the log until the PR
-merges (AGENTS.md, Test logs).
+`cut -d' ' -f1-3 /proc/loadavg` in your report (workers never run `gh`); keep the log per dispatch item 5; a host-resource verdict is not a flake (same item).
