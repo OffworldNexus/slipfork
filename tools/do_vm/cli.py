@@ -25,6 +25,7 @@ from do_vm.reap_script import DEFAULT_MAX_ENTRIES, DEFAULT_OLDER_THAN_HOURS
 from do_vm.run_synced import RUN_SYNCED_DESCRIPTION, checked_command, cmd_run_synced
 from do_vm.status import cmd_ssh, cmd_status
 from do_vm.suite import cmd_test
+from do_vm.suite_run import MAX_REPEAT, SUITE_DESCRIPTION, checked_suite_args, cmd_suite
 from do_vm.sync import cmd_sync
 from do_vm.up import cmd_up
 
@@ -60,7 +61,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
             "DigitalOcean dev-VM harness: Btrfs volume, Docker-free/Rust, :80 socket activation."
         ),
         epilog=(
-            "VM gate: sync, test, ssh, reap and run-synced hold the lab VM gate "
+            "VM gate: sync, test, suite, ssh, reap and run-synced hold the lab VM gate "
             "(/var/tmp/slipfork-vm-gate.lock) for their whole run; up, down and status do not. "
             "See specs/03-under-the-hood.md."
         ),
@@ -150,6 +151,27 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
     _add_identity(test, home=home)
     test.set_defaults(handler=cmd_test, gated=True)
 
+    suite = commands.add_parser(
+        "suite",
+        help="run cargo test on the VM as the suite user: one sync, one gate hold",
+        description=SUITE_DESCRIPTION,
+    )
+    _add_identity(suite, home=home)
+    suite.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="N",
+        help=f"run the same cargo test N times in one hold (1 to {MAX_REPEAT}; default: 1)",
+    )
+    suite.add_argument(
+        "remote",
+        nargs=argparse.REMAINDER,
+        metavar="-- <cargo test args> ...",
+        help="the arguments after `cargo test`, run on the VM as the suite user",
+    )
+    suite.set_defaults(handler=cmd_suite, gated=True)
+
     ssh = commands.add_parser("ssh", help="open an interactive root SSH session")
     _add_identity(ssh, home=home)
     ssh.add_argument(
@@ -162,7 +184,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
 
     run_synced = commands.add_parser(
         "run-synced",
-        help="sync, then run one command on the VM under one gate hold",
+        help="sync, then run one command as root on the VM under one gate hold",
         description=RUN_SYNCED_DESCRIPTION,
     )
     _add_identity(run_synced, home=home)
@@ -170,7 +192,7 @@ def build_parser(home: Path) -> argparse.ArgumentParser:
         "remote",
         nargs=argparse.REMAINDER,
         metavar="-- <command> ...",
-        help="the command to run on the VM after the sync, in the owner envelope",
+        help="the command to run as root on the VM after the sync, in the owner envelope",
     )
     run_synced.set_defaults(handler=cmd_run_synced, gated=True)
 
@@ -285,6 +307,10 @@ def main(argv: list[str] | None = None) -> int:
         args.home = home
         if args.command == "run-synced":
             checked_command(args.remote)  # refuse now, before any wait on the gate
+        if args.command == "suite":
+            args.cargo_args = checked_suite_args(
+                args.remote, args.repeat
+            )  # before the gate
         if not args.gated:
             return int(args.handler(args))
         # The holder records only the subcommand name: the lock file is world-readable.

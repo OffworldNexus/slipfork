@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ from do_vm.ssh import (
 from do_vm.units import render_user_unit_active
 
 
-def _finish_run(
+def finish_run(
     droplet: Droplet, known_hosts: Path, identity: Identity, failed_rc: int
 ) -> int:
     """End every run clean: no lab daemon left, and the user unit active; a suite's code wins.
@@ -70,6 +71,43 @@ def _finish_run(
                 (result.stderr or "").strip() or process_detail(result), file=sys.stderr
             )
     return failed_rc
+
+
+def live_suite_args(package: str, test: str) -> list[str]:
+    """The `cargo test` arguments that run one live suite: its feature, its test, one thread."""
+    return [
+        "-p",
+        package,
+        "--features",
+        f"{package}/live",
+        "--test",
+        test,
+        "--",
+        "--test-threads=1",
+    ]
+
+
+def cargo_command(cargo_args: list[str]) -> str:
+    """The `cargo test` line for one suite run on the VM, every argument shell-quoted."""
+    return " ".join(["cargo", "test", *(shlex.quote(arg) for arg in cargo_args)])
+
+
+def run_suite_command(
+    droplet: Droplet, known_hosts: Path, identity: Identity, command: str
+) -> subprocess.CompletedProcess[str]:
+    """Stream one `cargo test` line on the VM as the suite user.
+
+    The suite's own exit status is the result. An ssh transport failure (255) is a harness error,
+    not a failed suite run.
+    """
+    result = run_process(
+        ssh_argv(droplet, known_hosts, identity, suite_command(command)),
+        capture=False,
+        check=False,
+    )
+    if result.returncode == 255:
+        transport_failure(result, droplet, known_hosts)
+    return result
 
 
 # One `<package>/<test>` per printed line, nothing else: any stray make output is a failure.
@@ -238,16 +276,13 @@ def cmd_test(args: argparse.Namespace) -> int:
 
     failed_rc = 0
     for package, test, _ in suites:
-        command = (
-            f"cargo test -p {package} --features {package}/live "
-            f"--test {test} -- --test-threads=1"
-        )
-        result = run_process(
-            ssh_argv(droplet, known_hosts, identity, suite_command(command)),
-            capture=False,
-            check=False,
+        result = run_suite_command(
+            droplet,
+            known_hosts,
+            identity,
+            cargo_command(live_suite_args(package, test)),
         )
         if result.returncode != 0:
             failed_rc = result.returncode
             break
-    return _finish_run(droplet, known_hosts, identity, failed_rc)
+    return finish_run(droplet, known_hosts, identity, failed_rc)

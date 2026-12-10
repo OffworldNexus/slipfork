@@ -1,4 +1,4 @@
-"""`do_vm.py run-synced`: one VM gate hold, one sync, then one command on the VM."""
+"""`do_vm.py run-synced`: one VM gate hold, one sync, then one command on the VM as root."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ from do_vm.sync import sync_tree
 
 RUN_SYNCED_DESCRIPTION = (
     "Take the lab VM gate once (`main` holds it for the whole call), run the same steps as "
-    "`sync`, then run <command> on the VM in the owner envelope, exactly as `ssh -- <command>` "
-    "does, and exit with its status. `sync` restarts slipfork.service on the VM: one sync per "
-    "hold; do not hold the gate idle."
+    "`sync`, then run <command> on the VM as ROOT, in the owner envelope, exactly as "
+    "`ssh -- <command>` does, and exit with its status. Live suites do not belong here: use "
+    "`suite`, which runs them as the suite user. `sync` restarts slipfork.service on the VM: "
+    "one sync per hold; do not hold the gate idle."
 )
 
 
