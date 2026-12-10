@@ -57,49 +57,6 @@ pub const NODE_TOOLS: &[NodeTool] = &[
 /// carries registry and auth settings. An edit to any one of them alone must re-run the install.
 pub(crate) const NODE_MANIFESTS: &[&str] = &["package.json", "pnpm-workspace.yaml", ".npmrc"];
 
-/// The workspace file a lockfile directory declares its packages in, given the text of its
-/// `pnpm-workspace.yaml` and `package.json` (`None` when a file is absent). `None` is a plain project.
-pub fn declared_workspace(
-    pnpm_workspace: Option<&str>,
-    package_json: Option<&str>,
-) -> Option<&'static str> {
-    if pnpm_workspace.is_some_and(pnpm_workspace_lists_packages) {
-        return Some("pnpm-workspace.yaml");
-    }
-    if package_json.is_some_and(package_json_declares_workspaces) {
-        return Some("package.json");
-    }
-    None
-}
-
-/// Whether a `pnpm-workspace.yaml` lists workspace packages: a non-empty top-level `packages`
-/// sequence. A file that carries only settings such as `allowBuilds` is not a workspace.
-pub fn pnpm_workspace_lists_packages(text: &str) -> bool {
-    let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
-        return false;
-    };
-    value
-        .get("packages")
-        .and_then(serde_yaml_ng::Value::as_sequence)
-        .is_some_and(|packages| !packages.is_empty())
-}
-
-/// Whether a `package.json` declares npm, yarn or bun workspaces: a non-empty `workspaces` array, or a
-/// `workspaces` object whose `packages` array is non-empty.
-pub fn package_json_declares_workspaces(text: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return false;
-    };
-    match value.get("workspaces") {
-        Some(serde_json::Value::Array(entries)) => !entries.is_empty(),
-        Some(serde_json::Value::Object(map)) => map
-            .get("packages")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|entries| !entries.is_empty()),
-        _ => false,
-    }
-}
-
 /// The node tool named `name`, when it is one.
 #[must_use]
 pub fn node_tool(name: &str) -> Option<&'static NodeTool> {
@@ -146,64 +103,6 @@ pub fn node_env_name(image: &str, lockdir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_pnpm_file_is_a_workspace_only_when_it_lists_packages() {
-        assert!(pnpm_workspace_lists_packages(
-            "packages:\n  - 'packages/*'\n"
-        ));
-        assert!(pnpm_workspace_lists_packages(
-            "packages: ['packages/*']\nallowBuilds:\n  esbuild: true\n"
-        ));
-        assert!(
-            !pnpm_workspace_lists_packages("allowBuilds:\n  esbuild: true\n"),
-            "settings alone are not a workspace"
-        );
-        assert!(!pnpm_workspace_lists_packages("packages: []\n"));
-        assert!(!pnpm_workspace_lists_packages(""));
-        assert!(
-            !pnpm_workspace_lists_packages("packages: [\n"),
-            "an unparsable file is not a workspace"
-        );
-    }
-
-    #[test]
-    fn a_package_json_is_a_workspace_with_workspace_entries() {
-        assert!(package_json_declares_workspaces(
-            r#"{"name":"root","workspaces":["packages/*"]}"#
-        ));
-        assert!(package_json_declares_workspaces(
-            r#"{"workspaces":{"packages":["apps/*"]}}"#
-        ));
-        assert!(!package_json_declares_workspaces(r#"{"workspaces":[]}"#));
-        assert!(!package_json_declares_workspaces(
-            r#"{"workspaces":{"nohoist":["x"]}}"#
-        ));
-        assert!(!package_json_declares_workspaces(
-            r#"{"name":"front","private":true}"#
-        ));
-        assert!(!package_json_declares_workspaces("not json"));
-    }
-
-    #[test]
-    fn the_declared_workspace_names_the_file_that_declares_it() {
-        assert_eq!(
-            declared_workspace(Some("packages:\n  - 'p/*'\n"), None),
-            Some("pnpm-workspace.yaml")
-        );
-        assert_eq!(
-            declared_workspace(None, Some(r#"{"workspaces":["p/*"]}"#)),
-            Some("package.json")
-        );
-        assert_eq!(
-            declared_workspace(
-                Some("allowBuilds:\n  esbuild: true\n"),
-                Some(r#"{"name":"front"}"#)
-            ),
-            None
-        );
-        assert_eq!(declared_workspace(None, None), None);
-    }
 
     #[test]
     fn the_overmount_sits_at_the_checkout_path_of_its_lockfile_directory() {

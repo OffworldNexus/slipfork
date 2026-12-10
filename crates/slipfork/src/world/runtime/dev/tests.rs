@@ -221,6 +221,21 @@ fn a_root_install_is_overmounted_at_every_path_the_context_shows() {
     );
 }
 
+/// A root-context workspace package (#246) is overmounted at each path the context shows, like its
+/// root: the `WORKDIR`, the nested whole-context `COPY` at `/app/src`, then the checkout bind.
+#[test]
+fn a_workspace_package_is_overmounted_at_every_path_the_root_context_shows() {
+    let root = mount("/app", "", "/var/tmp/demo", &["/app", "/app/src"]);
+    assert_eq!(
+        super::node_targets(Some(&root), "packages/a"),
+        Ok(vec![
+            "/app/packages/a/node_modules".to_owned(),
+            "/app/src/packages/a/node_modules".to_owned(),
+            "/project/packages/a/node_modules".to_owned(),
+        ])
+    );
+}
+
 /// A subfolder context overlaid at `/project` hides the checkout bind's `api/`, so its install has
 /// the one overlay path.
 #[test]
