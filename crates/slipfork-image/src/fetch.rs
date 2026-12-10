@@ -218,6 +218,7 @@ fn step(message: String, next: &str) -> Error {
         message,
         exit_code: None,
         runtime: None,
+        os_errno: None,
         next: next.to_owned(),
     }
 }

@@ -42,6 +42,7 @@ pub(crate) fn at_from(err: Error, line: usize, args: &str) -> Error {
             message: other.cause(),
             exit_code: other.exit_code(),
             runtime: None,
+            os_errno: None,
             next: other.remedy().unwrap_or_else(|| {
                 "check the reference and registry access, then retry".to_owned()
             }),
@@ -62,12 +63,14 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message: unknown.cause(),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next: unknown.remedy().unwrap_or_default(),
         },
         Error::StepFailed {
             message,
             exit_code,
             runtime,
+            os_errno,
             next,
             ..
         } => Error::StepFailed {
@@ -77,6 +80,7 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message,
             exit_code,
             runtime,
+            os_errno,
             next,
         },
         Error::Io {
@@ -89,7 +93,8 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             instruction: command.into(),
             message: format!("could not {action} `{}`: {source}", visible_path(&path)),
             exit_code: None,
-            runtime: None,
+            runtime: Some(source.to_string().into_boxed_str()),
+            os_errno: source.raw_os_error(),
             next: "check the build context permissions and free disk space, then retry".to_owned(),
         },
         Error::Http { url, status } => Error::StepFailed {
@@ -99,6 +104,7 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message: format!("`{url}` returned HTTP {status}"),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next: "check the URL or the registry reference, then retry".to_owned(),
         },
         Error::Transport { url, message } => Error::StepFailed {
@@ -108,6 +114,7 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message: format!("could not reach `{url}`: {message}"),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next: "check the URL and your network connection, then retry".to_owned(),
         },
         Error::CrunMissing { path } => Error::StepFailed {
@@ -117,6 +124,7 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message: format!("`RUN` needs `crun`, but `{}` is missing", path.display()),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next:
                 "install crun (`apt install crun`, `dnf install crun`, `pacman -S crun`) and retry"
                     .to_owned(),
@@ -128,6 +136,7 @@ pub(crate) fn at_line(err: Error, line: usize, instruction: &Instruction) -> Err
             message: format!("no build stage named `{name}`"),
             exit_code: None,
             runtime: None,
+            os_errno: None,
             next:
                 "declare it above this stage with `FROM <image> AS <name>`, or use a full image reference"
                     .to_owned(),

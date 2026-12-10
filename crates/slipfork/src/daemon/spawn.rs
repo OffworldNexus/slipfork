@@ -5,6 +5,7 @@ use std::process::{Child, Command, Stdio};
 
 use super::client::DaemonError;
 use super::door::Inode;
+use crate::host;
 use crate::world::HostEnv;
 
 /// Starts this very binary's daemon detached, logging to `<state_dir>/daemon.log`.
@@ -54,10 +55,11 @@ fn start_child(host: &HostEnv, args: &[&str]) -> Result<Child, DaemonError> {
         .stdout(Stdio::null())
         .stderr(Stdio::from(log))
         .spawn()
-        .map_err(|error| {
-            DaemonError::new(
+        .map_err(|error| match host::ProcessSlots::read(host).spawn(&error) {
+            Some(message) => DaemonError::new(host::CODE, message).with_runtime(error.to_string()),
+            None => DaemonError::new(
                 "daemon-unavailable",
                 format!("start `slipfork {}`: {error}", args.join(" ")),
-            )
+            ),
         })
 }

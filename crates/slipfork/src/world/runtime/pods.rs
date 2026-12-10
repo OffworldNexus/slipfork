@@ -46,8 +46,12 @@ impl WorldRuntime {
     pub(super) fn start_pod(&self, spec: &PodSpec, purpose: PodPurpose) -> Result<u32, String> {
         write_bundle(spec, &self.pod_host, &self.pods_dir.join(&spec.id))
             .map_err(|error| error.to_string())?;
-        let pid = control::launch_pod(&self.pods_dir, spec, self.boot_timeout)
-            .map_err(|error| error.to_string())?;
+        let pid =
+            control::launch_pod(&self.pods_dir, spec, self.boot_timeout).map_err(|error| {
+                crate::host::ProcessSlots::read(&self.host)
+                    .world(&error)
+                    .unwrap_or_else(|| error.to_string())
+            })?;
         if pod_marks_world_live(purpose) {
             self.mark_live_world();
         }

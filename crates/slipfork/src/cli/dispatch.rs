@@ -55,7 +55,8 @@ fn choice(color: bool) -> ColorChoice {
 fn dispatch(cli: Cli, session: Session) -> ExitCode {
     let json = cli.json;
     let verbose = cli.verbose;
-    let renderer = session.renderer().with_verbose(verbose);
+    let session = session.with_verbose(verbose);
+    let renderer = session.renderer();
     let Some(command) = cli.command else {
         return session.status(json, verbose);
     };

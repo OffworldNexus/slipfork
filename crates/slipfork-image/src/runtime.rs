@@ -207,6 +207,7 @@ impl CrunStepRuntime {
                 message: "the command exited with a non-zero status".to_owned(),
                 exit_code: status.code(),
                 runtime: Some(exit_detail(status.code()).into()),
+                os_errno: None,
                 next: "fix the command above; its output was streamed while it ran".to_owned(),
             })
         }

@@ -10,6 +10,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
 use super::Check;
+use super::limits;
 use super::remedy::storage_remedy;
 use super::workspace::{BtrfsMounts, cwd_fstype, shorten};
 use crate::world::HostEnv;
@@ -29,6 +30,8 @@ pub enum Part {
     Ok(String),
     /// A failed state word.
     Bad(String),
+    /// A near-limit state word: the row still works, but a reader should look.
+    Warn(String),
 }
 
 impl Part {
@@ -41,7 +44,8 @@ impl Part {
             | Self::Bold(text)
             | Self::Url(text)
             | Self::Ok(text)
-            | Self::Bad(text) => text,
+            | Self::Bad(text)
+            | Self::Warn(text) => text,
         }
     }
 
@@ -55,11 +59,12 @@ impl Part {
             Self::Url(text) => palette.url(text),
             Self::Ok(text) => palette.status(text),
             Self::Bad(text) => palette.error(text),
+            Self::Warn(text) => palette.warn(text),
         }
     }
 }
 
-/// The resolved host verdict for the four host requirements, plus the writable Btrfs mounts.
+/// The resolved host verdict for the five host requirements, plus the writable Btrfs mounts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doctor {
     /// `Storage` row.
@@ -70,21 +75,25 @@ pub struct Doctor {
     pub daemon: Check,
     /// `Domains` row.
     pub domains: Check,
+    /// `Process limits` row: three levels, and only `✗` counts toward the verdict.
+    pub limits: Check,
     /// The writable Btrfs mounts on this machine, printed under the Storage row.
     pub(crate) mounts: BtrfsMounts,
 }
 
 impl Doctor {
-    /// Reads the injected host facts once and turns them into the four rows; the writable Btrfs
+    /// Reads the injected host facts once and turns them into the five rows; the writable Btrfs
     /// mounts are the mount table filtered by [`HostEnv::can_write`].
     #[must_use]
     pub fn probe(host: &HostEnv, cwd: &Path) -> Self {
         let mounts = BtrfsMounts::select(&host.mount_table, HostEnv::can_write);
+        let process = host.process_limits();
         Self {
             storage: storage(cwd, host, &mounts),
             containers: containers(host),
             daemon: daemon(host),
             domains: domains(host),
+            limits: limits::check(&process),
             mounts,
         }
     }

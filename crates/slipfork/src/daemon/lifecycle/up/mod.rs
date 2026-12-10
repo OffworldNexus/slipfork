@@ -434,12 +434,15 @@ impl Core {
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log_file))
             .spawn()
-            .map_err(|error| {
-                Failure::new(
-                    "supervisor-spawn",
-                    format!("cannot start `__supervise`: {error}"),
-                )
-            })?;
+            .map_err(
+                |error| match crate::host::ProcessSlots::read(&self.host).spawn(&error) {
+                    Some(message) => Failure::new(crate::host::CODE, message),
+                    None => Failure::new(
+                        "supervisor-spawn",
+                        format!("cannot start `__supervise`: {error}"),
+                    ),
+                },
+            )?;
         let supervisor_pid = child.id();
         let stdout = child.stdout.take();
         let store_root = row.store_root.clone();

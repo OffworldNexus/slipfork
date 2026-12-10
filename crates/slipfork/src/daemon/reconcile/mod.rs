@@ -76,6 +76,7 @@ impl WorldBuild<'_> {
         )
         .with_cache(if no_cache { Cache::Cold } else { Cache::Warm });
         let image_build = ImageBuild {
+            host,
             project,
             doc: &doc,
             features: &features,
