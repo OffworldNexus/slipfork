@@ -191,10 +191,7 @@ impl Daemon {
                 let outcome = self.handle_exec(&request, &mut reader, &mut writer);
                 match outcome {
                     Ok(value) => write_frame(&mut writer, &wire::ok(&id, value))?,
-                    Err(failure) => write_frame(
-                        &mut writer,
-                        &wire::error(&id, failure.code, &failure.message),
-                    )?,
+                    Err(failure) => write_frame(&mut writer, &wire::failure(&id, &failure))?,
                 }
                 return Ok(());
             }
@@ -202,10 +199,7 @@ impl Daemon {
                 let outcome = self.handle_shell(&request, &mut reader, &mut writer);
                 match outcome {
                     Ok(value) => write_frame(&mut writer, &wire::ok(&id, value))?,
-                    Err(failure) => write_frame(
-                        &mut writer,
-                        &wire::error(&id, failure.code, &failure.message),
-                    )?,
+                    Err(failure) => write_frame(&mut writer, &wire::failure(&id, &failure))?,
                 }
                 continue;
             }
@@ -232,10 +226,7 @@ impl Daemon {
                         }
                         write_frame(&mut writer, &wire::ok(&id, value))?;
                     }
-                    Err(failure) => write_frame(
-                        &mut writer,
-                        &wire::error(&id, failure.code, &failure.message),
-                    )?,
+                    Err(failure) => write_frame(&mut writer, &wire::failure(&id, &failure))?,
                 }
                 continue;
             }
@@ -252,10 +243,7 @@ impl Daemon {
                 Ok(Some(value)) => write_frame(&mut writer, &wire::ok(&id, value))?,
                 Ok(None) => {}
                 Err(failure) => {
-                    write_frame(
-                        &mut writer,
-                        &wire::error(&id, failure.code, &failure.message),
-                    )?;
+                    write_frame(&mut writer, &wire::failure(&id, &failure))?;
                 }
             }
         }

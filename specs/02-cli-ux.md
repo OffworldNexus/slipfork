@@ -502,6 +502,8 @@ A `Report` is `{ sections: Vec<Section>, verdict: Option<Verdict>, remedy: Optio
 
     `FailureFacts { code, kind, phase, target, at, exit_code, run_id, reason, next }` projects the boot pane's failure block through `FailureFacts::boot_lines`: one `Palette`-styled `✗ <VERB> <target> failed (exit N)` verdict, the `-v`-only grey `  runtime: <plumbing>` row, and one indented `next: <cyan command>`. `--json` failures stay `{"error":{code,message,next}}`.
 
+The raw OS error of an out-of-process-slots failure rides the same `runtime:` row (§9.6) on every path except the world boot, so `-v` is the only switch that shows it. The `--json` projection never carries it.
+
 ### 9.3 Injected local wall clock (`WallZone`)
 
 Daemon events and run logs store epoch milliseconds (`ts_ms: u64`) only; neither the daemon nor any print site calls `Utc::now`, `tzset`, or `libc::localtime_r`. `compose.rs` composes one plain `WallZone` from `$TZ` / `/etc/localtime` through `jiff::tz::TimeZone` (`from_time_zone`, plus `named` and `fixed` constructors) once at startup — zero `*Clock` types, zero `unsafe` — and injects it into `ReportRenderer` to format local `YYYY-MM-DD HH:MM:SS` (`-t`, `--runs`, replay headers) and `HH:MM:SS.mmm` (replay rows).
@@ -534,8 +536,8 @@ error: the host ran out of process slots: /user.slice/user-1000.slice/user@1000.
 next: slipfork doctor
 ```
 
-The covered spawn sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches through the world control socket (`crun`), and image-build `crun` steps. Each one routes its OS error through `host::{spawn_message, world_message, image_message}` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. Other spawn paths keep the raw message until they are wired: `run-once` pods (setup, hooks, `initdb`) and `exec`/PTY streams.
+Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks, `initdb`) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and image-build `crun` steps.
 
-With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On the daemon auto-spawn path the raw `os error` text moves to the `-v` `runtime:` row (§9.2); the other covered paths print the friendly line alone.
+With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On every covered path except world boot the raw `os error` text moves to the `-v` `runtime:` row (§9.2), and world boot prints the friendly line alone. The plain line never shows it.
 
 `--json` failures carry `{"error":{"code":"out-of-process-slots","message":"the host ran out of process slots: …","next":"slipfork doctor"}}`.

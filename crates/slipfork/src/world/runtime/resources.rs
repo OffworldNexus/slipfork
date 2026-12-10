@@ -25,7 +25,7 @@ pub(super) fn start_resource(
     runtime: &WorldRuntime,
     id: &str,
     log: &mut BootSink,
-) -> Result<Staged, String> {
+) -> Result<Staged, slipfork_world::BootFailure> {
     let node = runtime
         .resources
         .iter()
@@ -109,7 +109,7 @@ fn stage_postgres(
     rootfs: &Path,
     facts: &ImageFacts,
     log: &mut BootSink,
-) -> Result<Ready, String> {
+) -> Result<Ready, slipfork_world::BootFailure> {
     // The template follows the image this node runs, so a declared `version` gets its own sealed
     // cluster and a default node never adopts another major's.
     let template = PostgresTemplate::for_image(runtime.layout.clone(), image);
@@ -158,7 +158,7 @@ fn stage_postgres(
                     ));
                 },
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| runtime.boot_failure(&error))?;
     }
     launcher
         .clone(&runtime.engine, &template.path(), &node.id)
@@ -184,7 +184,7 @@ fn stage_valkey(
     node: &ResourceNode,
     rootfs: &Path,
     facts: &ImageFacts,
-) -> Result<Ready, String> {
+) -> Result<Ready, slipfork_world::BootFailure> {
     let launcher = ValkeyLauncher::new(runtime.layout.clone(), runtime.world.clone());
     launcher
         .prepare(&node.id)

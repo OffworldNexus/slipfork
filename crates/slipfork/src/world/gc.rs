@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::boot::BootTui;
 use crate::commands::Session;
-use crate::ui::report::{Failure, Palette, StreamKind};
+use crate::ui::report::{Palette, StreamKind};
 use crate::ui::visible_width;
 use slipfork_world::snapshot::LOCKED_REASON;
 
@@ -25,12 +25,9 @@ impl Session {
             Ok(client) => client,
             Err(error) => {
                 return self.lifecycle_failure(
-                    Failure::remedied(
-                        error.code.clone(),
-                        error.message.clone(),
-                        "run `slipfork status` to inspect the world",
-                    )
-                    .with_runtime(error.runtime.clone()),
+                    error
+                        .failure("run `slipfork status` to inspect the world")
+                        .with_runtime(error.runtime.clone()),
                     args.json,
                     false,
                 );
@@ -62,7 +59,8 @@ impl Session {
                 tui.finish();
                 let next = "run `slipfork gc` to retry, or `slipfork status` to inspect the worlds";
                 self.lifecycle_failure(
-                    Failure::remedied(error.code.clone(), error.message.clone(), next.to_owned())
+                    error
+                        .failure(next.to_owned())
                         .with_runtime(error.runtime.clone()),
                     args.json,
                     tui.failed(),

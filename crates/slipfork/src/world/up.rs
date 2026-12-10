@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::boot::BootTui;
 use crate::commands::Session;
-use crate::ui::report::{Failure, Palette};
+use crate::ui::report::Palette;
 use crate::world::features::WorldFeatures;
 use crate::world::runtime::frames::{ADOPTION_NOTE, ROTATION_NOTE};
 
@@ -59,11 +59,7 @@ impl Session {
                     Ok(client) => client,
                     Err(error) => {
                         return self.lifecycle_failure(
-                            Failure::remedied(
-                                error.code.clone(),
-                                error.message.clone(),
-                                "retry `slipfork up`",
-                            ),
+                            error.failure("retry `slipfork up`"),
                             args.json,
                             false,
                         );
@@ -73,11 +69,7 @@ impl Session {
                     Ok(reply) => reply,
                     Err(error) => {
                         return self.lifecycle_failure(
-                            Failure::remedied(
-                                error.code.clone(),
-                                error.message.clone(),
-                                "retry `slipfork up`",
-                            ),
+                            error.failure("retry `slipfork up`"),
                             args.json,
                             false,
                         );
@@ -120,11 +112,7 @@ impl Session {
                 Ok(client) => client,
                 Err(error) => {
                     return self.lifecycle_failure(
-                        Failure::remedied(
-                            error.code.clone(),
-                            error.message.clone(),
-                            "retry `slipfork up`",
-                        ),
+                        error.failure("retry `slipfork up`"),
                         args.json,
                         false,
                     );
@@ -211,11 +199,7 @@ impl Session {
             Ok(_) => ExitCode::FAILURE,
             Err(error) => {
                 let next = failure_next(remedy, run_id, line);
-                self.lifecycle_failure(
-                    Failure::remedied(error.code.clone(), error.message.clone(), next),
-                    args.json,
-                    tui.failed(),
-                )
+                self.lifecycle_failure(error.failure(next), args.json, tui.failed())
             }
         }
     }
@@ -243,11 +227,7 @@ impl Session {
             Ok(client) => client,
             Err(error) => {
                 return self.lifecycle_failure(
-                    Failure::remedied(
-                        error.code.clone(),
-                        error.message.clone(),
-                        "run `slipfork up` to start a world",
-                    ),
+                    error.failure("run `slipfork up` to start a world"),
                     json_mode,
                     false,
                 );
@@ -260,11 +240,7 @@ impl Session {
                 Ok(reply) => reply,
                 Err(error) => {
                     return self.lifecycle_failure(
-                        Failure::remedied(
-                            error.code.clone(),
-                            error.message.clone(),
-                            "run `slipfork up` to start a world",
-                        ),
+                        error.failure("run `slipfork up` to start a world"),
                         json_mode,
                         false,
                     );
@@ -309,11 +285,7 @@ impl Session {
                 ExitCode::SUCCESS
             }
             Err(error) => self.lifecycle_failure(
-                Failure::remedied(
-                    error.code.clone(),
-                    error.message.clone(),
-                    "run `slipfork up` to start a world",
-                ),
+                error.failure("run `slipfork up` to start a world"),
                 json_mode,
                 tui.failed(),
             ),
@@ -343,11 +315,7 @@ impl Session {
             Ok(client) => client,
             Err(error) => {
                 return self.lifecycle_failure(
-                    Failure::remedied(
-                        error.code.clone(),
-                        error.message.clone(),
-                        "run `slipfork up` if the world is no longer running",
-                    ),
+                    error.failure("run `slipfork up` if the world is no longer running"),
                     json_mode,
                     false,
                 );
@@ -360,11 +328,7 @@ impl Session {
                 Ok(reply) => reply,
                 Err(error) => {
                     return self.lifecycle_failure(
-                        Failure::remedied(
-                            error.code.clone(),
-                            error.message.clone(),
-                            "run `slipfork up` if the world is no longer running",
-                        ),
+                        error.failure("run `slipfork up` if the world is no longer running"),
                         json_mode,
                         false,
                     );
@@ -437,11 +401,7 @@ impl Session {
                 ExitCode::SUCCESS
             }
             Err(error) => self.lifecycle_failure(
-                Failure::remedied(
-                    error.code.clone(),
-                    error.message.clone(),
-                    "run `slipfork up` if the world is no longer running",
-                ),
+                error.failure("run `slipfork up` if the world is no longer running"),
                 json_mode,
                 tui.failed(),
             ),

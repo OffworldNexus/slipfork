@@ -37,25 +37,31 @@ pub(super) fn pod_marks_world_live(purpose: PodPurpose) -> bool {
 impl WorldRuntime {
     /// Launches a service, resource, or setup pod over `<pods>/control.sock` with zero supervisor
     /// lock held. That pod is part of the world's declared graph, so it marks the world live.
-    pub(super) fn launch_pod(&self, spec: &PodSpec) -> Result<u32, String> {
+    pub(super) fn launch_pod(&self, spec: &PodSpec) -> Result<u32, BootFailure> {
         self.start_pod(spec, PodPurpose::World)
     }
 
     /// Writes `<pods>/<id>/config.json` and launches the detached pod over `<pods>/control.sock`,
     /// then marks the world live only when [`pod_marks_world_live`] says `purpose` does.
-    pub(super) fn start_pod(&self, spec: &PodSpec, purpose: PodPurpose) -> Result<u32, String> {
+    pub(super) fn start_pod(
+        &self,
+        spec: &PodSpec,
+        purpose: PodPurpose,
+    ) -> Result<u32, BootFailure> {
         write_bundle(spec, &self.pod_host, &self.pods_dir.join(&spec.id))
             .map_err(|error| error.to_string())?;
-        let pid =
-            control::launch_pod(&self.pods_dir, spec, self.boot_timeout).map_err(|error| {
-                crate::host::ProcessSlots::read(&self.host)
-                    .world(&error)
-                    .unwrap_or_else(|| error.to_string())
-            })?;
+        let pid = control::launch_pod(&self.pods_dir, spec, self.boot_timeout)
+            .map_err(|error| self.boot_failure(&error))?;
         if pod_marks_world_live(purpose) {
             self.mark_live_world();
         }
         Ok(pid)
+    }
+
+    /// The one boot failure a typed world error becomes. A host that ran out of process slots is
+    /// named by its slots and keeps the errno for `-v`; any other error keeps its own text.
+    pub(super) fn boot_failure(&self, error: &slipfork_world::Error) -> BootFailure {
+        boot_failure_of(&self.host, error)
     }
 
     /// Runs one setup/hook/`initdb` pod over `<pods>/control.sock` with zero supervisor lock held.
@@ -226,6 +232,27 @@ impl WorldRuntime {
             entries.push(PodEnv::new(&EnvRefs::pod_name(key), value));
         }
         Ok((refs.text, entries))
+    }
+}
+
+/// The one boot failure a typed world error becomes. A host that ran out of process slots is named
+/// by its slots and keeps the errno for `-v`; any other error keeps its own text. Every boot path
+/// (the world's pods and the supervisor's own `unshare`/init spawn) classifies through here.
+pub(in crate::world) fn boot_failure_of(
+    host: &crate::world::HostEnv,
+    error: &slipfork_world::Error,
+) -> BootFailure {
+    let errno = error.io_source().and_then(std::io::Error::raw_os_error);
+    match (errno, crate::host::ProcessSlots::read(host).line(errno)) {
+        (Some(errno), Some(line)) => {
+            let (message, remedy) = crate::ui::report::split_remedy(&line.message);
+            let failure = match remedy {
+                Some(remedy) => BootFailure::with_remedy(message, remedy),
+                None => BootFailure::new(message),
+            };
+            failure.with_os_errno(errno)
+        }
+        _ => BootFailure::new(error.to_string()),
     }
 }
 

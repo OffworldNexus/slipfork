@@ -56,7 +56,7 @@ fn start_child(host: &HostEnv, args: &[&str]) -> Result<Child, DaemonError> {
         .stderr(Stdio::from(log))
         .spawn()
         .map_err(|error| match host::ProcessSlots::read(host).spawn(&error) {
-            Some(message) => DaemonError::new(host::CODE, message).with_runtime(error.to_string()),
+            Some(line) => DaemonError::new(host::CODE, line.message).with_runtime(line.runtime),
             None => DaemonError::new(
                 "daemon-unavailable",
                 format!("start `slipfork {}`: {error}", args.join(" ")),

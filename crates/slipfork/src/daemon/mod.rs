@@ -54,6 +54,8 @@ pub(crate) fn now_ms() -> i64 {
 pub(crate) struct Failure {
     code: &'static str,
     message: String,
+    /// Container-runtime plumbing (the raw OS error), shown only under `-v`.
+    runtime: Option<String>,
 }
 
 impl Failure {
@@ -61,7 +63,15 @@ impl Failure {
         Self {
             code,
             message: message.into(),
+            runtime: None,
         }
+    }
+
+    /// Attaches the raw OS error that only `-v` shows.
+    #[must_use]
+    pub(crate) fn with_runtime(mut self, runtime: Option<String>) -> Self {
+        self.runtime = runtime;
+        self
     }
 }
 

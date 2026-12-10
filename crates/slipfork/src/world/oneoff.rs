@@ -48,15 +48,20 @@ fn answer(runtime: &WorldRuntime, mut stream: UnixStream) -> std::io::Result<()>
     stream.set_read_timeout(Some(ONEOFF_TIMEOUT))?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line)?;
-    let reply = match OneOffCall::decode(&line) {
-        Ok(OneOffCall::Launch { subject, image }) => runtime
-            .launch_one_off(&subject, &image)
-            .map(OneOffAnswer::launched),
-        Ok(OneOffCall::Discard { pod }) => {
-            runtime.discard_one_off(&pod).map(|()| OneOffAnswer::done())
+    let answer = match OneOffCall::decode(&line) {
+        Ok(OneOffCall::Launch { subject, image }) => {
+            match runtime.launch_one_off(&subject, &image) {
+                Ok(pod) => OneOffAnswer::launched(pod),
+                Err(failure) => {
+                    OneOffAnswer::refused_with_errno(cause(&failure.message), failure.os_errno)
+                }
+            }
         }
-        Err(error) => Err(error),
+        Ok(OneOffCall::Discard { pod }) => match runtime.discard_one_off(&pod) {
+            Ok(()) => OneOffAnswer::done(),
+            Err(error) => OneOffAnswer::refused(cause(&error)),
+        },
+        Err(error) => OneOffAnswer::refused(cause(&error)),
     };
-    let answer = reply.unwrap_or_else(|error| OneOffAnswer::refused(cause(&error)));
     stream.write_all(&answer.to_line())
 }

@@ -12,6 +12,7 @@ import argparse
 import time
 from do_vm.config import HarnessError
 from do_vm.doctl import single_droplet
+from do_vm.gate_load import reap_at_hold_end, report_load
 from do_vm.identity import load_identity
 from do_vm.ssh import forwarded_command, known_hosts_for
 from do_vm.suite import (
@@ -30,7 +31,8 @@ SUITE_DESCRIPTION = (
     "`sync`, then run `cargo test <args>` on the VM as the `slipfork` suite user, in the same "
     f"environment as `do_vm.py test`. `--repeat N` (1 to {MAX_REPEAT}, default 1) runs it N "
     "times in that one hold; a failed run does not stop the next, and the exit is the first "
-    "failing run's (or 0). Lab daemons are reaped at the end, as `test` does. `suite` does not "
+    "failing run's (or 0). Lab daemons are reaped at the end, as `test` does. Each hold prints "
+    "the VM load first and reaps orphaned busy loops at the end. `suite` does not "
     "run `test`'s docker-absent check. `--cold-store` (default off) also runs `test`'s "
     "leaked-daemon reap and cold-store reset before every run, so each run starts from a "
     "cold image store: the cold-store suite (`slipfork/critical_status_live`) needs that, and "
@@ -102,6 +104,8 @@ def cmd_suite(args: argparse.Namespace) -> int:
     identity = load_identity(identity_path, home=args.home)
     droplet = single_droplet(args.doctl)
     known_hosts = known_hosts_for(args.root, droplet)
+    # The VM load comes first, so a hold that starts on a loaded VM says so before it syncs.
+    report_load(droplet, known_hosts, identity)
 
     print(phase_line(1, total, "sync the tree to the VM"), flush=True)
     started = time.monotonic()
@@ -143,11 +147,16 @@ def cmd_suite(args: argparse.Namespace) -> int:
         )
 
     failed = [code for code in codes if code != 0]
+    first_failure = failed[0] if failed else 0
     print(
         phase_line(total, total, "reap lab daemons, check slipfork.service"),
         flush=True,
     )
-    rc = finish_run(droplet, known_hosts, identity, failed[0] if failed else 0)
+    try:
+        rc = finish_run(droplet, known_hosts, identity, first_failure)
+    finally:
+        # After the lab-daemon reap and the unit check. It only warns, so it never replaces their result.
+        reap_at_hold_end(droplet, known_hosts, identity)
     if runs > 1:
         print(summary_line(runs, runs - len(failed), len(failed)), flush=True)
     return rc

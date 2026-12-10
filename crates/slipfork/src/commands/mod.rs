@@ -269,10 +269,11 @@ impl Session {
 
     /// The one refusal for a host verb that never reached the daemon.
     fn daemon_failure(&self, error: &DaemonError, json: bool) -> ExitCode {
-        self.report(
+        self.report_with_runtime(
             &error.code,
             &error.message,
             "start it with `slipfork up` and retry",
+            error.runtime.as_deref(),
             json,
         )
     }
@@ -289,13 +290,31 @@ impl Session {
             "feature" => crate::world::features::WorldFeatures::REMEDY,
             _ => "run `slipfork status` to inspect the daemon",
         };
-        self.report(&error.code, &error.message, next, json)
+        self.report_with_runtime(
+            &error.code,
+            &error.message,
+            next,
+            error.runtime.as_deref(),
+            json,
+        )
     }
 
     /// One failure renderer: a JSON object under `--json`, `error:`/`next:` lines otherwise.
     pub(crate) fn report(&self, code: &str, message: &str, next: &str, json: bool) -> ExitCode {
+        self.report_with_runtime(code, message, next, None, json)
+    }
+
+    /// One failure renderer that also carries the raw OS error `-v` shows (`runtime`).
+    pub(crate) fn report_with_runtime(
+        &self,
+        code: &str,
+        message: &str,
+        next: &str,
+        runtime: Option<&str>,
+        json: bool,
+    ) -> ExitCode {
         let (message, next) = message_and_next(message, next);
-        let failure = Failure::new(code, message, next);
+        let failure = Failure::new(code, message, next).with_runtime(runtime.map(str::to_owned));
         if json {
             let _ = self.renderer().json_exit(&failure.json());
         } else {

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use slipfork_world::{BootEvent, BootState};
 
 use crate::ui::report::{Counter, Outcome};
-use crate::world::runtime::frames::failure_facts;
+use crate::world::runtime::frames::{failure_facts, failure_plumbing};
 
 pub(in crate::world) fn boot_event_json(event: &BootEvent, total: usize) -> Value {
     match event {
@@ -74,6 +74,7 @@ pub(in crate::world) fn boot_event_json(event: &BootEvent, total: usize) -> Valu
             elapsed,
             run_id,
             command,
+            os_errno,
             ..
         } => {
             let mut event = json!({
@@ -91,13 +92,17 @@ pub(in crate::world) fn boot_event_json(event: &BootEvent, total: usize) -> Valu
             if let Some(remedy) = remedy {
                 event["remedy"] = json!(remedy);
             }
+            if let Some(errno) = os_errno {
+                event["os_errno"] = json!(errno);
+            }
             // The producing path owns the typed envelope: the outer catch only merges the
             // store-derived phase, reason, and exit code, never a second projection.
             let at = (total > 0 && *step < total).then(|| Counter {
                 index: *step + 1,
                 total,
             });
-            failure_facts(&mut event, None, command.as_deref(), at);
+            let plumbing = failure_plumbing(&event);
+            failure_facts(&mut event, None, plumbing.as_deref(), at);
             event
         }
     }

@@ -144,7 +144,7 @@ impl Daemon {
             }
             Ok(_) => {}
             Err(failure) if failure.code == "client-closed" => {}
-            Err(failure) => write_frame(writer, &wire::error(id, failure.code, &failure.message))?,
+            Err(failure) => write_frame(writer, &wire::failure(id, &failure))?,
         }
         Ok(())
     }

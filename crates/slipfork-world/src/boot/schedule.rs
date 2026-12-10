@@ -70,6 +70,9 @@ pub struct BootFailure {
     pub remedy: Option<String>,
     /// Run id of the step's capture, so the failure line can name `slipfork logs -r <id>`.
     pub run_id: Option<String>,
+    /// The OS error number of a spawn that failed because the host ran out of process slots. Only
+    /// the composition root sets it; `-v` shows the raw OS error from it, and no other failure has one.
+    pub os_errno: Option<i32>,
 }
 
 impl BootFailure {
@@ -81,6 +84,7 @@ impl BootFailure {
             exit_code: None,
             remedy: None,
             run_id: None,
+            os_errno: None,
         }
     }
 
@@ -92,6 +96,7 @@ impl BootFailure {
             exit_code: None,
             remedy: Some(remedy.into()),
             run_id: None,
+            os_errno: None,
         }
     }
 
@@ -100,6 +105,20 @@ impl BootFailure {
     pub fn with_exit_code(mut self, code: i32) -> Self {
         self.exit_code = Some(code);
         self
+    }
+
+    /// Attaches the OS error number of a host that ran out of process slots.
+    #[must_use]
+    pub fn with_os_errno(mut self, errno: i32) -> Self {
+        self.os_errno = Some(errno);
+        self
+    }
+}
+
+impl From<String> for BootFailure {
+    /// A step error that carries only its text: no exit code, remedy, or OS error.
+    fn from(message: String) -> Self {
+        Self::new(message)
     }
 }
 
@@ -191,6 +210,8 @@ pub enum BootEvent {
         run_id: Option<String>,
         /// The command the step ran, when it has one.
         command: Option<String>,
+        /// The OS error number of a host that ran out of process slots; `-v` shows it.
+        os_errno: Option<i32>,
     },
 }
 
@@ -461,6 +482,7 @@ impl BootScheduler {
                     elapsed: node_start.elapsed(),
                     run_id: error.run_id.clone(),
                     command: step.command.clone(),
+                    os_errno: error.os_errno,
                 });
                 Err(error)
             }

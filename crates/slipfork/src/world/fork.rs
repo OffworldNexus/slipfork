@@ -11,7 +11,6 @@ use serde_json::json;
 use crate::boot::{BootTui, dropped_root_row, dropped_row};
 use crate::commands::Session;
 use crate::doctor::storage_remedy_for;
-use crate::ui::report::Failure;
 
 use super::emit::{emit_json, emit_stream};
 use super::features::WorldFeatures;
@@ -45,11 +44,7 @@ impl Session {
             Ok(client) => client,
             Err(error) => {
                 return self.lifecycle_failure(
-                    Failure::remedied(
-                        error.code.clone(),
-                        error.message.clone(),
-                        "run `slipfork up` first",
-                    ),
+                    error.failure("run `slipfork up` first"),
                     args.json,
                     false,
                 );
@@ -114,11 +109,7 @@ impl Session {
                     }
                     _ => "run `slipfork status` to inspect the world".to_owned(),
                 };
-                self.lifecycle_failure(
-                    Failure::remedied(error.code.clone(), error.message.clone(), next),
-                    args.json,
-                    tui.failed(),
-                )
+                self.lifecycle_failure(error.failure(next), args.json, tui.failed())
             }
         }
     }
@@ -132,11 +123,7 @@ impl Session {
             Ok(client) => client,
             Err(error) => {
                 return self.lifecycle_failure(
-                    Failure::remedied(
-                        error.code.clone(),
-                        error.message.clone(),
-                        "run `slipfork status` to inspect the world",
-                    ),
+                    error.failure("run `slipfork status` to inspect the world"),
                     args.json,
                     false,
                 );
@@ -180,11 +167,7 @@ impl Session {
                     "no-fork" => "run `slipfork ps` to list this world's forks".to_owned(),
                     _ => "run `slipfork status` to inspect the world".to_owned(),
                 };
-                self.lifecycle_failure(
-                    Failure::remedied(error.code.clone(), error.message.clone(), next),
-                    args.json,
-                    tui.failed(),
-                )
+                self.lifecycle_failure(error.failure(next), args.json, tui.failed())
             }
         }
     }

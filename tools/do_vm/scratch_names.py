@@ -87,7 +87,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
     _run("implicit", "crates/slipfork/tests/image_implicit_live.rs"),
     _run("colour", "crates/slipfork/tests/logs_colour_live.rs"),
     _run("last", "crates/slipfork/tests/logs_last_live.rs"),
-    _run("nodemods", "crates/slipfork/tests/node_modules_live.rs"),
+    _run("nodemods", "crates/slipfork/tests/node_modules_live/common.rs"),
     _run("ra", "crates/slipfork/tests/root_adopt_live.rs"),
     _run("ra-c", "legacy: a pre-#182 root-adopt sandbox", literal=False),
     _run("run-root-panic", "crates/slipfork/tests/run_root_live.rs"),

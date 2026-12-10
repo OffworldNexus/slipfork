@@ -235,7 +235,13 @@ impl Session {
 
     pub(crate) fn stream_fail(&self, error: &DaemonError, verb: &str, json: bool) -> ExitCode {
         let next = refusal_next(error, verb);
-        self.report(&error.code, &error.message, &next, json)
+        self.report_with_runtime(
+            &error.code,
+            &error.message,
+            &next,
+            error.runtime.as_deref(),
+            json,
+        )
     }
 }
 

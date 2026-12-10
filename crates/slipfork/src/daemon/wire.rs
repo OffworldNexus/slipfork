@@ -43,6 +43,9 @@ pub struct Response {
 pub struct Failure {
     pub code: String,
     pub message: String,
+    /// The raw OS error behind the failure, shown only under `-v`; absent when there is none.
+    #[serde(default)]
+    pub runtime: Option<String>,
 }
 
 /// One client input frame for a live `exec`; `input` is base64 or empty for EOF.
@@ -80,6 +83,16 @@ pub fn error(id: &str, code: &str, message: &str) -> Vec<u8> {
         "id": id,
         "error": { "code": code, "message": message },
     }))
+}
+
+/// An error frame for a typed failure; `runtime` rides along only when the failure carries one.
+#[must_use]
+pub fn failure(id: &str, failure: &super::Failure) -> Vec<u8> {
+    let mut error = json!({ "code": failure.code, "message": failure.message });
+    if let Some(runtime) = &failure.runtime {
+        error["runtime"] = json!(runtime);
+    }
+    frame(json!({ "v": VERSION, "id": id, "error": error }))
 }
 
 /// A streaming progress frame: `{"v":1,"id":<id>,"event":<object>}`.
