@@ -58,7 +58,8 @@ pub(super) struct WorldRuntime {
     /// Whether this world binds the live checkout at `/project` (a `dev` world); only then every pod
     /// gets the world-owned venv and the owner's `uv` env.
     uv_world: bool,
-    /// The `(image, lockdir)` node installs this dev world overmounts; empty outside a dev world.
+    /// The `(image, dir)` node installs this dev world overmounts, each lockfile directory then each of
+    /// its workspace packages; empty outside a dev world.
     node_dirs: Vec<(String, String)>,
     /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
     host_env: BTreeMap<String, String>,
@@ -123,11 +124,13 @@ impl WorldRuntime {
             &features,
         );
         dev_mounts.preflight()?;
-        // A dev world overmounts one `node_modules` per install. A workspace root's packages keep theirs
-        // beside the host's, which no overmount covers, so `up` refuses it before any pod exists (#229).
-        if features.contains("dev") {
-            nodes::refuse_workspace_installs(project, &nodes::node_install_dirs(&plan.steps))?;
-        }
+        // A dev world overmounts one `node_modules` per install and per workspace package, each backed
+        // by its own world env. A workspace that cannot be resolved aborts the boot before any pod exists.
+        let node_dirs = if features.contains("dev") {
+            nodes::node_install_dirs(project, &plan.steps)?
+        } else {
+            Vec::new()
+        };
         // The Dockerfile owner answers each image's final-stage `USER`: the same answer the build's
         // `RUN` identity resolves. An unresolvable one fails its own step and never boots as root.
         let identities = ImageIdentities::load(
@@ -260,11 +263,6 @@ impl WorldRuntime {
         // as `front/`. Every pod of it binds the world venv and pins the owner's `uv` env. A
         // non-dev world has no host bind and cannot touch the checkout, so it needs neither.
         let uv_world = features.contains("dev");
-        let node_dirs = if uv_world {
-            nodes::node_install_dirs(&plan.steps)
-        } else {
-            Vec::new()
-        };
         Ok(Self {
             host: env.clone(),
             host_env: env.env.clone(),

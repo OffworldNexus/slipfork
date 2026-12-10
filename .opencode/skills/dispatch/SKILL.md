@@ -34,10 +34,7 @@ worktree, branch, paths, acceptance and what is task-specific. `<branch>` is `<n
 3. **Commands and bodies:** PR, issue and commit text goes through the file-write tool into
    `.opencode/state/`, then `-F <file>` or `--body-file`; never a heredoc. One `git commit`,
    `git push`, `gh pr` or `merge-pr` per call. Workers never run `gh`, commit, push or read `.env`.
-4. **Lab VM:** `tools/do_vm.py run-synced -- <command>` is one sync plus one command under one hold
-   of `/var/tmp/slipfork-vm-gate.lock`. Use one sync per hold (each sync restarts
-   `slipfork.service`), never hold the gate idle, and never run two live gates across leads.
-   `sync`, `test`, `ssh` and `reap` take the gate themselves: no wrapper `flock`.
+4. **Lab VM:** run live suites with `tools/do_vm.py suite [--repeat N] [--cold-store] -- <cargo test args>` (`--cold-store` reaps leaked daemons and resets the cold image store before each run; pass it for `slipfork/critical_status_live`, which asserts a cold cache; default off): one sync, one hold of `/var/tmp/slipfork-vm-gate.lock`, and `cargo test` as the `slipfork` suite user in the `do_vm.py test` environment, with the lab-daemon reap at the end. `run-synced -- <command>` is only the root-envelope escape hatch (one sync plus one command as root under one hold). Use one sync per hold (each sync restarts `slipfork.service`), never hold the gate idle, and never run two live gates across leads. `sync`, `test`, `suite`, `ssh` and `reap` take the gate themselves: no wrapper `flock`.
 5. **Test gate (CI-first):** in the worktree run `cargo fmt --all -- --check`,
    `cargo clippy -p <touched crates> --all-targets -- -D warnings`,
    `uv run --no-project tools/keep_log.py run --log /var/tmp/<branch>-target/test.log -- cargo test -p <touched crates and their dependents> --no-fail-fast` (it keeps the unfiltered log, creates the dir and names the `pids:` line on failure)

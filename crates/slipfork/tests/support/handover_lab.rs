@@ -330,14 +330,6 @@ pub fn find_world<'a>(
     None
 }
 
-/// Whether `pid` names a running process: its `/proc` entry exists and it is not a zombie.
-pub fn running(pid: u32) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        stat.rsplit_once(')')
-            .is_some_and(|(_, rest)| !rest.trim_start().starts_with('Z'))
-    })
-}
-
 /// Build A's bytes and build B's bytes: A with its compiled version literal patched to another
 /// version of the same length, so B's own `version` and `ping` report a different version.
 pub struct Builds {

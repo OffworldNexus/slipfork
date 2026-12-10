@@ -250,9 +250,9 @@ fn crash_daemon(scratch: &Scratch) {
     );
 }
 
-/// The pids of every live process whose process group is `pgid` (`/proc/<pid>/stat` field 5). A
-/// zombie has exited and does not count. A supervisor is its own group leader (`setsid`), so its
-/// group is its pid.
+/// The pids of every process whose process group is `pgid` (`/proc/<pid>/stat` field 5) and which
+/// still runs (see [`process_runs`]): a leader may read `Z` while a sibling thread still runs in the
+/// group. A supervisor is its own group leader (`setsid`), so its group is its pid.
 fn group_members(pgid: u32) -> Vec<u32> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
@@ -263,11 +263,10 @@ fn group_members(pgid: u32) -> Vec<u32> {
             let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
             let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
             // `pid (comm) state ppid pgrp ...`: `comm` may hold spaces or parentheses, so the fields
-            // are read after the last `)`, where the state is first and the group fourth.
+            // are read after the last `)`, where the state is first and the group third.
             let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-            let state = fields.next()?;
-            let group: u32 = fields.nth(1)?.parse().ok()?;
-            (group == pgid && !matches!(state, "Z" | "X")).then_some(pid)
+            let group: u32 = fields.nth(2)?.parse().ok()?;
+            (group == pgid && process_runs(pid)).then_some(pid)
         })
         .collect()
 }
