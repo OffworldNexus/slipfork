@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use dead_root::{
     NOW, Scratch, is_btrfs, ledger, process_runs, rows, run, run_with_env, runtime_of, stop_daemon,
-    text,
+    text, wait_socket_dead,
 };
 use gc_fixtures::{SharedWorlds, project, scratch_base};
 use live_lab::{mount_store_for, wait_until};
@@ -215,8 +215,9 @@ fn names_in(dir: &Path) -> Vec<String> {
 /// Crashes the daemon `run()` left on `scratch` with SIGKILL, the unclean death a real crash is.
 /// Unlike the typed `shutdown`, which stops every world, SIGKILL stops none: the supervisors are
 /// detached (`setsid`, no parent-death signal) and keep serving. The pid comes from a `ping`, read
-/// the way `stop_daemon` reads it, and the call waits (bounded, 20s) until that process is gone, so
-/// the state lock is released. The socket file is left stale on purpose: the next CLI verb spawns a
+/// the way `stop_daemon` reads it, and the call waits (bounded, 20s) until that process is gone and
+/// its socket stops answering (see [`wait_socket_dead`]), so the state lock is released and no
+/// listener outlives the crash. The socket file is left stale on purpose: the next CLI verb spawns a
 /// fresh daemon, as `daemon_skew_live` proves for a killed daemon.
 fn crash_daemon(scratch: &Scratch) {
     let socket = runtime_of(scratch.root()).join("daemon.sock");
@@ -248,6 +249,7 @@ fn crash_daemon(scratch: &Scratch) {
         "daemon {pid} of `{}` did not die 20s after SIGKILL",
         scratch.root().display()
     );
+    wait_socket_dead(&socket);
 }
 
 /// The pids of every process whose process group is `pgid` (`/proc/<pid>/stat` field 5) and which
