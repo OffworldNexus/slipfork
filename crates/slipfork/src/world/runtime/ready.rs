@@ -24,6 +24,15 @@ use crate::world::supervise::BootSink;
 /// up and `up` wrongly reports it ready. The 5ms cadence keeps the settle cheap for healthy pods.
 const PORTLESS_WINDOW: Duration = Duration::from_millis(650);
 
+/// How long a service has to open its port before `up` fails.
+///
+/// Measured on the 4-vCPU lab VM: a clean `uvicorn --reload` opens its port in 2.4–6.8 s (vite
+/// 1.5–6.1 s) and a loaded 4.5× oversubscribed box took up to 9.1 s. 30 s is about 4× the clean
+/// worst case; a 10 s ceiling was exceeded at 10.7 s under that load. A service that exits is still
+/// reported at once by the pod-health probe, so only a live service that never binds waits the full
+/// ceiling.
+const SERVICE_READY_CEILING: Duration = Duration::from_secs(30);
+
 /// How often a port/socket wait asks the world init whether its pod already exited.
 const EXIT_PROBE_INTERVAL: Duration = Duration::from_millis(25);
 
@@ -248,7 +257,7 @@ fn wait_tcp(
     progress: Option<Progress>,
 ) -> Result<(), BootFailure> {
     let started = Instant::now();
-    let deadline = started + Duration::from_secs(10);
+    let deadline = started + SERVICE_READY_CEILING;
     let mut reported = 0_u32;
     let mut tail = progress.map(|progress| ServiceTail::new(progress, service));
     let mut next_probe = started;
@@ -278,7 +287,9 @@ fn wait_tcp(
                 tail.settle();
             }
             return Err(BootFailure::new(format!(
-                "`{label}` never opened `:{port}` within 10s"
+                "`{label}` never opened `:{port}` within {}s (waited {:.1}s)",
+                SERVICE_READY_CEILING.as_secs(),
+                started.elapsed().as_secs_f64()
             )));
         }
         std::thread::sleep(Duration::from_millis(2));
