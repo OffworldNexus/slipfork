@@ -68,7 +68,7 @@ Read repo files (`specs/`, `TESTING_PLAN.md`, code) from `/home/remy/offworld-ne
    cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`) +
    `uv run --no-project tools/guard.py`, check every exit criterion of the milestone against
    merged work, audit Triad quality (zero mock theater, consolidated real lab E2E coverage, honest
-   visual docs, real CoW numbers), verify `CHANGELOG.md` `## Unreleased`, and either report
+   visual docs, real CoW numbers), verify that the `changelog.d/` fragments cover the user-visible changes, and either report
    `RELEASE_READY: <version>` or file each gap as a ready issue under the milestone.
 
 Owner questions you cannot settle from `specs/` and the owner's recorded decisions become one

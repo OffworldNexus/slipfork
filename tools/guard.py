@@ -13,12 +13,15 @@ Inspects tracked + staged + untracked non-ignored files and refuses:
    never be invented!).
 4. Any `println!`/`eprintln!`/`print!`/`eprint!` in `crates/slipfork/src/**/*.rs` outside the
    documented renderer/journal allowlist: user-facing output must flow through `ui::report`.
+5. Any edit to `CHANGELOG.md` on a feature branch off `origin/develop`: the change belongs in a
+   `changelog.d/<issue>-<slug>.md` fragment (`release/*` branches may edit it).
 
 The guard never assumes `docs/` still exists: the clean-sheet tree carries `specs/` first.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -43,6 +46,12 @@ GOLDEN_FOLDER = ("tests", "golden")
 ALLOWED_ENV_FILES = frozenset({".env.example"})
 SPEC_GUESS_RE = re.compile(r"\[(?:derived|guessed|hallucinated)\]", re.IGNORECASE)
 SPEC_ROOTS = frozenset({"specs", "docs"})
+
+# A feature PR adds changelog.d/<issue>-<slug>.md; only release/* branches edit CHANGELOG.md.
+CHANGELOG_PATH = "CHANGELOG.md"
+DEVELOP_REF = "origin/develop"
+# transition (#280): remove once the open PRs of #246, #272 and #278 have merged
+TRANSITION_BRANCH_PREFIXES = ("246-", "272-", "278-")
 
 # One `print`-family macro invocation; lexical only, no `#[cfg(test)]` exemption.
 RAW_PRINT_RE = re.compile(r"\b(?:println|eprintln|print|eprint)!\s*\(")
@@ -222,6 +231,55 @@ def check_file(
     return tuple(violations)
 
 
+def _ref_resolves(root: Path, ref: str) -> bool:
+    result = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _changelog_checked(branch: str) -> bool:
+    """False for branches that may edit CHANGELOG.md: release, develop, main, detached, transition."""
+    return branch not in {"HEAD", "develop", "main"} and not branch.startswith(
+        ("release/", *TRANSITION_BRANCH_PREFIXES)
+    )
+
+
+def changelog_violations(root: Path) -> tuple[Violation, ...]:
+    """Refuse a CHANGELOG.md edit on a feature branch; fragments are the only route there.
+
+    Without origin/develop the diff base is unknown: under CI (GITHUB_HEAD_REF set) a checked
+    feature branch fails closed, while a local checkout skips quietly.
+    """
+    head_ref = os.environ.get("GITHUB_HEAD_REF") or ""
+    if not _ref_resolves(root, DEVELOP_REF):
+        if head_ref and _changelog_checked(head_ref):
+            return (
+                Violation(
+                    CHANGELOG_PATH,
+                    "cannot check: origin/develop missing; next: git fetch origin develop",
+                ),
+            )
+        return ()
+    branch = head_ref or _git(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if not _changelog_checked(branch):
+        return ()
+    base = _git(root, "merge-base", DEVELOP_REF, "HEAD").strip()
+    if CHANGELOG_PATH not in _git(root, "diff", "--name-only", base).splitlines():
+        return ()
+    return (
+        Violation(
+            CHANGELOG_PATH,
+            "edit directly only on release/* branches; "
+            "next: add changelog.d/<issue>-<slug>.md instead",
+        ),
+    )
+
+
 def _file_size(root: Path, path: PurePosixPath) -> int | None:
     absolute = root / path
     try:
@@ -232,7 +290,7 @@ def _file_size(root: Path, path: PurePosixPath) -> int | None:
 
 def inspect(root: Path) -> tuple[tuple[Violation, ...], int]:
     paths = candidate_paths(root)
-    violations: list[Violation] = []
+    violations: list[Violation] = list(changelog_violations(root))
     for path in paths:
         if not (root / path).exists():
             continue

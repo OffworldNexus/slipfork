@@ -66,6 +66,7 @@ worktree, branch, paths, acceptance and what is task-specific. `<branch>` is `<n
    Prefer a blocking `shell` call with a timeout to ending your turn when the command finishes on its
    own. End the turn only to wait for subagent reports.
 8. **Merge:** `merge-pr` refuses drafts, conflicts, changes-requested reviews, a red develop, a file both the PR and develop changed since the merge base, and any red or pending check; act on the reason, never bypass it.
+9. **Changelog:** a user-visible change adds its fragment `changelog.d/<issue>-<slug>.md` (format in `changelog.d/README.md`) and never edits `CHANGELOG.md`; every worker brief says so.
 
 ## Parallel Triad Review Gate (per task, diff-scoped)
 

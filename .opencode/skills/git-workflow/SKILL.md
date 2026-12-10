@@ -40,9 +40,9 @@ flowchart LR
    (`MERGE_PR_ALLOW_RED=1` is the conductor's override for a fix PR); after each merge the next PR is
    re-checked, one at a time.
 4. **Releases:** `release/<version>` PRs contain only the version bump (`Cargo.toml`, `Cargo.lock`)
-   and the dated `CHANGELOG.md` heading renaming `## Unreleased`. The owner merges them and creates
+   and the dated `CHANGELOG.md` that `tools/changelog_release.py` assembles from `changelog.d/`. The owner merges them and creates
    the annotated `v<version>` tag; `packages.yml` publishes on the tag. Feature PRs never change the
-   version; they add user-visible lines under `## Unreleased`.
+   version; they add a `changelog.d/<issue>-<slug>.md` fragment and never edit `CHANGELOG.md`.
 5. **Who commits and pushes:** `lead` (its epic branch), `architect`/`strategist`/`curator` (their
    own branch), `conductor` (release PRs, or a push a lead was denied). Workers never run
    `git add`, `git commit`, `git push` or PR mutations (denied in their agent files).
@@ -51,7 +51,7 @@ flowchart LR
 7. **Checks:** the per-task test gate (CI-first) is defined once, in skill `dispatch` (Lead standard
    procedure, item 5); this skill does not repeat it. The epic gate is CI's `lint-test` and `live`
    jobs green on the PR, plus the epic's `## Acceptance` commands, `tools/guard.py` and its
-   `CHANGELOG.md` lines. Milestone and release gates run the full workspace check
+   `changelog.d/` fragment. Milestone and release gates run the full workspace check
    (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`)
    and `guard.py`, once.
 8. **Commits:** message written to a file, `git -C <worktree> commit -F <file>`:
