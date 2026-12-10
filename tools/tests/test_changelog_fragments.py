@@ -258,10 +258,23 @@ class ChangelogGuardTests(unittest.TestCase):
 
         self.assertEqual(guard_mod.changelog_violations(work), ())
 
-    def test_transition_branch_may_edit_changelog(self) -> None:
-        work = self._repo_on("246-x")
-        _write(work / "CHANGELOG.md", CHANGELOG_WITH_UNRELEASED + "\n- legacy\n")
+    def test_numbered_feature_branch_is_checked(self) -> None:
+        work = self._repo_on("246-workspace-packages")
+        _write(work / "CHANGELOG.md", CHANGELOG_WITH_UNRELEASED + "\n- edit\n")
 
+        violations = guard_mod.changelog_violations(work)
+
+        self.assertEqual(
+            [(v.path, v.reason) for v in violations],
+            [("CHANGELOG.md", CHANGELOG_EDIT_REASON)],
+        )
+
+    def test_main_and_a_detached_head_may_edit_changelog(self) -> None:
+        work = self._repo_on("main")
+        _write(work / "CHANGELOG.md", CHANGELOG_WITH_UNRELEASED + "\n- main\n")
+        self.assertEqual(guard_mod.changelog_violations(work), ())
+
+        _git(work, "switch", "-q", "--detach")
         self.assertEqual(guard_mod.changelog_violations(work), ())
 
     def test_fragment_only_feature_branch_passes(self) -> None:

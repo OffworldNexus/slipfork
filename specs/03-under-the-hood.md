@@ -50,7 +50,7 @@ The node env is the same rule for `node_modules`. Each `@pnpm`, `@npm`, `@yarn` 
 
 A root context with `WORKDIR /app` and a nested `COPY . /app/src` gets `/app/<lockdir>/node_modules`, `/app/src/<lockdir>/node_modules` and `/project/<lockdir>/node_modules`. When the stage's last whole-context `COPY` lands outside the `WORKDIR` (for example `COPY . /srv/copy`), that destination gets its own `/srv/copy/<lockdir>/node_modules` the same way.
 
-Each bind sits above the overlay or checkout bind it covers, and every one shares the same world env, so a pod sees its own tree wherever it looks while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting. A JS workspace's packages each get their own env, `envs/<world>/<image>.node.<escaped package dir>`, overmounted at `<package>/node_modules` by the same rule, so no pod reads a host `node_modules`, package or root.
+Each bind sits above the overlay or checkout bind it covers, and every one shares the same world env, so a pod sees its own tree wherever it looks while no pod touches the host's `node_modules`. Node resolution and `node_modules/.bin` need no rewriting. A JS workspace's packages each get their own env, `envs/<world>/<image>.node.<escaped package dir>`, overmounted at `<package>/node_modules` by the same rule, so no pod reads a host `node_modules`, package or root. The rule covers the workspaces of all four managers (`@pnpm`, `@npm`, `@yarn`, `@bun`); the refusals `up` makes before any pod starts are listed under JS workspaces in `specs/01`.
 
 The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm, `.package-lock.json` for npm, `.yarn-state.yml` or `.yarn-integrity` for yarn. Bun leaves none, so a non-empty directory counts.
 
