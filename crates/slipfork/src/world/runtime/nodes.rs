@@ -11,7 +11,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use slipfork_forkfile::{NODE_CACHE_DIR, NODE_POD_ENV, node_env_name, node_tool_for_command};
+use slipfork_forkfile::{
+    NODE_CACHE_DIR, NODE_POD_ENV, NodeWorkspace, node_env_name, node_tool_for_command,
+};
 use slipfork_world::{Bind, BindSource, BootStep, PodEnv, StoreLayout, WorldEngine, WorldName};
 
 use super::WorldRuntime;
@@ -71,9 +73,14 @@ pub(crate) struct NodeMount {
     pub(crate) env: PathBuf,
 }
 
-/// The `(image, lockdir)` pairs the plan installs a node tool into, in plan order, once each. Only
-/// a node install step carries a lockfile directory, so every other step is skipped.
-pub(super) fn node_install_dirs(steps: &[BootStep]) -> Vec<(String, String)> {
+/// The `(image, dir)` pairs a dev world overmounts, in plan order, once each: every node install's
+/// lockfile directory, then each package its workspace declares, so every package gets an env of its
+/// own. Only a node install step carries a lockfile directory, so every other step is skipped. Fails
+/// before any pod exists when a workspace cannot be resolved.
+pub(super) fn node_install_dirs(
+    project: &Path,
+    steps: &[BootStep],
+) -> Result<Vec<(String, String)>, String> {
     let mut pairs: Vec<(String, String)> = Vec::new();
     for step in steps {
         let (Some(image), Some(dir), Some(command)) = (
@@ -86,47 +93,15 @@ pub(super) fn node_install_dirs(steps: &[BootStep]) -> Vec<(String, String)> {
         if slipfork_forkfile::node_tool_for_command(command).is_none() {
             continue;
         }
-        let pair = (image.to_owned(), dir.to_owned());
-        if !pairs.contains(&pair) {
-            pairs.push(pair);
+        let workspace = NodeWorkspace::resolve(project, dir)?;
+        for owned in std::iter::once(dir).chain(workspace.packages().iter().map(String::as_str)) {
+            let pair = (image.to_owned(), owned.to_owned());
+            if !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
         }
     }
-    pairs
-}
-
-/// Refuses a dev world whose node install sits in a workspace root (#229). Each package of a workspace
-/// keeps its own `node_modules` beside the host's, and no overmount covers those, so a pod would read
-/// and write the host's tree through them. Only the lockdirs' manifests are read, before anything runs.
-pub(super) fn refuse_workspace_installs(
-    project: &Path,
-    dirs: &[(String, String)],
-) -> Result<(), String> {
-    for (_, lockdir) in dirs {
-        let dir = project.join(lockdir);
-        let pnpm = read_manifest(&dir.join("pnpm-workspace.yaml"))?;
-        let package = read_manifest(&dir.join("package.json"))?;
-        if let Some(file) =
-            slipfork_forkfile::declared_workspace(pnpm.as_deref(), package.as_deref())
-        {
-            return Err(format!(
-                "node install in `{lockdir}` is a workspace (`{}` declares its packages), so its per-package `node_modules` would be shared with the host checkout\nnext: keep each package in its own lockfile directory with no workspace file, or run with `-F -dev`",
-                Path::new(lockdir).join(file).display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// The text of a manifest beside a lockfile, `None` when the file is absent.
-fn read_manifest(path: &Path) -> Result<Option<String>, String> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!(
-            "read `{}`: {error}\nnext: make the manifest readable, then run `slipfork up`",
-            path.display()
-        )),
-    }
+    Ok(pairs)
 }
 
 /// The `NODE_POD_ENV` entries a node pod pins, owner-set so no `Forkfile` `env` entry overrides them.
@@ -242,10 +217,16 @@ pub(crate) fn overmount_bin_backing(nodes: &[NodeMount], bin_dir: &str) -> Optio
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
     use std::path::PathBuf;
 
+    use slipfork_forkfile::node_env_name;
+    use slipfork_world::{BootKind, BootStep};
+
     use super::{
-        NodeMount, node_build_remedy, node_env_ready, overmount_backing, overmount_bin_backing,
+        DevMount, NodeMount, node_build_remedy, node_env_ready, node_install_dirs, node_targets,
+        overmount_backing, overmount_bin_backing,
     };
 
     /// A refused build names its own fix, and only for a node install; any other failure keeps the
@@ -347,5 +328,92 @@ mod tests {
             "a bin dir no overmount holds stays on the host, as the pod sees it"
         );
         assert_eq!(overmount_bin_backing(&nodes, "/project/node_modules"), None);
+    }
+
+    fn install_step(image: &str, dir: &str) -> BootStep {
+        BootStep {
+            kind: BootKind::Setup,
+            image: Some(image.to_owned()),
+            subject: image.to_owned(),
+            phase: None,
+            label: format!("setup {image} {dir}"),
+            command: Some("pnpm install".to_owned()),
+            stamp: None,
+            line: 1,
+            setup_dir: Some(dir.to_owned()),
+            deps: Vec::new(),
+        }
+    }
+
+    /// A root-context workspace (#246) gets one env per package and per lockfile directory. Every pod
+    /// path a package's `node_modules` shows at is backed by that package's env alone, never another's.
+    #[test]
+    fn a_workspace_root_gets_one_env_per_package_at_every_path_the_context_shows() {
+        let root = tempfile::Builder::new()
+            .prefix("node-install-dirs-")
+            .tempdir_in("/var/tmp")
+            .expect("disk-backed project");
+        let project = root.path();
+        fs::write(
+            project.join("pnpm-workspace.yaml"),
+            "packages:\n  - 'packages/*'\n",
+        )
+        .expect("the workspace file");
+        for name in ["a", "b"] {
+            let dir = project.join("packages").join(name);
+            fs::create_dir_all(&dir).expect("a package directory");
+            fs::write(dir.join("package.json"), format!("{{\"name\":\"{name}\"}}"))
+                .expect("a package manifest");
+        }
+        let steps = [install_step("app", ".")];
+        let pairs = node_install_dirs(project, &steps).expect("the workspace resolves");
+        assert_eq!(
+            pairs,
+            [("app", "."), ("app", "packages/a"), ("app", "packages/b"),]
+                .map(|(image, dir)| (image.to_owned(), dir.to_owned()))
+                .to_vec()
+        );
+
+        let dev = DevMount {
+            image: "app".to_owned(),
+            workdir: "/app".to_owned(),
+            context: project.to_path_buf(),
+            context_rel: String::new(),
+            overlays: vec!["/app".to_owned(), "/app/src".to_owned()],
+        };
+        let mut backing: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (image, dir) in &pairs {
+            for target in node_targets(Some(&dev), dir).expect("every target resolves") {
+                backing
+                    .entry(target)
+                    .or_default()
+                    .insert(node_env_name(image, dir));
+            }
+        }
+        for (target, envs) in &backing {
+            assert_eq!(envs.len(), 1, "`{target}` is backed by one env: {envs:?}");
+        }
+        let env_of = |target: &str| backing.get(target).and_then(|envs| envs.iter().next());
+        assert_eq!(
+            env_of("/app/packages/a/node_modules").map(String::as_str),
+            Some("app.node.packages.a")
+        );
+        assert_eq!(
+            env_of("/app/src/packages/a/node_modules").map(String::as_str),
+            Some("app.node.packages.a"),
+            "the nested whole-context COPY shows the package too"
+        );
+        assert_eq!(
+            env_of("/project/packages/a/node_modules").map(String::as_str),
+            Some("app.node.packages.a")
+        );
+        assert_eq!(
+            env_of("/project/packages/b/node_modules").map(String::as_str),
+            Some("app.node.packages.b")
+        );
+        assert_eq!(
+            env_of("/project/node_modules").map(String::as_str),
+            Some("app.node")
+        );
     }
 }
