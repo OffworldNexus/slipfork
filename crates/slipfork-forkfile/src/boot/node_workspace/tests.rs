@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use tempfile::TempDir;
 
@@ -6,11 +7,17 @@ use super::*;
 
 const PKG: &str = r#"{"name":"pkg"}"#;
 
-/// A disk project under `/var/tmp` with each `(path, text)` written, parents included.
+/// A disk project with each `(path, text)` written, parents included. Unix keeps it under `/var/tmp`,
+/// off the RAM-backed `/tmp`; Windows has no `/var/tmp`, so it takes the platform temp directory.
 fn project(files: &[(&str, &str)]) -> TempDir {
+    let base = if cfg!(unix) {
+        PathBuf::from("/var/tmp")
+    } else {
+        std::env::temp_dir()
+    };
     let root = tempfile::Builder::new()
         .prefix("node-workspace-")
-        .tempdir_in("/var/tmp")
+        .tempdir_in(base)
         .expect("disk-backed project root");
     for (path, text) in files {
         let file = root.path().join(path);
@@ -272,7 +279,9 @@ fn a_pattern_that_leaves_the_lockdir_is_refused() {
     );
 }
 
+/// Symlinks need `std::os::unix`: the Windows build compiles this file, so the test is Unix-only.
 #[test]
+#[cfg(unix)]
 fn a_symlinked_package_is_refused_and_never_followed() {
     let patterns = pnpm(&["packages/*"]);
     let root = project(&[
@@ -323,6 +332,7 @@ fn a_symlinked_package_is_refused_and_never_followed() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_symlinked_manifest_is_refused_and_never_read() {
     let patterns = pnpm(&["packages/*"]);
     let root = project(&[
