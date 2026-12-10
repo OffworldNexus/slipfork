@@ -195,7 +195,7 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
 When every sub-issue is closed:
 
 1. CI runs the full workspace suite: the `lint-test` and `live` jobs green on the PR (`merge-pr` requires every check green), plus `tools/guard.py` and the epic's `## Acceptance` commands. Live suites run on the VM through `run-synced` (dispatch, item 4), never two live/VM gates at once across leads. Run `cargo test --workspace` locally only under dispatch's item 5 conditions.
-2. User-visible changes have their lines under `## Unreleased` in `CHANGELOG.md`.
+2. Each user-visible change has its fragment `changelog.d/<issue>-<slug>.md`; never edit `CHANGELOG.md`.
 3. Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
    relabel the epic `status:review`. The conductor merges it once CI is green; merging closes the
    epic. If CI goes red, you are resumed to fix it.

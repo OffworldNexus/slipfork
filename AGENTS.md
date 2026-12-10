@@ -144,7 +144,9 @@ and the recurring dead-code / owner-intent curation pass.
   (`git add -- <explicit files>`): `lead`, `architect`/`strategist`/`curator` on their own branch,
   `conductor` for release PRs or a push a lead was denied. The `conductor` merges green PRs through
   `.opencode/bin/merge-pr` (it refuses drafts, red or pending CI, conflicts and `release/*`).
-  `release/<version>` PRs carry only the version bump and dated `CHANGELOG.md`; the owner merges
+  Feature PRs add a fragment `changelog.d/<issue>-<slug>.md` and never edit `CHANGELOG.md`;
+  `release/<version>` PRs carry only the version bump and the dated `CHANGELOG.md` that
+  `tools/changelog_release.py` assembles from the fragments. The owner merges
   them and tags `v<version>` (publishing is tag-driven). Never push to `develop`, force-push, tag,
   or run `gh pr merge` directly. The owner is the human who reviews and merges releases through
   GitHub; they do not use this folder, so nothing is ever "left for the owner" in it.

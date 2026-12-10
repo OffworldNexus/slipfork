@@ -376,10 +376,13 @@ Publishing is tag-driven (`packages.yml` on `v*` tags): the owner merges the rel
 
 1. `git worktree add -b release/<version> .worktrees/release-<version> origin/develop`.
 2. In it: set `[workspace.package] version` in `Cargo.toml`, refresh `Cargo.lock`, rename
-   `## Unreleased` in `CHANGELOG.md` to `## <version> (YYYY-MM-DD)`, then the full workspace check
+   `uv run --no-project tools/changelog_release.py --version <version> --date <YYYY-MM-DD>`, which
+   assembles `changelog.d/*.md` and whatever is under `## [Unreleased]` into `## [<version>] - <date>`
+   in `CHANGELOG.md` and deletes the fragments; then the full workspace check
    (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings &&
    cargo test --workspace`) and `uv run --no-project tools/guard.py`.
-3. Commit `Release v<version>` (only `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, with
+3. Commit `Release v<version>` (only `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the deleted
+   `changelog.d/` fragments, with
    `git add -- <files>`), then, as separate calls:
    `git -C .worktrees/release-<version> push -u origin release/<version>` and
    `gh pr create --base develop --head release/<version> --title "Release v<version>" --body-file <f>`.
