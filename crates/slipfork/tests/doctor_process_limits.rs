@@ -68,13 +68,13 @@ fn cgroup_file(cgroup: &str, name: &str) -> Option<String> {
 }
 
 /// This process's soft rlimit for `resource`.
-fn soft_limit(resource: libc::__rlimit_resource_t) -> u64 {
+fn soft_limit(resource: libc::c_int) -> u64 {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
     // SAFETY: `getrlimit(2)` writes only into `limit`, which lives across the call.
-    let status = unsafe { libc::getrlimit(resource, &mut limit) };
+    let status = unsafe { libc::getrlimit(resource as _, &mut limit) };
     assert_eq!(status, 0, "getrlimit must succeed");
     limit.rlim_cur
 }
@@ -130,12 +130,12 @@ fn the_process_limits_row_reads_this_hosts_cgroup_and_limits() {
     }
     assert_eq!(
         limits["nproc_soft"],
-        expected_limit(soft_limit(libc::RLIMIT_NPROC)),
+        expected_limit(soft_limit(libc::RLIMIT_NPROC as libc::c_int)),
         "{limits}"
     );
     assert_eq!(
         limits["nofile_soft"],
-        expected_limit(soft_limit(libc::RLIMIT_NOFILE)),
+        expected_limit(soft_limit(libc::RLIMIT_NOFILE as libc::c_int)),
         "{limits}"
     );
     let pid_max = fs::read_to_string("/proc/sys/kernel/pid_max").expect("pid_max is readable");

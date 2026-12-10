@@ -25,13 +25,13 @@ fn sysctl(path: &str) -> Option<u64> {
 }
 
 /// One soft `getrlimit(2)` value, `None` when the kernel refuses the query.
-fn soft_limit(resource: libc::__rlimit_resource_t) -> Option<Limit> {
+fn soft_limit(resource: libc::c_int) -> Option<Limit> {
     let mut rlimit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
     };
     // SAFETY: `getrlimit(2)` writes only into `rlimit`, which lives across the call.
-    let status = unsafe { libc::getrlimit(resource, &mut rlimit) };
+    let status = unsafe { libc::getrlimit(resource as _, &mut rlimit) };
     (status == 0).then(|| Limit::from_rlimit(rlimit.rlim_cur))
 }
 
@@ -159,8 +159,8 @@ impl HostEnv {
             pids_current,
             pids_max,
             pids_events_max,
-            nproc_soft: soft_limit(libc::RLIMIT_NPROC),
-            nofile_soft: soft_limit(libc::RLIMIT_NOFILE),
+            nproc_soft: soft_limit(libc::RLIMIT_NPROC as libc::c_int),
+            nofile_soft: soft_limit(libc::RLIMIT_NOFILE as libc::c_int),
             pid_max: sysctl("/proc/sys/kernel/pid_max"),
             threads_max: sysctl("/proc/sys/kernel/threads-max"),
         }
