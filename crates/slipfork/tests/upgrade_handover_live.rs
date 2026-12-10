@@ -32,10 +32,17 @@ mod handover_lab;
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
 mod live_lab;
+
+#[path = "support/daemon_reap.rs"]
+#[allow(dead_code)]
+mod daemon_reap;
+#[path = "support/dead_root.rs"]
+mod dead_root;
+use dead_root::process_runs;
 use handover_lab::{
     Builds, Guard, HeldRequest, LabEnv, RunRoot, await_draining, daemon_pid, daemon_request,
-    failure_detail, handover_lines, install, log_len, prepare, run_as, running, socket_inode,
-    spawn_as, test_root, unique_suffix, wait_until, world_row,
+    failure_detail, handover_lines, install, log_len, prepare, run_as, socket_inode, spawn_as,
+    test_root, unique_suffix, wait_until, world_row,
 };
 use live_lab::mount_store_for;
 
@@ -190,7 +197,7 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         "a new daemon process replaced the old one"
     );
     assert!(
-        wait_until(|| !running(daemon_a), Duration::from_secs(10)),
+        wait_until(|| !process_runs(daemon_a), Duration::from_secs(10)),
         "the old daemon (pid {daemon_a}) exited"
     );
     assert_eq!(
@@ -199,7 +206,7 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         "the world keeps its supervisor pid through the upgrade"
     );
     assert!(
-        running(supervisor),
+        process_runs(supervisor),
         "the world's supervisor is still running"
     );
     let after = wait_for_200(&env, &world, Duration::from_secs(30));
@@ -218,7 +225,7 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         failure_detail(&env, &down)
     );
     assert!(
-        wait_until(|| !running(supervisor), Duration::from_secs(15)),
+        wait_until(|| !process_runs(supervisor), Duration::from_secs(15)),
         "the world's supervisor (pid {supervisor}) exits on down"
     );
     install(&installed, &builds.a, builds.a_mtime);
@@ -239,7 +246,7 @@ fn an_upgrade_hands_the_daemon_over_and_the_world_keeps_serving() {
         "the daemon is build A after the second handover"
     );
     assert!(
-        wait_until(|| !running(daemon_b), Duration::from_secs(10)),
+        wait_until(|| !process_runs(daemon_b), Duration::from_secs(10)),
         "the empty build-B daemon (pid {daemon_b}) exited"
     );
 }
