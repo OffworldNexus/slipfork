@@ -5,7 +5,8 @@
 use crate::spawn::{SLIPFORK_HINT, SpawnExplained};
 use std::cmp::Reverse;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -299,20 +300,99 @@ pub fn process_runs(pid: u32) -> bool {
     })
 }
 
+/// Whether an I/O error means the daemon is already going away: its socket was reset under the call.
+fn going_away(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+    )
+}
+
+/// Waits (bounded, 20s) until nothing listens on `socket`: a `connect` is refused or the path is gone.
+/// The listener of a SIGKILLed daemon can outlive its last task reading `Z` by a few ms under load,
+/// while a process still holds the listener fd; a `connect` then queues and is reset. A listener that
+/// still answers after 20s is a real leak, so it fails the test and is never hidden.
+pub fn wait_socket_dead(socket: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let last = UnixStream::connect(socket).map(|_| ());
+        if let Err(error) = &last {
+            if matches!(
+                error.kind(),
+                ErrorKind::ConnectionRefused | ErrorKind::NotFound
+            ) {
+                return;
+            }
+        }
+        if Instant::now() >= deadline {
+            let outcome = match last {
+                Ok(()) => "still answers".to_owned(),
+                Err(error) => format!("kept failing with {:?}", error.kind()),
+            };
+            panic!(
+                "daemon.sock of `{}` {outcome} 20s after its daemon died: a process still holds the listener\nnext: find the process that holds `{}` open (`/proc/*/fd` names `socket:[inode]`)",
+                socket.display(),
+                socket.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Whether a process still holds the daemon's runtime lock `slipfork-daemon.lock` in `runtime`.
+/// `serving.rs` takes that lock and the ledger writer keeps the same descriptor for the daemon's
+/// whole life, so a daemon's exit releases it. A child that inherited the descriptor keeps the
+/// `flock` too, so a held lock covers a leaked child as well. A missing file is free.
+fn daemon_lock_held(runtime: &Path) -> bool {
+    let Ok(file) = fs::File::open(runtime.join("slipfork-daemon.lock")) else {
+        return false;
+    };
+    // SAFETY: `flock` only locks the live descriptor; no memory is shared.
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    locked != 0
+}
+
+/// Waits (bounded, 20s) until no process holds the daemon's runtime lock (see [`daemon_lock_held`]).
+/// This is the going-away proof of [`stop_daemon`], which has no pid to poll. A held lock fails.
+pub fn wait_daemon_lock_free(runtime: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while daemon_lock_held(runtime) {
+        assert!(
+            Instant::now() < deadline,
+            "daemon of `{}` still holds the state lock 20s after its socket died\nnext: find the process that holds `{}` open",
+            runtime.display(),
+            runtime.join("slipfork-daemon.lock").display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Stops the daemon `run()` left on `scratch`, then waits (bounded, 20s) until its whole process
 /// has exited (see [`process_runs`]), which releases the state lock. A daemon that will not exit
-/// fails the test; no retry.
+/// fails the test; no retry. A ping that is reset, or that closes with no reply, means the daemon is
+/// already going away: the call then waits for its socket to stop answering (see
+/// [`wait_socket_dead`]) and for its runtime lock to be free (see [`wait_daemon_lock_free`]), since
+/// it has no pid to poll.
 pub fn stop_daemon(scratch: &Scratch) {
-    let Ok(mut stream) = UnixStream::connect(runtime_of(scratch.root()).join("daemon.sock")) else {
+    let runtime = runtime_of(scratch.root());
+    let socket = runtime.join("daemon.sock");
+    let Ok(mut stream) = UnixStream::connect(&socket) else {
         return;
     };
-    stream
-        .write_all(b"{\"v\":1,\"id\":\"pid\",\"method\":\"ping\"}\n")
-        .expect("ping the daemon");
     let mut line = String::new();
-    BufReader::new(&stream)
-        .read_line(&mut line)
-        .expect("read the ping reply");
+    let exchange = stream
+        .write_all(b"{\"v\":1,\"id\":\"pid\",\"method\":\"ping\"}\n")
+        .and_then(|()| BufReader::new(&stream).read_line(&mut line));
+    let going_away_now = match &exchange {
+        Err(error) => going_away(error),
+        Ok(_) => line.is_empty(),
+    };
+    if going_away_now {
+        wait_socket_dead(&socket);
+        wait_daemon_lock_free(&runtime);
+        return;
+    }
+    exchange.expect("ping the daemon and read its reply");
     let pid = serde_json::from_str::<Value>(&line).expect("the ping reply is JSON")["ok"]["pid"]
         .as_u64()
         .and_then(|pid| u32::try_from(pid).ok())
