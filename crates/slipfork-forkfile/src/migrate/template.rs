@@ -131,6 +131,9 @@ fn chain(value: &str, context: &Template<'_>, path: &str, span: Span) -> Result<
             if !context.components.contains(id) {
                 return Err(unknown(path, "component", id, span));
             }
+            // A component is a service here, so its retired `url` and `host` take the same rename
+            // `check/symbols.rs` owns.
+            let prop = SymbolKind::Service.renamed_property(prop).unwrap_or(prop);
             Ok(property(id, prop, span))
         }
         "resources" => resources(rest, context, path, span),
@@ -308,6 +311,35 @@ mod tests {
             buckets,
             domains,
             components,
+        }
+    }
+
+    #[test]
+    fn a_component_address_renames_to_the_private_spelling() {
+        let empty = BTreeSet::new();
+        let components: BTreeSet<String> = ["api".to_string()].into_iter().collect();
+        let template = context(&empty, &empty, &empty, &empty, &components);
+        for (source, expected) in [
+            ("http://${{ components::api.url }}", "private_url"),
+            ("http://${{ components::api.host }}", "private_host"),
+        ] {
+            let rendered = render(
+                source,
+                &template,
+                "envs.common.API_URL",
+                Span::at(crate::Position::new(1, 1, 0)),
+            )
+            .expect("renders");
+            let ExprKind::Concat(_, right) = rendered.kind else {
+                panic!("expected concat for {source}");
+            };
+            assert!(
+                matches!(
+                    &right.kind,
+                    ExprKind::Property { base, prop } if base == "api" && prop == expected
+                ),
+                "{source} must render as `api.{expected}`"
+            );
         }
     }
 

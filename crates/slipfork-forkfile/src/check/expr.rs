@@ -225,6 +225,16 @@ fn property_taint(
         ));
         return false;
     };
+    if let Some(renamed) = symbol.kind.renamed_property(prop) {
+        diags.push(Diagnostic::new(
+            span,
+            format!("`{base}.{prop}` was renamed to `{base}.{renamed}`"),
+            format!(
+                "write `{base}.{renamed}`; a service's internal address is private to its world"
+            ),
+        ));
+        return false;
+    }
     if !properties.contains(&prop) {
         diags.push(Diagnostic::new(
             span,

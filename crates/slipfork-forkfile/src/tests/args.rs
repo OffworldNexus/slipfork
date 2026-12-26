@@ -72,7 +72,9 @@ fn an_unknown_service_property_names_the_arg_and_the_valid_properties() {
         "{rendered}"
     );
     assert!(
-        rendered.contains("next: use `web.` followed by one of `host`, `port`, `url`, `name`"),
+        rendered.contains(
+            "next: use `web.` followed by one of `private_host`, `port`, `private_url`, `name`"
+        ),
         "{rendered}"
     );
 }
@@ -151,6 +153,37 @@ fn a_service_declared_in_an_on_branch_still_binds_for_every_feature_set() {
         "9000",
         "a feature-scoped service is never a silent drop"
     );
+}
+
+/// The `specs/01-forkfile.md` §3 build-arg example. `assets` is public-read, so its URL is not
+/// secret and an `arg` may read it; a private bucket's URL is secret and is refused.
+const PUBLIC_URL_ARG: &str = r#"# forkfile: 0.1
+
+postgres pg { database app_db }
+valkey cache
+s3 assets { policy public-read }
+
+image api . {
+  arg ASSETS_URL = assets.url
+  arg VALKEY_PORT = cache.port
+  arg PORT = web.port
+  on dev { arg DEBUG = "1" }
+
+  service web {
+    port 3000
+    route /
+    run: app --port $port
+  }
+}
+"#;
+
+#[test]
+fn a_public_bucket_url_is_a_valid_build_arg() {
+    let doc = parse(PUBLIC_URL_ARG).expect("parses");
+    check(&doc).expect("a public-read bucket URL is not secret, so `arg` accepts it");
+    let dev = doc.default_features();
+    let args = doc.eval_image_args_with("acme", "http", "api", &dev);
+    assert_eq!(args["ASSETS_URL"], "http://assets.acme.localhost");
 }
 
 const SCOPED_RESOURCE: &str = r#"# forkfile: 0.1

@@ -249,6 +249,14 @@ fn property_hover(analysis: &Analysis, site: &PropertySite) -> String {
         );
     }
     let kind = analysis.symbols.get(&site.base).map(|symbol| symbol.kind);
+    if let Some(kind) = kind
+        && let Some(renamed) = kind.renamed_property(&site.property)
+    {
+        return format!(
+            "**`{}.{}`** · retired name\n\nRenamed to `{}.{renamed}`. A service's internal address is private to its world.",
+            site.base, site.property, site.base
+        );
+    }
     if kind == Some(SymbolKind::Domain) {
         return format!(
             "**`{}.{}`** · `domain` property\n\nType: `string`\n\nA domain is a bare hostname; `{}.name` is the only property. Use `self.url` for a URL with a scheme, or `\"${{self.scheme}}://${{{}.name}}\"` for this alternate domain.",
