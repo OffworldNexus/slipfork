@@ -16,6 +16,8 @@ mod inputs;
 pub(crate) mod oneoff;
 mod project;
 mod runtime;
+
+pub(crate) use runtime::{RecycledReady, pod_readiness};
 mod supervise;
 mod target;
 mod up;

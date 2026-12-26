@@ -11,12 +11,12 @@ use std::path::Path;
 use slipfork_forkfile::SecretValue;
 use slipfork_world::{
     BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, ResourceKind, ResourceNode,
-    S3BucketSpec, S3Credentials, S3WorldConfig, SnapshotStore, ValkeyLauncher, WorldEngine,
-    control, is_subvolume_path,
+    S3BucketSpec, S3Credentials, S3WorldConfig, SnapshotStore, StoreLayout, ValkeyLauncher,
+    WorldEngine, WorldName, WorldPlan, control, is_subvolume_path,
 };
 
 use super::WorldRuntime;
-use super::ready::{Ready, Staged};
+use super::ready::{Ready, RecycledReady, Staged, service_ready};
 
 /// Starts one backing resource: native S3, or a launched postgres/valkey pod.
 pub(super) fn start_resource(
@@ -80,7 +80,7 @@ pub(super) fn start_resource(
         .image_for(node.version.as_deref())
         .ok_or_else(|| format!("resource `{id}` has no OCI image"))?;
     let head = runtime.head_for(&reference)?;
-    let rootfs = runtime.clone_rootfs(&head.rootfs, &format!("res-{id}"), true)?;
+    let rootfs = runtime.clone_rootfs(&head.rootfs, &rootfs_slot(id), true)?;
     let facts = ImageFacts {
         env: head.inherited_env.clone(),
         entrypoint: head.argv.clone(),
@@ -97,6 +97,42 @@ pub(super) fn start_resource(
         ready,
         progress: None,
     })
+}
+
+/// The readiness of one recycled pod, from its world-plan declaration. `up` stages every resource
+/// with the same builders below, so `restart` waits for a postgres or valkey pod exactly as its
+/// boot did, and a plain service waits on its declared port or its portless crash window.
+pub(crate) fn pod_readiness(
+    layout: &StoreLayout,
+    world: &WorldName,
+    plan: &WorldPlan,
+    pods_dir: &Path,
+    id: &str,
+) -> Result<RecycledReady, String> {
+    let Some(node) = plan.resources.iter().find(|node| node.id == id) else {
+        let port = plan
+            .services
+            .iter()
+            .find(|service| service.id == id)
+            .and_then(|service| service.port);
+        let ready = service_ready(pods_dir, id, port, id.to_owned());
+        return Ok(RecycledReady::new(ready, pods_dir));
+    };
+    let ready = match node.resource {
+        ResourceKind::Postgres => {
+            let rootfs = layout.world_pods(world).join(rootfs_slot(id));
+            postgres_ready(layout, world, pods_dir, node, &rootfs)
+                .map_err(|failure| failure.message)?
+        }
+        ResourceKind::Valkey => valkey_ready(pods_dir, node),
+        ResourceKind::S3 => Ready::None,
+    };
+    Ok(RecycledReady::new(ready, pods_dir))
+}
+
+/// The clone slot a resource's rootfs occupies under its world's pods root.
+fn rootfs_slot(id: &str) -> String {
+    format!("res-{id}")
 }
 
 /// Clones the sealed `initdb` seed into this world's `PGDATA`, then launches the pod on it.
@@ -146,12 +182,28 @@ fn stage_postgres(
         .spec(&node.id, rootfs, &shm, facts)
         .map_err(|error| error.to_string())?;
     runtime.launch_pod(&spec)?;
-    // Every `database <db>` is reconciled after the socket answers and before this node releases
-    // any `pre-deploy` hook; the per-world clone also means `fork` carries the databases.
-    let databases = DatabaseBootstrap::new(runtime.pods_dir(), &node.id, rootfs, &node.databases)
+    postgres_ready(
+        &runtime.layout,
+        &runtime.world,
+        runtime.pods_dir(),
+        node,
+        rootfs,
+    )
+}
+
+/// A postgres pod is ready once its unix socket accepts and every declared database answers. The
+/// databases are reconciled after the socket answers, and before any dependent releases.
+fn postgres_ready(
+    layout: &StoreLayout,
+    world: &WorldName,
+    pods_dir: &Path,
+    node: &ResourceNode,
+    rootfs: &Path,
+) -> Result<Ready, slipfork_world::BootFailure> {
+    let databases = DatabaseBootstrap::new(pods_dir, &node.id, rootfs, &node.databases)
         .map_err(|error| error.to_string())?;
     Ok(Ready::Unix {
-        socket: launcher.socket_path(&node.id),
+        socket: PostgresLauncher::new(layout.clone(), world.clone()).socket_path(&node.id),
         label: format!("postgres {}", node.id),
         service: node.id.clone(),
         databases,
@@ -182,10 +234,15 @@ fn stage_valkey(
         .spec(&node.id, rootfs, facts)
         .map_err(|error| error.to_string())?;
     runtime.launch_pod(&spec)?;
-    Ok(Ready::Service {
-        pods_dir: runtime.pods_dir().to_path_buf(),
-        port: ResourceKind::Valkey.port(),
-        label: format!("valkey {}", node.id),
-        service: node.id.clone(),
-    })
+    Ok(valkey_ready(runtime.pods_dir(), node))
+}
+
+/// A valkey pod is ready once its declared port accepts.
+fn valkey_ready(pods_dir: &Path, node: &ResourceNode) -> Ready {
+    service_ready(
+        pods_dir,
+        &node.id,
+        Some(ResourceKind::Valkey.port()),
+        format!("valkey {}", node.id),
+    )
 }
