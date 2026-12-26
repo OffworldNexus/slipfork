@@ -53,6 +53,14 @@ pub(crate) struct Core {
     adoption_note: Option<String>,
     /// Plain-text orphan lines the latest convergence pass reported, streamed by the verb it ran for.
     converge_notes: Vec<String>,
+    /// Boots in flight. Each boot holds one clone from its first seal until its lease is written or
+    /// it ends, so `strong_count > 1` means a sealed node may not be leased yet.
+    boots: Arc<()>,
+}
+
+/// One boot's claim on the in-flight count. Dropping it ends the claim, on success and on failure.
+pub(crate) struct BootMarker {
+    _held: Arc<()>,
 }
 
 impl Core {
@@ -65,7 +73,21 @@ impl Core {
             ingress: None,
             adoption_note: None,
             converge_notes: Vec::new(),
+            boots: Arc::new(()),
         }
+    }
+
+    /// Claims one boot in flight. Take it before the boot seals any image, and keep it until the
+    /// boot's lease is written or the boot ends.
+    pub(crate) fn boot_marker(&self) -> BootMarker {
+        BootMarker {
+            _held: Arc::clone(&self.boots),
+        }
+    }
+
+    /// Whether any boot still holds its marker.
+    pub(crate) fn boot_in_flight(&self) -> bool {
+        Arc::strong_count(&self.boots) > 1
     }
 
     /// The store one world's data lives in: its ledger row's recorded store (a moved checkout

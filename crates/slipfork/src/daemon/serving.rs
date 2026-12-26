@@ -368,6 +368,7 @@ impl Daemon {
             }
             lifecycle::up::UpAction::Reconcile => {
                 let (project, world, no_cache) = self.up_target(params)?;
+                let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
                 let plan = self
                     .core()?
@@ -382,6 +383,7 @@ impl Daemon {
             }
             lifecycle::up::UpAction::Boot => {
                 let (project, world, no_cache) = self.up_target(params)?;
+                let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
                 let mut session = self.core()?.begin_up(params, planned, None)?;
                 session.plan_already_announced();
@@ -396,6 +398,8 @@ impl Daemon {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
+        // Claimed before the fork seals or snapshots any node, and held until its lease is written.
+        let _boot = self.core()?.boot_marker();
         let target = self.core()?.inspect_fork(params)?;
         target.require_env()?;
         let (raw_name, fork, preflight_ms) = target.prepare_outside_locks()?;

@@ -10,7 +10,7 @@ use crate::boot::BootTui;
 use crate::commands::Session;
 use crate::ui::report::{Palette, StreamKind};
 use crate::ui::visible_width;
-use slipfork_world::snapshot::LOCKED_REASON;
+use slipfork_world::snapshot::{BOOT_IN_FLIGHT_REASON, LOCKED_REASON};
 
 use super::GcArgs;
 use super::emit::{emit_json, emit_stream};
@@ -246,14 +246,14 @@ pub(crate) fn render_gc(reply: &Value, dry_run: bool, palette: Palette) -> Vec<S
         }
     }
 
-    // The reason is the daemon's own words. A held lock ends when the boot does; any other reason
-    // is an unreadable lease, which only its file can clear.
+    // The reason is the daemon's own words. A held lock or a boot in flight ends when the boot does;
+    // any other reason is an unreadable lease, which only its file can clear.
     if let Some(reason) = reply["nodes_skipped_reason"].as_str() {
         lines.push(format!(
             "• {}",
             palette.warn(&format!("image nodes skipped: {reason}"))
         ));
-        let next = if reason == LOCKED_REASON {
+        let next = if reason == LOCKED_REASON || reason == BOOT_IN_FLIGHT_REASON {
             "slipfork gc, once the boot ends".to_owned()
         } else {
             "repair or delete the lease named above, then run `slipfork gc`".to_owned()

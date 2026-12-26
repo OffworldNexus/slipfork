@@ -169,7 +169,7 @@ A `store-unusable` row also prints its cause line and one `next:` line under it,
 
     When `gc` clears image nodes, every stopped world that keeps its checkout is listed under `cold`. Its next `slipfork up` rebuilds what it needs.
 
-While the image cache is locked, `gc` skips the node sweep, names the reason in `nodes_skipped_reason`, and still deletes the worlds. Run `slipfork gc` again once the boot ends.
+While the image cache is locked or a boot is in flight, `gc` skips the node sweep, names the reason in `nodes_skipped_reason`, and still deletes the worlds. Run `slipfork gc` again once the boot ends.
 
 **A real run** streams one phase row per step, `worlds` then `nodes`, then prints the `kept` lines and a verdict. It does not repeat the lists of worlds and nodes; those are the dry-run preview.
 

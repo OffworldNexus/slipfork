@@ -1,7 +1,8 @@
 //! The `slipfork gc` journey on real Btrfs: a dry run lists what a deleted checkout left behind and
 //! changes no byte under `worlds/`, `snapshots/`, the pods, or the ledger; a real run deletes the
 //! gone worlds and clears the image nodes no running world uses; a stopped world with its checkout
-//! restarts cold and rebuilds on its next `up`; a second run collects nothing.
+//! restarts cold and rebuilds on its next `up`, and a `gc` during that boot keeps the node it seals;
+//! a second run collects nothing.
 //!
 //! Feature `live` only (`make live-test`, which provisions `SLIPFORK_TEST_ROOT` on a Btrfs mount,
 //! with registry egress for `python:3.13-slim`). Every missing host capability FAILS CLOSED.
@@ -24,7 +25,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 #[path = "support/live_lab.rs"]
 #[allow(dead_code)]
@@ -38,7 +40,7 @@ use sha2::{Digest, Sha256};
 #[path = "support/gc_fixtures.rs"]
 #[allow(dead_code)]
 mod gc_fixtures;
-use gc_fixtures::{SharedWorlds, project, scratch_base};
+use gc_fixtures::{SharedWorlds, hold_next_boot, project, scratch_base};
 
 /// The image key a world's lease names for its one service, read from its `.slipfork-lease.json`.
 fn lease_image(store: &Path, world: &str) -> String {
@@ -164,6 +166,62 @@ fn fingerprint(root: &Path, store: &Path) -> BTreeMap<String, String> {
     walk(&runtime_of(root), "pods", false, &mut map);
     walk(&root.join("state"), "state", true, &mut map);
     map
+}
+
+/// The two files a `before-start` hook uses to hold one boot (see `gc_fixtures::FORKFILE`): the
+/// hold, which the journey removes to release the boot, and the marker the hook writes once it runs.
+fn hold_files(checkout: &Path) -> (PathBuf, PathBuf) {
+    let git = checkout.join(".git");
+    (git.join("slipfork-hold"), git.join("slipfork-started"))
+}
+
+/// Removes the hold when it drops, so a failing assertion never leaves the hook looping.
+struct Release(PathBuf);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// `slipfork up` in `cwd`, spawned so the journey can run `gc` while it boots. Its output goes to a
+/// file, not a pipe, so a long boot never blocks on a full pipe.
+fn spawn_up(root: &Path, cwd: &Path, out: &Path) -> Child {
+    let stdout = fs::File::create(out).expect("create the boot's output file");
+    let stderr = stdout.try_clone().expect("clone the boot's output file");
+    Command::new(env!("CARGO_BIN_EXE_slipfork"))
+        .arg("up")
+        .current_dir(cwd)
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb")
+        .env("XDG_RUNTIME_DIR", runtime_of(root))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()
+        .expect("spawn `slipfork up`")
+}
+
+/// Waits until the held boot's hook writes `marker`. It fails with the boot's output if the boot
+/// exits first, and a deadline bounds the wait. The poll watches the file the hook writes.
+fn wait_for_file(marker: &Path, boot: &mut Child, out: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !marker.exists() {
+        if let Some(status) = boot.try_wait().expect("poll the boot") {
+            panic!(
+                "the boot exited ({status}) before its hook ran:\n{}",
+                fs::read_to_string(out).unwrap_or_default()
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the boot never reached its hook:\n{}",
+            fs::read_to_string(out).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -389,11 +447,64 @@ fn gc_dry_runs_then_collects_what_gone_checkouts_left() {
         "{last_reply}"
     );
 
-    // The stopped world with its checkout restarts cold: its next `up` rebuilds the node.
-    let up = run(&root, &stop_dir, &["up"]);
-    assert_eq!(up.status.code(), Some(0), "{}", text(&up));
+    // The stopped world with its checkout restarts cold, and its boot is held in its `before-start`
+    // hook: the images are sealed, but its lease is written only at `ready`. A `gc` in that window
+    // must keep the node the boot sealed, and say why it skipped the node sweep.
+    hold_next_boot(&stop_dir);
+    let (hold, started) = hold_files(&stop_dir);
+    fs::write(&hold, b"held").expect("arm the boot hold");
+    let _release = Release(hold.clone());
+    let out_path = root.join("held-up.out");
+    let mut boot = spawn_up(&root, &stop_dir, &out_path);
+    wait_for_file(&started, &mut boot, &out_path);
     assert!(
         node_dir(&store, &stop_image).is_dir(),
-        "the next up rebuilt the cleared node"
+        "the held boot sealed its image before its hook ran"
+    );
+
+    let held = run(&root, &keep_dir, &["gc", "--json"]);
+    show(
+        "gc during the held boot (real run)",
+        &["gc", "--json"],
+        &held,
+    );
+    assert_eq!(held.status.code(), Some(0), "{}", text(&held));
+    assert!(
+        node_dir(&store, &stop_image).is_dir(),
+        "gc swept the node an in-flight boot sealed but has not leased"
+    );
+    let reply: Value = serde_json::from_slice(&held.stdout).expect("`gc --json` is one object");
+    assert_eq!(
+        reply["nodes_skipped_reason"],
+        json!("a boot is in flight"),
+        "{reply}"
+    );
+    assert_eq!(reply["nodes"].as_array().map(Vec::len), Some(0), "{reply}");
+
+    let dry = run(&root, &keep_dir, &["gc", "--dry-run"]);
+    show(
+        "gc --dry-run during the held boot",
+        &["gc", "--dry-run"],
+        &dry,
+    );
+    let out = text(&dry);
+    assert!(
+        out.contains("image nodes skipped: a boot is in flight"),
+        "{out}"
+    );
+    assert!(
+        out.contains("next: slipfork gc, once the boot ends"),
+        "{out}"
+    );
+
+    // Released, the boot writes its lease at `ready`, and the node that lease names is on disk.
+    fs::remove_file(&hold).expect("release the boot hold");
+    let status = boot.wait().expect("the held boot ends");
+    let boot_out = fs::read_to_string(&out_path).unwrap_or_default();
+    assert!(status.success(), "the released boot comes up:\n{boot_out}");
+    let leased = lease_image(&store, &stop);
+    assert!(
+        node_dir(&store, &leased).is_dir(),
+        "the leased node exists after the boot:\n{boot_out}"
     );
 }
