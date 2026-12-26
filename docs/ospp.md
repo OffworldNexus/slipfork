@@ -1,10 +1,19 @@
 # OSPP v1
 
-!!! warning "Pairing is not available in 0.2.0"
+Pair this machine with your CI once, and the pairing is recorded on disk.
 
-    The pairing CLI is not part of this release; the wire contract below is unchanged.
+```console
+$ slipfork auth wss://ci.acme-shop.example/ospp
+https://ci.acme-shop.example/pair#handle=<32-byte hex>
+[auth] paired p256:02b1… account=alice
+next: slipfork up
+```
 
-OSPP v1 is the wire contract that pairing will use. Until then, 0.2.0 keeps every secret local: declare one with `secret()` in your `Forkfile`.
+`slipfork auth` prints the pair URL and never opens a browser: open it yourself. It waits up to 120 seconds for approval, then saves `~/.local/state/slipfork/ospp.json` with mode `0600` (or `$XDG_STATE_HOME/slipfork/ospp.json` when `XDG_STATE_HOME` is set). Run it with no URL and it pairs with the saved endpoint again. A different URL is refused until you delete that file.
+
+!!! note "This release records the pairing only"
+
+    `slipfork up` does not subscribe to CI yet. Declare values with `secret()` in your `Forkfile` as before; they stay local. The sections after pairing describe the wire contract the daemon will speak; this release ships only `slipfork auth`.
 
 ```forkfile
 # forkfile: 0.1
@@ -18,13 +27,13 @@ env common {
 $ slipfork secret list
 ```
 
-`slipfork secret list` shows each declared secret, always redacted. Once pairing returns, a paired world receives the same `vars`, secrets and resources CI has, without `.env` files, pasted tokens, or a secret written to disk in the clear.
+`slipfork secret list` shows each declared secret, always redacted. The design removes the need for `.env` files, pasted tokens, and clear-text secrets on disk. This release only records the pairing, so the values still come from your `Forkfile` and your shell.
 
 Frames are UTF-8 JSON text messages over the `ospp-v1` WebSocket subprotocol, always at version 2. The frame set is closed: an unknown type or field is a protocol violation, never ignored, and plaintext `ws://` is accepted only on loopback.
 
 ## One daemon, one identity
 
-The machine key, the pairing record and the decrypted vault are per-user `0600` files under `<state_dir>`; the CLI never holds the long-lived key.
+The machine key (`device-key.json`), the pairing record (`ospp.json`) and the decrypted vault are per-user `0600` files under `~/.local/state/slipfork/` (or `$XDG_STATE_HOME/slipfork/`). The CLI never holds the long-lived key.
 
 ## Authentication and first pairing
 
@@ -123,20 +132,22 @@ The `:80` socket accepts, then forwards the descriptor to the daemon over `ingre
 
 Every refusal is an `error` frame. Handshake, pairing and authentication failures also close the socket.
 
-| Code | Meaning | Next |
+The table gives the text that follows `error: ` and the `next:` remedy that `slipfork auth` prints for each server `error` code. A code outside the table prints `error: CI sent an unrecognised error code: <code>`.
+
+| Code | `error:` text | `next:` remedy |
 | :--- | :--- | :--- |
-| `unsupported_version` | No shared protocol version | Upgrade the client or provider |
-| `unsupported_auth` | Server accepts no offered method | Ask the provider to enable P-256 |
-| `unsupported_encryption` | No shared encryption method | Upgrade to a client with `hpke-p256` |
-| `unauthorized_key` | Key may not act on this project | Pair the account that owns the remote |
-| `unknown_remote` | Verbatim Git remote is unknown | Connect the repository in CI |
-| `bad_proof` | Signature did not verify | Re-run the pairing with the endpoint URL |
-| `rejected` | A human rejected the pairing | Approve in the browser, then retry |
-| `already_paired` | Machine key enrolled elsewhere | Remove the old machine, then pair again |
-| `throttled` | Pairing is rate-limited | Wait, then retry |
-| `unresolved` | An unclaimed entry could not resolve | Set the CI value or claim the id locally |
-| `dump_unavailable` | Dump is missing or expired | Request a fresh dump |
-| `bad_frame` | Frame, field or value violated the spec | Upgrade both ends and retry |
+| `unsupported_version` | CI speaks a different ospp-v1 version | update slipfork to a release that speaks ospp-v1 version 2 |
+| `unsupported_auth` | CI accepts no key method slipfork offers | ask the CI provider to enable the p256 key method |
+| `unsupported_encryption` | CI offers no encryption slipfork can use | update slipfork to a release that supports hpke-p256 |
+| `unauthorized_key` | this machine's key may not act on this project | sign in to CI as the account that owns this project, then run slipfork auth again |
+| `unknown_remote` | CI does not know this project's Git remote | connect the remote in CI, then run slipfork up |
+| `bad_proof` | CI could not verify this machine's signature | run slipfork auth again; if it repeats, run slipfork doctor and report the output |
+| `rejected` | the pairing was denied in the browser | run slipfork auth again and approve the pairing |
+| `already_paired` | this machine's key is already enrolled in CI | ask the CI owner to remove the old enrolment, then run slipfork auth again |
+| `throttled` | CI is rate-limiting pairing from this machine | wait, then run slipfork auth again |
+| `unresolved` | CI has no value for a template lookup in this project | add the missing CI variable or resource, then run slipfork up |
+| `dump_unavailable` | CI has no sealed dump for that resource | check the resource path in the Forkfile, then run slipfork up |
+| `bad_frame` | CI rejected a frame that breaks ospp-v1 | update slipfork; if it repeats, run slipfork doctor and report the output |
 
 !!! warning "Fail closed, by design"
 
@@ -146,5 +157,5 @@ Every refusal is an `error` frame. Handshake, pairing and authentication failure
 ## Where next
 
 * [Under the hood](under-the-hood.md) — where the daemon and the `:80` edge sit.
-* [CLI](cli.md) — `secret` and the terminal contract.
+* [CLI](cli.md) — `auth`, `secret` and the terminal contract.
 * [Troubleshooting](troubleshooting.md) — pairing and URL failures with remedies.

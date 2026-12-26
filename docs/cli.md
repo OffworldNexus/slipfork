@@ -416,6 +416,20 @@ Slipfork never edits `.gitignore`, and outside git it does nothing.
 `drop` removes the project's `.forks/` directory after the last fork is gone. A `.forks/` that
 still holds a fork, or any other entry, stays where it is.
 
+### Pairing with CI
+
+| Verb | What it does |
+| :--- | :--- |
+| `slipfork auth` | Pair this machine with an OSPP v1 endpoint and save `ospp.json` |
+
+```text
+slipfork auth [endpoint-url] [--ospp-endpoint URL] [--json]
+```
+
+`auth` prints the pair URL for you to open and never opens a browser. It waits up to 120 seconds for approval, then saves the record. Progress goes to stderr,
+and `--json` prints one `{"endpoint","account","machine"}` object. The full contract is in
+[OSPP v1](ospp.md).
+
 ## Docker-compatible registry verbs
 
 `slipfork docker` is a Docker-shaped CLI over the native OCI engine, not a Docker daemon: there is

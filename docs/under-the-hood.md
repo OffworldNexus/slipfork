@@ -178,6 +178,6 @@ During a boot, each build, setup, hook or service start streams its output under
 
 ## Where next
 
-* [OSPP v1](ospp.md) — the wire contract behind encrypted secrets and sealed dumps; pairing returns in a later release.
+* [OSPP v1](ospp.md) — the wire contract. This release ships only `slipfork auth` pairing; encrypted secrets and sealed dumps are specified but not yet used by `slipfork up`.
 * [Agents & OpenCode](agents-and-opencode.md) — one fork per agent session.
 * [Troubleshooting](troubleshooting.md) — the real message behind every failed boot.

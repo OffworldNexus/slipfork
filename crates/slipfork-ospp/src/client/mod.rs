@@ -10,6 +10,7 @@ mod download;
 mod frames;
 mod session;
 
+use std::net::ToSocketAddrs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,6 +19,7 @@ pub use download::{DumpTicket, MAX_DUMP_HEADER_BYTES, open_dump_stream};
 pub use session::WsOsppSession;
 
 use tungstenite::client::IntoClientRequest;
+use tungstenite::handshake::{HandshakeError, client::ClientHandshake};
 use tungstenite::http::HeaderValue;
 use tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL;
 use tungstenite::{WebSocket, client, stream::MaybeTlsStream};
@@ -89,6 +91,16 @@ pub trait OsppClient: Send + Sync {
     ) -> Result<WsOsppSession, OsppError>;
 }
 
+/// Maps a failed handshake; one that its own read/write bound interrupted is a timeout.
+fn handshake_failure<S: std::io::Read + std::io::Write>(
+    error: HandshakeError<ClientHandshake<S>>,
+) -> OsppError {
+    match error {
+        HandshakeError::Failure(failure) => failure.into(),
+        HandshakeError::Interrupted(_) => OsppError::Timeout,
+    }
+}
+
 /// Production synchronous `OsppClient`.
 pub struct WsOsppClient {
     endpoint: OsppEndpoint,
@@ -127,9 +139,52 @@ impl WsOsppClient {
             SEC_WEBSOCKET_PROTOCOL,
             HeaderValue::from_static(OSPP_SUBPROTOCOL),
         );
-        let (socket, _response) = client::connect(request)?;
+        let stream = self.connect_bounded()?;
+        // The handshake reads from the bounded stream, so a silent server ends as `Timeout`.
+        let (socket, _response) = if self.endpoint.is_secure() {
+            tungstenite::client_tls_with_config(request, stream, None, None)
+        } else {
+            client::client_with_config(request, MaybeTlsStream::Plain(stream), None)
+        }
+        .map_err(handshake_failure)?;
         frames::set_socket_timeout(&socket, Some(self.timeouts.handshake))?;
         Ok(socket)
+    }
+
+    /// Opens the TCP stream under the handshake bound: connect, read and write all time out.
+    fn connect_bounded(&self) -> Result<std::net::TcpStream, OsppError> {
+        let timeout = self.timeouts.handshake;
+        let deadline = Instant::now() + timeout;
+        let addresses = (self.endpoint.host(), self.endpoint.port())
+            .to_socket_addrs()
+            .map_err(|error| OsppError::Transport {
+                kind: "socket",
+                message: error.to_string(),
+            })?;
+        let mut last_error = None;
+        for address in addresses {
+            // One deadline for every resolved address: a dead first address cannot spend the bound.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(OsppError::Timeout);
+            }
+            match std::net::TcpStream::connect_timeout(&address, remaining) {
+                Ok(stream) => {
+                    stream.set_read_timeout(Some(timeout))?;
+                    stream.set_write_timeout(Some(timeout))?;
+                    stream.set_nodelay(true)?;
+                    return Ok(stream);
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(OsppError::Transport {
+            kind: "socket",
+            message: last_error.map_or_else(
+                || "no address resolved".to_owned(),
+                |error| error.to_string(),
+            ),
+        })
     }
 
     fn random_nonce(&self) -> Result<[u8; 32], OsppError> {

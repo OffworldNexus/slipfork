@@ -9,8 +9,8 @@ use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ColorChoice, CommandFactory, FromArgMatches};
 
 use crate::commands::{
-    DockerArgs, DockerVerb, EnvArgs, ExecArgs, FeaturesArgs, FmtArgs, LogsArgs, MigrateArgs,
-    OpenArgs, SecretArgs, SecretVerb, Session, TargetArgs, emit,
+    AuthArgs, DockerArgs, DockerVerb, EnvArgs, ExecArgs, FeaturesArgs, FmtArgs, LogsArgs,
+    MigrateArgs, OpenArgs, SecretArgs, SecretVerb, Session, TargetArgs, emit,
 };
 use crate::ui::report::{Failure, Report, ReportRenderer};
 use crate::world::{DownArgs, DropArgs, ForkArgs, GcArgs, RestartArgs, SuperviseArgs, UpArgs};
@@ -190,12 +190,11 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             })
         }
         Command::Open { service } => session.open(&OpenArgs { service, json }),
-        // `slipfork auth` is deferred past 0.1.0; restore this arm with the `verbs` variant.
-        // Command::Auth { url, ospp_endpoint } => session.auth(&AuthArgs {
-        //     endpoint: ospp_endpoint,
-        //     positional: url,
-        //     json,
-        // }),
+        Command::Auth { url, ospp_endpoint } => session.auth(&AuthArgs {
+            endpoint: ospp_endpoint,
+            positional: url,
+            json,
+        }),
         Command::Fmt { path, check } => session.fmt(&FmtArgs {
             check,
             json,

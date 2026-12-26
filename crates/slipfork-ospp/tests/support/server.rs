@@ -160,6 +160,7 @@ impl ReferenceOsppServer {
             subscriptions: Mutex::new(BTreeMap::new()),
             dumps: Mutex::new(BTreeMap::new()),
             decisions: Mutex::new(BTreeSet::new()),
+            rejections: Mutex::new(BTreeSet::new()),
             http_addr,
             dump_write_timeout,
             stop: Arc::clone(&stop),
@@ -223,6 +224,13 @@ impl ReferenceOsppServer {
         Ok(())
     }
 
+    /// Simulate the browser denying a pending handle: the server answers `rejected`.
+    /// Only the slipfork CLI journey denies pairings, so this crate's own suites leave it unused.
+    #[allow(dead_code)]
+    pub fn reject_pairing(&self, handle: &str) {
+        lock(&self.shared.rejections).insert(handle.to_owned());
+    }
+
     /// Simulate the browser approving a pending handle.
     pub fn approve_pairing(&self, handle: &str) {
         lock(&self.shared.decisions).insert(handle.to_owned());
@@ -250,6 +258,7 @@ struct Shared {
     subscriptions: Mutex<BTreeMap<String, ActiveSubscription>>,
     dumps: Mutex<BTreeMap<String, DumpEntry>>,
     decisions: Mutex<BTreeSet<String>>,
+    rejections: Mutex<BTreeSet<String>>,
     http_addr: SocketAddr,
     dump_write_timeout: Duration,
     stop: Arc<AtomicBool>,
@@ -899,6 +908,10 @@ impl<'a> Session<'a> {
         loop {
             if self.shared.stop.load(Ordering::SeqCst) {
                 return Ok(());
+            }
+            if lock(&self.shared.rejections).remove(&handle) {
+                self.send_error(None, "rejected", "reference-denial-text")?;
+                return Err(OsppError::Protocol("pairing was denied".to_owned()));
             }
             if lock(&self.shared.decisions).remove(&handle) {
                 self.send(&ServerFrame::PairApproved {

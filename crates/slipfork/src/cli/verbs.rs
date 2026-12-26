@@ -267,14 +267,18 @@ pub enum Command {
         service: Option<String>,
     },
 
-    // `slipfork auth` is deferred past 0.1.0: OSPP pairing ships in a later release.
-    // Auth {
-    //     /// Endpoint to pair with (default: the saved record).
-    //     url: Option<String>,
-    //     /// Endpoint that wins over both the positional URL and the saved record.
-    //     #[arg(long, value_name = "URL")]
-    //     ospp_endpoint: Option<String>,
-    // },
+    /// Pair this machine with an OSPP v1 endpoint and save the record.
+    ///
+    /// Prints the pair URL to open yourself, then waits up to 120 seconds for approval and writes
+    /// `ospp.json`. A URL that differs from the saved record is refused before any connection.
+    Auth {
+        /// Endpoint to pair with: wss://, or ws:// on localhost (default: the saved record).
+        #[arg(value_name = "endpoint-url")]
+        url: Option<String>,
+        /// Endpoint that wins over both the positional URL and the saved record.
+        #[arg(long, value_name = "URL")]
+        ospp_endpoint: Option<String>,
+    },
     /// Format a Forkfile in place, or report with --check.
     Fmt {
         /// Forkfile to format (default: Forkfile).
