@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::super::super::{Action, Narrative};
 use super::frames::{end_row, finished_frame_steps, frame, printed_rows, settled_rows};
+use crate::boot::phase::LiveKey;
 use crate::ui::report::Palette;
 
 #[test]
@@ -156,6 +157,63 @@ fn a_settled_service_keeps_its_started_command_and_states_ready() {
     assert_eq!(
         row,
         "✓ [2/2] start  web  ready  python3 -m http.server 8195  1.2s"
+    );
+    assert!(!row.contains('\u{1b}'));
+}
+
+/// A restart's `started` frame has no command, yet it must still open its live row: dropping it
+/// leaves `restart` silent for the whole readiness wait.
+#[test]
+fn a_restart_opens_its_live_row_and_settles_it_restarted() {
+    let plain = Palette::new(false);
+    let mut narrative = Narrative::new(false);
+    let key = LiveKey::Boot {
+        kind: "restarting".to_owned(),
+        name: "api".to_owned(),
+    };
+    let begun = narrative.started(
+        &json!({
+            "event": "started",
+            "step": 1,
+            "total": 1,
+            "kind": "restarting",
+            "name": "api",
+            "label": "Restarting api",
+        }),
+        Some((1, 1)),
+    );
+    assert!(
+        begun.is_empty(),
+        "a started restart prints nothing: {begun:?}"
+    );
+    assert!(
+        narrative
+            .steps()
+            .lock()
+            .expect("live steps")
+            .phase(&key)
+            .is_some(),
+        "the restart's started frame must register its live row"
+    );
+    let settled = narrative.finished(
+        &json!({
+            "event": "finished",
+            "step": 1,
+            "total": 1,
+            "kind": "restarting",
+            "name": "api",
+            "state": "restarted",
+            "elapsed_ms": 420,
+            "duration_ms": 420,
+        }),
+        plain,
+    );
+    let Some(Action::Settle(row)) = settled else {
+        panic!("a restarting finished frame settles one row, got {settled:?}");
+    };
+    assert!(
+        row.contains("restarting") && row.contains("api") && row.contains("restarted"),
+        "the settled restart row names the pod and its restarted state: {row}"
     );
     assert!(!row.contains('\u{1b}'));
 }

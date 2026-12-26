@@ -120,7 +120,7 @@ impl Narrative {
         }
         let command = match event["command"].as_str().filter(|text| !text.is_empty()) {
             Some(command) => command.to_owned(),
-            None if kind == "service" => String::new(),
+            None if matches!(kind, "service" | "restarting") => String::new(),
             None => return Vec::new(),
         };
         let verb = outer_verb(kind).to_owned();

@@ -4,21 +4,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
-use serde_json::{Value, json};
 use slipfork_ingress::{IngressRegistry, IngressTable};
 use slipfork_vcs::VcsWorkspace;
-use slipfork_world::control::{PROTOCOL_VERSION, Request};
 use slipfork_world::{
     ForkLedger, LedgerError, LiveFork, LogStore, RuntimePods, WorldName, WorldRow,
 };
 
 use super::super::Failure;
 use super::super::now_ms;
-use super::super::rpc::{key_of, pid_alive, scan_supervisors, world_answers, world_call};
-use super::plan;
-use crate::daemon::lease::Head;
+use super::super::rpc::{key_of, pid_alive, world_answers};
 use crate::world::HostEnv;
 
 mod notes;
@@ -27,13 +22,9 @@ pub(crate) use world::World;
 
 mod world;
 
-/// What one `restart` must do, decided under the daemon lock and executed outside it.
-pub(crate) enum RestartAction {
-    /// The live world still leases the desired head: restart its pods in place.
-    Restarted(Value),
-    /// The head changed on disk: pre-plan images, stop the live world, then boot the edited plan.
-    Reconcile,
-}
+mod restart;
+
+pub(crate) use restart::RestartAction;
 
 /// One world the runtime proves live: the pod root whose control socket answered, plus its pid.
 pub(crate) struct Serving {
@@ -293,110 +284,6 @@ impl Core {
                 failure.message.lines().next().unwrap_or_default()
             );
         }
-    }
-
-    pub(crate) fn restart(
-        &mut self,
-        params: &Value,
-        current: Option<&Head>,
-        emit: &mut dyn FnMut(Value),
-    ) -> Result<RestartAction, Failure> {
-        // A serving world whose row is stale is adopted before the decision, so `restart` restarts
-        // it instead of refusing with `no-world` (or double-booting it).
-        let supervisors = scan_supervisors(&self.host.runtime_dir);
-        self.adopt_survivors(&supervisors)?;
-        let project = super::up::project_path(params)?;
-        let key = key_of(&project);
-        let Some(entity) = self.worlds.get(&key) else {
-            return Err(Failure::new(
-                "no-world",
-                "no world is running in this project",
-            ));
-        };
-        let world = match entity {
-            World::Booting { row, .. } => {
-                return Err(Failure::new(
-                    "world-booting",
-                    format!("world `{}` is still starting", row.world_name),
-                ));
-            }
-            World::Live { row, .. } => row.world_name.clone(),
-        };
-        // The same head check `up` uses: an edited `Forkfile`, feature set, `Dockerfile`, or
-        // copied context stops the old world and boots the new plan instead of restarting stale
-        // pods. An unchanged head restarts both pods in place on the images already leased.
-        if !self.head_matches(&project, &world, current) {
-            // The caller detaches only after the daemon sealed the edited images.
-            return Ok(RestartAction::Reconcile);
-        }
-        let Some(World::Live { row, .. }) = self.worlds.get(&key) else {
-            return Err(Failure::new(
-                "no-world",
-                "no world is running in this project",
-            ));
-        };
-        let Some(pods_dir) = row.pods_dir.clone() else {
-            return Err(Failure::new(
-                "no-world",
-                "no world is running in this project",
-            ));
-        };
-        let service = params
-            .get("service")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let subject = service.clone().unwrap_or_else(|| world.clone());
-        let started = Instant::now();
-        // Every declared step is announced before the first row so the CLI measures its six
-        // columns once; `restart` itself is one operation, hence `total = 1`.
-        plan::emit(&plan::world_rows(&project), 1, emit);
-        // Learn which pods this call will recycle before it runs, so the settled row can name
-        // each one instead of leaving a dangling `→ restarting` header.
-        let mut targets: Vec<String> = world_call(
-            &pods_dir,
-            &Request::List {
-                v: PROTOCOL_VERSION,
-                id: "daemon-restart-list".to_owned(),
-            },
-        )
-        .ok()
-        .and_then(|reply| slipfork_world::pod_statuses(&reply).ok())
-        .map(|pods| {
-            pods.into_iter()
-                .filter(|pod| pod.running)
-                .filter(|pod| service.as_ref().is_none_or(|id| id == &pod.id))
-                .map(|pod| pod.id)
-                .collect()
-        })
-        .unwrap_or_default();
-        if let Some(service) = &service
-            && !targets.iter().any(|id| id == service)
-        {
-            targets.push(service.clone());
-        }
-        let request = Request::Restart {
-            v: PROTOCOL_VERSION,
-            id: "daemon-restart".to_owned(),
-            service: service.clone(),
-        };
-        let reply = world_call(&pods_dir, &request)
-            .map_err(|message| Failure::new("restart-failed", message))?;
-        let elapsed = started.elapsed().as_millis() as u64;
-        emit(json!({
-            "event": "finished", "step": 1, "total": 1, "kind": "restarting",
-            "name": subject, "state": "restarted",
-            "elapsed_ms": elapsed, "duration_ms": elapsed,
-        }));
-        for id in targets {
-            emit(json!({
-                "event": "finished", "kind": "service", "name": id,
-                "state": "running", "elapsed_ms": 0, "duration_ms": 0,
-            }));
-        }
-        self.ingress = None;
-        Ok(RestartAction::Restarted(
-            json!({ "restarted": reply["restarted"], "world": world }),
-        ))
     }
 
     /// The ingress view, rebuilt only after `up`/`down`/`restart`.

@@ -10,7 +10,7 @@ use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
 use super::nodes::{node_build_remedy, node_manifest_remedy};
-use super::ready::{Ready, Staged};
+use super::ready::{Staged, service_ready};
 use crate::world::supervise::BootSink;
 
 /// The fix for a `requires-python` the image's own Python cannot satisfy; pods never download one.
@@ -284,18 +284,7 @@ impl WorldRuntime {
         };
         upsert_env(&mut spec.env, launch_env);
         self.launch_pod(&spec)?;
-        let ready = match port {
-            Some(port) => Ready::Service {
-                pods_dir: self.pods_dir.clone(),
-                port,
-                label: display,
-                service: spec.id.clone(),
-            },
-            None => Ready::Portless {
-                pods_dir: self.pods_dir.clone(),
-                service: spec.id.clone(),
-            },
-        };
+        let ready = service_ready(&self.pods_dir, &spec.id, port, display);
         Ok(Staged {
             state: BootState::Ready,
             detail: "started".to_owned(),
