@@ -25,6 +25,7 @@ pub use stamp::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::layout::{ContextRefusal, HeldFolder};
 use crate::resources::{ResourceKind, S3Bucket};
 
 /// The kind of work one boot node performs.
@@ -98,29 +99,64 @@ pub struct ImageNode {
 }
 
 /// The on-disk build context and `Dockerfile` of one image, resolved against the project root.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Both paths are for display and planning; every read goes through [`Self::folder`] and
+/// [`Self::read_dockerfile`], which land in the folders that were checked.
+#[derive(Debug, Clone)]
 pub struct ImagePaths {
-    /// Absolute build-context root (`COPY`/`ADD` read from here).
+    /// Absolute build-context root, as named by the project path.
     pub context: PathBuf,
-    /// Absolute `Dockerfile` path.
+    /// Absolute `Dockerfile` path, as named by the project path.
     pub dockerfile: PathBuf,
+    project: HeldFolder,
+    held: Option<HeldFolder>,
+    /// The `Dockerfile`, relative to the project.
+    dockerfile_rel: PathBuf,
+}
+
+impl ImagePaths {
+    /// The held context folder a build reads; `NotFound` while it does not exist.
+    pub fn folder(&self) -> std::io::Result<HeldFolder> {
+        self.held
+            .clone()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    /// Reads the `Dockerfile` beneath the held project, refusing a link anywhere on the way.
+    pub fn read_dockerfile(&self) -> std::io::Result<String> {
+        self.project.read_text(&self.dockerfile_rel)
+    }
 }
 
 impl ImageNode {
     /// Resolves this image's build context and `Dockerfile`; the single owner of the rule every
-    /// builder, stamp, and staleness caller uses.
-    #[must_use]
-    pub fn paths(&self, project: &Path) -> ImagePaths {
+    /// builder, stamp, and staleness caller uses. A context that is a symlink, or resolves outside
+    /// the project, is refused here, so no caller reads it.
+    pub fn paths(&self, project: &Path) -> Result<ImagePaths, ContextRefusal> {
+        let file = self.dockerfile_name();
+        let root = HeldFolder::project(project)?;
+        let held = root.build_context(&self.directory, &file)?;
         let context = project.join(&self.directory);
-        let dockerfile = context.join(
-            self.dockerfile
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("Dockerfile")),
-        );
-        ImagePaths {
+        Ok(ImagePaths {
+            dockerfile: context.join(&file),
             context,
-            dockerfile,
-        }
+            project: root,
+            held,
+            dockerfile_rel: self.directory.join(file),
+        })
+    }
+
+    /// The `Dockerfile`'s path as declared, with no check on the disk. For naming a file in a
+    /// message or a progress event only: anything that reads it goes through [`Self::paths`].
+    #[must_use]
+    pub fn dockerfile_path(&self, project: &Path) -> PathBuf {
+        project.join(&self.directory).join(self.dockerfile_name())
+    }
+
+    fn dockerfile_name(&self) -> PathBuf {
+        self.dockerfile
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("Dockerfile"))
     }
 }
 

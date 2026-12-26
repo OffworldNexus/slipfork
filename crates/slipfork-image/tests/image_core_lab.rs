@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use slipfork_image::{
-    Architecture, BuildArgs, BuildContext, BuildEvent, BuildRequest, Command, DockerfileParser,
-    Dockerignore, ImageConfig, ImageLayout, ImageReference, Instruction, LayerUnpacker,
-    NativeImageBuilder, OciPuller, RegistryCredentials, StepHost, StepLog, Variables,
-    build_inputs_digest, stage_walk,
+    Architecture, BuildArgs, BuildContext, BuildEvent, BuildFiles, BuildRequest, Command,
+    DockerfileParser, Dockerignore, ImageConfig, ImageLayout, ImageReference, Instruction,
+    LayerUnpacker, NativeImageBuilder, OciPuller, RegistryCredentials, StepHost, StepLog,
+    Variables, build_inputs_digest, stage_walk,
 };
 use slipfork_world::{BtrfsEngine, StoreLayout, WorldEngine};
 
@@ -25,6 +25,11 @@ fn lab(prefix: &str) -> PathBuf {
     ));
     fs::create_dir_all(&root).expect("the lab needs real disk under /var/tmp");
     root
+}
+
+/// The build files of the context `root` as they are on disk now.
+fn files(root: &Path) -> BuildFiles {
+    BuildFiles::open(root, &root.join("Dockerfile")).expect("open the build files")
 }
 
 #[test]
@@ -172,22 +177,22 @@ fn build_inputs_digest_tracks_the_dockerfile_copied_context_and_args() {
     )
     .expect("write the Dockerfile");
 
-    let first = build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("digest");
+    let first = build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("digest");
     assert_eq!(
         first,
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("digest again")
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("digest again")
     );
     // An ignored file is not a build input.
     fs::write(root.join("debug.log"), "more noise").expect("edit the ignored log");
     assert_eq!(
         first,
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
+        build_inputs_digest(&files(&root), None, &BuildArgs::new())
             .expect("ignored edit keeps the digest")
     );
     // A copied context file is.
     fs::write(root.join("src/app.txt"), "two").expect("edit the copied source");
     let context_edited =
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("context digest");
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("context digest");
     assert_ne!(
         first, context_edited,
         "a copied file edit must change the key"
@@ -198,20 +203,20 @@ fn build_inputs_digest_tracks_the_dockerfile_copied_context_and_args() {
         "FROM alpine:3.20\nCOPY src /src\nRUN echo two\n",
     )
     .expect("edit the Dockerfile");
-    let dockerfile_edited = build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
-        .expect("Dockerfile digest");
+    let dockerfile_edited =
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("Dockerfile digest");
     assert_ne!(
         context_edited, dockerfile_edited,
         "a Dockerfile edit must change the key"
     );
     // A `Dockerfile` with no host `COPY`/`ADD` never walks the checkout.
     fs::write(&dockerfile, "FROM alpine:3.20\nRUN echo three\n").expect("drop the COPY");
-    let no_context = build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
-        .expect("no-context digest");
+    let no_context =
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("no-context digest");
     fs::write(root.join("src/app.txt"), "three").expect("edit an uncopied source");
     assert_eq!(
         no_context,
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
+        build_inputs_digest(&files(&root), None, &BuildArgs::new())
             .expect("uncopied edit keeps the digest")
     );
     let _ = fs::remove_dir_all(&root);
@@ -231,24 +236,24 @@ fn build_inputs_digest_tracks_resolved_build_args() {
     )
     .expect("write the Dockerfile");
 
-    let empty = build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("digest");
+    let empty = build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("digest");
     let mut port_3000 = BuildArgs::new();
     port_3000.declare("PORT", "3000");
-    let sealed = build_inputs_digest(&root, &dockerfile, None, &port_3000).expect("args digest");
+    let sealed = build_inputs_digest(&files(&root), None, &port_3000).expect("args digest");
     assert_ne!(empty, sealed, "an empty and a populated args map differ");
 
     let mut same = BuildArgs::new();
     same.declare("PORT", "3000");
     assert_eq!(
         sealed,
-        build_inputs_digest(&root, &dockerfile, None, &same).expect("same args keep the digest")
+        build_inputs_digest(&files(&root), None, &same).expect("same args keep the digest")
     );
 
     let mut port_5173 = BuildArgs::new();
     port_5173.declare("PORT", "5173");
     assert_ne!(
         sealed,
-        build_inputs_digest(&root, &dockerfile, None, &port_5173).expect("changed arg digest"),
+        build_inputs_digest(&files(&root), None, &port_5173).expect("changed arg digest"),
         "a changed `PORT` value must move the digest"
     );
     let _ = fs::remove_dir_all(&root);
@@ -279,7 +284,7 @@ fn a_git_only_change_never_moves_the_build_input_digest_or_reaches_copy() {
     let dockerfile = root.join("Dockerfile");
     fs::write(&dockerfile, "FROM alpine:3.20\nCOPY . /code\n").expect("write the Dockerfile");
 
-    let first = build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("digest");
+    let first = build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("digest");
     let paths: Vec<String> = BuildContext::load(&root)
         .expect("load the real build context")
         .entries()
@@ -310,22 +315,20 @@ fn a_git_only_change_never_moves_the_build_input_digest_or_reaches_copy() {
     .expect("switch the worktree");
     assert_eq!(
         first,
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
-            .expect("branch-switch digest"),
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("branch-switch digest"),
         "a branch switch must not change a root-context image's inputs"
     );
 
     // A real copied source edit and the Dockerfile still move the digest.
     fs::write(root.join("src/app.txt"), "two").expect("edit the copied source");
     let edited =
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new()).expect("edited digest");
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("edited digest");
     assert_ne!(first, edited, "a copied file edit must rebuild");
     fs::write(&dockerfile, "FROM alpine:3.20\nCOPY . /code\nRUN true\n")
         .expect("edit the Dockerfile");
     assert_ne!(
         edited,
-        build_inputs_digest(&root, &dockerfile, None, &BuildArgs::new())
-            .expect("Dockerfile digest"),
+        build_inputs_digest(&files(&root), None, &BuildArgs::new()).expect("Dockerfile digest"),
         "a Dockerfile edit must rebuild"
     );
     let _ = fs::remove_dir_all(&root);

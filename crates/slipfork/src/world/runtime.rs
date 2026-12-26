@@ -120,6 +120,11 @@ impl WorldRuntime {
         doc.refuse_inactive_reads(&features)?;
         // The Dockerfile owner answers where each dev image mounts its checkout; a stage that
         // never left `/` refuses the whole boot before the supervisor or any pod exists.
+        // Every Dockerfile-built context must resolve inside the checkout before any image builds or
+        // any pod binds it, in every world: a symlink or an outside folder refuses the boot here.
+        for node in plan.images.iter().filter(|node| node.from.is_none()) {
+            node.paths(project).map_err(|refusal| refusal.to_string())?;
+        }
         let dev_mounts = DevMounts::load(
             project,
             world.as_str(),
