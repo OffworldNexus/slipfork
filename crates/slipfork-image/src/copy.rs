@@ -393,6 +393,20 @@ fn normalize(source: &str) -> String {
     }
 }
 
+/// The archive an `ADD` source is read from straight off disk, or `None` when the source goes through
+/// the context walk instead.
+///
+/// [`add_context`] takes exactly this decision before any walk: a file that opens as an archive is
+/// unpacked from disk, following symlinks and ignoring `.dockerignore`. A digest that needs the bytes
+/// the builder reads asks here instead of matching the walk, so it never refuses what `ADD` builds.
+pub(crate) fn add_archive(context: &BuildContext, source: &str) -> Result<Option<PathBuf>> {
+    let path = context.root().join(normalize(source));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    Ok(open_archive(&path)?.map(|_| path))
+}
+
 /// Opens `path` when it is a gzip/zstd/plain tar archive; `None` for an ordinary file.
 ///
 /// One magic probe decides both "is this an archive" and which decompressor to wrap, so `ADD`

@@ -42,6 +42,7 @@ use live_lab::{
 const DOCKERFILE: &str = "\
 FROM python:3.13-slim
 RUN pip install --no-cache-dir uv
+COPY seed.txt /seed.txt
 WORKDIR /project
 CMD [\"python3\", \"--version\"]
 ";
@@ -299,6 +300,9 @@ impl Journey {
             &format!("RUN echo slipfork-build-{journey}-{name}\nWORKDIR /project"),
         );
         fs::write(dir.join("Dockerfile"), dockerfile).expect("write Dockerfile");
+        // The fixture's host `COPY` selects this file only: the hooks write `order.txt` into the
+        // same checkout during every boot, and an unselected write must never refuse the boot.
+        fs::write(dir.join("seed.txt"), "seed\n").expect("write seed.txt");
         fs::write(dir.join("Forkfile"), forkfile).expect("write Forkfile");
         fs::write(dir.join("pyproject.toml"), PYPROJECT).expect("write pyproject.toml");
         fs::write(dir.join("uv.lock"), UV_LOCK).expect("write uv.lock");

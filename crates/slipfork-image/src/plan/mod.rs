@@ -15,4 +15,4 @@ mod tests;
 pub use planner::StepTrace;
 pub(crate) use planner::{BuildPlanner, CopyOrigin, FsKind, PlannedStage, StepTask};
 pub(crate) use refs::RefResolver;
-pub(crate) use sources::stray_host_copies;
+pub(crate) use sources::{source_merkle, stray_host_copies};
