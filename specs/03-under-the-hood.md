@@ -176,6 +176,22 @@ The successor then waits up to 15 s for the runtime lock, runs converge (adoptin
 !!! warning "Not overlapped"
     An empty daemon handed over by its typed `shutdown`, and the packaged unit restart (`systemctl --user restart slipfork`), still replace the daemon one after the other. They get Rule A only, so a connect inside the short exec-to-bind gap can still be refused.
 
+    Measured on a 4-vCPU lab VM under the packaged unit (`KillMode=process`). `daemon.sock` was probed every 10 ms, and `:80` with a `GET` for the world's `Host` at the interval in the table. The gap runs from the first refused connect to the first successful `ping` (min / median / max).
+
+    | Case | Restarts | `daemon.sock` gap ms | `:80` resets | `:80` sample interval |
+    |---|---|---|---|---|
+    | No worlds, `systemctl --user restart slipfork` | 10 | 30 / 40 / 73 | 7 of 10 | ~260 ms (250 ms target) |
+    | No worlds, typed `shutdown` then CLI start | 5 | 40 / 50 / 69 | 4 of 5 | ~260 ms (250 ms target) |
+    | No worlds, typed `shutdown` then `systemctl --user start` | 5 | 61 / 70 / 94 | 5 of 5 | ~260 ms (250 ms target) |
+    | One world, `systemctl --user restart slipfork` | 5 | 31 / 50 / 60 | 4 of 5, failing 56–62 ms | ~60 ms (50 ms target) |
+    | One world, restart with a request in flight | 3 | 41 / 50 / 52 | 3 of 3, failing 523–582 ms | ~75 ms (50 ms target) |
+
+    Refused connects were `ENOENT` (no socket file), so they failed at once. A connect made just before the old daemon exited could wait and then be reset.
+
+    With one world running, the supervisor pid was unchanged in all eight restarts. In the in-flight runs, the request got its `200` about 0.5 s after the restart began, and new `:80` requests waited for it and were then reset; a longer request should extend that wait, up to the 3 s drain (not tested).
+
+    Typed `shutdown` with a world running was not measured: the handover uses it only when no world is live, because it stops every world the daemon owns.
+
 !!! warning "A successor that fails after its rename"
     A successor that fails after its rename, such as when converge fails, exits with its own `error:`/`next:` pair and leaves no listener, so connects are refused until the next `slipfork up` starts a daemon.
 

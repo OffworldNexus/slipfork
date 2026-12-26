@@ -166,10 +166,17 @@ slipfork up
 The old daemon stops and the new one starts. Your running worlds keep serving: each world's
 supervisor outlives the daemon, so the new daemon adopts it.
 
-The process and the URL stay the same, with no reboot. Requests to a running world queue at the
-front door during the swap rather than fail, so its URL keeps answering.
+The process and the URL stay the same, with no reboot. If the packaged unit did not start the
+daemon, requests to a running world queue during the swap rather than fail, so its URL keeps
+answering.
 
-An empty daemon's handover and the packaged unit's restart still have a short gap.
+Restarting the packaged unit (`systemctl --user restart slipfork`) leaves slipfork unreachable for
+30 to 73 ms with no world running (median 40 ms), and for 31 to 60 ms with one world running
+(median 50 ms), in our tests. A browser request in that moment can be reset, so reload the page if it fails once.
+
+If the packaged unit did not start the daemon and no world is running, `slipfork up`'s handover leaves slipfork unreachable for 40 to 69 ms (median 50 ms).
+
+If a request is still running at the restart, new requests wait for it and are then reset, which took about 0.5 s in our test.
 
 !!! info "A world still booting"
 
