@@ -1,10 +1,330 @@
 # Writing your first Slipfork world, part 2
 
-This tutorial begins where part 1 left off. In this part we add a PostgreSQL database to the world and connect the API to it.
+This tutorial begins where part 1 left off. In this part we add a PostgreSQL database to the world, write an endpoint that is broken on purpose, and find the fix with `slipfork logs` and `slipfork exec`.
 
 ## The database
 
-Let's declare the database before the code that uses it. Replace the contents of `Forkfile` with the following:
+### 1. Declare the database
+
+Add this block above `image api` in `Forkfile`. A pod is one isolated unit of the world, and here it is the database server:
+
+```forkfile title="Forkfile"
+# a PostgreSQL 18 pod named pg
+postgres pg {
+    # a database called app_db inside pg
+    database app_db
+}
+```
+
+### 2. Declare the connection string
+
+Add this block below the `pg` block. Slipfork fills in `DATABASE_URL` once the pod is ready, so the API never starts with an empty connection string:
+
+```forkfile title="Forkfile"
+# a reusable group of runtime variables
+env common {
+    # known once the pg pod is ready
+    DATABASE_URL = app_db.url
+}
+```
+
+### 3. Attach the group to the image
+
+Add these two lines as the first lines inside `image api`, right after `image api {`. The group then reaches every service of the image:
+
+```forkfile title="Forkfile"
+image api {
+    # attach the env group to this image's services
+    use env common
+    ...
+}
+```
+
+!!! note "Philosophy"
+
+    A database in Slipfork is a pod like any other, and its data lives in the world's store on Btrfs.
+
+### 4. Boot the database
+
+Boot the world:
+
+```console
+$ slipfork up
+```
+
+```text
+✓ [1/4] image     api      cached  14ms
+→ [2/4] resource  pg       running  initdb
+  │ ...
+→ [3/4] setup     uv sync  running
+  ┃ Resolved 15 packages in 2ms
+  ┃ Checked 15 packages in 0.62ms
+✓ [3/4] setup     uv sync  ready  880ms
+  ┃ ...
+✓ [2/4] resource  pg       ready  initdb  959ms
+→ [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.7s
+✓ Ready -> http://notes.localhost
+```
+
+What happened is this:
+
+* Slipfork created the `pg` pod and started PostgreSQL 18 in it, then created `app_db` inside it.
+* It waited until the database was ready, and only then set `DATABASE_URL`.
+* It booted `web` with that variable set.
+
+### 5. Look at the world
+
+List what is running in this world:
+
+```console
+$ slipfork ps
+```
+
+```text
+● notes  ~/notes
+  ├─ http://notes.localhost
+  │  └─ /  ->  web  running
+  └─ support
+     └─ postgres 18  pg  running
+        └─ app_db
+```
+
+The `app_db` row is the name you pass to `slipfork shell`. Piping a query into `slipfork shell` runs the query and exits:
+
+```console
+$ echo 'select current_database()' | slipfork shell app_db
+```
+
+```text
+ current_database
+------------------
+ app_db
+(1 row)
+```
+
+### 6. Add the driver through exec
+
+The API needs a PostgreSQL driver. `slipfork exec` runs a command inside the `api` image's pod. From the `api` folder it picks the `api` image on its own, so `uv add` writes the driver into your `api/pyproject.toml` and `api/uv.lock`, and installs it into the world's environment:
+
+```console
+$ cd api
+$ slipfork exec -- uv add 'psycopg[binary]'
+$ cd ..
+```
+
+```text
+Resolved 18 packages in 377ms
+   Building api @ file:///project
+Downloading psycopg-binary (3.7MiB)
+ Downloaded psycopg-binary
+      Built api @ file:///project
+Prepared 3 packages in 314ms
+Uninstalled 1 package in 0.98ms
+Installed 3 packages in 34ms
+ ~ api==0.1.0 (from file:///project)
+ + psycopg==3.3.11
+ + psycopg-binary==3.3.11
+```
+
+The quotes keep zsh from reading `[binary]` as a glob pattern. Run `uv add` through `exec`, not on your host: the driver is built for the image's own Python, and your host `.venv` stays as it was. The running `web` keeps its old code until the next boot, which restarts it with the new lockfile.
+
+### 7. Write the endpoint before `import os`
+
+Add the driver import at the top of `api/app.py`, above `from fastapi import FastAPI`:
+
+```python title="api/app.py"
+import psycopg
+```
+
+Add this endpoint at the end of `api/app.py`. It reads the connection string from the environment and asks PostgreSQL for its version:
+
+```python title="api/app.py"
+# /api/db runs a query on PostgreSQL through DATABASE_URL, which Slipfork injects
+@api.get("/api/db")
+def db():
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        row = conn.execute("select version()").fetchone()
+
+    return {"version": row[0]}
+```
+
+Leave out `import os` for now. The endpoint uses `os`, so it is broken. The next steps show how the logs and exec find the problem.
+
+### 8. Boot the broken endpoint
+
+Boot the world:
+
+```console
+$ slipfork up
+```
+
+```text
+✓ [1/4] image     api      cached  12ms
+✓ [2/4] resource  pg       ready  350ms
+→ [3/4] setup     uv sync  running
+  ┃ Resolved 18 packages in 1ms
+  ┃ Checked 17 packages in 0.45ms
+✓ [3/4] setup     uv sync  ready  834ms
+→ [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.4s
+✓ Ready -> http://notes.localhost
+```
+
+The boot succeeds, because the endpoint runs only when a request arrives. The lockfile changed, so `up` restarted the world's pods, `pg` included. `pg` came back on the data in the world's store, so its data stayed where it was.
+
+### 9. Ask the endpoint
+
+```console
+$ curl -s -i http://notes.localhost/api/db | head -n 1
+```
+
+```text
+HTTP/1.1 500 Internal Server Error
+```
+
+A `500` means the app raised an error while it answered the request. The logs say what the error was.
+
+### 10. Read the logs
+
+`slipfork logs` prints the recent output of a service. Ask for the last 40 lines of `web`:
+
+```console
+$ slipfork logs web --last 40
+```
+
+```text
+...
+web ┃   File "/project/app.py", line 16, in db
+web ┃     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+web ┃                          ^^
+web ┃ NameError: name 'os' is not defined. Did you forget to import 'os'?
+```
+
+The last line names the error: `os` is not defined. The `File "/project/app.py", line 16` line, three lines above it, gives the file and the line. `/project` is your `api` folder inside the pod.
+
+### 11. Follow the logs
+
+`slipfork logs -f` keeps the stream open. It first shows the last 20 lines, then every new line as it arrives. Start it in one terminal:
+
+```console
+$ slipfork logs -f web
+```
+
+Then send the request again from a second terminal:
+
+```console
+$ curl -s -o /dev/null http://notes.localhost/api/db
+```
+
+The followed stream shows the new request and its error, as an excerpt:
+
+```text
+web │ INFO:     127.0.0.1:0 - "GET /api/db HTTP/1.1" 500 Internal Server Error
+web ┃ ERROR:    Exception in ASGI application
+...
+web ┃   File "/project/app.py", line 16, in db
+web ┃     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+web ┃                          ^^
+web ┃ NameError: name 'os' is not defined. Did you forget to import 'os'?
+```
+
+Stop the stream with Ctrl+C.
+
+### 12. Run the code fresh with exec
+
+`slipfork exec` runs one command in the `api` pod. From the `api` folder it picks the `api` image on its own. This command imports the app and calls the endpoint's function directly:
+
+```console
+$ cd api
+$ slipfork exec -- uv run python -c 'import app; app.db()'
+$ cd ..
+```
+
+```text
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import app; app.db()
+                ~~~~~~^^
+  File "/project/app.py", line 16, in db
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+                         ^^
+NameError: name 'os' is not defined. Did you forget to import 'os'?
+```
+
+`exec` starts a new process in the pod. That process reads `app.py` from disk, so it shows what the code does now, not what the running server loaded when it started.
+
+### 13. Add the import
+
+Add this line as the first line of `api/app.py`, with a blank line after it, above `import psycopg`:
+
+```python title="api/app.py"
+import os
+```
+
+### 14. Boot: up answers up to date
+
+Boot the world:
+
+```console
+$ slipfork up
+```
+
+```text
+• [1/1] world  notes  up to date  <1ms
+✓ Ready -> http://notes.localhost
+```
+
+Nothing in the lockfile or the Forkfile changed, so `up` only checks that the world is healthy. The running `web` still has the old code loaded, so the endpoint still answers `500`:
+
+```console
+$ curl -s -i http://notes.localhost/api/db | head -n 1
+```
+
+```text
+HTTP/1.1 500 Internal Server Error
+```
+
+### 15. Restart the world
+
+A code change needs a restart, so that `web` loads the new file:
+
+```console
+$ slipfork restart
+```
+
+```text
+✓ [1/1] restarting  notes    restarted  1.1s
+✓ start     pg       running  160ms
+✓ [4/4] start     web      running  1.1s
+✓ Restarted notes (2 pods)
+```
+
+With no target, `restart` restarts every pod of the world, here `pg` and `web`. Ask the endpoint again:
+
+```console
+$ curl -s http://notes.localhost/api/db | jq
+```
+
+```text
+{
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+}
+```
+
+You should see a `version` key whose value starts with `PostgreSQL`, which came from the database the world started. It worked!
+
+### Remember the loop
+
+Every change in this tutorial follows the same loop:
+
+1. Change the Forkfile or the code.
+2. Run `slipfork up`. If it says `up to date` after a code change, run `slipfork restart`.
+3. Check the answer with `curl` and `jq`, and read `slipfork logs` when it is wrong.
+
+## Check your files
+
+Your project should now match these two files. Both are complete:
 
 ```forkfile title="Forkfile"
 # forkfile: 0.1
@@ -35,73 +355,6 @@ image api {
 }
 ```
 
-A pod is one isolated unit of the world, and here it is the database server. Slipfork creates the pod, waits until it is ready, and only then fills in its URL, so the API never starts with an empty connection string.
-
-Boot the world:
-
-```console
-$ slipfork up
-```
-
-```text
-✓ [1/4] image     api      cached  13ms
-✓ [2/4] resource  pg       ready  768ms
-→ [3/4] setup     uv sync  running
-  ┃ Resolved 15 packages in 4ms
-  ┃ Checked 15 packages in 0.64ms
-✓ [3/4] setup     uv sync  ready  1.2s
-→ [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
-  ┃ INFO:     Started server process [1]
-  ┃ INFO:     Waiting for application startup.
-  ┃ INFO:     Application startup complete.
-  ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.8s
-✓ Ready -> http://notes.localhost
-```
-
-What happened is this:
-
-* Slipfork created the `pg` pod and started PostgreSQL 18 inside it.
-* It created `app_db` inside the pod.
-* It set `DATABASE_URL` once the pod was ready.
-* It booted `web` with that variable set.
-
-Now let's look at the world. Each command below is preceded by a comment that says what we're checking:
-
-```console
-# list what is running in this world
-$ slipfork ps
-```
-
-```text
-● notes  ~/notes
-  ├─ http://notes.localhost
-  │  └─ /  ->  web  running
-  └─ support
-     └─ postgres 18  pg  running
-        └─ app_db
-```
-
-The `app_db` row is the name you pass to `slipfork shell`, as the next command does.
-
-```console
-# ask the app_db database a question from its own shell
-$ echo 'select current_database()' | slipfork shell app_db
-```
-
-```text
- current_database
-------------------
- app_db
-(1 row)
-```
-
-`slipfork shell` gives an interactive shell on the database, and piping a query into it runs the query and exits. The app connects to `app_db` through `DATABASE_URL`, and you ran one query here while the code runs the other.
-
-### Connecting from the API
-
-Now let's use the database from the API. Replace the contents of `api/app.py` with the following:
-
 ```python title="api/app.py"
 import os
 
@@ -126,101 +379,4 @@ def db():
     return {"version": row[0]}
 ```
 
-The endpoint reads `DATABASE_URL` from the environment and opens a connection with psycopg, the PostgreSQL driver. The code never names a host or a password, because Slipfork injects the URL when the world boots.
-
-Add the driver that the endpoint imports. `slipfork exec` runs a command inside the world, and from the `api` folder it picks the `api` image on its own:
-
-```console
-$ cd api
-$ slipfork exec -- uv add 'psycopg[binary]'
-$ cd ..
-```
-
-```text
-Resolved 18 packages in 418ms
-   Building api @ file:///project
-      Built api @ file:///project
-Downloading psycopg-binary (3.7MiB)
- Downloaded psycopg-binary
-Prepared 3 packages in 89ms
-Uninstalled 1 package in 1ms
-Installed 3 packages in 36ms
- ~ api==0.1.0 (from file:///project)
- + psycopg==3.3.9
- + psycopg-binary==3.3.9
-```
-
-`uv add` wrote `psycopg[binary]` into `api/pyproject.toml` and `api/uv.lock` in your checkout, and installed the driver once, into the world's own environment. The quotes keep zsh from reading `[binary]` as a glob pattern.
-
-The running `web` still serves the old code until the next step restarts it.
-
-!!! info "Why not a host `uv add`?"
-
-    As [part 1](part-1.md#declare-the-world) said, the world keeps its own environment: Slipfork maintains a separate virtual environment in a separate location, `/opt/slipfork/venv` inside the pods, stored in the world's own store on Btrfs. It never touches the `.venv` in your project.
-
-    The pod runs the image's own Python and libc, so wheels built for your host would not work there, and a pod can never break the environment that your editor and tests use. A fork clones the world's environment copy-on-write, so forks do not install again.
-
-    So the driver is never installed twice: `slipfork exec -- uv add` edits `pyproject.toml` and `uv.lock` in your checkout and installs into the world's environment once, and the `.venv` on your host stays as it was.
-
-Boot the world again:
-
-```console
-$ slipfork up
-```
-
-```text
-✓ [1/4] image     api      cached  13ms
-✓ [2/4] resource  pg       ready  518ms
-→ [3/4] setup     uv sync  running
-  ┃ Resolved 18 packages in 4ms
-  ┃ Checked 17 packages in 0.55ms
-✓ [3/4] setup     uv sync  ready  1.0s
-→ [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
-  ┃ INFO:     Started server process [1]
-  ┃ INFO:     Waiting for application startup.
-  ┃ INFO:     Application startup complete.
-  ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.8s
-✓ Ready -> http://notes.localhost
-```
-
-What happened is this:
-
-* Slipfork saw the new code and the new lockfile.
-* The setup step found the driver already installed in the world's environment, so it installed nothing.
-* It restarted `web`, which now loads `api/app.py` with `psycopg`.
-* The `pg` pod kept running, and its data stayed where it was.
-
-#### Seeing it work
-
-Ask the API for the `version` key that your query returns. `jq` prints the whole answer, with the PostgreSQL version in it:
-
-```console
-$ curl -s http://notes.localhost/api/db | jq
-```
-
-```text
-{
-  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
-}
-```
-
-You should see a `version` key whose value starts with `PostgreSQL`, which came from the database the world started. It worked!
-
-!!! question "Different error?"
-
-    A `500` from `/api/db` means the API started without `DATABASE_URL`. Check that the image block contains `use env common`, then boot the world again.
-
-!!! note "Philosophy"
-
-    A database in Slipfork is a pod like any other, and its data lives in the world's store on Btrfs. A fork takes a copy-on-write snapshot of that data in a moment, which part 5 uses.
-
-### Remember the three-step loop
-
-Every change in this tutorial follows the same loop:
-
-1. Change the Forkfile or the code.
-2. Boot the world again.
-3. Check the answer with `curl` and `jq`.
-
-When you're comfortable with an API that reaches its own database, read part 3 to put a SvelteKit front end on the same domain.
+When you're comfortable with an API that reaches its own database, read [part 3](part-3.md) to put a SvelteKit front end on the same domain.
