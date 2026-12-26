@@ -68,6 +68,8 @@ pub(super) struct WorldRuntime {
     pod_host: PodHost,
     boot_timeout: Duration,
     heads: BTreeMap<String, ImageHead>,
+    /// The sealed `seed` key per Postgres resource id, planned by the daemon (`specs/03` §6.5).
+    seeds: BTreeMap<String, slipfork_world::NodeKey>,
     dev_mounts: DevMounts,
     identities: ImageIdentities,
     services: Vec<ServiceNode>,
@@ -280,6 +282,7 @@ impl WorldRuntime {
             pod_host,
             boot_timeout,
             heads: heads.images.clone(),
+            seeds: heads.seeds.clone(),
             dev_mounts,
             identities,
             services: plan.services.clone(),

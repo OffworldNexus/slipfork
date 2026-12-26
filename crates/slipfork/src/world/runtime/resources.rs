@@ -1,30 +1,27 @@
-//! Resource step driver: golden postgres template, per-world `PGDATA`/AOF clones, readiness.
+//! Resource step driver: postgres `PGDATA` clones of sealed seeds, valkey, native S3, readiness.
 //!
 //! Each resource is *staged* here with narrow collaborator scopes (lock-free image cache, lock-free
-//! Btrfs rootfs clone, lock-free `control.sock` for S3 and `initdb`, brief supervisor lock strictly
-//! for `crun run --detach`), and its readiness wait runs outside all locks.
+//! Btrfs rootfs clone, lock-free `control.sock` for S3, brief supervisor lock strictly for
+//! `crun run --detach`), and its readiness wait runs outside all locks.
 
-use std::collections::VecDeque;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use slipfork_forkfile::SecretValue;
 use slipfork_world::{
-    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, PostgresTemplate, ResourceKind,
-    ResourceNode, S3BucketSpec, S3Credentials, S3WorldConfig, ValkeyLauncher, control,
+    BootState, DatabaseBootstrap, ImageFacts, PostgresLauncher, ResourceKind, ResourceNode,
+    S3BucketSpec, S3Credentials, S3WorldConfig, SnapshotStore, ValkeyLauncher, WorldEngine,
+    control, is_subvolume_path,
 };
 
 use super::WorldRuntime;
 use super::ready::{Ready, Staged};
-use crate::world::supervise::BootSink;
 
 /// Starts one backing resource: native S3, or a launched postgres/valkey pod.
 pub(super) fn start_resource(
     runtime: &WorldRuntime,
     id: &str,
-    log: &mut BootSink,
 ) -> Result<Staged, slipfork_world::BootFailure> {
     let node = runtime
         .resources
@@ -90,7 +87,7 @@ pub(super) fn start_resource(
         cmd: Vec::new(),
     };
     let ready = match node.resource {
-        ResourceKind::Postgres => stage_postgres(runtime, &node, &reference, &rootfs, &facts, log)?,
+        ResourceKind::Postgres => stage_postgres(runtime, &node, &rootfs, &facts)?,
         ResourceKind::Valkey => stage_valkey(runtime, &node, &rootfs, &facts)?,
         ResourceKind::S3 => unreachable!("the native S3 server has no pod"),
     };
@@ -102,66 +99,48 @@ pub(super) fn start_resource(
     })
 }
 
+/// Clones the sealed `initdb` seed into this world's `PGDATA`, then launches the pod on it.
+///
+/// A world or fork that already owns its `PGDATA` clone never needs its seed: the clone step only
+/// refreshes its stale runtime files. A new clone fails closed when its seed is missing or unsealed,
+/// because only the daemon seals seeds (`specs/03` §6.5).
 fn stage_postgres(
     runtime: &WorldRuntime,
     node: &ResourceNode,
-    image: &str,
     rootfs: &Path,
     facts: &ImageFacts,
-    log: &mut BootSink,
 ) -> Result<Ready, slipfork_world::BootFailure> {
-    // The template follows the image this node runs, so a declared `version` gets its own sealed
-    // cluster and a default node never adopts another major's.
-    let template = PostgresTemplate::for_image(runtime.layout.clone(), image);
     let launcher = PostgresLauncher::new(runtime.layout.clone(), runtime.world.clone());
     // `dynamic_shared_memory_type=posix` needs a tmpfs; the world pod root already is one.
     let shm = runtime.pods_dir().join(format!("shm-{}", node.id));
     fs::create_dir_all(&shm).map_err(|error| format!("create `{}`: {error}", shm.display()))?;
-    // A forked world already owns its snapshotted `<fork>--<world>.pg.<id>` clone; only a fresh
-    // world without an existing PGDATA clone needs to ensure and clone the golden template.
-    if !launcher.clone_path(&node.id).exists() {
-        let mut last_report: Option<Instant> = None;
-        let mut init_log = log.clone();
-        let mut wait_log = log.clone();
-        template
-            .ensure(
-                &runtime.engine,
-                rootfs,
-                &mut |spec| {
-                    let mut tail: VecDeque<String> = VecDeque::new();
-                    let code = runtime.run_pod_once(spec, &mut |_, line| {
-                        if tail.len() == 10 {
-                            tail.pop_front();
-                        }
-                        tail.push_back(line.to_owned());
-                        init_log.engine_note(line);
-                    })?;
-                    if code == 0 {
-                        Ok(())
-                    } else {
-                        Err(slipfork_world::Error::PodLaunch {
-                            message: format!(
-                                "`initdb` exited with {code}: {}",
-                                tail.into_iter().collect::<Vec<_>>().join(" | ")
-                            ),
-                        })
-                    }
-                },
-                &mut |waited| {
-                    if last_report.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
-                        return;
-                    }
-                    last_report = Some(Instant::now());
-                    wait_log.engine_note(&format!(
-                        "waiting {:.1}s for another `slipfork up` to finish the golden postgres template",
-                        waited.as_secs_f64()
-                    ));
-                },
+    let owned = launcher.clone_path(&node.id);
+    let source = if owned.exists() {
+        owned.clone()
+    } else {
+        let key = runtime.seeds.get(&node.id).ok_or_else(|| {
+            format!(
+                "no sealed postgres seed for `{}`\nnext: run `slipfork up`",
+                node.id
             )
-            .map_err(|error| runtime.boot_failure(&error))?;
-    }
+        })?;
+        let seed = SnapshotStore::new(&runtime.layout, &runtime.engine).node_dir(key);
+        let sealed = is_subvolume_path(&seed).map_err(|error| seed_probe_failure(&seed, &error))?
+            && runtime
+                .engine
+                .is_sealed(&seed)
+                .map_err(|error| seed_probe_failure(&seed, &error))?;
+        if !sealed {
+            return Err(format!(
+                "the postgres seed `{}` is missing or unsealed\nnext: run `slipfork up`",
+                seed.display()
+            )
+            .into());
+        }
+        seed
+    };
     launcher
-        .clone(&runtime.engine, &template.path(), &node.id)
+        .clone(&runtime.engine, &source, &node.id)
         .map_err(|error| error.to_string())?;
     let spec = launcher
         .spec(&node.id, rootfs, &shm, facts)
@@ -177,6 +156,16 @@ fn stage_postgres(
         service: node.id.clone(),
         databases,
     })
+}
+
+/// The seal probe itself failed, so the seed's state is unknown: fail closed with the cause.
+fn seed_probe_failure(seed: &Path, error: &dyn std::fmt::Display) -> String {
+    let cause = error.to_string();
+    let first = cause.lines().next().unwrap_or_default();
+    format!(
+        "probe the postgres seed `{}`: {first}\nnext: run `slipfork up`",
+        seed.display()
+    )
 }
 
 fn stage_valkey(

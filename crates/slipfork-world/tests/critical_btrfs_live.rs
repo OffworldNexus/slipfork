@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, Error, ForkName, PostgresLauncher, PostgresTemplate, StoreLayout,
+    BtrfsEngine, Dirtiness, Error, ForkName, NodeKey, PostgresLauncher, SnapshotStore, StoreLayout,
     WorldEngine, WorldName, fork_checkouts, is_btrfs_path, is_subvolume_path,
 };
 
@@ -356,35 +356,39 @@ fn btrfs_lifecycle() {
         "fork cleanup must not leak the project snapshot"
     );
 
-    // 7b. Golden postgres-18 template and its flat-sibling PGDATA clone, on real Btrfs. The real
+    // 7b. Postgres-18 seed node and its flat-sibling PGDATA clone, on real Btrfs. The real
     // `initdb` runs in the protected pod suite (`critical_pod_runtime`); here the seal, the
     // `< 1ms` snapshot, the flat sibling layout, and the stale-lock strip are the subject.
     let store = StoreLayout::at(run.join(".slipfork-store"));
-    let template = PostgresTemplate::new(store.clone());
-    fs::create_dir_all(template.root()).expect("create templates/");
+    let seed = NodeKey::seed(
+        "amd64",
+        &NodeKey::from_digest([7; 32]),
+        &["initdb".to_owned()],
+        "postgres:18/initdb/v1",
+    );
+    let template_path = SnapshotStore::new(&store, &engine).node_dir(&seed);
+    fs::create_dir_all(store.snapshots_root()).expect("create snapshots/");
     engine
-        .create_subvolume(&template.path())
-        .expect("create the golden cluster subvolume");
-    fs::create_dir_all(template.path().join("base/1")).expect("seed the cluster tree");
-    fs::write(template.path().join("PG_VERSION"), "18\n").expect("seed PG_VERSION");
-    fs::write(template.path().join("postmaster.pid"), "4242\n").expect("seed a stale lock");
-    engine
-        .seal(&template.path())
-        .expect("seal the golden template");
-    assert!(engine.is_sealed(&template.path()).expect("probe the seal"));
-    let denied = fs::write(template.path().join("intruder"), b"x")
+        .create_subvolume(&template_path)
+        .expect("create the postgres seed subvolume");
+    fs::create_dir_all(template_path.join("base/1")).expect("seed the cluster tree");
+    fs::write(template_path.join("PG_VERSION"), "18\n").expect("seed PG_VERSION");
+    fs::write(template_path.join("postmaster.pid"), "4242\n").expect("seed a stale lock");
+    engine.seal(&template_path).expect("seal the postgres seed");
+    assert!(engine.is_sealed(&template_path).expect("probe the seal"));
+    let denied = fs::write(template_path.join("intruder"), b"x")
         .expect_err("a sealed template must refuse writes");
     assert_eq!(denied.raw_os_error(), Some(libc::EROFS), "{denied:?}");
 
     let launcher = PostgresLauncher::new(store.clone(), world.clone());
     let warm = launcher
-        .clone(&engine, &template.path(), "warm")
+        .clone(&engine, &template_path, "warm")
         .expect("warm the snapshot path");
     engine
         .destroy(&warm.path, Dirtiness::Clean, true)
         .expect("destroy the warm clone");
     let pgdata = launcher
-        .clone(&engine, &template.path(), "boot")
+        .clone(&engine, &template_path, "boot")
         .expect("clone PGDATA for the world");
     let worlds_root = run.join(".slipfork-store/worlds");
     assert_eq!(
@@ -415,7 +419,7 @@ fn btrfs_lifecycle() {
     );
     fs::write(pgdata.path.join("postmaster.pid"), "4242\n").expect("plant a stale lock");
     let reused = launcher
-        .clone(&engine, &template.path(), "boot")
+        .clone(&engine, &template_path, "boot")
         .expect("reuse the existing clone");
     assert_eq!(
         reused.elapsed,
@@ -449,11 +453,11 @@ fn btrfs_lifecycle() {
     engine
         .destroy(&project, Dirtiness::Clean, false)
         .expect("destroy the project subvolume");
-    // The store-global golden template survives every world drop by design; this scratch store
+    // The seed node survives every world drop by design; this scratch store
     // owns it, so the leftover proof must reap it explicitly.
     engine
-        .destroy(&template.path(), Dirtiness::Clean, true)
-        .expect("destroy the sealed golden template");
+        .destroy(&template_path, Dirtiness::Clean, true)
+        .expect("destroy the sealed postgres seed");
     let leftovers = subvolumes_under(&run);
     assert!(leftovers.is_empty(), "leaked subvolumes: {leftovers:?}");
 }

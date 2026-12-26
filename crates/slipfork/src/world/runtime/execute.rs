@@ -157,7 +157,7 @@ impl WorldRuntime {
                 })
             }
             BootKind::Resource => {
-                resources::start_resource(self, &step.subject, log).map_err(StepFailure::plain)
+                resources::start_resource(self, &step.subject).map_err(StepFailure::plain)
             }
             BootKind::Setup | BootKind::Hook => {
                 let detail = self.run_once(step, log).map_err(StepFailure::plain)?;

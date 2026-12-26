@@ -18,7 +18,7 @@ use slipfork_world::{
 };
 
 /// The on-disk heads schema version; an unknown version is stale and fails closed.
-pub(crate) const HEADS_VERSION: u32 = 1;
+pub(crate) const HEADS_VERSION: u32 = 2;
 
 /// One image's sealed rootfs plus the OCI metadata every pod derived from it inherits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +50,8 @@ pub(crate) struct WorldHeads {
     pub(crate) built_at_ms: u64,
     /// Sealed rootfs and runtime facts per image id (and per pulled resource reference).
     pub(crate) images: BTreeMap<String, ImageHead>,
+    /// The sealed `seed` key per Postgres resource id: the `initdb` cluster a world clones (§6.5).
+    pub(crate) seeds: BTreeMap<String, NodeKey>,
 }
 
 impl WorldHeads {
@@ -209,6 +211,7 @@ mod tests {
             world: world.as_str().to_owned(),
             image_inputs,
             built_at_ms: 1,
+            seeds: BTreeMap::new(),
             images: BTreeMap::from([(
                 "web".to_owned(),
                 ImageHead {
@@ -277,7 +280,7 @@ mod tests {
         let error = versioned
             .validate(root.path(), &doc, &world, &plan, &features, root.path())
             .expect_err("an unknown schema version must fail closed");
-        assert!(error.starts_with("image heads have schema v2"), "{error}");
+        assert!(error.starts_with("image heads have schema v3"), "{error}");
         assert!(error.contains("\nnext: "), "one line + next: {error}");
 
         let mut foreign = heads(

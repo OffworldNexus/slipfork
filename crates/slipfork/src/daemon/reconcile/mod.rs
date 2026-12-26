@@ -7,6 +7,7 @@
 mod diagnosis;
 mod image_build;
 pub(super) mod progress;
+mod seed;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use crate::world::features::WorldFeatures;
 use crate::world::{HEADS_VERSION, ImageHead, RunNotes, RunTarget};
 use image_build::ImageBuild;
 use progress::{ImageAttempt, ImageRow};
+use seed::SeedBuild;
 
 /// One world build's inputs: its host, checkout, world id, and the merged plan the CLI latched.
 pub(crate) struct WorldBuild<'a> {
@@ -140,12 +142,25 @@ impl WorldBuild<'_> {
         })?;
             images.insert(reference, pulled_head(pulled, arch));
         }
+        // Each `postgres` seed is planned after the resource pulls it needs, from the pulled rootfs.
+        let seeds = SeedBuild {
+            lab: &lab,
+            host,
+            world,
+            arch,
+            images: &images,
+            resources: &plan.resources,
+            rows,
+            cache: if no_cache { Cache::Cold } else { Cache::Warm },
+        }
+        .seal(emit)?;
         let heads = WorldHeads {
             v: HEADS_VERSION,
             world: world.as_str().to_owned(),
             image_inputs,
             built_at_ms: now_ms(),
             images,
+            seeds,
         };
         heads
             .save(&WorldHeads::path(&host.runtime_dir, world))

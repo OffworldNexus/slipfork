@@ -1,11 +1,10 @@
 //! `RUN` execution through `crun`, one container per Dockerfile instruction.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as StdCommand, Stdio};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::thread;
 
 use crate::dockerfile::{CacheMount, Command as StepCommand, ImageConfig, Owner, RunSpec};
@@ -13,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::identity::{Identity, PROCESS_UMASK};
 pub(crate) use crate::step_log::StepLog;
 use crate::step_log::exit_detail;
+
+mod stream;
+use stream::{Reader, stream_lines};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -150,6 +152,50 @@ impl CrunStepRuntime {
         line: usize,
         log: &mut StepLog<'_>,
     ) -> Result<()> {
+        self.execute(id, rootfs, config, run, cache, &[], line, log)
+    }
+
+    /// Runs `argv` once as `user` in `rootfs` (a writable scratch copy of the image), with the
+    /// writable `data` slot bound at `destination`: the `initdb` seed of `specs/03` §6.2.
+    ///
+    /// The image's own account resolves and maps 1:1 onto the invoking uid, so the cluster `initdb`
+    /// writes is owned by the uid every world pod reads it as.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_seed(
+        &self,
+        id: &str,
+        rootfs: &Path,
+        user: &str,
+        data: &Path,
+        destination: &str,
+        argv: &[String],
+        log: &mut StepLog<'_>,
+    ) -> Result<()> {
+        let config = ImageConfig {
+            user: Some(user.to_owned()),
+            ..ImageConfig::default()
+        };
+        let run = RunSpec {
+            mounts: Vec::new(),
+            command: StepCommand::Exec(argv.to_vec()),
+        };
+        let binds = [(destination.to_owned(), data.to_path_buf())];
+        self.execute(id, rootfs, &config, &run, &[], &binds, 0, log)
+    }
+
+    /// The one `crun` run that `RUN` steps and `initdb` seeds share: identity, bundle, streaming.
+    #[allow(clippy::too_many_arguments)]
+    fn execute(
+        &self,
+        id: &str,
+        rootfs: &Path,
+        config: &ImageConfig,
+        run: &RunSpec,
+        cache: &[(CacheMount, PathBuf)],
+        binds: &[(String, PathBuf)],
+        line: usize,
+        log: &mut StepLog<'_>,
+    ) -> Result<()> {
         self.ensure_crun()?;
         // The one resolver: the service-boot path resolves the sealer-recorded `ImageConfig.user`
         // for the same rootfs through this identical `Identity::resolve` call.
@@ -167,6 +213,10 @@ impl CrunStepRuntime {
             let target = rooted(rootfs, &mount.target);
             fs::create_dir_all(&target).map_err(|source| Error::io("create", &target, source))?;
         }
+        for (destination, _) in binds {
+            let target = rooted(rootfs, destination);
+            fs::create_dir_all(&target).map_err(|source| Error::io("create", &target, source))?;
+        }
         for directory in ["proc", "dev", "etc"] {
             let path = rootfs.join(directory);
             fs::create_dir_all(&path).map_err(|source| Error::io("create", &path, source))?;
@@ -180,6 +230,7 @@ impl CrunStepRuntime {
             config,
             run,
             cache,
+            binds,
         };
         let config_json = spec.oci_spec();
         let config_path = bundle.join("config.json");
@@ -300,6 +351,8 @@ struct StepBundle<'a> {
     run: &'a RunSpec,
     /// Resolved host directories for `RUN --mount=type=cache`.
     cache: &'a [(CacheMount, PathBuf)],
+    /// Writable host directories bound at fixed container paths (a seed's `PGDATA` slot).
+    binds: &'a [(String, PathBuf)],
 }
 
 impl StepBundle<'_> {
@@ -359,6 +412,14 @@ impl StepBundle<'_> {
             }));
         }
 
+        for (destination, host_dir) in self.binds {
+            mounts.push(serde_json::json!({
+                "destination": destination,
+                "type": "bind",
+                "source": host_dir,
+                "options": ["rbind"]
+            }));
+        }
         let identity = self.identity;
         let capabilities = identity.capabilities();
         serde_json::json!({
@@ -409,49 +470,6 @@ impl StepBundle<'_> {
             },
             "annotations": {"slipfork.builder": "native"}
         })
-    }
-}
-
-/// One piped child stream, tagged so both readers feed the same line sink.
-enum Reader {
-    Stdout(std::process::ChildStdout),
-    Stderr(std::process::ChildStderr),
-}
-
-impl Reader {
-    fn stdout(pipe: std::process::ChildStdout) -> Self {
-        Self::Stdout(pipe)
-    }
-
-    fn stderr(pipe: std::process::ChildStderr) -> Self {
-        Self::Stderr(pipe)
-    }
-
-    /// The stream this pipe carries.
-    fn stream(&self) -> Stream {
-        match self {
-            Self::Stdout(_) => Stream::Stdout,
-            Self::Stderr(_) => Stream::Stderr,
-        }
-    }
-}
-
-impl Read for Reader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Self::Stdout(pipe) => pipe.read(buf),
-            Self::Stderr(pipe) => pipe.read(buf),
-        }
-    }
-}
-
-fn stream_lines(reader: Reader, sender: &Sender<(Stream, String)>) {
-    let stream = reader.stream();
-    for line in BufReader::new(reader).lines() {
-        let Ok(line) = line else { break };
-        if sender.send((stream, line)).is_err() {
-            break;
-        }
     }
 }
 
