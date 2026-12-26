@@ -346,24 +346,6 @@ A boot inside a git work tree adds both to the repository's exclude file, so the
 | `?? .slipfork/` or `?? .forks/` in `git status` | The project was not in a git work tree at boot, or the exclude file could not be written (the boot printed a note naming it) | Make the named file writable, then run `slipfork down` and `slipfork up` so the boot writes the lines |
 | `.forks/` still exists after `slipfork drop` | Another fork or entry is still inside it | `slipfork ps` lists what remains; the directory goes once it is empty |
 
-## Remote pairing
-
-`slipfork auth` pairs this machine with a CI endpoint and prints the URL to open. Each refusal
-prints one `error:` line and one `next:` line. The record is `ospp.json` in the state directory:
-`~/.local/state/slipfork/ospp.json` by default, or `$XDG_STATE_HOME/slipfork/ospp.json` when
-`XDG_STATE_HOME` is set.
-
-| Symptom | Cause | Fix |
-| :--- | :--- | :--- |
-| `error: this machine has no OSPP endpoint` | No URL was given and no record is saved | Run `slipfork auth <endpoint-url>` |
-| `error: cannot read the pairing record: <cause>` | The saved `ospp.json` is corrupt, or its mode is not `0600` | Delete it, then run `slipfork auth <endpoint-url>` |
-| `error: this machine is already paired with <URL>` | The saved record names another endpoint | Delete `~/.local/state/slipfork/ospp.json`, then pair the new URL |
-| `error: the pairing window closed before anyone approved it` | Nobody approved the URL within 120 seconds | Run `slipfork auth` again and approve it |
-| `error: endpoint is not a valid ospp-v1 URL` | Not `wss://`, or `ws://` off loopback, or it carries credentials, a query or a fragment | Use `wss://`, or `ws://` on `localhost`, `127.0.0.1` or `::1` |
-
-A server `error` frame prints the lines listed for its code in [OSPP v1 errors](ospp.md#errors).
-The full OSPP v1 wire contract is in [OSPP v1](ospp.md).
-
 ## Where next
 
 * [Under the hood](under-the-hood.md) — daemon, namespace and routing layout.
