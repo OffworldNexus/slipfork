@@ -409,3 +409,69 @@ image app . {
         8000
     );
 }
+
+#[test]
+fn catch_all_rewrite_keeps_a_slash_between_destination_and_remainder() {
+    let table = IngressTable::new(
+        "demo",
+        None,
+        Vec::new(),
+        [IngressRoute::new(
+            80,
+            route(Some("/"), RouteKind::Rewrite("/v1".to_owned())),
+        )],
+    )
+    .expect("the catch-all rewrite is routable");
+    let api = table
+        .resolve("", "/api/users?page=2")
+        .expect("catch-all rewrite");
+    assert_eq!(api.port, 80);
+    assert_eq!(api.target, "/v1/api/users?page=2");
+    assert_eq!(
+        table.resolve("", "/api").expect("bare path").target,
+        "/v1/api"
+    );
+    assert_eq!(
+        table.resolve("", "/").expect("exact matcher").target,
+        "/v1",
+        "a request equal to the matcher forwards the bare destination"
+    );
+}
+
+#[test]
+fn trailing_slash_matchers_cover_their_subtree_and_rewrite_cleanly() {
+    let table = IngressTable::new(
+        "demo",
+        None,
+        Vec::new(),
+        [
+            IngressRoute::new(
+                81,
+                route(Some("/old/"), RouteKind::Rewrite("/v1".to_owned())),
+            ),
+            IngressRoute::new(
+                82,
+                route(Some("/legacy"), RouteKind::Rewrite("/v2/".to_owned())),
+            ),
+        ],
+    )
+    .expect("the table is routable");
+    let old = table
+        .resolve("", "/old/users?page=2")
+        .expect("`/old/` covers its subtree");
+    assert_eq!(old.port, 81);
+    assert_eq!(old.target, "/v1/users?page=2");
+    assert_eq!(
+        table.resolve("", "/old/").expect("exact `/old/`").target,
+        "/v1"
+    );
+    let legacy = table
+        .resolve("", "/legacy/x?y=1")
+        .expect("slashed destination");
+    assert_eq!(legacy.port, 82);
+    assert_eq!(legacy.target, "/v2/x?y=1");
+    assert_eq!(
+        table.resolve("", "/legacy").expect("bare path").target,
+        "/v2"
+    );
+}
