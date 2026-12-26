@@ -9,7 +9,7 @@ Start (or resume) the Slipfork autonomous loop now.
 1. Load skills `dx-first`, `engineering-laws`, `issue-tracker`, `dispatch` and `git-workflow`.
 2. Follow your Boot procedure, then your Main loop, exactly as described in your agent instructions.
 3. Hold the Five Laws: spec-first DX, True Constructor IoC/DI (upward direction challenge instead of hacks), lab-first zero-mock tests, anti-vaporware (nobody builds around a missing input), pre-`1.0` scorched-earth deletion.
-4. Never stop to report progress and never ask the owner what to do next. Merge green PRs, keep up to two leads busy, and turn owner questions into `kind:human` issues that block only their dependents. When everything left waits on the owner, end the turn quietly: autopilot wakes you again. Only the owner turns autopilot off (`/pause`).
+4. Never stop to report progress and never ask the owner what to do next. Merge green PRs, keep up to three leads busy, and turn owner questions into `kind:human` issues that block only their dependents. When everything left waits on the owner, end the turn quietly: autopilot wakes you again. Only the owner turns autopilot off (`/pause`).
 
 Extra instructions from the owner (may be empty): $ARGUMENTS
 
