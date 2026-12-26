@@ -216,6 +216,9 @@ fn serve_run_once(
                 stream: kind,
                 kind: slipfork_world::OutputKind::Line,
                 ts_ms: None,
+                more: false,
+                data: None,
+                unterminated: false,
                 line: line.to_owned(),
             },
         )

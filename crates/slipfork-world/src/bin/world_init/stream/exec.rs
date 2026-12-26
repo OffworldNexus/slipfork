@@ -1,6 +1,5 @@
 //! Interactive `exec`: one `crun exec` child inside a live pod, streaming stdio both ways.
 
-use std::io::{BufRead, BufReader};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -10,14 +9,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use slipfork_world::control::{FrameLines, InitFrame, PROTOCOL_VERSION, Stream};
+use slipfork_world::control::{FrameLines, InitFrame, PROTOCOL_VERSION, Piece, Stream};
 
 use crate::pod::{WorldShared, reap_zombies};
 use crate::shared::wait_child;
 use crate::{Fault, REMEDY_CRUN, REMEDY_PROTOCOL};
 
 use super::lines::{
-    IDLE, TempProcessSpec, peer_closed, pump_input, refuse, refuse_fault, reply, write_output,
+    IDLE, TempProcessSpec, peer_closed, pump_input, pump_pieces, refuse, refuse_fault, reply,
+    write_piece,
 };
 
 /// Runs one command inside a live pod through `crun exec` and streams its stdio.
@@ -98,22 +98,20 @@ pub(crate) fn serve_exec(
         None => None,
     };
 
-    let (sender, receiver) = mpsc::channel::<(Stream, String)>();
+    // Each reader sends bounded pieces, never a whole line: one frame stays far below the client's
+    // 1 MiB cap however long the child's line is.
+    let (sender, receiver) = mpsc::channel::<(Stream, Piece)>();
     let mut readers = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         let sender = sender.clone();
         readers.push(thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let _ = sender.send((Stream::Stdout, line));
-            }
+            pump_pieces(stdout, Stream::Stdout, &sender);
         }));
     }
     if let Some(stderr) = child.stderr.take() {
         let sender = sender.clone();
         readers.push(thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = sender.send((Stream::Stderr, line));
-            }
+            pump_pieces(stderr, Stream::Stderr, &sender);
         }));
     }
     drop(sender);
@@ -121,18 +119,8 @@ pub(crate) fn serve_exec(
     let mut deliver = true;
     loop {
         match receiver.recv_timeout(IDLE) {
-            Ok((kind, line)) => {
-                if write_output(
-                    &mut stream,
-                    &request_id,
-                    &pod,
-                    kind,
-                    slipfork_world::OutputKind::Line,
-                    None,
-                    &line,
-                )
-                .is_err()
-                {
+            Ok((kind, piece)) => {
+                if write_piece(&mut stream, &request_id, &pod, kind, &piece).is_err() {
                     deliver = false;
                     break;
                 }

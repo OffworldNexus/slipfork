@@ -7,12 +7,15 @@
 use std::collections::VecDeque;
 use std::io;
 
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::palette::Verdict;
 use super::table::{Column, Table};
 
 use super::{Entry, ReportRenderer, StreamKind};
+
+mod exec;
 
 /// How one stream lays out its lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,8 @@ enum Layout {
     Replay,
     /// `exec`/`shell`: the child's own bytes, no gutter.
     Verbatim,
+    /// `exec` on a plain pipe: the child's bytes pass through unchanged, each stream to its own.
+    Passthrough,
 }
 
 /// Renders typed daemon events as gutters, instruction rows, or NDJSON.
@@ -43,6 +48,9 @@ pub struct StreamRenderer {
     failed: bool,
     /// `logs --last N` holds rendered chunks here until the daemon marks history caught up.
     ring: TailRing,
+    /// The pod and bytes of an exec line whose `more` pieces have not all arrived, per stream
+    /// (stdout, stderr).
+    open: [(String, Vec<u8>); 2],
 }
 
 /// The bounded ring behind `logs --last`: it keeps the last N rendered lines, terminators and all.
@@ -111,6 +119,7 @@ impl StreamRenderer {
             reason: None,
             failed: false,
             ring: TailRing::default(),
+            open: Default::default(),
         }
     }
 
@@ -130,6 +139,11 @@ impl StreamRenderer {
     #[must_use]
     pub fn verbatim(renderer: ReportRenderer) -> Self {
         Self::blank(renderer, Layout::Verbatim, false)
+    }
+
+    /// `exec` on a plain pipe: the child's bytes, unchanged, to their own stream.
+    pub fn passthrough(renderer: ReportRenderer) -> Self {
+        Self::blank(renderer, Layout::Passthrough, false)
     }
 
     /// `logs --last N`: hold the last N rendered lines back until history is caught up.
@@ -221,6 +235,10 @@ impl StreamRenderer {
             .unwrap_or_default();
         let line = visible(stored, self.renderer.color(), self.json());
         let ts_ms = event.get("ts_ms").and_then(Value::as_u64);
+        // A piece with `more` continues the line before it: no line break follows it. A `data`
+        // piece carries the exact bytes of output that is not UTF-8, base64 encoded.
+        let more = event.get("more").and_then(Value::as_bool).unwrap_or(false);
+        let data = event.get("data").and_then(Value::as_str);
         if kind == "history_end" {
             // The daemon's one marker: everything before it is history, everything after is live.
             self.flush_tail();
@@ -244,6 +262,15 @@ impl StreamRenderer {
         if kind == "note" && self.json() {
             return;
         }
+        // `exec` on a plain pipe passes the child's bytes through; `--json` and verbatim see whole lines.
+        if kind == "line" && self.layout == Layout::Passthrough && !self.json() {
+            self.pass_piece(event, stream, more);
+            return;
+        }
+        if kind == "line" && (self.json() || self.layout == Layout::Verbatim) {
+            self.assemble_line(event, pod, stream, more, ts_ms);
+            return;
+        }
         if self.json() {
             let mut payload = json!({
                 "pod": pod,
@@ -253,6 +280,12 @@ impl StreamRenderer {
             });
             if let Some(ts_ms) = ts_ms {
                 payload["ts_ms"] = json!(ts_ms);
+            }
+            if more {
+                payload["more"] = json!(true);
+            }
+            if let Some(data) = data {
+                payload["data"] = json!(data);
             }
             self.write_json(&payload);
             return;
@@ -318,7 +351,18 @@ impl StreamRenderer {
                 } else {
                     String::new()
                 };
-                self.write(&format!("{stamp}{line}\n"));
+                let end = if more { "" } else { "\n" };
+                match data
+                    .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+                {
+                    Some(bytes) => {
+                        self.write_raw(
+                            "stdout",
+                            &[stamp.as_bytes(), bytes.as_slice(), end.as_bytes()].concat(),
+                        );
+                    }
+                    None => self.write(&format!("{stamp}{line}{end}")),
+                }
             }
             _ => {
                 let stamp = if self.timestamps {
@@ -430,6 +474,7 @@ impl StreamRenderer {
 
     /// Closes the stream: the `--json` exit trailer or the one human verdict line.
     pub fn finish(&mut self, code: i64) {
+        self.flush_open_lines();
         if self.json() {
             // History-first: exactly N held records, then the one exit trailer, never N-1.
             self.flush_tail();
