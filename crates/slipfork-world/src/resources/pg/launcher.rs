@@ -262,7 +262,6 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
-    use crate::resources::pg::PostgresTemplate;
 
     #[test]
     fn stale_locks_and_pg_stat_are_unlinked_but_the_cluster_survives() {
@@ -305,14 +304,5 @@ mod tests {
         assert_eq!(parsed.2, "pg");
         assert!(StoreLayout::parse_world_clone(OsStr::new("demo.pgx.pg")).is_none());
         assert!(StoreLayout::parse_world_clone(OsStr::new("demo.pg.")).is_none());
-        let template = PostgresTemplate::new(layout);
-        assert_eq!(
-            template.path(),
-            Path::new("/mnt/btrfs/.slipfork-store/templates/postgres-18")
-        );
-        assert_eq!(
-            template.stamp(),
-            Path::new("/mnt/btrfs/.slipfork-store/templates/postgres-18/SLIPFORK_TEMPLATE_VERSION")
-        );
     }
 }

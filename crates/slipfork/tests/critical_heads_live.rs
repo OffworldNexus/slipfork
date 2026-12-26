@@ -264,7 +264,7 @@ fn heads_seal_warm_reuse_and_refuse_unsealed_corrupt_or_missing_files() {
         text(&up)
     );
     let sealed_heads = read_heads(&heads);
-    assert_eq!(sealed_heads["v"], 1, "schema version");
+    assert_eq!(sealed_heads["v"], 2, "schema version");
     assert_eq!(sealed_heads["world"], world.as_str(), "world id");
     assert_eq!(
         sealed_heads["images"]["web"]["state"], "built",

@@ -490,9 +490,6 @@ sequenceDiagram
 - The fork's lease names its parent as `origin`; effect keys the parent already applied stay current, so hooks print `up to date`.
 - A `world_epoch` mismatch between lease and PG stamp re-runs every effect, exactly as today.
 
-!!! warning "Not shipped yet"
-    The `0.2.0` binary still seals `<store>/templates/postgres-<tag>` through `PostgresTemplate` and writes an empty `seeds` list. One change adds the seed node and deletes that path.
-
 !!! info "Why the cluster is a graph node"
     A cloud dump needs a parent to clone, a slot to abandon on a truncated stream, and a lease that `gc` honours. `SnapshotStore` already provides all three, so the `initdb` cluster and the dump share it instead of keeping a second staging, lock and seal path beside it.
 
@@ -505,7 +502,7 @@ sequenceDiagram
 | Digest-named sealed rootfs directories | `SnapshotStore` `<store>/snapshots/<key>/` nodes; `OciPuller` keeps blobs and `images/refs.json`, unpacks into a snapshot slot, and TTL-sweeps `.partial-*` staging under `<images>/oci`. |
 | `ImageCache` + `images/{flight,pull,log,record}.rs` | Deleted; singleflight moves into `SnapshotStore`, run notes and build logs into `Reconciler`. |
 | World currentness (`up` Idle) vs conditional hook skip | `Lease` (`.slipfork-lease.json`, written by `__daemon`) owns `head` currentness and `gc` image pinning; `WorldStampStore` (`.slipfork-world-stamp.json`) + `.slipfork-pg-stamp.json` + `StampStore` (`.slipfork/setup-*.stamp`, `StepStamp`, `step_digest`, `BootGraph::with_gated`) gate `0ms` `@<tool>` and hook skips when `world_epoch` pairs match. |
-| `PostgresTemplate`, `InitLock`, `<store>/templates/` | The `initdb` `seed` node of `SnapshotStore`, built by `__daemon`. `PgSeed` keeps the canonical `initdb` argv and `template_version` (`<image>/initdb/v1`), so a declared `version` or a moved image digest gets its own seed. Planned, see the note in §6.5. |
+| `PostgresTemplate`, `InitLock`, `<store>/templates/` | The `initdb` `seed` node of `SnapshotStore`, built by `__daemon`. `PgSeed` keeps the canonical `initdb` argv and `template_version` (`<image>/initdb/v1`), so a declared `version` or a moved image digest gets its own seed. |
 | `up_plan` `fingerprint`, `Fingerprint`, registry fingerprints, `inputs_predate`, `services_bundled` | Deleted; `up_plan` compares the planned world `head` with `lease.head`. |
 | `BtrfsEngine`, `StoreLayout` | Unchanged primitives; `StoreLayout` owns `snapshots_root()` and the `worlds/` layout. |
 

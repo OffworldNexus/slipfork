@@ -18,9 +18,8 @@ use std::time::{Duration, Instant};
 use slipfork_image::{Architecture, ImageLayout, ImageReference, OciPuller, RegistryCredentials};
 use slipfork_world::{
     Bind, BindSource, BtrfsEngine, Dirtiness, ImageFacts, OutputKind, PodEnv, PodHost, PodSpec,
-    PostgresLauncher, PostgresTemplate, ResourceKind, StoreLayout, Stream, TemplateState,
-    ValkeyLauncher, WorldEngine, WorldHost, WorldName, WorldSupervisor, WorldTools, is_btrfs_path,
-    is_subvolume_path, write_bundle,
+    PostgresLauncher, ResourceKind, StoreLayout, Stream, ValkeyLauncher, WorldEngine, WorldHost,
+    WorldName, WorldSupervisor, WorldTools, is_btrfs_path, is_subvolume_path, write_bundle,
 };
 
 const SECRET: &str = "slipfork-probe-secret-9d3f1c";
@@ -788,68 +787,140 @@ fn world_pod_lifecycle() {
         "a restart must append a `restarted` divider to the same log"
     );
 
-    // 1d. Golden `postgres:18` template: the real `initdb` runs once inside world a as a
-    // run-once crun pod, then the cluster is sealed `BTRFS_SUBVOL_RDONLY` and version-stamped.
     let layout = engine.layout().clone();
-    let template = PostgresTemplate::new(layout.clone());
-    let mut initdb_output: Vec<String> = Vec::new();
-    let created = template
-        .ensure(
-            &engine,
-            &images.pg,
-            &mut |spec| {
-                let code = supervisor_a
-                    .run_once(spec, &mut |_, line| initdb_output.push(line.to_owned()))?;
-                if code == 0 {
-                    Ok(())
-                } else {
-                    Err(slipfork_world::Error::PodLaunch {
-                        message: format!("initdb exited {code}: {initdb_output:?}"),
-                    })
-                }
-            },
-            &mut |_| {},
+    // 1d. Postgres-18 seed node: the real `initdb` runs once in a one-shot `crun` container through
+    // the daemon's seed path (`slipfork-image`), then the cluster is sealed `BTRFS_SUBVOL_RDONLY`.
+    // A failing `initdb` must leave no sealed node behind and must stream its output live.
+    let snapshots = slipfork_world::SnapshotStore::new(&layout, &engine);
+    let seed_argv = slipfork_world::PgSeed::spec(&images.pg, "postgres:18")
+        .expect("the postgres:18 rootfs ships initdb")
+        .argv()
+        .to_vec();
+    let seed_key = slipfork_world::NodeKey::seed(
+        "amd64",
+        &slipfork_world::NodeKey::from_digest([0x18; 32]),
+        &seed_argv,
+        &slipfork_world::PgSeed::template_version("postgres:18"),
+    );
+    let scratch_root = run.join(".slipfork-store/build");
+    fs::create_dir_all(&scratch_root).expect("create the seed build root");
+    let (uid, gid) = {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(&run).expect("stat the run root");
+        (meta.uid(), meta.gid())
+    };
+    let runtime = slipfork_image::CrunStepRuntime::new(slipfork_image::StepHost::new(
+        crun.clone(),
+        "/etc/resolv.conf",
+        scratch_root,
+        uid,
+        gid,
+    ));
+    let streamed = std::cell::RefCell::new(Vec::<String>::new());
+    let runs = std::cell::Cell::new(0usize);
+    let seed = |key: slipfork_world::NodeKey, argv: &[String]| {
+        let graph = slipfork_world::BuildGraph::new(
+            key,
+            vec![slipfork_world::Node {
+                key,
+                kind: slipfork_world::NodeKind::Seed,
+                parents: Vec::new(),
+                canon: "seed".to_owned(),
+                line: 0,
+            }],
         )
-        .unwrap_or_else(|error| {
-            fail_closed(&format!(
-                "could not build the golden postgres-18 template: {error}\nnext: boot from a postgres:18 rootfs (it must contain `initdb`)"
-            ))
-        });
-    assert_eq!(
-        created,
-        TemplateState::Created,
-        "the first boot must run the one `initdb`"
+        .expect("a seed is a one-node graph");
+        snapshots.reconcile_serial(
+            &graph,
+            slipfork_world::Cache::Warm,
+            0,
+            |_, _| {},
+            |_, slot, _| {
+                runs.set(runs.get() + 1);
+                let scratch = slot.with_file_name(format!(".tmp-rootfs-{}", key.as_hex()));
+                engine.clone_subvolume(&images.pg, &scratch)?;
+                let outcome = {
+                    let mut events = |event: slipfork_image::BuildEvent<'_>| {
+                        if let slipfork_image::BuildEvent::Line { text, .. } = event {
+                            streamed.borrow_mut().push(text.to_owned());
+                        }
+                    };
+                    let mut log = slipfork_image::StepLog::with_events(&mut events);
+                    runtime.run_seed(
+                        "pod-seed",
+                        &scratch,
+                        "postgres",
+                        slot,
+                        slipfork_world::PGDATA,
+                        argv,
+                        &mut log,
+                    )
+                };
+                let _ = engine.destroy(&scratch, slipfork_world::Dirtiness::Clean, true);
+                outcome.map_err(|error| {
+                    slipfork_world::SnapshotError::Materialize(error.to_string())
+                })?;
+                slipfork_world::PgSeed::finish(slot)?;
+                Ok(slipfork_world::Facts::Null)
+            },
+        )
+    };
+    let failing = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "echo seed-line; exit 3".to_owned(),
+    ];
+    let failing_key = slipfork_world::NodeKey::seed(
+        "amd64",
+        &slipfork_world::NodeKey::from_digest([0x18; 32]),
+        &failing,
+        &slipfork_world::PgSeed::template_version("postgres:18"),
     );
     assert!(
-        engine
-            .is_sealed(&template.path())
-            .expect("probe the golden template"),
-        "the golden template must be sealed with BTRFS_SUBVOL_RDONLY"
+        seed(failing_key, &failing).is_err(),
+        "a failing initdb must fail its seed"
     );
-    let denied = fs::write(template.path().join("intruder"), b"x")
-        .expect_err("a sealed template must refuse writes");
+    assert!(
+        !snapshots.node_dir(&failing_key).exists(),
+        "a failed initdb must leave no sealed node behind"
+    );
+    assert!(
+        streamed.borrow().iter().any(|line| line == "seed-line"),
+        "the seed's output must stream live: {:?}",
+        streamed.borrow()
+    );
+    let created = seed(seed_key, &seed_argv).unwrap_or_else(|error| {
+        fail_closed(&format!(
+            "could not build the postgres-18 seed: {error}\nnext: boot from a postgres:18 rootfs (it must contain `initdb`)"
+        ))
+    });
+    assert_eq!(created.built, 1, "the first boot must run the one `initdb`");
+    let seed_path = snapshots.node_dir(&seed_key);
+    assert!(
+        engine
+            .is_sealed(&seed_path)
+            .expect("probe the postgres seed"),
+        "the postgres seed must be sealed with BTRFS_SUBVOL_RDONLY"
+    );
+    let denied =
+        fs::write(seed_path.join("intruder"), b"x").expect_err("a sealed seed must refuse writes");
     assert_eq!(denied.raw_os_error(), Some(libc::EROFS), "{denied:?}");
-    let cached = template
-        .ensure(
-            &engine,
-            &images.pg,
-            &mut |_| panic!("initdb must never run twice"),
-            &mut |_| {},
-        )
-        .expect("a sealed, version-stamped template is cached");
-    assert_eq!(cached, TemplateState::Cached);
+    let before = runs.get();
+    let cached = seed(seed_key, &seed_argv).expect("a sealed, keyed seed is reused");
+    assert_eq!(cached.reused, 1, "a sealed seed is reused, not rebuilt");
+    assert_eq!(runs.get(), before, "initdb must never run twice");
 
     // 1e. `< 1ms` per-world PGDATA clone: a flat sibling beside the world, stale locks stripped.
     let pg_a = PostgresLauncher::new(layout.clone(), world_a.name.clone());
     let pg_b = PostgresLauncher::new(layout.clone(), world_b.name.clone());
     let warm = pg_a
-        .clone(&engine, &template.path(), "m339pgwarm")
+        .clone(&engine, &seed_path, "m339pgwarm")
         .expect("warm the snapshot path");
     engine
         .destroy(&warm.path, Dirtiness::Clean, true)
         .expect("destroy the warm clone");
     let pgdata = pg_a
-        .clone(&engine, &template.path(), "m339pg")
+        .clone(&engine, &seed_path, "m339pg")
         .expect("clone PGDATA for world a");
     assert_eq!(
         pgdata.path,
@@ -870,7 +941,7 @@ fn world_pod_lifecycle() {
     );
     fs::write(pgdata.path.join("postmaster.pid"), b"4242\n").expect("plant a stale lock");
     let reused = pg_a
-        .clone(&engine, &template.path(), "m339pg")
+        .clone(&engine, &seed_path, "m339pg")
         .expect("reuse the clone");
     assert_eq!(
         reused.elapsed,
@@ -882,7 +953,7 @@ fn world_pod_lifecycle() {
         "a reused PGDATA must never inherit postmaster.pid"
     );
     let pgdata_b = pg_b
-        .clone(&engine, &template.path(), "m339pg")
+        .clone(&engine, &seed_path, "m339pg")
         .expect("clone PGDATA for world b");
     assert_ne!(
         pgdata.path, pgdata_b.path,
@@ -1278,8 +1349,8 @@ fn world_pod_lifecycle() {
             .expect("destroy the per-world PGDATA clone");
     }
     engine
-        .destroy(&template.path(), slipfork_world::Dirtiness::Clean, true)
-        .expect("destroy the sealed golden template");
+        .destroy(&seed_path, slipfork_world::Dirtiness::Clean, true)
+        .expect("destroy the sealed postgres seed");
     for clone in &images.clones {
         engine
             .destroy(clone, slipfork_world::Dirtiness::Clean, false)

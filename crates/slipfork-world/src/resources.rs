@@ -10,8 +10,8 @@ use slipfork_forkfile::{POSTGRES_PORT, VALKEY_PORT};
 
 pub use cache::ValkeyLauncher;
 pub use pg::{
-    DatabaseBootstrap, DatabaseFault, DatabaseName, PgSeed, PostgresClone, PostgresLauncher,
-    PostgresTemplate, SeedSpec, TemplateState,
+    DatabaseBootstrap, DatabaseFault, DatabaseName, PGDATA, PgSeed, PostgresClone,
+    PostgresLauncher, SeedSpec,
 };
 pub use s3::{S3Bucket, S3Credentials, S3Server};
 

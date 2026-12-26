@@ -101,9 +101,8 @@ pub use pod_log::{CHUNK, DIVIDER_CLOSE, DIVIDER_OPEN, LogKind, LogLine, LogReade
 pub use port::{Dirtiness, ForkPaths, WorldEngine};
 pub use reap::{kill_group, reap_world_tree};
 pub use resources::{
-    DatabaseBootstrap, DatabaseFault, DatabaseName, ImageFacts, PgSeed, PostgresClone,
-    PostgresLauncher, PostgresTemplate, ResourceKind, S3Bucket, S3Credentials, S3Server, SeedSpec,
-    TemplateState, ValkeyLauncher,
+    DatabaseBootstrap, DatabaseFault, DatabaseName, ImageFacts, PGDATA, PgSeed, PostgresClone,
+    PostgresLauncher, ResourceKind, S3Bucket, S3Credentials, S3Server, SeedSpec, ValkeyLauncher,
 };
 pub use runtime_dir::RuntimePods;
 pub use snapshot::{
