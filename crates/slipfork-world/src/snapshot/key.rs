@@ -206,7 +206,10 @@ impl NodeKey {
         )
     }
 
-    /// A `seed` node over the `postgres` image it `initdb`s from.
+    /// A `seed` node: the `initdb` cluster of one `postgres` image (`specs/03` §6.1).
+    ///
+    /// The image is an input, never a parent: a slot clones its first sealed parent, and a `PGDATA`
+    /// slot must never start as a clone of the image rootfs.
     #[must_use]
     pub fn seed(
         arch: &str,
@@ -217,9 +220,10 @@ impl NodeKey {
         Self::derive(
             NodeKind::Seed,
             arch,
-            &[*image],
+            &[],
             "seed",
             &[
+                ("image".to_owned(), image.as_hex()),
                 ("initdb".to_owned(), initdb_argv.join(" ")),
                 ("template_version".to_owned(), template_version.to_owned()),
             ],

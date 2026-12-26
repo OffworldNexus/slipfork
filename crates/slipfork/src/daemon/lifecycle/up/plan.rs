@@ -240,6 +240,7 @@ mod tests {
             world: world.as_str().to_owned(),
             image_inputs: BTreeMap::new(),
             built_at_ms: 0,
+            seeds: BTreeMap::new(),
             images: BTreeMap::from([(
                 "app".to_owned(),
                 ImageHead {
@@ -286,6 +287,7 @@ mod tests {
             world: world.as_str().to_owned(),
             image_inputs: BTreeMap::new(),
             built_at_ms: 0,
+            seeds: BTreeMap::new(),
             images: BTreeMap::from([(
                 "app".to_owned(),
                 ImageHead {
