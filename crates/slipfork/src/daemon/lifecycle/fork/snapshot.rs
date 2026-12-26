@@ -32,6 +32,11 @@ pub(in crate::daemon) struct PreparedFork {
     /// Pre-fork preparation time (branch/slug resolution). No SQL runs here.
     pub(in crate::daemon) preflight_ms: u64,
     pub(in crate::daemon) started: Instant,
+    /// Owner notices for stderr (`--as` identities that own nothing, skipped lines), printed by the
+    /// client once the fork is up.
+    pub(in crate::daemon) notices: Vec<String>,
+    /// The `--as` identities the fork freezes, normalized; `fork --json` reports them.
+    pub(in crate::daemon) identities: Vec<String>,
 }
 
 impl Core {
@@ -126,6 +131,8 @@ impl Core {
             snapshot_ms,
             preflight_ms,
             started,
+            notices: Vec::new(),
+            identities: Vec::new(),
         })
     }
 }

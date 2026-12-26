@@ -11,10 +11,12 @@
 mod drop;
 pub(in crate::daemon::lifecycle) mod failure;
 mod features;
+mod owners;
 mod snapshot;
 mod target;
 
 use self::features::FEATURE_REBUILD_ROW;
+use self::owners::OwnersPlan;
 pub(in crate::daemon) use snapshot::PreparedFork;
 pub(in crate::daemon) use target::ForkTarget;
 
@@ -45,6 +47,8 @@ impl Core {
     ) -> Result<(BootSession, PreparedFork), Failure> {
         // Registration is not work: repair the parent chain before the first snapshot or row.
         self.ensure_chain(&target.project, None)?;
+        // `--as` is validated and the parent's rules read before anything is snapshotted.
+        let plan = OwnersPlan::read(self.vcs.as_ref(), &target.project, &target.identities)?;
         if !self.worlds.contains_key(&key_of(&target.project)) {
             return Err(Failure::new(
                 "no-world",
@@ -75,7 +79,18 @@ impl Core {
         let request = target.features.clone();
         // The fork boots under the invoking environment its own request carried, never the daemon's.
         let env = target.env.clone();
-        let prepared = self.snapshot(target, raw_name, fork, preflight_ms, &rows, emit)?;
+        let mut prepared = self.snapshot(target, raw_name, fork, preflight_ms, &rows, emit)?;
+        prepared.notices = plan.notices.clone();
+        // The owner record is frozen from the snapshot as it stands, before any feature edit writes
+        // into the fork checkout: an owned file the features change is not grandfathered.
+        let record = match plan.record(self.vcs.as_ref(), &prepared.project) {
+            Ok(record) => record,
+            Err(failure) => {
+                self.discard_fork(&prepared);
+                return Err(failure);
+            }
+        };
+        prepared.identities = record.identities.clone();
         if let Some(request) = request {
             if let Err(failure) = Self::apply_features(&prepared.project, request) {
                 self.discard_fork(&prepared);
@@ -158,14 +173,17 @@ impl Core {
             .find(|row| row.world_name == prepared.parent_world.as_str())
             .map(|row| row.id)
             .unwrap_or(parent_row.id);
-        let fork_row = match self.ledger.begin_fork(slipfork_world::ForkRequest {
-            root_id,
-            parent_id,
-            name: prepared.fork_name.clone(),
-            runtime_dir: self.host.runtime_dir.clone(),
-            branch: raw_name.to_owned(),
-            now_ms: crate::daemon::now_ms(),
-        }) {
+        let fork_row = match self.ledger.begin_fork_with_owners(
+            slipfork_world::ForkRequest {
+                root_id,
+                parent_id,
+                name: prepared.fork_name.clone(),
+                runtime_dir: self.host.runtime_dir.clone(),
+                branch: raw_name.to_owned(),
+                now_ms: crate::daemon::now_ms(),
+            },
+            record,
+        ) {
             Ok(row) => row,
             Err(error) => {
                 self.discard_fork(&prepared);

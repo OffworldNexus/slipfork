@@ -96,6 +96,8 @@ pub struct ForkArgs {
     pub no_default_features: bool,
     /// `-v`: add the grey (`meta`) `runtime:` plumbing row between a boot verdict and its `next:`.
     pub verbose: bool,
+    /// Identities given with `--as`, in the order typed; the daemon validates and freezes them.
+    pub identities: Vec<String>,
 }
 
 /// Parsed `slipfork gc [--dry-run]` arguments.

@@ -13,7 +13,7 @@ use sea_orm::{
 use sea_orm_migration::seaql_migrations;
 use slipfork_world::ledger::entity::worlds;
 use slipfork_world::ledger::{
-    ChainEntry, ForkLedger, ForkRequest, ForkRow, LiveFork, RootRequest, StatePaths,
+    ChainEntry, ForkLedger, ForkRequest, ForkRow, LiveFork, OwnersRecord, RootRequest, StatePaths,
 };
 use slipfork_world::{ForkName, LedgerError, ProjectScope, StoreLayout, WorldName, WorldState};
 use tempfile::TempDir;
@@ -117,7 +117,7 @@ fn writer_lock_schema_and_absent_reader() {
     for suffix in ["db-wal", "db-shm"] {
         assert!(db.with_extension(suffix).exists(), "{suffix} exists");
     }
-    assert_eq!(ledger.applied_versions().expect("versions").len(), 1);
+    assert_eq!(ledger.applied_versions().expect("versions").len(), 2);
     let reader = ForkLedger::open_reader(state.state_dir.clone()).expect("reader");
     assert_eq!(reader.list().expect("rows").worlds.len(), 1);
     assert!(matches!(
@@ -134,7 +134,7 @@ fn writer_lock_schema_and_absent_reader() {
         1,
         "rows survive"
     );
-    assert_eq!(reopened.applied_versions().expect("versions").len(), 1);
+    assert_eq!(reopened.applied_versions().expect("versions").len(), 2);
     drop(reopened);
     let empty_dir = lab();
     let empty = ForkLedger::open_reader(empty_dir.path().to_path_buf()).expect("empty reader");
@@ -176,7 +176,7 @@ fn migration_gate_refuses_pending_and_newer() {
         1,
         "row survives"
     );
-    assert_eq!(reopened.applied_versions().expect("versions").len(), 1);
+    assert_eq!(reopened.applied_versions().expect("versions").len(), 2);
     drop(reopened);
     rt.block_on(async {
         let conn = open_dev(&state).await;
@@ -844,4 +844,123 @@ fn runs_and_drops_inside_a_tokio_context() {
         assert!(reader.list().expect("list").is_empty());
         drop(reader);
     });
+}
+
+fn frozen_record() -> OwnersRecord {
+    OwnersRecord {
+        path: Some(".github/CODEOWNERS".to_owned()),
+        text: Some("* @acme/core\n".to_owned()),
+        identities: vec!["@acme/core".to_owned()],
+        baseline: None,
+    }
+}
+
+/// A fork row written before the owner columns existed reads back an empty owner record, and the
+/// migration that adds those columns on the next open leaves the family's rows intact.
+#[test]
+fn a_fork_row_from_before_the_owner_columns_reads_back_empty() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let root = ledger
+        .register_root(root_request("test1", dir.path()))
+        .expect("root");
+    begin(&ledger, root.id, "feat", root.id);
+    drop(ledger);
+    let rt = runtime();
+    rt.block_on(async {
+        let conn = open_dev(&state).await;
+        for column in [
+            "identities",
+            "owners_path",
+            "owners_text",
+            "owners_baseline",
+        ] {
+            conn.execute_unprepared(&format!("ALTER TABLE forks DROP COLUMN {column}"))
+                .await
+                .expect("drop the owner column");
+        }
+        seaql_migrations::Entity::delete_many()
+            .filter(seaql_migrations::Column::Version.starts_with("m0002"))
+            .exec(&conn)
+            .await
+            .expect("forget the owner migration");
+        conn.close().await.expect("close");
+    });
+    let reopened = writer(&state);
+    assert_eq!(reopened.applied_versions().expect("versions").len(), 2);
+    assert_eq!(
+        reopened.list().expect("rows").worlds.len(),
+        2,
+        "rows survive"
+    );
+    let owners = reopened.fork_owners().expect("owner records");
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    assert!(owners[0].identities.is_empty(), "{:?}", owners[0]);
+    assert!(
+        owners[0].path.is_none() && owners[0].text.is_none() && owners[0].baseline.is_none(),
+        "{:?}",
+        owners[0]
+    );
+}
+
+/// Running the owner migration again over columns that are already present changes nothing: the
+/// stored record survives the second pass.
+#[test]
+fn a_rerun_of_the_owner_migration_over_present_columns_keeps_the_record() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let root = ledger
+        .register_root(root_request("test1", dir.path()))
+        .expect("root");
+    ledger
+        .begin_fork_with_owners(request(root.id, "feat", root.id), frozen_record())
+        .expect("fork with an owner record");
+    drop(ledger);
+    let rt = runtime();
+    rt.block_on(async {
+        let conn = open_dev(&state).await;
+        seaql_migrations::Entity::delete_many()
+            .filter(seaql_migrations::Column::Version.starts_with("m0002"))
+            .exec(&conn)
+            .await
+            .expect("forget the owner migration");
+        conn.close().await.expect("close");
+    });
+    let reopened = writer(&state);
+    assert_eq!(reopened.applied_versions().expect("versions").len(), 2);
+    let owners = reopened.fork_owners().expect("owner records");
+    assert_eq!(owners[0].identities, vec!["@acme/core".to_owned()]);
+    assert_eq!(owners[0].path.as_deref(), Some(".github/CODEOWNERS"));
+    assert_eq!(owners[0].text.as_deref(), Some("* @acme/core\n"));
+}
+
+/// A stored identity list that is not JSON fails closed as an invalid ledger, never as "no
+/// identities".
+#[test]
+fn a_malformed_stored_identity_list_fails_closed() {
+    let dir = lab();
+    let state = paths(dir.path());
+    let ledger = writer(&state);
+    let root = ledger
+        .register_root(root_request("test1", dir.path()))
+        .expect("root");
+    begin(&ledger, root.id, "feat", root.id);
+    drop(ledger);
+    let rt = runtime();
+    rt.block_on(async {
+        let conn = open_dev(&state).await;
+        conn.execute_unprepared("UPDATE forks SET identities = 'not json'")
+            .await
+            .expect("corrupt the identity column");
+        conn.close().await.expect("close");
+    });
+    let ledger = writer(&state);
+    let error = ledger.fork_owners().expect_err("a malformed identity list");
+    assert!(matches!(error, LedgerError::Invalid { .. }), "{error}");
+    assert!(
+        error.to_string().contains("next: report this as a bug"),
+        "{error}"
+    );
 }

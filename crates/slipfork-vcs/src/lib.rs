@@ -13,10 +13,14 @@ use std::process::{Command, Output};
 
 mod exclude;
 mod keep;
+mod owners;
 mod private_git;
+mod state;
 
 pub use exclude::GitExclude;
 pub use keep::{ForkOnly, OnlyHolder};
+pub use owners::{CodeOwners, OwnerPattern, is_identity, normalize_identity};
+pub use state::{ChangedPath, WorkState};
 
 /// Whether a checkout carries uncommitted or untracked work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +172,14 @@ pub trait VcsWorkspace: Send + Sync {
         parent: &Path,
         name: &str,
     ) -> Result<ForkOnly, VcsError>;
+
+    /// The top of `project`'s git work tree, or `project` itself outside a repository. Cheap: it
+    /// reads no status, so it is safe on a parent checkout of any size.
+    fn work_root(&self, project: &Path) -> Result<PathBuf, VcsError>;
+
+    /// The work-tree state of `project`: its root, its HEAD commit, and every changed path with its
+    /// blob id. A checkout with no `.git` of its own reports no HEAD and no changes.
+    fn work_state(&self, project: &Path) -> Result<WorkState, VcsError>;
 }
 
 /// The `git` adapter behind [`VcsWorkspace`].
@@ -286,5 +298,13 @@ impl VcsWorkspace for GitWorkspace {
         name: &str,
     ) -> Result<ForkOnly, VcsError> {
         GitWorkspace::fork_only_commits(self, fork, parent, name)
+    }
+
+    fn work_root(&self, project: &Path) -> Result<PathBuf, VcsError> {
+        GitWorkspace::work_root(self, project)
+    }
+
+    fn work_state(&self, project: &Path) -> Result<WorkState, VcsError> {
+        GitWorkspace::work_state(self, project)
     }
 }

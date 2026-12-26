@@ -60,6 +60,8 @@ pub(crate) struct ForkInsert {
     pub name: String,
     pub branch: String,
     pub created_at_ms: i64,
+    /// The owner record frozen with the fork's row, in the same transaction.
+    pub owners: super::OwnersRecord,
 }
 
 /// One `state.db` handle: the runtime, the pool, and the daemon's lock descriptor.
@@ -291,6 +293,8 @@ impl StateDb {
         fork: ForkInsert,
     ) -> LedgerResult<forks::Model> {
         let conn = self.writer_conn()?;
+        // The owner columns are encoded before the fork's fields move into the row.
+        let (identities, baseline) = super::owners::encode(&fork.name, &fork.owners)?;
         self.run(async {
             let tx = conn.begin().await.map_err(LedgerError::db)?;
             let world = world.insert(&tx).await.map_err(unique_or_db)?;
@@ -301,6 +305,10 @@ impl StateDb {
                 name: ActiveValue::Set(fork.name),
                 branch: ActiveValue::Set(fork.branch),
                 created_at_ms: ActiveValue::Set(fork.created_at_ms),
+                identities: ActiveValue::Set(identities),
+                owners_path: ActiveValue::Set(fork.owners.path),
+                owners_text: ActiveValue::Set(fork.owners.text),
+                owners_baseline: ActiveValue::Set(baseline),
             }
             .insert(&tx)
             .await
@@ -437,6 +445,10 @@ impl StateDb {
                                 name: ActiveValue::Set(name),
                                 branch: ActiveValue::Set(String::new()),
                                 created_at_ms: ActiveValue::Set(now_ms),
+                                identities: ActiveValue::Set("[]".to_owned()),
+                                owners_path: ActiveValue::Set(None),
+                                owners_text: ActiveValue::Set(None),
+                                owners_baseline: ActiveValue::Set(None),
                             }
                             .insert(&tx)
                             .await

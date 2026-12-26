@@ -99,12 +99,17 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             json,
             verbose,
         }),
-        Command::Fork { name, features } => session.fork(&ForkArgs {
+        Command::Fork {
+            name,
+            features,
+            identities,
+        } => session.fork(&ForkArgs {
             name,
             json,
             features: features.features,
             no_default_features: features.no_default_features,
             verbose,
+            identities,
         }),
         Command::Drop { name, force } => session.drop(&DropArgs { name, force, json }),
         Command::Gc { dry_run } => session.gc(&GcArgs { dry_run, json }),
