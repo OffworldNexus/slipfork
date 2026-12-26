@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 from typing import TextIO
+from do_vm.budget import DEFAULT_BUDGET_DIR, DEFAULT_BUDGET_MINUTES, VmBudget
 from do_vm.config import (
     DEFAULT_REGION,
     DEFAULT_SIZE,
@@ -19,7 +20,7 @@ from do_vm.doctl import Doctl
 from do_vm.down import cmd_down
 from do_vm.gate import DEFAULT_GATE_LOCK, DEFAULT_WAIT_SECONDS, KernelView, VmGate
 from do_vm.identity import default_identity_path
-from do_vm.proc import repo_root
+from do_vm.proc import repo_root, run_process
 from do_vm.reap import REAP_DESCRIPTION, cmd_reap, non_negative_int
 from do_vm.reap_script import DEFAULT_MAX_ENTRIES, DEFAULT_OLDER_THAN_HOURS
 from do_vm.run_synced import RUN_SYNCED_DESCRIPTION, checked_command, cmd_run_synced
@@ -32,6 +33,8 @@ from do_vm.up import cmd_up
 GATE_LOCK_ENV = "SLIPFORK_VM_GATE_LOCK"
 GATE_HELD_ENV = "SLIPFORK_VM_GATE_HELD"
 GATE_TIMEOUT_ENV = "SLIPFORK_VM_GATE_TIMEOUT"
+BUDGET_DIR_ENV = "SLIPFORK_VM_BUDGET_DIR"
+BUDGET_MINUTES_ENV = "SLIPFORK_VM_BUDGET_MINUTES"
 
 
 def _add_identity(
@@ -305,6 +308,25 @@ def gate_from_environment(*, command: str, stream: TextIO) -> VmGate:
     )
 
 
+def budget_from_environment(root: Path) -> VmBudget:
+    """The composition root's VM budget: the branch, the ledger directory and the granted minutes."""
+    env = os.environ
+    minutes = env.get(BUDGET_MINUTES_ENV, "").strip() or str(DEFAULT_BUDGET_MINUTES)
+    if not minutes.isdigit():
+        raise HarnessError(
+            f"{BUDGET_MINUTES_ENV} must be a whole number of minutes, got {minutes!r}\n"
+            f"next: unset it for the default of {DEFAULT_BUDGET_MINUTES}"
+        )
+    branch = run_process(
+        ["git", "-C", str(root), "rev-parse", "--abbrev-ref", "HEAD"], check=False
+    )
+    return VmBudget(
+        directory=Path(env.get(BUDGET_DIR_ENV, "").strip() or DEFAULT_BUDGET_DIR),
+        branch=branch.stdout.strip() or "HEAD",
+        minutes=int(minutes),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     home = Path.home()
     parser = build_parser(home)
@@ -325,7 +347,9 @@ def main(argv: list[str] | None = None) -> int:
         gate = gate_from_environment(
             command=f"do_vm.py {args.command}", stream=sys.stderr
         )
-        with gate.hold():
+        budget = budget_from_environment(args.root)
+        budget.check(args.command)
+        with gate.hold(), budget.charge(args.command):
             return int(args.handler(args))
     except ProvisioningError as error:
         print(f"error: {error}", file=sys.stderr)

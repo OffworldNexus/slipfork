@@ -10,7 +10,7 @@ name: Packages
 #   push: tags: ['v*']        stable   (annotated tag, Cargo.toml version match)
 #   schedule (37 3 * * *)     nightly  (develop; per-ecosystem nightly stamps)
 #   workflow_dispatch         rehearsal by default; `rehearsal: false` publishes
-#   pull_request: develop     full build + install + staging rehearsal, no upload
+#   pull_request: develop     the same rehearsal, no upload, when packaging inputs change
 #
 # `scripts/release_stamp.py` is the only copy of the stamp grammar; the Makefile
 # evals its `env` output and hands each builder its own field.
@@ -29,8 +29,19 @@ on:
           offworld-dist. Uncheck to publish this ref's packages.
         type: boolean
         default: true
+  # A pull request rehearses the packages only when it can change them; the nightly covers the rest.
   pull_request:
     branches: [develop]
+    paths:
+      - "packaging/**"
+      - "scripts/**"
+      - "docs/install.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/*/Cargo.toml"
+      - "crates/*/build.rs"
+      - "Makefile"
+      - ".github/workflows/packages.yml"
 
 concurrency:
   group: packages-${{ github.ref }}

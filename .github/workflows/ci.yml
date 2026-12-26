@@ -28,6 +28,29 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # What this pull request can break. A push to develop always runs everything, and a failed
+  # scope job is red itself, so a skipped suite is always a decision, never an accident.
+  scope:
+    name: 'scope: which suites this diff needs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      live: ${{ steps.scope.outputs.live }}
+      desktop: ${{ steps.scope.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - id: scope
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            uv run --no-project tools/test_plan.py ci-scope --base origin/develop | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'live=true\ndesktop=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   lint-test:
     name: 'fmt + clippy -D warnings + workspace tests + zed + plugin'
     runs-on: ubuntu-24.04
@@ -87,6 +110,8 @@ jobs:
 
   live:
     name: 'live: Btrfs loop mount + crun + /dev/shm tmpfs'
+    needs: scope
+    if: needs.scope.outputs.live == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -188,6 +213,8 @@ jobs:
 
   cross-os:
     name: 'lsp + forkfile (${{ matrix.platform }}/${{ matrix.arch }})'
+    needs: scope
+    if: needs.scope.outputs.desktop == 'true'
     runs-on: ${{ matrix.runs_on }}
     # A started darwin leg takes under 5 minutes (max observed 287 s), so 15 fails a
     # hang fast; a leg that never gets a runner is cancelled by GitHub itself.

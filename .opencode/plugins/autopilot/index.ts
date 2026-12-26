@@ -1,70 +1,31 @@
 /**
  * Slipfork harness plugin: composition root.
  *
- *  - Autopilot: keeps the top-level `conductor` running while `.opencode/state/AUTOPILOT` is "on".
- *    Owner questions never stop it: they are `kind:human` issues blocking only their dependents.
+ *  - Autopilot: keeps the registered `conductor` session running while `.opencode/state/AUTOPILOT` is
+ *    "on", and wakes it when a pull request's CI settles. Owner questions never stop it: they are
+ *    `kind:human` issues blocking only their dependents.
  *
  * Uses OpenCode V2's plain `{ id, setup }` promise plugin contract so zero `node_modules` are needed.
  */
 import { Autopilot, type AutopilotCtx } from "./autopilot.ts";
 
-const WATCHED = [
-  "session.idle",
-  "session.execution.succeeded",
-  "session.execution.failed",
-  "session.execution.interrupted",
-] as const;
+const TICK_MS = 20_000;
 
 interface PluginContext extends AutopilotCtx {
   location: {
     directory: string;
-    project?: { id?: string; directory?: string };
-  };
-  permission: {
-    hook(
-      name: "evaluate",
-      cb: (event: {
-        action: string;
-        resources: readonly string[];
-        effect: "allow" | "ask" | "deny";
-        message?: string;
-      }) => Promise<void> | void,
-    ): Promise<{ dispose(): Promise<void> }>;
-  };
-  event: {
-    subscribe(opts: {
-      types: readonly string[];
-      signal: AbortSignal;
-    }): AsyncIterable<{ type: string; data?: { sessionID?: string } }>;
+    project?: { canonical?: string; directory?: string };
   };
 }
 
 export default {
   id: "slipfork.autopilot",
   async setup(ctx: PluginContext) {
-    const root = String(ctx.location.project?.directory ?? ctx.location.directory);
+    const root = String(ctx.location.project?.canonical ?? ctx.location.directory);
+    // Each worktree carries a copy of this plugin: only the main checkout's instance may wake anyone.
+    if (ctx.location.directory !== root) return;
     const autopilot = new Autopilot(ctx, root);
-    const controller = new AbortController();
-
-    void (async () => {
-      try {
-        for await (const event of ctx.event.subscribe({ types: WATCHED, signal: controller.signal })) {
-          const sessionID = event.data?.sessionID;
-          if (!sessionID) continue;
-          try {
-            if (event.type === "session.idle") await autopilot.onIdle(sessionID);
-          } catch (error) {
-            console.error("[slipfork-autopilot] event handler failed", error);
-          }
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) console.error("[slipfork-autopilot] event stream failed", error);
-      }
-    })();
-
-    return async () => {
-      controller.abort();
-      autopilot.dispose();
-    };
+    const timer = setInterval(() => void autopilot.tick(), TICK_MS);
+    return () => clearInterval(timer);
   },
 };

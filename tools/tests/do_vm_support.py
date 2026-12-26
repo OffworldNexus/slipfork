@@ -34,6 +34,10 @@ TOOL = TOOLS_DIR / "do_vm.py"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+# The tests never charge the real per-branch lab VM ledger.
+_BUDGET_LAB = tempfile.TemporaryDirectory(prefix="slipfork-vm-budget-")
+os.environ["SLIPFORK_VM_BUDGET_DIR"] = _BUDGET_LAB.name
+
 import do_vm  # noqa: E402  (after the sys.path insert: `do_vm` is the package under tools/)
 
 _DO_VM_MODULES = tuple(
