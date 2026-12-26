@@ -269,6 +269,8 @@ slipfork logs --runs
 `logs -a` adds the postgres, valkey and s3 resource pods, and several targets merge in time order.
 Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catalog.
 
+`logs -f` follows through a reboot: an `up` that reboots the world prints one `── world <name> is rebooting; reattaching ──` line, then continues with the new boot's rows. `down` ends the follow with `── world <name> stopped ──` and exit `0`; a reboot that fails ends it with the world's `next:` step.
+
 ### Run things inside
 
 | Verb | What it does |

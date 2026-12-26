@@ -17,6 +17,7 @@ mod ingress;
 pub(crate) mod lease;
 mod lifecycle;
 mod lock;
+mod reboot;
 mod reconcile;
 mod rpc;
 mod serving;

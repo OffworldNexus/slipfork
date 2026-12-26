@@ -279,4 +279,273 @@ pub(super) fn phase(project: &Path, env: &LabEnv) {
                 && !text.contains("\"state\":\"live\"")
         },
     );
+
+    // 6. A followed world that reboots keeps its follower: one reboot line, the new boot's rows once
+    //    each, the service the reboot added, `--json` parseable throughout, a clean end on `down`,
+    //    and a failed reboot that ends the follower instead of hanging it.
+    reboot_follow(project, env);
+}
+
+/// Forkfile after a reboot: `alpha` prints a marker of its new boot and `beta` is a service the
+/// reboot adds, so a reattached follower must show both.
+const REBOOT_FORKFILE: &str = "# forkfile: 0.1\n\
+postgres pg {\n  version 18\n}\n\
+valkey cache\n\
+s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
+image box from python:3.13-slim {\n\
+\x20 service alpha {\n    port 8101\n    route /alpha\n    run: sh -c 'echo alpha-boot-two-1; echo alpha-boot-two-2; echo alpha-boot-two-3; echo alpha-boot-two-4; echo alpha-boot-two-5; exec python3 -m http.server 8101'\n  }\n\
+\x20 service beta {\n    run: sh -c 'echo beta-boot-two; exec sleep 3600'\n  }\n\
+}\n";
+
+/// Forkfile for the first boot of the reboot journey: `alpha` prints a marker the follower waits on.
+const FIRST_BOOT_FORKFILE: &str = "# forkfile: 0.1\n\
+postgres pg {\n  version 18\n}\n\
+valkey cache\n\
+s3 uploads {\n  policy public-read\n  cdn assets-cdn\n}\n\
+image box from python:3.13-slim {\n\
+\x20 service alpha {\n    port 8101\n    route /alpha\n    run: sh -c 'echo alpha-boot-one; exec python3 -m http.server 8101'\n  }\n\
+}\n";
+
+/// A `logs -f` child whose stdout and stderr a reader thread collects, so the test can wait on what
+/// it printed, bound how long it may run, and kill it on every exit path.
+struct Follower {
+    child: std::process::Child,
+    out: Arc<std::sync::Mutex<Vec<u8>>>,
+    err: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl Follower {
+    fn spawn(project: &Path, env: &LabEnv, args: &[&str], no_color: bool) -> Self {
+        let mut command = Command::new(binary());
+        command
+            .args(["logs", "-f"])
+            .args(args)
+            .current_dir(project)
+            .env("XDG_RUNTIME_DIR", &env.runtime)
+            .env("XDG_STATE_HOME", &env.state)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let mut child = command.spawn_explained("logs -f must start");
+        let out = collect(child.stdout.take().expect("follower stdout"));
+        let err = collect(child.stderr.take().expect("follower stderr"));
+        Self { child, out, err }
+    }
+
+    fn text(&self) -> String {
+        let bytes = self.out.lock().expect("follower stdout lock");
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn stderr_text(&self) -> String {
+        let bytes = self.err.lock().expect("follower stderr lock");
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Waits until `check` holds over the follower's stdout, failing with its output if the child
+    /// exits first or the budget runs out.
+    fn await_output(&mut self, what: &str, budget: Duration, check: impl Fn(&str) -> bool) {
+        let deadline = Instant::now() + budget;
+        loop {
+            let text = self.text();
+            if check(&text) {
+                return;
+            }
+            if let Ok(Some(status)) = self.child.try_wait() {
+                panic!(
+                    "`logs -f` exited ({status}) while waiting for {what}\nstdout: {text}\nstderr: {}",
+                    self.stderr_text()
+                );
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out after {}s waiting for {what}\nstdout: {text}\nstderr: {}",
+                budget.as_secs(),
+                self.stderr_text()
+            );
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    /// Waits for the child to end on its own; past the budget it is killed and the test fails.
+    fn wait_exit(&mut self, budget: Duration) -> std::process::ExitStatus {
+        let deadline = Instant::now() + budget;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Ok(None) => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    panic!(
+                        "`logs -f` did not end within {}s\nstdout: {}\nstderr: {}",
+                        budget.as_secs(),
+                        self.text(),
+                        self.stderr_text()
+                    );
+                }
+                Err(error) => panic!("cannot wait for `logs -f`: {error}"),
+            }
+        }
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Drains one child pipe on a thread into a shared byte buffer.
+fn collect(mut pipe: impl Read + Send + 'static) -> Arc<std::sync::Mutex<Vec<u8>>> {
+    let sink = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = Arc::clone(&sink);
+    std::thread::spawn(move || {
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if let Ok(mut bytes) = writer.lock() {
+                        bytes.extend_from_slice(&chunk[..read]);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    sink
+}
+
+fn reboot_follow(project: &Path, env: &LabEnv) {
+    fs::write(project.join("Forkfile"), FIRST_BOOT_FORKFILE)
+        .expect("write the first-boot Forkfile");
+    let booted = run(project, env, &["up"]);
+    assert!(
+        booted.status.success(),
+        "the first boot must succeed: {}",
+        String::from_utf8_lossy(&booted.stderr)
+    );
+
+    // The follower attaches to this world before the reboot begins: its first boot's marker shows.
+    let mut follower = Follower::spawn(project, env, &["--json"], true);
+    follower.await_output(
+        "the first boot's alpha row",
+        Duration::from_secs(120),
+        |text| text.contains("alpha-boot-one"),
+    );
+    fs::write(project.join("Forkfile"), REBOOT_FORKFILE).expect("write the rebooting Forkfile");
+    let rebooted = run(project, env, &["up"]);
+    assert!(
+        rebooted.status.success(),
+        "the reboot `up` must succeed: {}",
+        String::from_utf8_lossy(&rebooted.stderr)
+    );
+    follower.await_output(
+        "the rebooted alpha's last row and the added beta row",
+        Duration::from_secs(120),
+        |text| text.contains("alpha-boot-two-5") && text.contains("beta-boot-two"),
+    );
+
+    // `down` ends the follower: exit 0, one `stopped` line, and no error or remedy.
+    let stopped = run(project, env, &["down"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let status = follower.wait_exit(Duration::from_secs(90));
+    let text = follower.text();
+    let stderr = follower.stderr_text();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "`down` ends the follower with exit 0: stdout {text} stderr {stderr}"
+    );
+    assert!(
+        !stderr.contains("error") && !stderr.contains("next:"),
+        "a stopped world prints no error or remedy: {stderr}"
+    );
+    for number in 1..=5 {
+        let row = format!("alpha-boot-two-{number}");
+        assert_eq!(
+            text.matches(&row).count(),
+            1,
+            "the new boot's {row} row is shown exactly once: {text}"
+        );
+    }
+    assert_eq!(
+        text.matches("beta-boot-two").count(),
+        1,
+        "the service the reboot added is shown once: {text}"
+    );
+    assert_eq!(
+        text.matches("is rebooting").count(),
+        1,
+        "a reboot prints exactly one line: {text}"
+    );
+    assert!(
+        text.find("is rebooting") < text.find("alpha-boot-two-1"),
+        "the reboot line comes before the new boot's rows: {text}"
+    );
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows.last().copied(), Some("{\"exit\":0}"), "{text}");
+    assert!(
+        rows.iter()
+            .rev()
+            .nth(1)
+            .is_some_and(|row| row.contains("\"kind\":\"divider\"") && row.contains("stopped")),
+        "the last row before the exit trailer names the stop: {text}"
+    );
+    for line in rows {
+        if let Err(error) = serde_json::from_str::<serde_json::Value>(line) {
+            panic!("every `--json` line must parse through `down` ({error}): {line}");
+        }
+    }
+
+    // A reboot that fails leaves no live world: the follower prints the refusal and exits non-zero.
+    fs::write(project.join("Forkfile"), REBOOT_FORKFILE).expect("restore the rebooting Forkfile");
+    let booted = run(project, env, &["up"]);
+    assert!(
+        booted.status.success(),
+        "the boot before the failing reboot must succeed: {}",
+        String::from_utf8_lossy(&booted.stderr)
+    );
+    let mut human = Follower::spawn(project, env, &[], true);
+    human.await_output(
+        "the rebooted alpha rows",
+        Duration::from_secs(120),
+        |text| text.contains("alpha-boot-two-5"),
+    );
+    fs::write(project.join("Forkfile"), FAIL_SERVICE_FORKFILE).expect("write the failing Forkfile");
+    let failed = run(project, env, &["up"]);
+    assert!(
+        !failed.status.success(),
+        "the failing reboot must fail `up`"
+    );
+    let status = human.wait_exit(Duration::from_secs(120));
+    let combined = format!("{}{}", human.text(), human.stderr_text());
+    assert!(
+        !status.success(),
+        "a failed reboot ends the follower non-zero: {combined}"
+    );
+    assert_eq!(
+        combined.matches("did not come back up").count(),
+        1,
+        "a failed reboot names itself exactly once: {combined}"
+    );
+    assert!(
+        combined.contains("next: slipfork up"),
+        "the failed reboot names its one next step: {combined}"
+    );
+    assert_eq!(
+        combined.matches("boom: missing DATABASE_URL").count(),
+        1,
+        "the failed boot's own error line is shown exactly once: {combined}"
+    );
+    let _ = run(project, env, &["down"]);
+    fs::write(project.join("Forkfile"), ONE_SERVICE).expect("restore the service Forkfile");
 }
