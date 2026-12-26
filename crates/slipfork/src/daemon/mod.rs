@@ -17,10 +17,13 @@ mod ingress;
 pub(crate) mod lease;
 mod lifecycle;
 mod lock;
+pub(crate) mod mount_source;
+mod reboot;
 mod reconcile;
 mod rpc;
 mod serving;
 mod spawn;
+pub(crate) mod store_choice;
 mod view;
 mod wire;
 
@@ -137,9 +140,10 @@ pub fn run(
     host: HostEnv,
     vcs: Arc<dyn VcsWorkspace>,
     mode: StartMode,
+    mounts: mount_source::MountSource,
     term: &'static AtomicBool,
 ) -> ExitCode {
-    match Daemon::start(host, vcs, mode, term) {
+    match Daemon::start(host, vcs, mode, mounts, term) {
         Ok(Some(daemon)) => {
             daemon.serve();
             ExitCode::SUCCESS

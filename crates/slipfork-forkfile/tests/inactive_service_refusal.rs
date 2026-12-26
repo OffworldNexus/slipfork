@@ -14,7 +14,7 @@ features {
 
 image api . {
   env {
-    API_URL = worker.url
+    API_URL = worker.private_url
   }
 
   on mail {
@@ -68,7 +68,7 @@ fn a_read_of_a_service_declared_only_under_a_disabled_branch_is_refused_at_its_l
     assert_eq!((first.span.line(), first.span.col()), (9, 15));
     assert_eq!(
         first.message,
-        "`worker.url` points at service `worker`, which is not active on this branch"
+        "`worker.private_url` points at service `worker`, which is not active on this branch"
     );
     assert_eq!(
         first.next,
@@ -87,7 +87,7 @@ fn enabling_the_declaring_branch_with_a_feature_edit_makes_the_read_resolve() {
 
 #[test]
 fn an_unconditional_service_is_active_under_every_feature_set() {
-    let source = "# forkfile: 0.1\n\nimage api . {\n  env {\n    API_URL = worker.url\n  }\n\n  service worker {\n    port 9000\n    run: app\n  }\n}\n";
+    let source = "# forkfile: 0.1\n\nimage api . {\n  env {\n    API_URL = worker.private_url\n  }\n\n  service worker {\n    port 9000\n    run: app\n  }\n}\n";
     assert!(refusal(source, &["-dev"]).is_empty());
     assert_eq!(
         api_url(source, &["-dev"]).as_deref(),
@@ -97,7 +97,7 @@ fn an_unconditional_service_is_active_under_every_feature_set() {
 
 #[test]
 fn a_read_inside_a_disabled_branch_is_never_refused_but_an_enabled_one_is() {
-    let source = "# forkfile: 0.1\n\nfeatures {\n  mail\n}\n\nimage api . {\n  env {\n    on mail: API_URL = worker.url\n  }\n\n  on dev {\n    service worker {\n      port 9000\n      run: app\n    }\n  }\n}\n";
+    let source = "# forkfile: 0.1\n\nfeatures {\n  mail\n}\n\nimage api . {\n  env {\n    on mail: API_URL = worker.private_url\n  }\n\n  on dev {\n    service worker {\n      port 9000\n      run: app\n    }\n  }\n}\n";
     assert!(
         refusal(source, &[]).is_empty(),
         "the `mail` read is inactive"

@@ -304,6 +304,8 @@ slipfork logs --runs
 `logs -a` adds the postgres, valkey and s3 resource pods, and several targets merge in time order.
 Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catalog.
 
+`logs -f` follows through a reboot: an `up` that reboots the world prints one `── world <name> is rebooting; reattaching ──` line, then continues with the new boot's rows. `down` ends the follow with `── world <name> stopped ──` and exit `0`; a reboot that fails ends it with the world's `next:` step.
+
 ### Run things inside
 
 | Verb | What it does |
@@ -450,20 +452,6 @@ Slipfork never edits `.gitignore`, and outside git it does nothing.
 
 `drop` removes the project's `.forks/` directory after the last fork is gone. A `.forks/` that
 still holds a fork, or any other entry, stays where it is.
-
-### Pairing with CI
-
-| Verb | What it does |
-| :--- | :--- |
-| `slipfork auth` | Pair this machine with an OSPP v1 endpoint and save `ospp.json` |
-
-```text
-slipfork auth [endpoint-url] [--ospp-endpoint URL] [--json]
-```
-
-`auth` prints the pair URL for you to open and never opens a browser. It waits up to 120 seconds for approval, then saves the record. Progress goes to stderr,
-and `--json` prints one `{"endpoint","account","machine"}` object. The full contract is in
-[OSPP v1](ospp.md).
 
 ## Docker-compatible registry verbs
 
@@ -635,9 +623,9 @@ instead of a log command that resolves nowhere.
     Five rows: Storage, Containers, Daemon, Domains, Process limits. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command. A `⚠` row warns about
     a host near a task, process or open-file limit and still exits `0`; only a `✗` row counts toward the issues. `--json` adds
-    `warn` and `limits` to the `Process limits` entry.
+    `warn` to every check and `limits` to the `Process limits` entry.
 
-    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs. A `⚠ Storage` row means this folder is not on Btrfs but a writable Btrfs mount exists: the verdict is `⚠ Ready, but not in this folder` and still exits `0`. A `✗ Storage` row reading `not usable` means the project's store cannot be prepared, and its `next:` names the fix.
 
 ## Shells and logs
 

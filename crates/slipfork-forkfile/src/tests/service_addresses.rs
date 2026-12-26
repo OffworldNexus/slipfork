@@ -6,8 +6,8 @@ const ENV_ADDRESSES: &str = r#"# forkfile: 0.1
 
 image frontend . {
   env {
-    API_URL = web.url
-    API_HOST = web.host
+    API_URL = web.private_url
+    API_HOST = web.private_host
     API_PORT = web.port
   }
 
@@ -74,7 +74,7 @@ image api . {
 
 image frontend ./frontend {
   env {
-    API_URL = web.url
+    API_URL = web.private_url
   }
 
   service front {
@@ -117,7 +117,7 @@ const DEV_ONLY_PORT: &str = r#"# forkfile: 0.1
 
 image frontend . {
   env {
-    API_URL = web.url
+    API_URL = web.private_url
   }
 
   service web {
@@ -130,7 +130,7 @@ image frontend . {
 #[test]
 fn a_conditional_port_fails_the_address_at_its_line_with_a_remedy() {
     let doc = parse(DEV_ONLY_PORT).expect("parses");
-    let (_, diags) = check(&doc).expect_err("`web.url` needs an unconditional port");
+    let (_, diags) = check(&doc).expect_err("`web.private_url` needs an unconditional port");
     let rendered = diags.render(DEV_ONLY_PORT);
     assert!(rendered.contains("Forkfile:5:15"), "{rendered}");
     assert!(
@@ -147,7 +147,7 @@ const MISSING_PORT: &str = r#"# forkfile: 0.1
 
 image frontend . {
   env {
-    API_HOST = web.host
+    API_HOST = web.private_host
   }
 
   service web {
@@ -159,7 +159,7 @@ image frontend . {
 #[test]
 fn a_missing_port_fails_the_host_with_the_same_remedy() {
     let doc = parse(MISSING_PORT).expect("parses");
-    let (_, diags) = check(&doc).expect_err("`web.host` needs an unconditional port");
+    let (_, diags) = check(&doc).expect_err("`web.private_host` needs an unconditional port");
     let rendered = diags.render(MISSING_PORT);
     assert!(rendered.contains("Forkfile:5:16"), "{rendered}");
     assert!(
@@ -193,16 +193,63 @@ fn an_unknown_service_property_lists_every_address_and_the_name() {
         "{rendered}"
     );
     assert!(
-        rendered.contains("next: use `web.` followed by one of `host`, `port`, `url`, `name`"),
+        rendered.contains(
+            "next: use `web.` followed by one of `private_host`, `port`, `private_url`, `name`"
+        ),
         "{rendered}"
+    );
+}
+
+const RETIRED_NAMES: &str = r#"# forkfile: 0.1
+
+image frontend . {
+  env {
+    API_URL = web.url
+    API_HOST = web.host
+    API_PORT = web.port
+  }
+
+  service web {
+    port 3000
+    route /
+    run: app
+  }
+}
+"#;
+
+#[test]
+fn the_retired_url_and_host_are_refused_at_their_line_with_the_new_spelling() {
+    let doc = parse(RETIRED_NAMES).expect("parses");
+    let (_, diags) = check(&doc).expect_err("`web.url` and `web.host` were renamed");
+    let rendered = diags.render(RETIRED_NAMES);
+    assert_eq!(diags.len(), 2, "{rendered}");
+    assert!(rendered.contains("Forkfile:5:15"), "{rendered}");
+    assert!(rendered.contains("Forkfile:6:16"), "{rendered}");
+    assert!(
+        rendered.contains("`web.url` was renamed to `web.private_url`"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("`web.host` was renamed to `web.private_host`"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "next: write `web.private_url`; a service's internal address is private to its world"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("`web.port` was renamed"),
+        "the port keeps its name: {rendered}"
     );
 }
 
 const BUILD_ADDRESS: &str = r#"# forkfile: 0.1
 
 image api . {
-  arg URL = web.url
-  arg HOST = web.host
+  arg URL = web.private_url
+  arg HOST = web.private_host
   arg PORT = web.port
 
   service web {
@@ -216,18 +263,19 @@ image api . {
 #[test]
 fn a_runtime_address_is_refused_in_a_build_time_arg_and_the_port_is_not() {
     let doc = parse(BUILD_ADDRESS).expect("parses");
-    let (_, diags) = check(&doc).expect_err("`web.url` and `web.host` are runtime-only");
+    let (_, diags) =
+        check(&doc).expect_err("`web.private_url` and `web.private_host` are runtime-only");
     let rendered = diags.render(BUILD_ADDRESS);
     assert!(rendered.contains("Forkfile:4:13"), "{rendered}");
     assert!(
         rendered.contains(
-            "`arg URL`: `web.url` exists only at runtime, so a build-time `arg` cannot read it"
+            "`arg URL`: `web.private_url` exists only at runtime, so a build-time `arg` cannot read it"
         ),
         "{rendered}"
     );
     assert!(
         rendered.contains(
-            "`arg HOST`: `web.host` exists only at runtime, so a build-time `arg` cannot read it"
+            "`arg HOST`: `web.private_host` exists only at runtime, so a build-time `arg` cannot read it"
         ),
         "{rendered}"
     );
@@ -241,10 +289,24 @@ fn a_runtime_address_is_refused_in_a_build_time_arg_and_the_port_is_not() {
 }
 
 #[test]
+fn a_retired_name_in_a_build_time_arg_is_refused_with_the_new_spelling() {
+    let source = BUILD_ADDRESS
+        .replace("web.private_url", "web.url")
+        .replace("web.private_host", "web.host");
+    let doc = parse(&source).expect("parses");
+    let (_, diags) = check(&doc).expect_err("`web.url` was renamed");
+    let rendered = diags.render(&source);
+    assert!(
+        rendered.contains("`arg URL`: `web.url` was renamed to `web.private_url`"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn a_build_time_arg_still_binds_the_service_port() {
     let port_only = BUILD_ADDRESS
-        .replace("  arg URL = web.url\n", "")
-        .replace("  arg HOST = web.host\n", "");
+        .replace("  arg URL = web.private_url\n", "")
+        .replace("  arg HOST = web.private_host\n", "");
     let doc = parse(&port_only).expect("parses");
     check(&doc).expect("`web.port` stays a build-time value");
     let dev = doc.default_features();

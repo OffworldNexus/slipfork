@@ -1,7 +1,8 @@
 //! The `clap` 4 derive tree: the single argv parser, help renderer, and automation source.
 //!
-//! Every verb, positional, and flag that ships is declared exactly once here. `--help`,
-//! `slipfork completions <shell>`, and the `slipfork(1)` manpage are derived from this tree.
+//! Every verb, positional, and flag that ships is declared exactly once here. `--help` and the
+//! `slipfork(1)` manpage are derived from this tree; `slipfork completions <shell>` is derived from
+//! it minus the hidden verbs, because clap_complete ignores `hide` (see `cli::dispatch`).
 
 use std::path::PathBuf;
 
@@ -267,10 +268,11 @@ pub enum Command {
         service: Option<String>,
     },
 
-    /// Pair this machine with an OSPP v1 endpoint and save the record.
+    /// Experimental: pair this machine with an OSPP v1 endpoint; no production server speaks it yet.
     ///
     /// Prints the pair URL to open yourself, then waits up to 120 seconds for approval and writes
     /// `ospp.json`. A URL that differs from the saved record is refused before any connection.
+    #[command(hide = true)]
     Auth {
         /// Endpoint to pair with: wss://, or ws:// on localhost (default: the saved record).
         #[arg(value_name = "endpoint-url")]

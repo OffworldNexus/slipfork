@@ -21,6 +21,8 @@ use super::plan;
 use crate::daemon::lease::Head;
 use crate::world::HostEnv;
 
+mod notes;
+
 pub(crate) use world::World;
 
 mod world;
@@ -127,36 +129,6 @@ impl Core {
             .filter(|pid| pid_alive(*pid))
             .or_else(|| supervisors.get(&row.world_name).copied());
         Some(Serving { pid, pods_dir })
-    }
-
-    pub(crate) fn note_adoption(&mut self, note: String) {
-        self.adoption_note = Some(note);
-    }
-
-    /// Records one converge line for the verb that runs next; a line repeated by a later round is
-    /// kept once.
-    pub(crate) fn note_converge(&mut self, note: String) {
-        if !self.converge_notes.contains(&note) {
-            self.converge_notes.push(note);
-        }
-    }
-
-    /// Discards the converge lines of an earlier pass, so each verb reports only its own pass.
-    pub(crate) fn drop_converge_notes(&mut self) {
-        self.converge_notes.clear();
-    }
-
-    /// Takes the one plain-text note this request streams, so it is emitted exactly once: the
-    /// adoption line, then every converge line the latest pass reported.
-    pub(crate) fn take_adoption_note(&mut self) -> Option<String> {
-        let mut lines: Vec<String> = self.adoption_note.take().into_iter().collect();
-        lines.append(&mut self.converge_notes);
-        (!lines.is_empty()).then(|| lines.join("\n"))
-    }
-
-    /// Discards any adoption line a previous request left undrained (`restart`, `fork`).
-    pub(crate) fn drop_adoption_note(&mut self) {
-        self.adoption_note = None;
     }
 
     pub(crate) fn world_count(&self) -> usize {

@@ -110,7 +110,7 @@ image frontend ./front {
 | `image mailpit from axllent/mailpit:latest { ... }` | Pull an OCI image over HTTPS |
 | `dockerfile <path>` / `stage <name>` / `workdir <path>` | Overrides inside the block |
 | `arg KEY = <expr>` | Build-time only; `secret(...)` is rejected statically |
-| `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads `web.host` and `web.url` (see *Service addresses*) |
+| `service web { port 3000 }` | Exposes `web.port` and `web.name` to `arg`; `env` also reads `web.private_host` and `web.private_url` (see *Service addresses*) |
 
 `image api { ... }` builds `./api` with no fallback search. A missing `./api`, or a file at that path, is refused before any pod starts with `next: create ./api, or name the folder: image api <dir> {`.
 
@@ -119,9 +119,10 @@ This excerpt is also plain text: `app` in `run:` is a placeholder for your own b
 ```text
 postgres pg { database app_db }
 valkey cache
+s3 assets { policy public-read }
 
 image api . {
-  arg DB_URL = app_db.url
+  arg ASSETS_URL = assets.url
   arg VALKEY_PORT = cache.port
   arg PORT = web.port
   on dev { arg DEBUG = "1" }
@@ -212,14 +213,14 @@ concatenating. Secret-tainted values print as `[REDACTED]`.
 
 ### Service addresses
 
-A service's loopback address reaches `env` as three properties: `web.host`, `web.port` and `web.url`, where `web` is the service id. `web.url` is `http://127.0.0.1:<port>`, so a sibling service calls its API without a hard-coded port.
+A service's loopback address reaches `env` as three properties: `web.private_host`, `web.port` and `web.private_url`, where `web` is the service id. `web.private_url` is `http://127.0.0.1:<port>`, so a sibling service calls its API without a hard-coded port.
 
 ```forkfile
 # forkfile: 0.1
 
 image app . {
     env {
-        API_URL = web.url
+        API_URL = web.private_url
     }
 
     service web {
@@ -240,28 +241,30 @@ image app . {
 
 | Property | Value | In `env` | In `arg` |
 | :--- | :--- | :---: | :---: |
-| `web.host` | `127.0.0.1` | yes | no |
+| `web.private_host` | `127.0.0.1` | yes | no |
 | `web.port` | the port the service runs on (an active `on` override of `port` applies) | yes | yes |
-| `web.url` | `http://127.0.0.1:<port>` | yes | no |
+| `web.private_url` | `http://127.0.0.1:<port>` | yes | no |
 | `web.name` | unchanged | yes | yes |
 
 The service needs an unconditional `port`. Without one, the file fails at `Forkfile:line:col` with `next: declare 'port' unconditionally in service 'web'`.
 
-An unknown property such as `web.foo` fails at the same place and lists the valid ones: `web.host`, `web.port`, `web.url` and `web.name`.
+An unknown property such as `web.foo` fails at the same place and lists the valid ones: `web.private_host`, `web.port`, `web.private_url` and `web.name`.
 
-An `arg` that names `web.host` or `web.url` fails with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
+An `arg` that names `web.private_host` or `web.private_url` fails with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
 
 A service declared only under an `on` branch that is off has no process, so an `env` value that reads it fails at `Forkfile:line:col` with `next: declare 'worker' for the active features, or drop the value`. Booting the world and `slipfork env` both refuse. Enabling that branch with `-F +feature` makes the read resolve.
 
+The retired `<service>.url` and `<service>.host` are removed with no alias. Each fails at `Forkfile:line:col`, and its `next:` names `<service>.private_url` or `<service>.private_host`. `<service>.port` is unchanged.
+
 !!! info "A fork reads its own world"
 
-    A fork resolves its own world's copy of the service, so `web.url` always points inside that world. `self.url` stays the public `<world>.localhost` URL.
+    A fork resolves its own world's copy of the service, so `web.private_url` always points inside that world. `self.url` stays the public `<world>.localhost` URL.
 
 !!! warning "There is no readiness wait"
 
-    `web.url` is a literal value, so the boot does not wait for the API to answer. A consumer that calls it must tolerate an API that is not up yet.
+    `web.private_url` is a literal value, so the boot does not wait for the API to answer. A consumer that calls it must tolerate an API that is not up yet.
 
-A `$<id>.<prop>` in a `run:` or hook command is refused at check time when `<id>` is a declared symbol, such as `$web.url`, because the shell would expand `$<id>` to empty. For a symbol with properties, the error names an `env` entry to write instead, such as `env { WEB_URL = web.url }`, and a command then reads `$WEB_URL`; an `image` has no properties, so the error says to drop the property.
+A `$<id>.<prop>` in a `run:` or hook command is refused at check time when `<id>` is a declared symbol, such as `$web.private_url`, because the shell would expand `$<id>` to empty. For a symbol with properties, the error names an `env` entry to write instead, such as `env { WEB_PRIVATE_URL = web.private_url }`, and a command then reads `$WEB_PRIVATE_URL`; an `image` has no properties, so the error says to drop the property.
 
 ## Services, ports and routes
 

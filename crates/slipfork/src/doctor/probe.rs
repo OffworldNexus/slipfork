@@ -9,10 +9,13 @@ use std::fs;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 
+use slipfork_world::{ForkLedger, checkout_chain};
+
 use super::Check;
 use super::limits;
 use super::remedy::storage_remedy;
 use super::workspace::{BtrfsMounts, cwd_fstype, shorten};
+use crate::daemon::store_choice::{StoreChoice, choose, unusable_message};
 use crate::world::HostEnv;
 
 /// One styled fragment of a doctor row.
@@ -102,14 +105,59 @@ impl Doctor {
 /// The Storage row: whether the working directory itself is on Btrfs, and where to work instead.
 fn storage(cwd: &Path, host: &HostEnv, mounts: &BtrfsMounts) -> Check {
     let home = host.home.as_deref();
-    let on_btrfs = host.on_btrfs(cwd);
+    let shown = shorten(cwd, home);
+    if host.on_btrfs(cwd) {
+        return project_storage(cwd, host, &shown);
+    }
     let fstype = cwd_fstype(&host.mount_table, cwd);
     let first = mounts.points().first().map(|point| shorten(point, home));
-    storage_row(
-        &shorten(cwd, home),
-        on_btrfs,
-        fstype.as_deref(),
-        first.as_deref(),
+    storage_row(&shown, false, fstype.as_deref(), first.as_deref())
+}
+
+/// The Storage row for a folder on Btrfs: the store its project's world uses must be usable, which
+/// is the same read-only decision `up` makes for that project.
+fn project_storage(cwd: &Path, host: &HostEnv, shown: &str) -> Check {
+    let root = checkout_chain(cwd)
+        .first()
+        .map_or_else(|| cwd.to_path_buf(), |(path, _)| path.clone());
+    let rows =
+        match ForkLedger::open_reader(host.state_dir.clone()).and_then(|ledger| ledger.list()) {
+            Ok(rows) => rows,
+            Err(error) => return unusable_row(shown, &error.to_string()),
+        };
+    let store = match choose(host, &rows, &root) {
+        StoreChoice::Use(store) | StoreChoice::Rehome { to: store, .. } => store,
+    };
+    match unusable_message(&store) {
+        Some(message) => unusable_row(shown, &message),
+        None => Check::new(
+            "Storage",
+            true,
+            vec![
+                Part::Path(shown.to_owned()),
+                Part::Bold("on Btrfs".to_owned()),
+                Part::Meta("this folder works".to_owned()),
+            ],
+            None,
+        ),
+    }
+}
+
+/// A failing Storage row whose evidence and remedy are the one refusal `up` prints for that store.
+fn unusable_row(shown: &str, message: &str) -> Check {
+    let (cause, next) = match message.split_once("\nnext: ") {
+        Some((cause, next)) => (cause, Some(next.to_owned())),
+        None => (message, None),
+    };
+    Check::new(
+        "Storage",
+        false,
+        vec![
+            Part::Path(shown.to_owned()),
+            Part::Bold("not usable".to_owned()),
+            Part::Meta(cause.to_owned()),
+        ],
+        next,
     )
 }
 
@@ -143,16 +191,16 @@ fn storage_row(
         None => "no writable Btrfs mount found on this machine".to_owned(),
     };
     let next = storage_remedy(first_mount, "slipfork up", "slipfork doctor");
-    Check::new(
-        "Storage",
-        false,
-        vec![
-            Part::Path(shown.to_owned()),
-            Part::Bold("not on Btrfs".to_owned()),
-            Part::Meta(place),
-        ],
-        Some(next),
-    )
+    let parts = vec![
+        Part::Path(shown.to_owned()),
+        Part::Bold("not on Btrfs".to_owned()),
+        Part::Meta(place),
+    ];
+    // A writable Btrfs mount exists: the reader should work there, so the row warns and passes.
+    if first_mount.is_some() {
+        return Check::warned("Storage", parts, Some(next));
+    }
+    Check::new("Storage", false, parts, Some(next))
 }
 
 /// The `crun` version from its `--version` text: the first line's word after `version `, or
@@ -363,7 +411,7 @@ mod tests {
             "{:?}",
             elsewhere.detail
         );
-        assert!(!elsewhere.ok);
+        assert!(elsewhere.ok && elsewhere.warn, "{elsewhere:?}");
         assert_eq!(
             elsewhere.next.as_deref(),
             Some("cd ~/slipfork, then run `slipfork up` there")

@@ -54,7 +54,7 @@ impl SymbolKind {
             Self::S3 => Some(&["url", "endpoint", "bucket", "access_key", "secret_key"]),
             Self::Cdn => Some(&["domain", "url"]),
             Self::Domain => Some(&["name"]),
-            Self::Service => Some(&["host", "port", "url", "name"]),
+            Self::Service => Some(&["private_host", "port", "private_url", "name"]),
             Self::Image => None,
         }
     }
@@ -62,13 +62,24 @@ impl SymbolKind {
     /// Whether `property` exists only while the world runs, so a build-time `arg` can never read it.
     #[must_use]
     pub fn is_runtime_address(self, property: &str) -> bool {
-        self == Self::Service && matches!(property, "host" | "url")
+        self == Self::Service && matches!(property, "private_host" | "private_url")
     }
 
     /// Whether reading `property` needs the symbol's unconditional `port`.
     #[must_use]
     pub fn needs_unconditional_port(self, property: &str) -> bool {
-        self == Self::Service && matches!(property, "host" | "port" | "url")
+        self == Self::Service && matches!(property, "private_host" | "port" | "private_url")
+    }
+
+    /// The retired spelling `property` was renamed to, if any: `web.url` is now `web.private_url`
+    /// and `web.host` is now `web.private_host`. Reading a retired name is refused with the new one.
+    #[must_use]
+    pub fn renamed_property(self, property: &str) -> Option<&'static str> {
+        match (self, property) {
+            (Self::Service, "url") => Some("private_url"),
+            (Self::Service, "host") => Some("private_host"),
+            _ => None,
+        }
     }
 
     /// The typed value type of a property on this symbol.
@@ -82,7 +93,7 @@ impl SymbolKind {
             | (Self::S3, "url" | "endpoint" | "bucket" | "access_key" | "secret_key")
             | (Self::Cdn, "domain" | "url")
             | (Self::Domain | Self::Service, "name")
-            | (Self::Service, "host" | "url") => Some("string"),
+            | (Self::Service, "private_host" | "private_url") => Some("string"),
             _ => None,
         }
     }

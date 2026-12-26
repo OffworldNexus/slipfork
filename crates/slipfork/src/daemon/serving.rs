@@ -17,6 +17,8 @@ use super::door::Door;
 use super::frames::{self, FrameReader, write_frame};
 use super::identity::DaemonIdentity;
 use super::lifecycle::core::Core;
+use super::mount_source::MountSource;
+use super::reboot::Reboots;
 use super::{
     Failure, StartMode, Startup, host, ingress, lifecycle, lock, rpc, socket_path, startup_ledger,
     wire,
@@ -35,6 +37,10 @@ pub(crate) struct Daemon {
     pub(super) identity: DaemonIdentity,
     /// The invoking process environment, snapshotted by the composition root.
     pub(super) env: BTreeMap<String, String>,
+    /// The host mount table, re-read for every request so a Btrfs mount made later is seen.
+    pub(super) mounts: MountSource,
+    /// Open reboots per project: a followed `logs -f` waits on them instead of ending.
+    pub(super) reboots: Reboots,
 }
 
 impl Daemon {
@@ -44,6 +50,7 @@ impl Daemon {
         host: HostEnv,
         vcs: Arc<dyn VcsWorkspace>,
         mode: StartMode,
+        mounts: MountSource,
         term: &'static AtomicBool,
     ) -> Result<Option<Self>, Startup> {
         fs::create_dir_all(&host.state_dir).map_err(|error| {
@@ -126,6 +133,8 @@ impl Daemon {
             state_dir,
             identity,
             env,
+            mounts,
+            reboots: Reboots::default(),
         }))
     }
 
@@ -146,9 +155,14 @@ impl Daemon {
     }
 
     pub(super) fn core(&self) -> Result<std::sync::MutexGuard<'_, Core>, Failure> {
-        self.core
+        let mut core = self
+            .core
             .lock()
-            .map_err(|_| Failure::new("daemon-poisoned", "daemon state lock is poisoned"))
+            .map_err(|_| Failure::new("daemon-poisoned", "daemon state lock is poisoned"))?;
+        // Every request decides against the mount table as it is now, so a Btrfs mount made after
+        // this daemon started is seen without a restart.
+        core.host.mount_table = self.mounts.read();
+        Ok(core)
     }
 
     fn handle_connection(&self, stream: UnixStream) -> io::Result<()> {
@@ -204,20 +218,13 @@ impl Daemon {
                 continue;
             }
             if request.method == "logs" {
-                let plan = match self.core() {
-                    Ok(mut core) => core.plan_logs_stream(&request.params),
-                    Err(failure) => Err(failure),
-                };
-                // The core lock is released here: a followed stream must never block `up`/`down`.
+                // The core lock is taken only to plan: a followed stream never blocks `up`/`down`.
                 let value = {
                     let probe = writer.try_clone()?;
                     let mut emit =
                         |event: Value| write_frame(&mut writer, &wire::event(&id, event)).is_ok();
                     let mut alive = || !frames::peer_closed(&probe);
-                    match plan {
-                        Ok(plan) => plan.run(&mut emit, &mut alive),
-                        Err(failure) => Err(failure),
-                    }
+                    self.run_logs(&request.params, &mut emit, &mut alive)
                 };
                 match value {
                     Ok(value) => {
@@ -333,8 +340,13 @@ impl Daemon {
         // Refuse an unset `$env.KEY` against the request's own environment before anything starts.
         let project = lifecycle::up::project_path(params)?;
         lifecycle::up::require_env_refs(&project, &lifecycle::up::invoking_env(params)?, None)?;
+        // A note a `restart`/`fork` left undrained is dropped before this request sets its own, so
+        // it never rides on this boot's note line.
+        self.core()?.drop_adoption_note();
         // Settle any divergence from a previous daemon before deciding this boot.
         self.core()?.converge()?;
+        // A stuck row is re-homed before the image plan reads its recorded store.
+        self.core()?.rehome_stuck_store(&project)?;
         // Decide under the daemon lock, then release it: heal/reconcile run typed world calls
         // that must never block `ps`/`ping`, exactly like the `logs` stream path.
         // The head walks the build context, so it is computed before taking the lock.
@@ -370,6 +382,8 @@ impl Daemon {
                 let (project, world, no_cache) = self.up_target(params)?;
                 let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
+                // The reboot opens before the live world detaches, so a follower sees it at once.
+                let reboot = self.reboots.claim(&rpc::key_of(&project));
                 let plan = self
                     .core()?
                     .detach_live(&rpc::key_of(&project))
@@ -379,7 +393,9 @@ impl Daemon {
                 lifecycle::up::reconcile(plan);
                 let mut session = self.core()?.begin_up(params, planned, None)?;
                 session.plan_already_announced();
-                session.run(self, emit).map(Some)
+                let booted = session.run(self, emit);
+                reboot.settle(booted.is_ok());
+                booted.map(Some)
             }
             lifecycle::up::UpAction::Boot => {
                 let (project, world, no_cache) = self.up_target(params)?;

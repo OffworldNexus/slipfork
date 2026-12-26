@@ -4,22 +4,22 @@
 
 use slipfork_forkfile::{EnvRefs, compile_unrooted, format_check};
 
-const REFUSED: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.url/health\n  }\n}\n";
+const REFUSED: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.private_url/health\n  }\n}\n";
 
 const IMAGE_READ: &str = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $backend.url\n  }\n}\n";
 
 #[test]
 fn compile_refuses_a_declared_property_read_with_a_location_and_one_remedy() {
-    let diags = compile_unrooted(REFUSED).expect_err("`$web.url` is refused at check time");
+    let diags = compile_unrooted(REFUSED).expect_err("`$web.private_url` is refused at check time");
     assert_eq!(diags.len(), 1, "{diags:?}");
     let rendered = diags.render(REFUSED);
     assert!(
-        rendered.starts_with("Forkfile:10:15\n    run: curl $web.url/health\n"),
+        rendered.starts_with("Forkfile:10:15\n    run: curl $web.private_url/health\n"),
         "{rendered}"
     );
     assert!(
         rendered.ends_with(
-            "`$web.url` is shell text in a command: the shell expands `$web` to empty\nnext: put the value in an `env` entry, `env { WEB_URL = web.url }`, then write `$WEB_URL`"
+            "`$web.private_url` is shell text in a command: the shell expands `$web` to empty\nnext: put the value in an `env` entry, `env { WEB_PRIVATE_URL = web.private_url }`, then write `$WEB_PRIVATE_URL`"
         ),
         "{rendered}"
     );
@@ -49,7 +49,7 @@ fn fmt_keeps_the_property_read_text_byte_identical() {
     assert!(
         checked
             .formatted
-            .contains("    run: curl $web.url/health\n"),
+            .contains("    run: curl $web.private_url/health\n"),
         "{}",
         checked.formatted
     );

@@ -292,6 +292,7 @@ pub(crate) fn refusal_next(error: &DaemonError, verb: &str) -> String {
         "no-failed-run" => "slipfork up".to_owned(),
         "no-run" => "slipfork up".to_owned(),
         "unknown-run" => "slipfork logs --runs".to_owned(),
+        "world-not-back" => "slipfork up".to_owned(),
         "world-booting" => "wait for the world to finish starting, then retry".to_owned(),
         // `up` after a Forkfile edit reconciles the head and stops undeclared pods; `down` stops all.
         "orphan-pod" => {

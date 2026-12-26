@@ -18,7 +18,7 @@ $ slipfork fork feat-auth
 
 Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo`) works whether it is a Btrfs subvolume or a plain directory, and the store holds flat sibling subvolumes plus persistent component logs. The store root is `<btrfs_mount>/.slipfork-store` on a writable non-`/` mount, and `$XDG_DATA_HOME/slipfork/store` when the longest mount is `/` or is not writable, so a Btrfs-root host never writes `/.slipfork-store`:
 
-`slipfork up` calls only `ensure_store` and never converts or rewrites your checkout. `slipfork fork` snapshots a subvolume checkout with one CoW ioctl and copies a plain checkout's tree instead, with no adoption or conversion step.
+`slipfork up` calls only `ensure_store` and never converts or rewrites your checkout. Before `up` records a new world's store it proves that store usable. A recorded store that is stuck is re-homed onto the store the mount table derives now, in one ledger transaction with one note line, when no family row ever went live, no `worlds/` entry exists, the recorded store is the data-home fallback and is absent or not Btrfs, and the derived store is usable. A checkout that moved away from its row counts as that row when its old checkout is gone. Any other store is never re-homed: a `<mount>/.slipfork-store` whose mount is gone may hold a world's data on an unplugged disk, so `up` refuses it unchanged. A row whose store holds data is never moved and refuses with one `next:`. The daemon reads the mount table on every request, so a Btrfs mount made after it started is seen without a restart. `slipfork fork` snapshots a subvolume checkout with one CoW ioctl and copies a plain checkout's tree instead, with no adoption or conversion step.
 
 ```text
 <btrfs-mount>/

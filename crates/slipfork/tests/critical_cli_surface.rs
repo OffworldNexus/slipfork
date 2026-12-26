@@ -47,6 +47,12 @@ fn help_text() -> String {
     String::from_utf8(help.stdout).expect("help is UTF-8")
 }
 
+/// Whether `text` names `verb` as a whole word, so `feat-auth` never counts as `auth`.
+fn names_verb(text: &str, verb: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .any(|word| word == verb)
+}
+
 /// Verbs listed under `Commands:`, in order, as the help output declares them.
 fn shipped_verbs(help: &str) -> Vec<String> {
     help.lines()
@@ -131,7 +137,6 @@ fn help_and_version_are_the_shipped_surface() {
             "secret",
             "docker",
             "open",
-            "auth",
             "fmt",
             "migrate",
             "completions",
@@ -139,6 +144,10 @@ fn help_and_version_are_the_shipped_surface() {
             "version"
         ],
         "{help}"
+    );
+    assert!(
+        !names_verb(&help, "auth"),
+        "the hidden experimental verb must not be advertised in help: {help}"
     );
     assert!(!help.contains("  lsp "), "no lsp row may ship: {help}");
     assert!(
@@ -175,6 +184,16 @@ fn help_and_version_are_the_shipped_surface() {
         );
         let text = String::from_utf8(script.stdout).expect("completions are UTF-8");
         assert!(!text.contains(ANSI), "{shell} must stay plain: {text}");
+        assert!(
+            !names_verb(&text, "auth"),
+            "the hidden experimental verb must not be completed in {shell}: {text}"
+        );
+        for global in ["verbose", "json"] {
+            assert!(
+                text.contains(global),
+                "{shell} script lost the global --{global} flag: {text}"
+            );
+        }
         for verb in shipped_verbs(&help) {
             assert!(
                 text.contains(&verb),
@@ -182,6 +201,13 @@ fn help_and_version_are_the_shipped_surface() {
             );
         }
     }
+    // The hidden verb still works when typed; its help opens with the experimental notice.
+    let auth_help = run(&["auth", "--help"]);
+    assert!(auth_help.status.success(), "`auth --help` must succeed");
+    let auth_text = String::from_utf8(auth_help.stdout).expect("help is UTF-8");
+    let first_line = auth_text.lines().next().unwrap_or_default();
+    assert!(first_line.contains("Experimental"), "{auth_text}");
+
     let unknown = run(&["completions", "pwsh"]);
     assert_eq!(unknown.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&unknown.stderr);
@@ -424,7 +450,9 @@ fn doctor_and_status_own_a_real_terminal() {
             "{envs:?} must stay plain: {doctor:?}"
         );
         assert!(
-            doctor.starts_with("✓ Ready") || doctor.starts_with("✗ "),
+            doctor.starts_with("✓ Ready")
+                || doctor.starts_with("⚠ Ready")
+                || doctor.starts_with("✗ "),
             "the verdict leads even when plain: {doctor:?}"
         );
         let status = pty_text(&["status"], &envs).expect("script must still be available");

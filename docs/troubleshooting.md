@@ -30,6 +30,8 @@ flowchart TD
 | :--- | :--- | :--- |
 | `Storage` | `<folder> · not on Btrfs · this folder is on <fstype>` | `cd` into a Btrfs mount listed under `Btrfs mounts:`, then run `slipfork up` there (block below) |
 | `Storage` | `<folder> · not on Btrfs · no writable Btrfs mount found on this machine` | Mount a Btrfs workspace image ([Install guide](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image)), then rerun the doctor |
+| `Storage` (`⚠`) | `⚠ <folder> · not on Btrfs`, with a writable Btrfs mount listed under `Btrfs mounts:` | Nothing fails: the verdict is `⚠ Ready, but not in this folder` and exits `0`. `cd` into the listed mount to build there |
+| `Storage` | `<folder> · not usable · <cause>`, the cause `slipfork up` prints for the project's store | The `next:` names the remedy for that store, the one `up` prints |
 | `Containers` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry (block in the next section) |
 | `Containers` | `crun <ver> · … blocked by AppArmor` | Lift the AppArmor restriction (the AppArmor block below) |
 | `Containers` | `crun <ver> · … sandboxing unavailable` | Raise the user namespace limit (the user namespaces block below) |
@@ -80,8 +82,8 @@ The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can wri
 ```console
 $ cd ~
 $ slipfork doctor
-✗ 1 issue(s) found
-  ✗  Storage         ~ · not on Btrfs · this folder is on ext4
+⚠ Ready, but not in this folder
+  ⚠  Storage         ~ · not on Btrfs · this folder is on ext4
      Btrfs mounts: ~/slipfork · /mnt/data
      next: cd ~/slipfork, then run `slipfork up` there
   ✓  Containers      crun 1.14.1 · rootless container sandboxing enabled
@@ -94,7 +96,7 @@ $ slipfork doctor
 
 Its `--json` form carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words. `cwd_ok` is the Storage verdict for this folder.
 
-The `Process limits` entry adds `warn` and its raw `limits`.
+Every entry carries `warn`, and the `Process limits` entry also carries its raw `limits`.
 
 !!! info "Not on Btrfs yet?"
 
@@ -107,7 +109,7 @@ The `Process limits` entry adds `warn` and its raw `limits`.
 | Symptom | Remedy |
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | `cd` into the Btrfs mount that `slipfork doctor` lists under `Btrfs mounts:`, then run `slipfork up` there. With no mount listed, [mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) first |
-| `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: the boot refused before it adopted the old world. `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, then run `slipfork up` there |
+| `` `/path` is not on Btrfs `` after you moved a checkout | A world with no data whose store is the data-home fallback is re-homed and adopted by the next `slipfork up` (one note line). Any other world refuses and stays unchanged. `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, then run `slipfork up` there |
 | `` the store `/path` is not on Btrfs `` from `slipfork fork` | `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, boot it with `slipfork up`, then rerun the command |
 | `checkout missing — restore it, run slipfork drop <world>, or run slipfork gc` in `ps` | The registry still owns a checkout that is gone. Restore it, delete that world (the drop block below), or run `slipfork gc`, which deletes the gone-checkout worlds it can and lists each one it keeps under `kept`; `slipfork gc --dry-run` previews it first |
 | `crun not installed` | Install `crun` with your package manager (block below) |
@@ -350,24 +352,6 @@ A boot inside a git work tree adds both to the repository's exclude file, so the
 | :--- | :--- | :--- |
 | `?? .slipfork/` or `?? .forks/` in `git status` | The project was not in a git work tree at boot, or the exclude file could not be written (the boot printed a note naming it) | Make the named file writable, then run `slipfork down` and `slipfork up` so the boot writes the lines |
 | `.forks/` still exists after `slipfork drop` | Another fork or entry is still inside it | `slipfork ps` lists what remains; the directory goes once it is empty |
-
-## Remote pairing
-
-`slipfork auth` pairs this machine with a CI endpoint and prints the URL to open. Each refusal
-prints one `error:` line and one `next:` line. The record is `ospp.json` in the state directory:
-`~/.local/state/slipfork/ospp.json` by default, or `$XDG_STATE_HOME/slipfork/ospp.json` when
-`XDG_STATE_HOME` is set.
-
-| Symptom | Cause | Fix |
-| :--- | :--- | :--- |
-| `error: this machine has no OSPP endpoint` | No URL was given and no record is saved | Run `slipfork auth <endpoint-url>` |
-| `error: cannot read the pairing record: <cause>` | The saved `ospp.json` is corrupt, or its mode is not `0600` | Delete it, then run `slipfork auth <endpoint-url>` |
-| `error: this machine is already paired with <URL>` | The saved record names another endpoint | Delete `~/.local/state/slipfork/ospp.json`, then pair the new URL |
-| `error: the pairing window closed before anyone approved it` | Nobody approved the URL within 120 seconds | Run `slipfork auth` again and approve it |
-| `error: endpoint is not a valid ospp-v1 URL` | Not `wss://`, or `ws://` off loopback, or it carries credentials, a query or a fragment | Use `wss://`, or `ws://` on `localhost`, `127.0.0.1` or `::1` |
-
-A server `error` frame prints the lines listed for its code in [OSPP v1 errors](ospp.md#errors).
-The full OSPP v1 wire contract is in [OSPP v1](ospp.md).
 
 ## Where next
 
