@@ -3,14 +3,15 @@
 OSPP v1 lets a local world ask CI for the authoritative values of its environment without copying `.env` files or pasting secrets into a terminal. You pair once, and the `slipfork` daemon receives secrets that are decrypted only in memory.
 
 ```console
-$ slipfork auth
+$ slipfork auth wss://ci.acme-shop.example/ospp
 https://ci.acme-shop.example/pair#handle=<32-byte hex>
 [auth] paired p256:02b1… account=alice
+next: slipfork up
 $ slipfork up
 ✓ Ready -> http://acme-shop.localhost   secrets: 6 from OSPP v1
 ```
 
-The `slipfork auth` pairing CLI is deferred past 0.1.0 and returns in a later release; this wire contract is unchanged.
+`slipfork auth` runs the first-time pairing in §5 and records the result; the wire tables in §2–§4 and §9 are unchanged.
 
 This document is authoritative: frame names, field names, error codes, and byte layouts are exhaustive. Slipfork ships the **client** (`crates/slipfork-ospp`); the server belongs to the provider.
 
@@ -107,7 +108,7 @@ sequenceDiagram
     S-->>C: pair_challenge {method, altcha, challenge.nonce}
     C->>S: pair_begin {altcha, hostname, response}
     S-->>C: pair_handle {url, handle}
-    C->>B: open <url>#handle=<handle>
+    C->>B: user opens <url>#handle=<handle>
     B->>S: human approves key fingerprint + hostname
     S-->>C: pair_approved {account, machine}
 ```
@@ -127,9 +128,73 @@ On approval the client persists one `0600` record, atomically replaced, at `<sta
 { "endpoint": "wss://ci.acme-shop.example/ospp", "account": "alice", "machine": "acme-laptop" }
 ```
 
-`slipfork auth [<endpoint-url>]` resolves its endpoint by precedence: `--ospp-endpoint` > the positional URL > the saved `<state_dir>/ospp.json`. On success it prints the settled pair followed by `next: slipfork up`, and later daemons reconnect from the record while an explicit `--ospp-endpoint` still wins. A pairing attempt against a different URL fails closed. The pairing CLI itself is deferred past 0.1.0 and returns in a later release; the wire contract above is unchanged.
-
 The only test stand-in is the minimal `127.0.0.1:0` loopback reference server described in [04 §4](./04-testing-plan.md); production always requires `wss://`, with plaintext `ws://` allowed on loopback only.
+
+### 5.1 `slipfork auth`
+
+`slipfork auth` runs the pairing above and records the result. It prints the pair URL and does not launch a browser; you open the URL yourself.
+
+```console
+$ slipfork auth wss://ci.acme-shop.example/ospp
+https://ci.acme-shop.example/pair#handle=<32-byte hex>
+[auth] paired p256:02b1… account=alice
+next: slipfork up
+```
+
+| Argument | Meaning |
+| :--- | :--- |
+| `[<endpoint-url>]` | Endpoint to pair with (positional, optional) |
+| `--ospp-endpoint <URL>` | Endpoint that wins over the positional URL |
+| `--json` | Stdout is one object, `{"endpoint", "account", "machine"}`, with zero ANSI; the pair URL and progress go to stderr |
+
+**Endpoint precedence** picks the URL: `--ospp-endpoint` > the positional URL > `endpoint` in the saved `<state_dir>/ospp.json`. The winning URL must pass the §1 rules and also carry no credentials, query, or fragment, before any socket opens.
+
+**The saved record then guards that URL.** If `ospp.json` exists and the URL differs from its `endpoint`, `auth` refuses before any socket opens and leaves the record untouched. The same URL pairs again and atomically replaces the record. Later daemons reconnect from the record.
+
+**Flow:** `auth` sends `pair_hello`, solves the ALTCHA challenge, and sends `pair_begin` with the machine's host name. It prints the pair URL when `pair_handle` arrives, then waits until one of these ends the wait:
+
+- `pair_approved`: the record is written.
+- A terminal `error` frame.
+- A socket close or transport failure.
+- 120 seconds after `pair_handle` with no approval.
+
+**Progress:** on stderr, one line per phase: `→ solving ALTCHA`, `→ awaiting approval`, `→ approved`. None under `--json`.
+
+**Files:** `<state_dir>/device-key.json` (`0600`) is read, or created if absent (§4). `<state_dir>/ospp.json` (`0600`) is written on approval, as above.
+
+**Success:** three lines, as in the transcript at the top of this page. The last line is the only remedy printed on success.
+
+**Failure:** each refusal prints one `error:` line and one `next:` line, or under `--json` the object below. The text comes from the tables below, never from the server's `message` field.
+
+**Exit:** `0` when paired, `1` on any refusal.
+
+**`--json` refusal:** one object on stdout, zero ANSI: `{"error":{"code","message","next"}}`, where `message` and `next` are the text of the `error:` and `next:` lines. `code` is the server's §9 code for an `error` frame; otherwise `no-endpoint`, `bad-endpoint` (endpoint refused by the rules above), `pairing-store` (unreadable record), or `ospp` for every other local refusal (URL differs from the record, window closed, socket or transport failure).
+
+| Case | `error:` line | `next:` remedy |
+| :--- | :--- | :--- |
+| No endpoint: no flag, no positional, no `ospp.json` | `error: this machine has no OSPP endpoint` | `next: slipfork auth <endpoint-url>` |
+| Endpoint refused by the rules above | `error: endpoint is not a valid ospp-v1 URL` | `next: use wss://, or ws:// on localhost, 127.0.0.1, or ::1 with no credentials, query, or fragment` |
+| `ospp.json` unreadable | `error: cannot read the pairing record: <cause>` | `next: delete <state_dir>/ospp.json and run slipfork auth <endpoint-url>` |
+| URL differs from the record's `endpoint` | `error: this machine is already paired with <saved endpoint>` | `next: delete <state_dir>/ospp.json and run slipfork auth <endpoint-url>` |
+| Window closes with no approval | `error: the pairing window closed before anyone approved it` | `next: run slipfork auth again` |
+| Socket close or transport failure, no error code | `error: <client error>` | `next: run slipfork auth again, or check the endpoint` |
+
+Server `error` frames map by `code`:
+
+| `code` | `error:` line | `next:` remedy |
+| :--- | :--- | :--- |
+| `unsupported_version` | `error: CI speaks a different ospp-v1 version` | `next: update slipfork to a release that speaks ospp-v1 version 2` |
+| `unsupported_auth` | `error: CI accepts no key method slipfork offers` | `next: ask the CI provider to enable the p256 key method` |
+| `unsupported_encryption` | `error: CI offers no encryption slipfork can use` | `next: update slipfork to a release that supports hpke-p256` |
+| `unauthorized_key` | `error: this machine's key may not act on this project` | `next: sign in to CI as the account that owns this project, then run slipfork auth again` |
+| `unknown_remote` | `error: CI does not know this project's Git remote` | `next: connect the remote in CI, then run slipfork up` |
+| `bad_proof` | `error: CI could not verify this machine's signature` | `next: run slipfork auth again; if it repeats, run slipfork doctor and report the output` |
+| `rejected` | `error: the pairing was denied in the browser` | `next: run slipfork auth again and approve the pairing` |
+| `already_paired` | `error: this machine's key is already enrolled in CI` | `next: ask the CI owner to remove the old enrolment, then run slipfork auth again` |
+| `throttled` | `error: CI is rate-limiting pairing from this machine` | `next: wait, then run slipfork auth again` |
+| `unresolved` | `error: CI has no value for a template lookup in this project` | `next: add the missing CI variable or resource, then run slipfork up` |
+| `dump_unavailable` | `error: CI has no sealed dump for that resource` | `next: check the resource path in the Forkfile, then run slipfork up` |
+| `bad_frame` | `error: CI rejected a frame that breaks ospp-v1` | `next: update slipfork; if it repeats, run slipfork doctor and report the output` |
 
 ---
 
