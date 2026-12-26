@@ -251,7 +251,10 @@ impl super::Daemon {
             .map(|planned| planned.head);
         let action = self.core()?.restart(params, desired.as_ref(), emit)?;
         match action {
-            super::lifecycle::core::RestartAction::Restarted(value) => Ok(Some(value)),
+            super::lifecycle::core::RestartAction::Restarting(restarting) => {
+                // The daemon lock is already released: the readiness wait never stalls other requests.
+                restarting.settle(emit).map(Some)
+            }
             super::lifecycle::core::RestartAction::Reconcile => {
                 let (project, world, no_cache) = self.up_target(params)?;
                 let _boot = self.core()?.boot_marker();

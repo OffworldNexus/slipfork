@@ -65,15 +65,40 @@ pub(crate) fn env_refs_with(project: &Path, request: Option<&WorldFeatures>) -> 
 /// The world plan `project`'s `Forkfile` declares under its features, or `None` when any input
 /// fails to load (the caller then plans nothing, exactly as before).
 fn world_plan_for(project: &Path, request: Option<&WorldFeatures>) -> Option<WorldPlan> {
-    let source = fs::read_to_string(project.join("Forkfile")).ok()?;
-    let checked = slipfork_forkfile::compile_in(&source, project).ok()?;
+    load_world_plan(project, request).ok()
+}
+
+/// The world plan `project`'s `Forkfile` declares under its features, or one line naming why it
+/// does not load.
+fn load_world_plan(project: &Path, request: Option<&WorldFeatures>) -> Result<WorldPlan, String> {
+    let source = fs::read_to_string(project.join("Forkfile")).map_err(|error| {
+        format!(
+            "cannot read the Forkfile in `{}`: {error}",
+            project.display()
+        )
+    })?;
+    let checked = slipfork_forkfile::compile_in(&source, project)
+        .map_err(|diagnostics| first_line(&diagnostics.refusal_line()))?;
     let config = match request {
         Some(override_request) => WorldFeatures::merged(project, override_request),
         None => WorldFeatures::load(project),
     }
-    .ok()?;
-    let features = config.resolve(&checked.document).ok()?;
-    world_plan_with(&checked.document, project, &features).ok()
+    .map_err(|error| first_line(&error.to_string()))?;
+    let features = config
+        .resolve(&checked.document)
+        .map_err(|error| first_line(&error.message))?;
+    world_plan_with(&checked.document, project, &features)
+        .map_err(|error| first_line(&error.to_string()))
+}
+
+/// The world plan a `restart` of `project` is judged by, or the one line that stops it loading.
+pub(crate) fn restart_plan(project: &Path) -> Result<WorldPlan, String> {
+    load_world_plan(project, None)
+}
+
+/// The first line of a diagnostic: every plan failure is reported as one line and its own remedy.
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or_default().to_owned()
 }
 
 /// The fork's own prep rows, ahead of the world steps it boots.
