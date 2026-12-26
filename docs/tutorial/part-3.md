@@ -399,4 +399,4 @@ $ slipfork ps
         └─ app_db
 ```
 
-When you're comfortable with two images on one domain and a page that gets its data from the API on the server, read [part 4](part-4.md) to switch the same world between a dev shape and a production shape.
+When you're comfortable with two images on one domain and a page that gets its data from the API on the server, read [part 4](part-4.md) to fork the world and try two changes side by side.

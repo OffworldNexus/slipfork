@@ -1,6 +1,6 @@
 # Writing your first Slipfork world, part 1
 
-This is part 1 of five, and we start from an empty directory.
+This is part 1 of six, and we start from an empty directory.
 
 In this part we write a FastAPI service and boot it as a world from one Forkfile.
 
@@ -156,7 +156,7 @@ Inside `service web`, add these two lines after `route /`. `@uv` installs the lo
     * It installs from `uv.lock` into the world's own environment, never into your `.venv` ([part 2](part-2.md) explains why).
     * It runs once per image, so every service on that image shares it.
     * It is stamped: an unchanged lockfile shows `up to date` and costs almost nothing, and a changed one re-runs only that step.
-    * A fork starts with the install already done ([part 5](part-5.md) shows the `up to date` row).
+    * A fork starts with the install already done ([part 4](part-4.md) shows the `up to date` row).
     * `@uv run uvicorn` then starts the program straight from that environment.
 
     A plain `uv run` still works in a `run:` line, but it is just a command, with no managed install step and no stamp.
