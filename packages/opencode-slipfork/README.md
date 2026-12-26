@@ -51,14 +51,14 @@ flowchart LR
   CoW --> URL["http://<fork>--<world>.localhost"]
   Session --> Shell["shell create.before"]
   Shell --> Env["SLIPFORK_WORLD + SLIPFORK_URL"]
-  Session --> Idle["experimental.idle"]
-  Idle -->|"slipfork drop <fork>"| Reaped["fork reaped"]
+  Session --> Unload["plugin unload"]
+  Unload -->|"slipfork drop <fork> (no -f)"| Dropped["fork dropped, or kept with a warning"]
 ```
 
-Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. It also appends one context line naming the URL and reaps the fork when the session goes idle.
+Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. It also appends one context line naming the URL. When OpenCode unloads the plugin it drops the forks it created; a refused drop keeps the fork and prints the CLI's `next:` command as a warning. When OpenCode removes a worktree, the plugin runs `slipfork drop` with OpenCode's own `force` flag and adds none.
 
-!!! warning "Sessions are ephemeral"
-    Commit work you need to keep before the session ends. The plugin drops only forks it created and never touches an existing `.forks/<name>` checkout.
+!!! warning "Forks are ephemeral"
+    Commit work you need to keep. The plugin drops only forks it created, never on idle and never with `-f`. A fork whose commits exist only in it stays on disk after unload, with a warning. It never touches an existing `.forks/<name>` checkout.
 
 ## Remedies
 

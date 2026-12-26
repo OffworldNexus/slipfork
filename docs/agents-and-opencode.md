@@ -61,8 +61,9 @@ sequenceDiagram
   P-->>O: .forks/billing-api and its URL
   O->>P: shell hook create.before
   Note over P: adds SLIPFORK_WORLD and SLIPFORK_URL to the command env
-  O->>P: experimental.idle with no background work
-  P->>C: slipfork drop billing-api
+  O->>P: plugin unload
+  P->>C: slipfork drop billing-api (no -f)
+  Note over P,C: a refusal keeps the fork and warns with its next: command
 ```
 
 ## What each hook does
@@ -72,10 +73,12 @@ sequenceDiagram
 | `ctx.worktree.transform` | OpenCode creates, lists or removes a worktree | `slipfork fork <name>`, `slipfork status`, `slipfork drop` |
 | `ctx.shell.hook("create.before")` | Before a shell command starts | Adds `SLIPFORK_WORLD` and `SLIPFORK_URL`; never rewrites the command |
 | `ctx.session.hook("context")` | A session attaches | Appends one line naming its world and URL |
-| `ctx.session.hook("experimental.idle")` | The session goes idle with no background jobs | `slipfork drop` for forks this plugin created |
+| Plugin unload (its scope closes) | `slipfork drop` for each fork this plugin created, never with `-f`; a refusal keeps the fork and warns |
 
 The plugin keeps one rule the CLI cannot know: it drops only forks it created. A session that merely
 opens an existing `.forks/<name>` checkout never destroys it.
+
+The plugin never drops on idle. OpenCode goes idle after every reply, and a dropped fork is never restored.
 
 ## Environment inside a fork
 
@@ -105,6 +108,8 @@ $ slipfork drop billing-api
 
 `slipfork fork --json` reports `snapshot_ms` (the CoW clone) and `elapsed_ms` (the whole boot), so you can see the snapshot separately from the boot.
 
+`slipfork drop` refuses a fork that holds commits only it keeps: a commit that its local branches, tags, stash entries or `HEAD` reach, and that no remote-tracking ref of the fork and no ref, stash entry or `HEAD` of the project reaches. Pushed work is safe. The refusal prints one `next:` git command that stores those commits in the project. At plugin unload the plugin calls `slipfork drop` without `-f`, so such a fork stays on disk and the plugin prints the refusal and its `next:` command as a warning. When OpenCode removes the worktree, the plugin passes on OpenCode's own `force` flag and no other.
+
 On the 4-vCPU reference VM, the snapshot typically takes a few hundred milliseconds (median about `230ms`), and it stays in the same order of magnitude as the project grows (asserted: the fork is a copy-on-write subvolume, and a checkout 128x larger costs at most 10x as much). A real 8-component `uvicorn --reload` + `vite dev` stack takes a `~6-7s` median end to end on the 4-vCPU dev VM (ceiling `< 15.0s`), and the app's own start-up (uvicorn bind, vite first requests) dominates that time.
 
 A fork inherits the world's pod envs (`envs/`: the `uv` venv and each pod's own `node_modules`), input stamps and the live database snapshot, so the first
@@ -113,9 +118,9 @@ deletes the snapshots.
 
 !!! warning "Forks are ephemeral"
 
-    A fork is a snapshot taken at create time, and the plugin reaps the ones it created when the
-    session goes idle. Commit work you need to keep before ending the session, and pass `-f` to
-    `slipfork drop` only when you mean to discard a dirty checkout.
+    A fork is a snapshot taken at create time, and the plugin drops the ones it created when OpenCode
+    unloads it. A fork whose commits exist only in it stays on disk with a warning, so commit work you
+    need to keep, and pass `-f` to `slipfork drop` only when you mean to discard it.
 
 ## When the plugin refuses
 

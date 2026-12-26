@@ -213,6 +213,20 @@ pub fn git_checkout(path: &Path) {
     git(&["commit", "-q", "-m", "init"]);
 }
 
+/// A fork of a git root, made the way the daemon makes one: the root's repository and its Forkfile
+/// are copied, so every commit the fork holds is already in its root.
+pub fn git_fork(root: &Path, fork: &Path) {
+    fs::create_dir_all(fork).expect("create the fork checkout");
+    fs::copy(root.join("Forkfile"), fork.join("Forkfile")).expect("copy the Forkfile");
+    let status = Command::new("cp")
+        .arg("-a")
+        .arg(root.join(".git"))
+        .arg(fork.join(".git"))
+        .status()
+        .expect("cp must run");
+    assert!(status.success(), "cp -a of the root's .git failed");
+}
+
 pub fn writer(state: &StatePaths) -> ForkLedger {
     fs::create_dir_all(&state.state_dir).expect("state dir");
     let lock = OpenOptions::new()
