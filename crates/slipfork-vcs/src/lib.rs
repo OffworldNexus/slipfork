@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod exclude;
+mod keep;
 
 pub use exclude::GitExclude;
+pub use keep::{ForkOnly, OnlyHolder};
 
 /// Whether a checkout carries uncommitted or untracked work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +118,20 @@ pub trait VcsWorkspace: Send + Sync {
     /// [`GitExclude::NotInRepo`]; an exclude file that cannot be written is
     /// [`VcsError::ExcludeFile`] and leaves the file as it was.
     fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError>;
+
+    /// The commits that exist only in `fork`: reached by one of its local branches, tags, stash
+    /// entries or its detached `HEAD`, not by its remote-tracking refs, and not by any ref, stash entry
+    /// or `HEAD` of `parent`. A fork with no `.git` of its own holds none. `name` is the fork's name,
+    /// which its rescue branches are filed under in `parent`.
+    ///
+    /// A failed `git` call on either repository is an error: the caller must refuse, never assume
+    /// the commits are kept.
+    fn fork_only_commits(
+        &self,
+        fork: &Path,
+        parent: &Path,
+        name: &str,
+    ) -> Result<ForkOnly, VcsError>;
 }
 
 /// The `git` adapter behind [`VcsWorkspace`].
@@ -211,5 +227,14 @@ impl VcsWorkspace for GitWorkspace {
 
     fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError> {
         GitWorkspace::ensure_excludes(self, project, entries)
+    }
+
+    fn fork_only_commits(
+        &self,
+        fork: &Path,
+        parent: &Path,
+        name: &str,
+    ) -> Result<ForkOnly, VcsError> {
+        GitWorkspace::fork_only_commits(self, fork, parent, name)
     }
 }

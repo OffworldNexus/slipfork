@@ -85,7 +85,13 @@ fn main() -> ExitCode {
                 1,
             );
         }
-        return daemon::run(host, Arc::new(GitWorkspace::new(git)), mode, &DAEMON_TERM);
+        return daemon::run(
+            host,
+            Arc::new(GitWorkspace::new(git)),
+            mode,
+            compose::mount_source(),
+            &DAEMON_TERM,
+        );
     }
     if args.first().is_some_and(|arg| arg == "__ingress") {
         let mode = match daemon::IngressMode::parse(&args[1..]) {

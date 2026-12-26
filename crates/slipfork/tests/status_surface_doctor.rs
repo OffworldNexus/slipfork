@@ -29,9 +29,30 @@ fn doctor_has_five_plain_rows_and_fails_closed_on_missing_tools() {
     }
     let btrfs = slipfork_world::is_btrfs_path(&root).unwrap_or(false)
         || slipfork_world::is_btrfs_path(&root.join("state")).unwrap_or(false);
+    /// Whether a writable Btrfs mount is visible in this process's mount table.
+    fn writable_btrfs_visible() -> bool {
+        let Ok(table) = std::fs::read_to_string("/proc/self/mountinfo") else {
+            return false;
+        };
+        table.lines().any(|line| {
+            let Some((head, tail)) = line.split_once(" - ") else {
+                return false;
+            };
+            let point = head.split_ascii_whitespace().nth(4).unwrap_or_default();
+            let fstype = tail.split_ascii_whitespace().next().unwrap_or_default();
+            let Ok(path) = std::ffi::CString::new(point) else {
+                return false;
+            };
+            // SAFETY: `access(2)` reads only the NUL-terminated path, and this process's credentials.
+            fstype == "btrfs" && unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0
+        })
+    }
+    // A writable Btrfs mount on this host makes a non-Btrfs scratch root a `⚠` Storage row, which
+    // never counts toward the verdict; without one that row fails.
+    let storage_warns = !btrfs && writable_btrfs_visible();
     // The injected PATH has no crun and no systemctl, the runtime has no daemon socket, and a
-    // non-Btrfs scratch root fails Storage: every row is closed.
-    let expected_issues = 4 - usize::from(btrfs);
+    // non-Btrfs scratch root with no writable Btrfs mount fails Storage: every row is closed.
+    let expected_issues = 4 - usize::from(btrfs || storage_warns);
     let output = Command::new(env!("CARGO_BIN_EXE_slipfork"))
         .arg("doctor")
         .current_dir(&root)
@@ -48,7 +69,11 @@ fn doctor_has_five_plain_rows_and_fails_closed_on_missing_tools() {
         stdout.starts_with(&format!("✗ {expected_issues} issue(s) found")),
         "{stdout}"
     );
-    assert_eq!(next_count(&stdout), expected_issues, "{stdout}");
+    assert_eq!(
+        next_count(&stdout),
+        expected_issues + usize::from(storage_warns),
+        "{stdout}"
+    );
     for name in [
         "Storage",
         "Containers",
@@ -109,7 +134,7 @@ fn doctor_has_five_plain_rows_and_fails_closed_on_missing_tools() {
         .output_explained("doctor must run");
     let stdout = String::from_utf8(ready.stdout).expect("doctor is UTF-8");
     assert_eq!(row_count(&stdout), 5, "{stdout}");
-    let ready_line = stdout.starts_with("✓ Ready");
+    let ready_line = stdout.starts_with("✓ Ready") || stdout.starts_with("⚠ Ready");
     assert_eq!(
         ready.status.code(),
         Some(if ready_line { 0 } else { 1 }),

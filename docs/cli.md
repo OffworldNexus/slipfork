@@ -91,7 +91,7 @@ slipfork gc [--dry-run]
 ```
 
 `NAME` defaults to the checkout's git branch for `fork`. `-f` (`--force`) makes `drop` discard
-uncommitted changes in the fork checkout.
+uncommitted changes in the fork checkout, and the commits that exist only in it.
 
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (typically a few hundred
 milliseconds on the reference VM, median about `230ms`, in the same order of magnitude however large
@@ -100,11 +100,44 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
 ??? note "What `drop` deletes, and what it refuses"
 
-    A fork is deleted with its data and row. A live fork is stopped first, and a dirty fork is
-    refused unless `-f`.
+    A fork is deleted with its data and row. A live fork is stopped first. A dirty fork (uncommitted
+    changes or untracked files) is refused unless `-f`, and so is a fork that holds commits only it
+    keeps (below). Both refusals happen before anything stops.
 
     A root whose checkout is gone is deleted with its forks, data and rows, and refused while it
     runs or a fork is active. A root that still has a checkout is refused.
+
+    **Commits only in the fork.** `drop` protects every commit the fork's own refs reach. A commit
+    is only in the fork when one of the fork's local branches, tags, stash entries or its detached
+    `HEAD` reaches it, and:
+
+    - none of the fork's remote-tracking refs reaches it, so pushed work is safe; and
+    - no ref, stash entry or `HEAD` of the parent checkout reaches it. Other worktrees' `HEAD`s do
+      not count, so a fork's detached `HEAD` is not kept by its own worktree. A linked worktree
+      shares its branches with the fork, so a branch the fork made is already kept there.
+
+    A fork with no `.git` of its own holds no commit, so `drop` never refuses it for commits. When
+    `git` cannot answer for the fork or its parent, `drop` refuses with `fork-commits-unverified`
+    and does not guess.
+
+    When a fork holds such commits, `drop` refuses with `fork-only-commits`, names each holder (a
+    `branch`, `tag`, `stash@{n}` or `detached HEAD`) and its commit count on one line, and prints one
+    `next:` git command. That command stores each holder in the parent under a new name: a branch as
+    `slipfork/<fork>/<branch>`, the detached `HEAD` as `slipfork/<fork>/detached`, a stash entry as
+    `slipfork/<fork>/stash-<n>`, and a tag as `refs/tags/slipfork/<fork>/<tag>`. It never moves a
+    parent ref, so a name the parent already uses gets a `-2` suffix. Run it, then run
+    `slipfork drop <fork>` again:
+
+    ```console
+    $ slipfork drop feat
+    error: fork `feat` has commits that exist only in it: branch feat (1 commit)
+    next: git -C '/home/me/app' fetch --no-tags '/home/me/app/.forks/feat' 'refs/heads/feat:refs/heads/slipfork/feat/feat'
+    $ git -C '/home/me/app' fetch --no-tags '/home/me/app/.forks/feat' 'refs/heads/feat:refs/heads/slipfork/feat/feat'
+    $ slipfork drop feat
+    ✓ Dropped feat (88ms)
+    ```
+
+    `-f` discards those commits too, and nothing stores them first.
 
 ### `gc`: sweep gone checkouts
 
@@ -160,6 +193,8 @@ $ slipfork gc --dry-run
 | `fork-outside-root` | A fork's checkout sits outside its gone root |
 | `store-unusable` | The store is not Btrfs, is unreadable, or its disk is unmounted |
 | `dirty-fork` | A fork a crashed `drop` left `deleting` has uncommitted changes |
+| `fork-only-commits` | A fork a crashed `drop` left `deleting` holds commits that exist only in it |
+| `fork-commits-unverified` | `git` could not answer for a fork a crashed `drop` left `deleting`, or for its parent |
 
 A `store-unusable` row also prints its cause line and one `next:` line under it, naming the store and `slipfork gc` as the retry.
 
@@ -268,6 +303,8 @@ slipfork logs --runs
 
 `logs -a` adds the postgres, valkey and s3 resource pods, and several targets merge in time order.
 Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catalog.
+
+`logs -f` follows through a reboot: an `up` that reboots the world prints one `── world <name> is rebooting; reattaching ──` line, then continues with the new boot's rows. `down` ends the follow with `── world <name> stopped ──` and exit `0`; a reboot that fails ends it with the world's `next:` step.
 
 ### Run things inside
 
@@ -586,9 +623,9 @@ instead of a log command that resolves nowhere.
     Five rows: Storage, Containers, Daemon, Domains, Process limits. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command. A `⚠` row warns about
     a host near a task, process or open-file limit and still exits `0`; only a `✗` row counts toward the issues. `--json` adds
-    `warn` and `limits` to the `Process limits` entry.
+    `warn` to every check and `limits` to the `Process limits` entry.
 
-    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs. A `⚠ Storage` row means this folder is not on Btrfs but a writable Btrfs mount exists: the verdict is `⚠ Ready, but not in this folder` and still exits `0`. A `✗ Storage` row reading `not usable` means the project's store cannot be prepared, and its `next:` names the fix.
 
 ## Shells and logs
 

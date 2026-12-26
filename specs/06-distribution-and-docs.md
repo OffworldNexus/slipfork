@@ -245,13 +245,13 @@ flowchart LR
   Checkout --> URL["http://<fork>--<world>.localhost"]
   Session --> Shell["shell create.before"]
   Shell --> Env["SLIPFORK_WORLD + SLIPFORK_URL"]
-  Session --> Idle["experimental.idle"]
-  Idle -->|"slipfork drop <fork>"| Gone["fork reaped"]
+  Session --> Unload["plugin unload"]
+  Unload -->|"slipfork drop <fork> (no -f)"| Gone["fork dropped, or kept with a warning"]
 ```
 
-Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. It also appends one context line naming that URL and reaps the fork with `slipfork drop <fork>` when the session goes idle.
+Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. It also appends one context line naming that URL. When OpenCode unloads the plugin it drops the forks it created with `slipfork drop <fork>`, and a refused drop keeps the fork with a warning. When OpenCode removes a worktree, the plugin passes on OpenCode's own `force` flag and adds none.
 
 !!! warning "Sessions are ephemeral"
-    A fork is snapshotted at create time. Commit work you need to keep before ending the session; the plugin drops only the forks it created and never touches an existing `.forks/<name>` checkout.
+    A fork is snapshotted at create time. Commit work you need to keep: a fork whose commits exist only in it stays on disk after unload, with a warning. The plugin drops only the forks it created and never touches an existing `.forks/<name>` checkout.
 
 When the CLI refuses — a non-Btrfs project, a dirty checkout — the plugin surfaces the CLI's own `message` + `next:` remedy verbatim. Run `slipfork doctor` when no decoded remedy arrives, and, when `slipfork` is not on `PATH`, set `binary` in the object form of the plugin entry: `{ "package": "<checkout>/packages/opencode-slipfork", "options": { "binary": "<absolute path to slipfork>" } }`.

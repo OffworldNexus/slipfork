@@ -95,6 +95,26 @@ function refusal(
   return decoded;
 }
 
+/** Git with a pinned identity, so the journey's commits never depend on the host's config. */
+function git(directory: string, args: readonly string[]): string {
+  const result = spawnSync("git", ["-C", directory, ...args], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      GIT_AUTHOR_NAME: "slipfork test",
+      GIT_AUTHOR_EMAIL: "test@slipfork.invalid",
+      GIT_COMMITTER_NAME: "slipfork test",
+      GIT_COMMITTER_EMAIL: "test@slipfork.invalid",
+    },
+    timeout: 30_000,
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${String(result.stderr)}`);
+  }
+  return String(result.stdout).trim();
+}
+
 interface Lab {
   root: string;
   project: string;
@@ -221,7 +241,7 @@ test("lab refuses a runtime that already holds a daemon socket", () => {
 // One real-CLI journey: refusal remedies equal the binary's own document, and routing is exact.
 // ---------------------------------------------------------------------------------------------
 
-test("real CLI journey: refusals, listing, shell exports, and session reaping", async () => {
+test("real CLI journey: refusals, listing, shell exports, and unload keeping a refused fork", async () => {
   const probe = lab(scratch());
 
   // The refusal message must equal the CLI's own `message\nnext:` document from this binary.
@@ -244,6 +264,21 @@ test("real CLI journey: refusals, listing, shell exports, and session reaping", 
     .removeFork({ directory: forkDirectory(probe.project, "feat"), force: true })
     .then(() => undefined, (reason: Error) => reason);
   expect(dropError?.message).toBe(`slipfork drop 'feat' failed: ${decodedDrop}`);
+
+  // A real fork of a git root, made as the daemon makes one: the root's repository and Forkfile are
+  // copied, then the fork makes one commit only it holds. The CLI refuses that commit without Btrfs.
+  const feat = forkDirectory(probe.project, "feat");
+  writeFileSync(join(probe.project, "Forkfile"), "# forkfile: 0.1\n");
+  git(probe.project, ["init", "-q", "-b", "main"]);
+  git(probe.project, ["add", "Forkfile"]);
+  git(probe.project, ["commit", "-q", "-m", "drop fixture"]);
+  mkdirSync(feat, { recursive: true });
+  writeFileSync(join(feat, "Forkfile"), "# forkfile: 0.1\n");
+  const copied = spawnSync("cp", ["-a", join(probe.project, ".git"), join(feat, ".git")]);
+  if (copied.status !== 0) throw new Error(`cp of the root's .git failed: ${String(copied.stderr)}`);
+  writeFileSync(join(feat, "only-in-fork.txt"), "only in the fork\n");
+  git(feat, ["add", "only-in-fork.txt"]);
+  git(feat, ["commit", "-q", "-m", "only in the fork"]);
 
   // A created fork (recorded by the coordinator) exports its world and URL verbatim.
   const checkout = probe.coordinator.adoptFork({
@@ -283,16 +318,16 @@ test("real CLI journey: refusals, listing, shell exports, and session reaping", 
   expect(sessionLine).toContain("http://feat--demo.localhost");
   expect(sessionLine).toContain("SLIPFORK_WORLD + SLIPFORK_URL");
 
-  // Idle reaping: an observed checkout is never dropped; an owned one is attempted once.
-  const observed = forkDirectory(probe.project, "observed");
-  mkdirSync(observed, { recursive: true });
-  probe.coordinator.bindSession("ses_observed", observed);
-  await expect(probe.coordinator.reapSession("ses_observed")).resolves.toEqual([]);
-  probe.coordinator.bindSession("ses_owned", checkout);
-  const warnings = await probe.coordinator.reapSession("ses_owned");
+  // Unload (`releaseAll`) attempts each owned fork once and never forces. This fork has no ledger
+  // row, so the CLI refuses it: the plugin keeps the directory and warns with the CLI's `next:`.
+  const warnings = await probe.coordinator.releaseAll();
   expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("cannot drop fork 'feat'");
-});
+  expect(warnings[0]).toContain("kept fork 'feat'");
+  expect(warnings[0]).toContain("has commits that exist only in it");
+  expect(warnings[0]).toMatch(/\nnext: git -C /);
+  expect(existsSync(checkout)).toBe(true);
+  expect(git(checkout, ["cat-file", "-t", "HEAD"])).toBe("commit");
+}, 60_000);
 
 // ---------------------------------------------------------------------------------------------
 // One composition-root journey: the real factory registers every hook and drives each one.
@@ -308,11 +343,12 @@ interface Harness {
   }[];
   shell: ((event: ShellCreateBefore) => Effect.Effect<void>)[];
   context: ((event: { sessionID: string; system: { type: "text"; text: string }[] }) => Effect.Effect<void>)[];
-  idle: ((event: { sessionID: string; background: readonly unknown[] }) => Effect.Effect<void>)[];
+  /** Every session hook name the composition root registered, in order. */
+  sessionHooks: string[];
 }
 
 function harness(project: string, sessionDirectory: string): Harness {
-  const harness: Harness = { ctx: undefined as never, worktrees: [], shell: [], context: [], idle: [] };
+  const harness: Harness = { ctx: undefined as never, worktrees: [], shell: [], context: [], sessionHooks: [] };
   harness.ctx = {
     options: { binary: binary() },
     location: {
@@ -337,8 +373,8 @@ function harness(project: string, sessionDirectory: string): Harness {
       get: () => Effect.succeed({ location: { directory: sessionDirectory } }),
       hook: (name: string, callback: never) =>
         Effect.sync(() => {
+          harness.sessionHooks.push(name);
           if (name === "context") harness.context.push(callback);
-          else harness.idle.push(callback);
           return { dispose: Effect.void };
         }),
     },
@@ -372,7 +408,8 @@ test("composition root: Plugin.define registers every hook and this binary docum
     expect(hooks.worktrees).toHaveLength(1);
     expect(hooks.shell).toHaveLength(1);
     expect(hooks.context).toHaveLength(1);
-    expect(hooks.idle).toHaveLength(1);
+    // No idle hook: OpenCode goes idle after every reply, so idle can never drop a fork.
+    expect(hooks.sessionHooks).toEqual(["context"]);
 
     const definition = hooks.worktrees[0]!;
     expect(definition.id).toBe("slipfork");
@@ -418,9 +455,6 @@ test("composition root: Plugin.define registers every hook and this binary docum
     await Effect.runPromise(hooks.context[0]!(contextEvent));
     expect(contextEvent.system).toEqual([]);
 
-    // A finishing shell/subagent keeps the fork: the idle hook returns without reaping.
-    await Effect.runPromise(hooks.idle[0]!({ sessionID: "ses_1", background: [{ kind: "shell" }] }));
-    await Effect.runPromise(hooks.idle[0]!({ sessionID: "ses_1", background: [] }));
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];

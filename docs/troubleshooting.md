@@ -30,6 +30,8 @@ flowchart TD
 | :--- | :--- | :--- |
 | `Storage` | `<folder> · not on Btrfs · this folder is on <fstype>` | `cd` into a Btrfs mount listed under `Btrfs mounts:`, then run `slipfork up` there (block below) |
 | `Storage` | `<folder> · not on Btrfs · no writable Btrfs mount found on this machine` | Mount a Btrfs workspace image ([Install guide](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image)), then rerun the doctor |
+| `Storage` (`⚠`) | `⚠ <folder> · not on Btrfs`, with a writable Btrfs mount listed under `Btrfs mounts:` | Nothing fails: the verdict is `⚠ Ready, but not in this folder` and exits `0`. `cd` into the listed mount to build there |
+| `Storage` | `<folder> · not usable · <cause>`, the cause `slipfork up` prints for the project's store | The `next:` names the remedy for that store, the one `up` prints |
 | `Containers` | `crun not installed · rootless container sandboxing unavailable` | Install `crun`, then retry (block in the next section) |
 | `Containers` | `crun <ver> · … blocked by AppArmor` | Lift the AppArmor restriction (the AppArmor block below) |
 | `Containers` | `crun <ver> · … sandboxing unavailable` | Raise the user namespace limit (the user namespaces block below) |
@@ -80,8 +82,8 @@ The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can wri
 ```console
 $ cd ~
 $ slipfork doctor
-✗ 1 issue(s) found
-  ✗  Storage         ~ · not on Btrfs · this folder is on ext4
+⚠ Ready, but not in this folder
+  ⚠  Storage         ~ · not on Btrfs · this folder is on ext4
      Btrfs mounts: ~/slipfork · /mnt/data
      next: cd ~/slipfork, then run `slipfork up` there
   ✓  Containers      crun 1.14.1 · rootless container sandboxing enabled
@@ -94,7 +96,7 @@ $ slipfork doctor
 
 Its `--json` form carries `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name, ok, detail, next?}]`, with the same words. `cwd_ok` is the Storage verdict for this folder.
 
-The `Process limits` entry adds `warn` and its raw `limits`.
+Every entry carries `warn`, and the `Process limits` entry also carries its raw `limits`.
 
 !!! info "Not on Btrfs yet?"
 
@@ -107,7 +109,7 @@ The `Process limits` entry adds `warn` and its raw `limits`.
 | Symptom | Remedy |
 | :--- | :--- |
 | `` `/path` is not on Btrfs `` from `slipfork up` | `cd` into the Btrfs mount that `slipfork doctor` lists under `Btrfs mounts:`, then run `slipfork up` there. With no mount listed, [mount a Btrfs workspace image](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) first |
-| `` `/path` is not on Btrfs `` after you moved a checkout | Nothing changed: the boot refused before it adopted the old world. `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, then run `slipfork up` there |
+| `` `/path` is not on Btrfs `` after you moved a checkout | A world with no data whose store is the data-home fallback is re-homed and adopted by the next `slipfork up` (one note line). Any other world refuses and stays unchanged. `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, then run `slipfork up` there |
 | `` the store `/path` is not on Btrfs `` from `slipfork fork` | `cd` into a Btrfs mount that `slipfork doctor` lists, move the checkout there, boot it with `slipfork up`, then rerun the command |
 | `checkout missing — restore it, run slipfork drop <world>, or run slipfork gc` in `ps` | The registry still owns a checkout that is gone. Restore it, delete that world (the drop block below), or run `slipfork gc`, which deletes the gone-checkout worlds it can and lists each one it keeps under `kept`; `slipfork gc --dry-run` previews it first |
 | `crun not installed` | Install `crun` with your package manager (block below) |
@@ -271,6 +273,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then boot again |
 | `several routes match` | Open the one route you want by name (block below) |
 | `slipfork drop` refuses a dirty fork | Discard the checkout with `-f` (block below) |
+| `slipfork drop` refuses a fork with commits that exist only in it | Run the printed `next:` git command, then `slipfork drop` again (block below) |
 | `checkout missing` on a root or fork world | Restore the checkout to keep its data, delete the world (the drop block above), or run `slipfork gc` to delete the gone-checkout worlds it can; `slipfork gc --dry-run` previews it and lists what it keeps |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
@@ -318,6 +321,12 @@ slipfork open <service>
 
 ```bash
 slipfork drop <name> -f        # same as --force
+```
+
+**Commits only in the fork.** `drop` names each branch (or detached `HEAD`) that holds commits no other ref keeps, and prints one `next:` git command. Run that command, which stores each holder in the project under a new name (`slipfork/<fork>/<branch>`, `slipfork/<fork>/detached`, `slipfork/<fork>/stash-<n>`, or a tag under `refs/tags/slipfork/<fork>/`) and never moves an existing ref, then run `slipfork drop <name>` again. Pushed commits and the project's own refs, stash entries and tags count as kept.
+
+```bash
+slipfork drop <name> -f        # discards those commits too
 ```
 
 !!! note "Dropping a world whose checkout is gone"

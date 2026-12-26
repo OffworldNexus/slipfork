@@ -12,6 +12,7 @@ use slipfork_image::RegistryCredentials;
 use slipfork_world::DropFault;
 
 use crate::boot::ColumnSource;
+use crate::daemon::mount_source::MountSource;
 use crate::mounts;
 use crate::ui::report::WallZone;
 use crate::ui::{Terminal, TerminalEnv};
@@ -33,6 +34,18 @@ pub fn column_source(fallback: usize) -> ColumnSource {
     ColumnSource::new(fallback, || {
         let (cols, rows) = crossterm::terminal::size().ok()?;
         Some((usize::from(cols), usize::from(rows)))
+    })
+}
+
+/// The host mount table, re-read from `/proc/self/mountinfo` on every daemon request.
+///
+/// The daemon keeps this reader rather than its start-time snapshot, so a Btrfs mount made after it
+/// started decides the next request.
+#[must_use]
+pub(crate) fn mount_source() -> MountSource {
+    MountSource::new(|| {
+        let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+        mounts::parse_mount_entries(&mountinfo)
     })
 }
 

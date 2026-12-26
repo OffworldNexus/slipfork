@@ -249,7 +249,11 @@ export class CliSlipforkGateway implements SlipforkGateway {
       const stderr = typeof failure.stderr === "string" ? failure.stderr : "";
       const decoded = decodeCliFailure(stdout) ?? decodeCliFailure(stderr);
       if (decoded !== undefined) {
-        throw new SlipforkCliError(`slipfork ${what} failed: ${decoded}`);
+        // The CLI's own remedy is kept verbatim; a document without one gets the doctor remedy.
+        const remedied = decoded.includes("\nnext: ")
+          ? decoded
+          : `${decoded}\nnext: run \`slipfork doctor\``;
+        throw new SlipforkCliError(`slipfork ${what} failed: ${remedied}`);
       }
       throw new SlipforkCliError(
         `slipfork ${what} failed\nnext: run \`slipfork doctor\``,

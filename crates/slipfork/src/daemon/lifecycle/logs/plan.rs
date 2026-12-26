@@ -292,6 +292,11 @@ impl Core {
         Ok(Some((pods_dir, world, rows)))
     }
 
+    /// Whether a serving world is published for this project right now.
+    pub(super) fn world_live(&self, project: &Path) -> bool {
+        self.live_entry(project).is_some()
+    }
+
     fn live_entry(&self, project: &Path) -> Option<&WorldRow> {
         match self.worlds.get(&key_of(project)) {
             Some(World::Live { row, .. }) => Some(row),

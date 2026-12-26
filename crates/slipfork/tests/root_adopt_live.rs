@@ -36,6 +36,9 @@ use lab_daemons::LabDaemons;
 mod live_lab;
 use live_lab::RunRoot;
 
+#[path = "support/store_journey.rs"]
+mod store_journey;
+
 const FORKFILE: &str = "# forkfile: 0.1\n\
 image box from python:3.13-slim {\n\
 \x20 service web {\n    port 8101\n    route /\n    run: python3 -m http.server 8101\n  }\n}\n";
@@ -316,4 +319,12 @@ fn a_moved_checkout_is_refused_off_btrfs_before_adoption_and_adopted_once_on_btr
         served["problem"].is_null(),
         "the adopted world has no checkout problem: {served}"
     );
+}
+
+/// A Btrfs mount made after the daemon started is seen by the next `up` and `doctor`, and a stuck
+/// store row is re-homed or refused as the store journey module pins.
+#[test]
+fn a_btrfs_mount_made_after_the_daemon_started_is_seen_and_a_stuck_store_row_is_repaired_or_refused()
+ {
+    store_journey::run();
 }

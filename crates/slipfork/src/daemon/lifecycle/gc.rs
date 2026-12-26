@@ -311,6 +311,39 @@ impl Core {
                 kept.push(Kept::refused(edge.name.clone(), &refusal));
                 continue;
             }
+            // A crashed `drop` resumed here never reached its own commit guard: the same guard runs.
+            if !gone(fork) {
+                let Some(parent) = rows.worlds.iter().find(|row| row.id == edge.root_id) else {
+                    let refusal = Refusal::CommitsUnverified {
+                        fork: edge.name.clone(),
+                        error: slipfork_vcs::VcsError::Command {
+                            action: "root lookup",
+                            reason: "the fork's root row is missing".to_owned(),
+                        },
+                    };
+                    kept.push(Kept::refused(edge.name.clone(), &refusal));
+                    continue;
+                };
+                let refusal = match self.vcs.fork_only_commits(
+                    &fork.checkout_path,
+                    &parent.checkout_path,
+                    &edge.name,
+                ) {
+                    Ok(only) if only.is_empty() => None,
+                    Ok(only) => Some(Refusal::OnlyCommits {
+                        fork: edge.name.clone(),
+                        only,
+                    }),
+                    Err(error) => Some(Refusal::CommitsUnverified {
+                        fork: edge.name.clone(),
+                        error,
+                    }),
+                };
+                if let Some(refusal) = refusal {
+                    kept.push(Kept::refused(edge.name.clone(), &refusal));
+                    continue;
+                }
+            }
             let store = match probe_store(&fork.store_root, &fork.world_name, "slipfork gc") {
                 Ok(store) => store,
                 Err(failure) => {
