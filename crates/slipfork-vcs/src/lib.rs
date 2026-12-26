@@ -13,6 +13,7 @@ use std::process::{Command, Output};
 
 mod exclude;
 mod keep;
+mod private_git;
 
 pub use exclude::GitExclude;
 pub use keep::{ForkOnly, OnlyHolder};
@@ -55,6 +56,19 @@ pub enum VcsError {
         /// The operating-system error, already one line.
         reason: String,
     },
+    /// The fork's private git directory could not be built from its parent's.
+    PrivateGit {
+        /// The fork checkout that was to get its own `.git`.
+        path: PathBuf,
+        /// The first line of the failure.
+        reason: String,
+    },
+    /// A fork with no `.git` of its own inside another work tree: git reads its enclosing repository's
+    /// status, which never shows the fork's edits, so the fork cannot be checked.
+    Unverified {
+        /// The fork checkout git cannot read.
+        path: PathBuf,
+    },
     /// Any other `git` invocation failed.
     Command {
         /// What the call was trying to read, for the one-line message.
@@ -85,6 +99,16 @@ impl fmt::Display for VcsError {
             Self::ExcludeFile { path, reason } => write!(
                 formatter,
                 "cannot update the git exclude file `{}`: {reason}",
+                path.display()
+            ),
+            Self::Unverified { path } => write!(
+                formatter,
+                "cannot tell whether `{}` holds edits: it has no `.git` of its own inside another work tree",
+                path.display()
+            ),
+            Self::PrivateGit { path, reason } => write!(
+                formatter,
+                "cannot give `{}` its own git directory: {reason}",
                 path.display()
             ),
             Self::Command { action, reason } => write!(formatter, "git {action} failed: {reason}"),
@@ -118,6 +142,18 @@ pub trait VcsWorkspace: Send + Sync {
     /// [`GitExclude::NotInRepo`]; an exclude file that cannot be written is
     /// [`VcsError::ExcludeFile`] and leaves the file as it was.
     fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError>;
+
+    /// Gives the fork checkout `fork` a git directory of its own when its parent `parent` reads its
+    /// git state through a `.git` file (a linked worktree, a submodule, a `--separate-git-dir`
+    /// checkout). The copied `.git` file names the parent's git directory, so without this every git
+    /// call in the fork would move the parent's `HEAD`. The fork gets copies of the repository's
+    /// objects, refs and config, and of the parent worktree's own `HEAD`, index and logs. Whatever the
+    /// parent's `.git`, the fork drops its copy of the `worktrees/` registry, so it never names or
+    /// removes the parent's linked worktrees. `parent` is never written.
+    ///
+    /// A fork that cannot be given its own repository is [`VcsError::PrivateGit`], and it leaves no
+    /// `.git` to be mistaken for the parent's.
+    fn privatize_git(&self, fork: &Path, parent: &Path) -> Result<(), VcsError>;
 
     /// The commits that exist only in `fork`: reached by one of its local branches, tags, stash
     /// entries or its detached `HEAD`, not by its remote-tracking refs, and not by any ref, stash entry
@@ -212,6 +248,16 @@ impl VcsWorkspace for GitWorkspace {
         if !project.is_dir() {
             return Ok(Dirty::Clean);
         }
+        // A fork with no `.git` of its own inside another work tree reads its enclosing repository's
+        // status, which never lists the fork's edits (its directory is excluded): it is never clean.
+        if !keep::has_own_git(project)? {
+            let inside = self.run(project, &["rev-parse", "--is-inside-work-tree"])?;
+            if inside.status.success() && inside.stdout.starts_with(b"true") {
+                return Err(VcsError::Unverified {
+                    path: project.to_path_buf(),
+                });
+            }
+        }
         let output = self.run(project, &["status", "--porcelain"])?;
         if !output.status.success() {
             return Err(VcsError::Command {
@@ -227,6 +273,10 @@ impl VcsWorkspace for GitWorkspace {
 
     fn ensure_excludes(&self, project: &Path, entries: &[&str]) -> Result<GitExclude, VcsError> {
         GitWorkspace::ensure_excludes(self, project, entries)
+    }
+
+    fn privatize_git(&self, fork: &Path, parent: &Path) -> Result<(), VcsError> {
+        GitWorkspace::privatize_git(self, fork, parent)
     }
 
     fn fork_only_commits(

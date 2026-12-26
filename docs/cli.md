@@ -162,10 +162,13 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
     - none of the fork's remote-tracking refs reaches it, so pushed work is safe; and
     - no ref, stash entry or `HEAD` of the parent checkout reaches it. Other worktrees' `HEAD`s do
-      not count, so a fork's detached `HEAD` is not kept by its own worktree. A linked worktree
-      shares its branches with the fork, so a branch the fork made is already kept there.
+      not count, so a fork's detached `HEAD` is not kept by its own worktree. A fork of a linked
+      worktree gets a `.git` of its own: it copies the repository and never shares it, so a branch the
+      fork made is fork-only.
 
-    A fork with no `.git` of its own holds no commit, so `drop` never refuses it for commits. When
+    A fork with no `.git` of its own holds no commit, so `drop` never refuses it for commits. A fork
+    with no `.git` of its own inside another work tree (a subfolder project) has no status of its
+    own: `drop` refuses it as `fork-state-unverified` until you check it by hand, and `-f` drops it. When
     `git` cannot answer for the fork or its parent, `drop` refuses with `fork-commits-unverified`
     and does not guess.
 
@@ -244,6 +247,7 @@ $ slipfork gc --dry-run
 | `dirty-fork` | A fork a crashed `drop` left `deleting` has uncommitted changes |
 | `fork-only-commits` | A fork a crashed `drop` left `deleting` holds commits that exist only in it |
 | `fork-commits-unverified` | `git` could not answer for a fork a crashed `drop` left `deleting`, or for its parent |
+| `fork-state-unverified` | `drop` cannot read a fork with no `.git` of its own inside another work tree; check its path by hand, then `slipfork drop <fork> -f` |
 
 A `store-unusable` row also prints its cause line and one `next:` line under it, naming the store and `slipfork gc` as the retry.
 

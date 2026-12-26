@@ -133,7 +133,7 @@ fn a_plain_fork_keeps_its_branch_commits_until_the_printed_command_stores_them()
 }
 
 #[test]
-fn a_linked_worktree_fork_keeps_branch_commits_and_names_only_its_detached_head() {
+fn a_linked_worktree_fork_has_its_own_git_and_never_moves_the_parent_worktree() {
     let (root, parent) = repository();
     let worktree = root.path().join("wt");
     git(
@@ -149,32 +149,139 @@ fn a_linked_worktree_fork_keeps_branch_commits_and_names_only_its_detached_head(
     );
     let fork = root.path().join("fork");
     copy_checkout(&worktree, &fork);
+    assert!(
+        workspace()
+            .privatize_git(&root.path().join("absent"), &worktree)
+            .is_err(),
+        "a fork without a `.git` to replace fails closed"
+    );
+    workspace()
+        .privatize_git(&fork, &worktree)
+        .expect("the fork gets a git directory of its own");
+    assert!(
+        fork.join(".git").is_dir(),
+        "the fork's `.git` is a directory"
+    );
+
+    let parent_head = head_of(&worktree, "HEAD");
+    let parent_status = git_stdout(&worktree, &["status", "--porcelain"]);
     git(&fork, &["switch", "-c", "feat"]);
-    commit_file(&fork, "work.txt", "work");
+    let feat = commit_file(&fork, "work.txt", "work");
+    // The fork's private refs carry the parent's `wtb` too, so the fork can switch to that name.
+    workspace()
+        .switch(&fork, "wtb")
+        .expect("the fork switches to the parent's branch name");
     git(&fork, &["switch", "-q", "--detach"]);
     let detached = commit_file(&fork, "detached.txt", "detached");
 
-    // The parent is the main checkout: a linked fork shares its object store and branch refs, so the
-    // `feat` branch is already a parent ref and only the detached commit is fork-only.
+    assert_eq!(workspace().branch(&worktree).expect("branch"), "wtb");
+    assert_eq!(head_of(&worktree, "HEAD"), parent_head);
+    assert_eq!(
+        git_stdout(&worktree, &["status", "--porcelain"]),
+        parent_status
+    );
+
+    // The branch and the detached commit are fork-only: the parent keeps its own `wtb` only.
     let only = workspace()
         .fork_only_commits(&fork, &parent, "fork")
         .expect("both repositories answer");
     assert_eq!(
         only.holders,
-        vec![OnlyHolder {
-            label: "detached HEAD".to_owned(),
-            commits: 1,
-        }],
+        vec![
+            OnlyHolder {
+                label: "branch feat".to_owned(),
+                commits: 1,
+            },
+            OnlyHolder {
+                label: "detached HEAD".to_owned(),
+                commits: 1,
+            },
+        ],
         "{only:?}"
     );
-    assert_eq!(only.total, 1);
+    assert_eq!(only.total, 2);
+    assert!(
+        only.rescue
+            .contains("'refs/heads/feat:refs/heads/slipfork/fork/feat'"),
+        "{}",
+        only.rescue
+    );
     assert!(
         only.rescue
             .ends_with("'HEAD:refs/heads/slipfork/fork/detached'"),
         "{}",
         only.rescue
     );
-    assert_eq!(head_of(&fork, "HEAD"), detached);
+
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(&only.rescue)
+        .output()
+        .expect("sh must run");
+    assert!(
+        output.status.success(),
+        "the printed command must work: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(head_of(&parent, "slipfork/fork/feat"), feat);
+    assert_eq!(head_of(&parent, "slipfork/fork/detached"), detached);
+    assert!(
+        workspace()
+            .fork_only_commits(&fork, &parent, "fork")
+            .expect("both repositories answer")
+            .is_empty(),
+        "stored commits are no longer fork-only"
+    );
+    assert_eq!(workspace().branch(&worktree).expect("branch"), "wtb");
+}
+
+#[test]
+fn a_fork_of_a_linked_worktree_of_a_bare_repository_is_not_bare() {
+    let (root, project) = repository();
+    let bare = root.path().join("bare.git");
+    git(
+        root.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            project.to_str().expect("utf-8 path"),
+            bare.to_str().expect("utf-8 path"),
+        ],
+    );
+    let worktree = root.path().join("wt");
+    git(
+        &bare,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wtb",
+            worktree.to_str().expect("utf-8 path"),
+        ],
+    );
+    let fork = root.path().join("fork");
+    copy_checkout(&worktree, &fork);
+    workspace()
+        .privatize_git(&fork, &worktree)
+        .expect("the fork gets a git directory of its own");
+
+    assert_eq!(
+        git_stdout(&fork, &["rev-parse", "--is-bare-repository"]),
+        "false",
+        "the fork's copied `core.bare` is dropped"
+    );
+    assert_eq!(workspace().branch(&fork).expect("branch"), "wtb");
+    workspace()
+        .switch(&fork, "main")
+        .expect("the fork switches to a branch of the bare repository");
+    assert_eq!(workspace().branch(&worktree).expect("branch"), "wtb");
+    assert_eq!(
+        git_stdout(&bare, &["config", "--bool", "core.bare"]),
+        "true",
+        "the bare repository keeps its own config"
+    );
 }
 
 /// `git` on `directory`, returning its trimmed stdout.
@@ -432,4 +539,84 @@ fn a_missing_git_executable_is_typed_unavailable() {
         assert!(matches!(error, VcsError::Unavailable { .. }), "{error:?}");
         assert!(error.to_string().contains("git"), "{error}");
     }
+}
+
+#[test]
+fn a_fork_inside_an_enclosing_work_tree_is_unverified_never_clean() {
+    let (_root, project) = repository();
+    let app = project.join("app");
+    let fork = app.join(".forks/x");
+    fs::create_dir_all(&fork).expect("create the subfolder fork");
+    fs::write(app.join("f.txt"), "app\n").expect("write the subfolder file");
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-q", "-m", "app"]);
+    fs::write(fork.join("f.txt"), "app\n").expect("copy the fork");
+    // What `up` writes: the enclosing repository excludes the fork directory from its status.
+    workspace()
+        .ensure_excludes(&app, &[".forks"])
+        .expect("exclude the fork dir");
+    fs::write(fork.join("f.txt"), "edited in the fork\n").expect("edit the fork");
+    fs::write(fork.join("notes.txt"), "untracked\n").expect("add an untracked file");
+    assert_eq!(
+        workspace().dirtiness(&project).expect("parent"),
+        Dirty::Clean,
+        "the enclosing repository looks clean"
+    );
+
+    let error = workspace()
+        .dirtiness(&fork)
+        .expect_err("a fork git cannot read is never reported clean");
+    assert!(matches!(error, VcsError::Unverified { .. }), "{error:?}");
+    let message = error.to_string();
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("cannot tell whether"), "{message}");
+}
+
+#[test]
+fn a_fork_of_a_main_checkout_with_linked_worktrees_names_none_of_them() {
+    let (root, project) = repository();
+    let linked = root.path().join("linked");
+    let linked_str = linked.to_str().expect("utf-8 path");
+    git(
+        &project,
+        &["worktree", "add", "-q", "-b", "linked-b", linked_str],
+    );
+    let fork = root.path().join("fork");
+    copy_checkout(&project, &fork);
+    workspace()
+        .privatize_git(&fork, &project)
+        .expect("the fork gets a git directory of its own");
+
+    let listed = git_stdout(&fork, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        listed
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        1,
+        "the fork lists only itself: {listed}"
+    );
+    let remove = Command::new("git")
+        .arg("-C")
+        .arg(&fork)
+        .args(["worktree", "remove", linked_str])
+        .output()
+        .expect("run git");
+    assert!(
+        !remove.status.success(),
+        "the fork must not remove the parent's linked worktree"
+    );
+    assert!(
+        linked.join(".git").is_file(),
+        "the parent's linked worktree is intact"
+    );
+    let parent_listed = git_stdout(&project, &["worktree", "list", "--porcelain"]);
+    assert_eq!(
+        parent_listed
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        2,
+        "the parent keeps its own registry: {parent_listed}"
+    );
 }

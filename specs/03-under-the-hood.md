@@ -218,7 +218,7 @@ Slipfork has **five explicit composition roots** and **zero** ambient OS/env pro
 | `slipfork-image` | `NativeImageBuilder`, `BuildPlanner`, `OciPuller`, `DockerfileExecutor` | `BaseImageBuilder` → `NativeImageBuilder` |
 | `slipfork-ingress` | `IngressRouter`, `HttpRelay` (`httparse` raw byte/WS proxy) | — |
 | `slipfork-ospp` | `WsOsppClient`, `FileSecretVault`, `DeviceIdentity`, `DumpReader` | `OsppClient` → `WsOsppClient`, `SecretVault` → `FileSecretVault` |
-| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`), `CodeOwners` (`owners/`, §7.7) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`) → `GitWorkspace` |
+| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`), `CodeOwners` (`owners/`, §7.7) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`, `privatize_git`, `fork_only_commits`) → `GitWorkspace` |
 | `slipfork-lsp` | `LspServer` | — |
 
 The canonical port set is strictly `WorldEngine`, `BaseImageBuilder`, `SecretVault`, `OsppClient`, and `VcsWorkspace` — zero single-impl mock traits sit beside them. The `<= 500`-line ceiling applies strictly to production modules (`crates/*/src/**/*.rs`); cohesive integration journeys under `crates/*/tests/**` (including the protected `critical_*` suites) are exempt so each workflow runs in one lab lifecycle.

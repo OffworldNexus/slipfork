@@ -92,6 +92,9 @@ impl Session {
                     "git-branch" | "git-missing" | "invalid-fork" => {
                         "pass a fork name: `slipfork fork <name>`".to_owned()
                     }
+                    "git-private" => {
+                        "free disk space or fix permissions under the repository's git directory, then retry `slipfork fork`".to_owned()
+                    }
                     "no-world" => "run `slipfork up` first".to_owned(),
                     "world-booting" => {
                         "wait for `slipfork up` to finish, then retry `slipfork fork`".to_owned()

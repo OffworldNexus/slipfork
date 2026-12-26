@@ -4,8 +4,9 @@
 //! (peeled to the commit it names), a stash entry (every entry, not only the newest), or the
 //! detached `HEAD`. No remote-tracking ref of the fork reaches it (pushed work is safe), and no ref,
 //! stash entry or `HEAD` of the parent reaches it (an object the parent cannot reach counts as
-//! fork-only). A linked-worktree parent shares the fork's object store and refs, so its branch
-//! commits are already kept. A fork with no `.git` of its own holds no commit; a `.git` that git
+//! fork-only). A fork of a checkout whose `.git` is a file (a linked worktree) gets a private copy of
+//! the repository's refs and objects (`privatize_git`), so the parent's branches are kept and only the
+//! fork's own commits are fork-only. A fork with no `.git` of its own holds no commit; a `.git` that git
 //! cannot read is an error, never "no commits". A tag that names a non-commit, or a tag of a tag,
 //! holds no commit this check follows.
 
@@ -274,7 +275,7 @@ fn commit_named(fields: &[&str]) -> Option<String> {
 
 /// Whether `checkout` has a `.git` of its own. Only "not found" means it has none: any other error is
 /// returned, so the caller fails closed instead of reading it as "no commits".
-fn has_own_git(checkout: &Path) -> Result<bool, VcsError> {
+pub(crate) fn has_own_git(checkout: &Path) -> Result<bool, VcsError> {
     match fs::symlink_metadata(checkout.join(".git")) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
