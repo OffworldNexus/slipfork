@@ -271,6 +271,18 @@ impl Core {
         } else {
             match self.vcs.dirtiness(&checkout) {
                 Ok(Dirty::Clean) => Dirtiness::Clean,
+                // Git reads the enclosing repository's status for this fork: name it, delete nothing.
+                Err(slipfork_vcs::VcsError::Unverified { path }) => {
+                    return Err(Failure::new(
+                        "fork-state-unverified",
+                        format!(
+                            "cannot tell whether fork `{}` holds edits: git cannot read its own status\nnext: check `{}` by hand, then `slipfork drop {} -f`",
+                            fork.as_str(),
+                            path.display(),
+                            fork.as_str()
+                        ),
+                    ));
+                }
                 // A failed probe is dirty work: never discard what cannot be proven clean.
                 Ok(Dirty::Dirty) | Err(_) => Dirtiness::Dirty,
             }

@@ -37,6 +37,10 @@ pub(super) fn vcs_failure(error: &VcsError) -> Failure {
         VcsError::Switch { .. } | VcsError::Command { .. } | VcsError::ExcludeFile { .. } => {
             Failure::new("git-switch", first_line(&error.to_string()))
         }
+        VcsError::PrivateGit { .. } => Failure::new("git-private", first_line(&error.to_string())),
+        VcsError::Unverified { .. } => {
+            Failure::new("fork-state-unverified", first_line(&error.to_string()))
+        }
     }
 }
 

@@ -88,8 +88,11 @@ impl Core {
         let git_name = format!("branch {name}");
         let git = plan::PrepFrame::planned(rows, "git", &git_name, 2);
         emit(git.started(format!("switching the fork to {name}")));
+        // A linked worktree's copied `.git` file names the parent's git directory: the fork gets a
+        // private one before any git call, so its branch switch never moves the parent's `HEAD`.
         if let Err(failure) = vcs
-            .switch(&paths.project, name)
+            .privatize_git(&paths.project, &project)
+            .and_then(|()| vcs.switch(&paths.project, name))
             .map_err(|error| vcs_failure(&error))
         {
             let _ = engine.drop_fork(&project, &world, &fork, Dirtiness::Clean, true);

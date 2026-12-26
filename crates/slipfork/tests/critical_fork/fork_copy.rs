@@ -119,5 +119,199 @@ pub(super) fn body() {
         !fork_project.exists(),
         "teardown must remove the copied checkout directory"
     );
+    linked_worktree(&lab);
+    subfolder_fork(&lab);
     lab.daemons.0.assert_none_left();
+}
+
+/// A project in a repository subfolder (no `.git` of its own) forks with its edits intact. The fork
+/// has no status of its own, so `drop` without `-f` refuses it rather than reading the enclosing
+/// repository's clean status and deleting the fork's edits.
+fn subfolder_fork(lab: &ForkLab) {
+    let sub = lab.project.join("app");
+    fs::create_dir_all(&sub).expect("create the subfolder project");
+    fs::write(sub.join("Forkfile"), PLAIN_FORKFILE).expect("write the subfolder Forkfile");
+    fs::write(sub.join("marker.txt"), "subfolder\n").expect("write the subfolder marker");
+    git_run(&lab.project, &["add", "-A"]);
+    git_run(&lab.project, &["commit", "-q", "-m", "subfolder project"]);
+
+    let up = lab.run_in(&sub, &["up"]);
+    assert!(
+        up.status.success(),
+        "up the subfolder project: {}",
+        output_text(&up)
+    );
+    let fork = lab.run_in(&sub, &["fork", "feat-sub"]);
+    assert!(
+        fork.status.success(),
+        "fork the subfolder project: {}",
+        output_text(&fork)
+    );
+    let fork_project = sub.join(".forks/feat-sub");
+    fs::write(fork_project.join("marker.txt"), "edited in fork\n").expect("edit the fork");
+    fs::write(fork_project.join("notes.txt"), "untracked\n").expect("add an untracked file");
+    assert_eq!(
+        git_text(&lab.project, &["status", "--porcelain"]),
+        "",
+        "the fork's edits never show in the parent checkout"
+    );
+
+    let refused = lab.run_in(&sub, &["drop", "feat-sub"]);
+    let refusal = output_text(&refused);
+    assert!(
+        !refused.status.success(),
+        "drop without -f must refuse a fork git cannot read: {refusal}"
+    );
+    assert!(refusal.contains("cannot tell whether"), "{refusal}");
+    assert!(refusal.contains("slipfork drop feat-sub -f"), "{refusal}");
+    assert_eq!(
+        fs::read_to_string(fork_project.join("marker.txt")).expect("the fork's edit"),
+        "edited in fork\n"
+    );
+    assert!(
+        fork_project.join("notes.txt").is_file(),
+        "a refused drop deletes nothing"
+    );
+
+    let json = lab.run_in(&sub, &["drop", "feat-sub", "--json"]);
+    assert!(
+        output_text(&json).contains("fork-state-unverified"),
+        "{}",
+        output_text(&json)
+    );
+
+    let forced = lab.run_in(&sub, &["drop", "feat-sub", "-f"]);
+    assert!(forced.status.success(), "drop -f: {}", output_text(&forced));
+    assert!(!fork_project.exists(), "`-f` removes the fork's checkout");
+    let down = lab.run_in(&sub, &["down"]);
+    assert!(
+        down.status.success(),
+        "stop the subfolder project: {}",
+        output_text(&down)
+    );
+}
+
+fn output_text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// A linked worktree forks into a repository of its own: the fork's branch switch and commit leave
+/// the worktree's branch, `HEAD` and `git status` alone, and the main checkout's branch too.
+fn linked_worktree(lab: &ForkLab) {
+    let worktree = lab.project.parent().expect("scratch root").join("plain-wt");
+    git_run(
+        &lab.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "wt-live",
+            worktree.to_str().expect("utf-8 lab path"),
+        ],
+    );
+    let up = lab.run_in(&worktree, &["up"]);
+    assert!(
+        up.status.success(),
+        "up the linked worktree: {}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+    let worktree_head = git_text(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let worktree_status = git_text(&worktree, &["status", "--porcelain"]);
+    let main_head = git_text(&lab.project, &["rev-parse", "--abbrev-ref", "HEAD"]);
+
+    let fork = lab.run_in(&worktree, &["fork", "feat-wt"]);
+    assert!(
+        fork.status.success(),
+        "fork the linked worktree: {}",
+        String::from_utf8_lossy(&fork.stderr)
+    );
+    let fork_project = worktree.join(".forks/feat-wt");
+    assert_eq!(
+        git_text(&fork_project, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "feat-wt"
+    );
+    fs::write(fork_project.join("fork.txt"), "fork work\n").expect("write the fork's work");
+    git_run(&fork_project, &["add", "fork.txt"]);
+    git_run(&fork_project, &["commit", "-q", "-m", "fork work"]);
+    git_run(&fork_project, &["switch", "-q", "wt-live"]);
+
+    assert_eq!(
+        git_text(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        worktree_head,
+        "the parent worktree's branch never moves"
+    );
+    assert_eq!(
+        git_text(&worktree, &["status", "--porcelain"]),
+        worktree_status,
+        "the parent worktree's status never changes"
+    );
+    assert_eq!(
+        git_text(&lab.project, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        main_head,
+        "the main checkout's branch never moves"
+    );
+
+    // A plain `drop` refuses the commit only the fork holds, and deletes nothing.
+    let refused = lab.run_in(&worktree, &["drop", "feat-wt"]);
+    let refusal = output_text(&refused);
+    assert!(
+        !refused.status.success(),
+        "drop without -f must refuse the fork-only commit: {refusal}"
+    );
+    assert!(
+        refusal.contains("commits that exist only in it") && refusal.contains("feat-wt"),
+        "{refusal}"
+    );
+    assert_eq!(
+        git_text(
+            &fork_project,
+            &["rev-parse", "--verify", "refs/heads/feat-wt"]
+        )
+        .len(),
+        40,
+        "a refused drop keeps the fork's branch and its commit"
+    );
+
+    let drop = lab.run_in(&worktree, &["drop", "feat-wt", "-f"]);
+    assert!(
+        drop.status.success(),
+        "drop the linked fork: {}",
+        String::from_utf8_lossy(&drop.stderr)
+    );
+    let down = lab.run_in(&worktree, &["down"]);
+    assert!(
+        down.status.success(),
+        "stop the linked worktree: {}",
+        String::from_utf8_lossy(&down.stderr)
+    );
+}
+
+fn git_run(directory: &Path, args: &[&str]) {
+    let status = Command::new(require_tool("git"))
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn git_text(directory: &Path, args: &[&str]) -> String {
+    let output = Command::new(require_tool("git"))
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
