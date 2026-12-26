@@ -603,6 +603,19 @@ function pathArguments(tool: string, record: Record<string, unknown>): string[] 
   return targets;
 }
 
+/** The shell's `workdir`: it must resolve to the project folder or a folder inside it. */
+function workdirVerdict(workdir: unknown, projectRoot: string): string | undefined {
+  if (workdir === undefined) return undefined;
+  const refuse = (reason: string): string =>
+    `shell refused: ${reason}. next: call shell with a command and no workdir, or with a workdir inside the project folder`;
+  if (typeof workdir !== "string") return refuse("workdir must be a folder name");
+  const placed = placeInProject(projectRoot, workdir);
+  if (placed.kind === "unresolved") return refuse(`workdir ${workdir} does not resolve`);
+  if (placed.kind === "outside") return refuse(`workdir ${workdir} is outside the project folder`);
+  if (PROTECTED_EDIT.test(placed.rel)) return refuse(`workdir ${placed.rel} is refused: paths stay outside .git and .opencode`);
+  return undefined;
+}
+
 /** The floor for one tool call's input, for the execute hook: the shell command and every path it names. */
 export function toolInputVerdict(
   tool: string,
@@ -611,7 +624,8 @@ export function toolInputVerdict(
 ): string | undefined {
   const record = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
   if (tool === "shell") {
-    return shellVerdict(typeof record.command === "string" ? record.command : "", projectRoot);
+    const command = typeof record.command === "string" ? record.command : "";
+    return shellVerdict(command, projectRoot) ?? workdirVerdict(record.workdir, projectRoot);
   }
   const action = FILE_TOOL_ACTION[tool];
   if (action === undefined) return undefined;

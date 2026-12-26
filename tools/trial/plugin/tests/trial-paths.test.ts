@@ -121,3 +121,43 @@ describe("the file tools judge resolved paths", () => {
     expect(toolInputVerdict("glob", { pattern: "**/*", path: "." }, project)).toBeUndefined();
   });
 });
+
+describe("the shell's workdir judges resolved paths", () => {
+  test("workdir: the project folder itself passes", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "." }, project)).toBeUndefined();
+  });
+  test("workdir: a folder inside the project passes, and so does a name that resolves inside", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "inner" }, project)).toBeUndefined();
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "ref-dir-b" }, project)).toBeUndefined();
+  });
+  test("workdir: an outside folder is refused, with the next call", () => {
+    const message = toolInputVerdict("shell", { command: "git status", workdir: "ref-dir-a" }, project);
+    expect(message).toMatch(/workdir ref-dir-a is outside the project folder/);
+    expect(message).toMatch(/next: call shell with a command and no workdir/);
+  });
+  test("workdir: a path that climbs out, and an absolute path outside, are refused", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "../" }, project)).toMatch(/outside/);
+    expect(toolInputVerdict("shell", { command: "git status", workdir: outside }, project)).toMatch(/outside/);
+  });
+  test("workdir: a protected folder is refused after resolution", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: ".opencode" }, project)).toMatch(
+      /workdir .opencode is refused/,
+    );
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "ref-git" }, project)).toMatch(
+      /workdir .git is refused/,
+    );
+  });
+  test("workdir: an unresolved name is refused as unresolved", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: "ref-dangling" }, project)).toMatch(
+      /does not resolve/,
+    );
+  });
+  test("workdir: a value that is not a folder name is refused", () => {
+    expect(toolInputVerdict("shell", { command: "git status", workdir: 3 }, project)).toMatch(
+      /next: call shell with a command and no workdir/,
+    );
+  });
+  test("workdir: no workdir passes as before", () => {
+    expect(toolInputVerdict("shell", { command: "git status" }, project)).toBeUndefined();
+  });
+});
