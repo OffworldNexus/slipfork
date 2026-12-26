@@ -149,6 +149,14 @@ impl StoreLayout {
         self.logs_root().join(world.as_str())
     }
 
+    /// `<mount>/.slipfork-store/logs/<world>/host.boot.errno.json`: the typed side file a boot that
+    /// ran out of process slots leaves beside its host log. The supervisor writes it and the daemon
+    /// reads and removes it, so this one path owner serves both sides.
+    #[must_use]
+    pub fn host_boot_errno(&self, world: &WorldName) -> PathBuf {
+        self.world_logs(world).join("host.boot.errno.json")
+    }
+
     /// `<mount>/.slipfork-store/logs/<world>/<id>.log`, the canonical capture file.
     #[must_use]
     pub fn pod_log(&self, world: &WorldName, id: &str) -> PathBuf {

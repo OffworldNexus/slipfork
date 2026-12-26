@@ -35,6 +35,8 @@ pub(super) fn open(
     fs::create_dir_all(&log_dir).map_err(|error| append::dir_refusal(&log_dir, &error))?;
     // A checkout `supervisor.log` left by an older `up` is stale and Slipfork-owned; NotFound is normal.
     let _ = fs::remove_file(project.join(PROJECT_STATE_DIR).join("supervisor.log"));
+    // A side file a failed earlier boot left must never reach this boot's exit.
+    let _ = fs::remove_file(StoreLayout::at(store_root).host_boot_errno(world));
     // A journal from an earlier boot must never let this boot adopt a lockfile it did not write.
     crate::daemon::lease::setup_writes::reset(project);
     AppendLog::open_or_rotate(&log_dir, HOST_BOOT_STEM)

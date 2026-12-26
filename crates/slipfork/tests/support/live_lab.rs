@@ -25,6 +25,14 @@ pub fn fail_closed(message: &str) -> ! {
     panic!("fail closed: {message}");
 }
 
+/// A `{pid}-{nanos:08x}` suffix so two runs never share a project, world, or install path. It keeps
+/// the clock's low 32 bits, so it is eight hex digits: short enough that a world name built from it
+/// keeps its control socket under the 108-byte AF_UNIX limit. Two calls in one process collide only
+/// when their clock reads differ by exactly 2^32 ns (about 4.3 s), which no lab produces.
+pub fn unique_suffix() -> String {
+    format!("{}-{:08x}", std::process::id(), nanos() as u32)
+}
+
 /// Nanoseconds since the epoch, for run names that never collide between parallel labs.
 pub fn nanos() -> u128 {
     SystemTime::now()

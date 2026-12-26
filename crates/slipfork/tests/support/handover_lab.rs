@@ -7,7 +7,7 @@
 #[allow(clippy::duplicate_mod)]
 mod live_lab;
 
-pub use live_lab::{RunRoot, wait_until};
+pub use live_lab::{RunRoot, unique_suffix, wait_until};
 
 use crate::spawn::SpawnExplained;
 use std::fs::{self, FileTimes, OpenOptions};
@@ -71,15 +71,6 @@ pub fn test_root() -> PathBuf {
         root.display()
     );
     root
-}
-
-/// A `{pid}-{nanos:x}` suffix so two runs never share a project, world, or install path.
-pub fn unique_suffix() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock reads after the epoch")
-        .as_nanos();
-    format!("{}-{:08x}", std::process::id(), nanos as u32)
 }
 
 /// Removes any earlier world of this name, then writes a fresh project with `forkfile`.
