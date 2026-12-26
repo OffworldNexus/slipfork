@@ -120,14 +120,15 @@ pub(super) fn body() {
         "teardown must remove the copied checkout directory"
     );
     linked_worktree(&lab);
-    subfolder_fork(&lab);
+    subfolder_fork_is_refused(&lab);
+    legacy_subfolder_fork_drop_fails_closed(&lab);
     lab.daemons.0.assert_none_left();
 }
 
-/// A project in a repository subfolder (no `.git` of its own) forks with its edits intact. The fork
-/// has no status of its own, so `drop` without `-f` refuses it rather than reading the enclosing
-/// repository's clean status and deleting the fork's edits.
-fn subfolder_fork(lab: &ForkLab) {
+/// A project in a repository subfolder (no `.git` of its own) is refused by `fork` before anything is
+/// created: the parent's `HEAD`, branch, index and status stay as they were, and no `.forks/`,
+/// exclude entry, world snapshot or ledger row appears.
+fn subfolder_fork_is_refused(lab: &ForkLab) {
     let sub = lab.project.join("app");
     fs::create_dir_all(&sub).expect("create the subfolder project");
     fs::write(sub.join("Forkfile"), PLAIN_FORKFILE).expect("write the subfolder Forkfile");
@@ -141,13 +142,94 @@ fn subfolder_fork(lab: &ForkLab) {
         "up the subfolder project: {}",
         output_text(&up)
     );
-    let fork = lab.run_in(&sub, &["fork", "feat-sub"]);
+    let exclude = lab.project.join(".git/info/exclude");
+    let exclude_before = fs::read(&exclude).expect("read the parent's exclude file");
+    let head = git_text(&lab.project, &["rev-parse", "HEAD"]);
+    let branch = git_text(&lab.project, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let index = git_text(&lab.project, &["write-tree"]);
+    let status = git_text(&lab.project, &["status", "--porcelain"]);
+
+    let refused = lab.run_in(&sub, &["fork", "feat-sub"]);
+    let refusal = output_text(&refused);
+    assert!(
+        !refused.status.success(),
+        "fork must refuse a subfolder project: {refusal}"
+    );
+    assert!(
+        refusal.contains("is a subfolder of the repository"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("next: put the Forkfile at"), "{refusal}");
+    assert!(!refusal.contains("git -C"), "{refusal}");
+    assert_eq!(
+        git_text(&lab.project, &["rev-parse", "HEAD"]),
+        head,
+        "the parent's HEAD never moves"
+    );
+    assert_eq!(
+        git_text(&lab.project, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        branch,
+        "the parent's branch never moves"
+    );
+    assert_eq!(
+        git_text(&lab.project, &["write-tree"]),
+        index,
+        "the parent's index never changes"
+    );
+    assert_eq!(
+        git_text(&lab.project, &["status", "--porcelain"]),
+        status,
+        "the parent's status never changes"
+    );
+    assert_eq!(
+        fs::read(&exclude).expect("reread the parent's exclude file"),
+        exclude_before,
+        "a refused fork adds no exclude entry"
+    );
+    assert!(
+        !sub.join(".forks").exists(),
+        "a refused fork creates no `.forks`"
+    );
+    assert!(
+        !lab.ledger_rows()
+            .worlds
+            .iter()
+            .any(|row| row.world_name.as_str().contains("feat-sub")),
+        "a refused fork writes no ledger row"
+    );
+    let snapshots: Vec<String> = fs::read_dir(lab.store_root.join("worlds"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !snapshots.iter().any(|name| name.contains("feat-sub")),
+        "a refused fork snapshots no world: {snapshots:?}"
+    );
+
+    let down = lab.run_in(&sub, &["down"]);
+    assert!(
+        down.status.success(),
+        "stop the subfolder project: {}",
+        output_text(&down)
+    );
+}
+
+/// A fork an older build made of a subfolder project keeps no `.git` of its own inside the enclosing
+/// repository. This build cannot make that fork any more, so the journey removes the fork's own
+/// `.git` from a real fork of the root project, which leaves the same state. `drop` refuses it as
+/// `fork-state-unverified` without `-f`, deletes nothing, and `-f` drops it.
+fn legacy_subfolder_fork_drop_fails_closed(lab: &ForkLab) {
+    let fork = lab.run(&["fork", "feat-legacy", "--json"]);
     assert!(
         fork.status.success(),
-        "fork the subfolder project: {}",
+        "fork the root for the old-build case: {}",
         output_text(&fork)
     );
-    let fork_project = sub.join(".forks/feat-sub");
+    let fork_project = lab.project.join(".forks/feat-legacy");
+    fs::remove_dir_all(fork_project.join(".git"))
+        .expect("drop the fork's own git, as an older build left it");
     fs::write(fork_project.join("marker.txt"), "edited in fork\n").expect("edit the fork");
     fs::write(fork_project.join("notes.txt"), "untracked\n").expect("add an untracked file");
     assert_eq!(
@@ -156,14 +238,17 @@ fn subfolder_fork(lab: &ForkLab) {
         "the fork's edits never show in the parent checkout"
     );
 
-    let refused = lab.run_in(&sub, &["drop", "feat-sub"]);
+    let refused = lab.run(&["drop", "feat-legacy"]);
     let refusal = output_text(&refused);
     assert!(
         !refused.status.success(),
         "drop without -f must refuse a fork git cannot read: {refusal}"
     );
     assert!(refusal.contains("cannot tell whether"), "{refusal}");
-    assert!(refusal.contains("slipfork drop feat-sub -f"), "{refusal}");
+    assert!(
+        refusal.contains("slipfork drop feat-legacy -f"),
+        "{refusal}"
+    );
     assert_eq!(
         fs::read_to_string(fork_project.join("marker.txt")).expect("the fork's edit"),
         "edited in fork\n"
@@ -173,22 +258,16 @@ fn subfolder_fork(lab: &ForkLab) {
         "a refused drop deletes nothing"
     );
 
-    let json = lab.run_in(&sub, &["drop", "feat-sub", "--json"]);
+    let json = lab.run(&["drop", "feat-legacy", "--json"]);
     assert!(
         output_text(&json).contains("fork-state-unverified"),
         "{}",
         output_text(&json)
     );
 
-    let forced = lab.run_in(&sub, &["drop", "feat-sub", "-f"]);
+    let forced = lab.run(&["drop", "feat-legacy", "-f"]);
     assert!(forced.status.success(), "drop -f: {}", output_text(&forced));
     assert!(!fork_project.exists(), "`-f` removes the fork's checkout");
-    let down = lab.run_in(&sub, &["down"]);
-    assert!(
-        down.status.success(),
-        "stop the subfolder project: {}",
-        output_text(&down)
-    );
 }
 
 fn output_text(output: &Output) -> String {

@@ -168,6 +168,15 @@ pub trait VcsWorkspace: Send + Sync {
         parent: &Path,
         name: &str,
     ) -> Result<ForkOnly, VcsError>;
+
+    /// The root of the repository `project` is a subfolder of: `project` is inside a work tree but
+    /// has no `.git` of its own. `None` for a repository root (a `.git` directory or file, such as a
+    /// linked worktree, a submodule or a fork's private `.git`) and for a project outside every
+    /// repository.
+    ///
+    /// A fork of such a subfolder has no git of its own, so git would read the enclosing
+    /// repository's state for it; `fork` refuses the project before it creates anything.
+    fn repository_root_above(&self, project: &Path) -> Result<Option<PathBuf>, VcsError>;
 }
 
 /// The `git` adapter behind [`VcsWorkspace`].
@@ -286,5 +295,27 @@ impl VcsWorkspace for GitWorkspace {
         name: &str,
     ) -> Result<ForkOnly, VcsError> {
         GitWorkspace::fork_only_commits(self, fork, parent, name)
+    }
+
+    fn repository_root_above(&self, project: &Path) -> Result<Option<PathBuf>, VcsError> {
+        if keep::has_own_git(project)? {
+            return Ok(None);
+        }
+        let output = self.run(project, &["rev-parse", "--show-toplevel"])?;
+        if !output.status.success() {
+            // `run` clears the environment, so git answers in English. Its "not a git repository (or
+            // any ..." answer (plain, or stopped at a filesystem boundary) is the only one that means
+            // no enclosing repository. Any other refusal (bad config, dubious ownership) means the
+            // enclosing repository cannot be read, so it is an error, never "not a subfolder".
+            if String::from_utf8_lossy(&output.stderr).contains("not a git repository (or any") {
+                return Ok(None);
+            }
+            return Err(VcsError::Command {
+                action: "rev-parse",
+                reason: Self::refusal(&output),
+            });
+        }
+        let root = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        Ok((!root.is_empty()).then(|| PathBuf::from(root)))
     }
 }

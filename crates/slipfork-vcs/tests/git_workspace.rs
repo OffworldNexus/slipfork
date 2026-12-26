@@ -542,6 +542,74 @@ fn a_missing_git_executable_is_typed_unavailable() {
 }
 
 #[test]
+fn a_project_below_a_repository_root_names_that_root_and_no_other_project_does() {
+    let (root, project) = repository();
+    let app = project.join("app");
+    fs::create_dir_all(&app).expect("create the subfolder project");
+    assert_eq!(
+        workspace()
+            .repository_root_above(&app)
+            .expect("a subfolder"),
+        Some(project.canonicalize().expect("canonical root")),
+        "the enclosing repository is named"
+    );
+    assert_eq!(
+        workspace()
+            .repository_root_above(&project)
+            .expect("a repository root"),
+        None,
+        "a repository root is not a subfolder"
+    );
+    let linked = root.path().join("linked");
+    git(
+        &project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked-x",
+            linked.to_str().expect("utf-8 path"),
+        ],
+    );
+    assert_eq!(
+        workspace()
+            .repository_root_above(&linked)
+            .expect("a linked worktree"),
+        None,
+        "a linked worktree's `.git` file makes it a root"
+    );
+    let loose = root.path().join("loose");
+    fs::create_dir_all(&loose).expect("create a project outside any repository");
+    assert_eq!(
+        workspace()
+            .repository_root_above(&loose)
+            .expect("no repository"),
+        None,
+        "a project outside every repository is not a subfolder"
+    );
+
+    // An enclosing repository git cannot read is an error, never "not a subfolder": the fork refuses.
+    let config = project.join(".git/config");
+    let mut text = fs::read_to_string(&config).expect("read the repository config");
+    text.push_str("garbage line\n");
+    fs::write(&config, text).expect("corrupt the repository config");
+    let error = workspace()
+        .repository_root_above(&app)
+        .expect_err("an unreadable enclosing repository is an error");
+    assert!(
+        matches!(
+            error,
+            VcsError::Command {
+                action: "rev-parse",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn a_fork_inside_an_enclosing_work_tree_is_unverified_never_clean() {
     let (_root, project) = repository();
     let app = project.join("app");
