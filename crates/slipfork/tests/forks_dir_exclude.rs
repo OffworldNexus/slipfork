@@ -20,8 +20,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use dead_root::{
-    NOW, Scratch, checkout, git_checkout, lab, ledger, plain_base, register_root_at, rows, run,
-    runtime_of, text,
+    NOW, Scratch, checkout, git_checkout, git_fork, lab, ledger, plain_base, register_root_at,
+    rows, run, runtime_of, text,
 };
 use slipfork_world::{ForkName, ForkRequest, remove_empty_forks_dir};
 use tempfile::TempDir;
@@ -69,13 +69,15 @@ fn the_last_drop_removes_an_empty_forks_dir_and_a_remaining_fork_keeps_it() {
     let _lab = lab();
     let scratch = Scratch::new(&plain_base());
     let root = hello_root(&scratch);
+    git_checkout(&root);
     let feat = root.join(".forks/feat");
     let keep = root.join(".forks/keep");
-    git_checkout(&feat);
-    git_checkout(&keep);
+    git_fork(&root, &feat);
+    git_fork(&root, &keep);
     settled_fork_row(&scratch, "feat");
     settled_fork_row(&scratch, "keep");
 
+    // Each fork is a copy of the root's repository, so its commits are already kept: no `-f`.
     let first = run(scratch.root(), &root, &["drop", "feat"]);
     assert_eq!(first.status.code(), Some(0), "{}", text(&first));
     assert!(!feat.exists(), "drop deletes the fork it owns");

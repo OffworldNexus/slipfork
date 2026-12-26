@@ -76,7 +76,7 @@ On the 4-vCPU reference VM, the snapshot step typically takes a few hundred mill
 
 A real 8-component `uvicorn --reload` + `vite dev` stack reaches all components ready and `200 OK` at a `~6-7s` median on the 4-vCPU dev VM (ceiling `< 15.0s`), because the app's own start-up (uvicorn bind, vite first-request transforms) dominates that time.
 
-`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout unless you pass `-f`, then deletes both snapshots.
+`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout or a fork whose commits no other ref keeps unless you pass `-f`, then deletes both snapshots. "Keeps" means a branch, tag, stash entry or `HEAD` of the parent, or a remote-tracking ref of the fork, reaches the commit. The fork's own branches, tags, stash entries and detached `HEAD` are checked the same way.
 
 ## Native image engine
 
@@ -147,7 +147,7 @@ The ingress holds no route table: it forwards one descriptor, and the daemon mat
 | `slipfork-world` | subvolumes, snapshots, namespaces, pods, boot/reap |
 | `slipfork-image` | OCI pulls and native `Dockerfile` builds |
 | `slipfork-ingress` | HTTP/WS framing and `.localhost` route matching |
-| `slipfork-ospp` | OSPP v1 frames, device keys, HPKE, sealed dumps |
+| `slipfork-ospp` | OSPP v1, extremely experimental with no production server yet: the wire client for letting CI/CD export development secrets to local environments (frames, HPKE, sealed dumps) |
 | `slipfork-vcs` | worktrees, branch topology, dirty snapshots |
 
 ## One PTY, one log file
@@ -178,6 +178,6 @@ During a boot, each build, setup, hook or service start streams its output under
 
 ## Where next
 
-* [OSPP v1](ospp.md) — the wire contract. Pairing is extremely experimental and hidden; encrypted secrets and sealed dumps are specified but not yet used by `slipfork up`.
+* [OSPP v1](ospp.md) — extremely experimental, with no production server yet. It is the contract for letting CI/CD export development secrets to local environments; `slipfork up` does not use it yet.
 * [Agents & OpenCode](agents-and-opencode.md) — one fork per agent session.
 * [Troubleshooting](troubleshooting.md) — the real message behind every failed boot.

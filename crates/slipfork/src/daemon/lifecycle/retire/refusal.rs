@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use slipfork_vcs::{ForkOnly, VcsError};
 use slipfork_world::WorldState;
 
 use super::super::core::{Core, ledger_failure};
@@ -36,6 +37,12 @@ pub(crate) enum Refusal {
     Deleting { fork: String },
     /// A fork whose checkout holds uncommitted work: `gc` never discards it.
     Dirty { fork: String },
+    /// A fork holding commits that exist only in it: `drop` and `gc` keep it until the commits are
+    /// stored in the parent, which the `next:` command does.
+    OnlyCommits { fork: String, only: ForkOnly },
+    /// The fork's commits cannot be checked, because `git` cannot answer for it or its parent: `drop`
+    /// and `gc` fail closed.
+    CommitsUnverified { fork: String, error: VcsError },
 }
 
 impl Refusal {
@@ -50,6 +57,8 @@ impl Refusal {
             Self::Ledger(_) => "ledger",
             Self::Deleting { .. } => "deleting",
             Self::Dirty { .. } => "dirty-fork",
+            Self::OnlyCommits { .. } => "fork-only-commits",
+            Self::CommitsUnverified { .. } => "fork-commits-unverified",
         }
     }
 
@@ -96,8 +105,42 @@ impl Refusal {
                 "dirty-fork",
                 format!("fork `{fork}` has uncommitted changes"),
             ),
+            Self::OnlyCommits { fork, only } => {
+                let holders = only
+                    .holders
+                    .iter()
+                    .map(|holder| format!("{} ({})", holder.label, commit_count(holder.commits)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Failure::new(
+                    "fork-only-commits",
+                    format!(
+                        "fork `{fork}` has commits that exist only in it: {holders}\nnext: {}",
+                        only.rescue
+                    ),
+                )
+            }
+            Self::CommitsUnverified { fork, error } => {
+                let reason = error.to_string();
+                Failure::new(
+                    "fork-commits-unverified",
+                    format!(
+                        "cannot check fork `{fork}` for commits only it holds: {}\nnext: fix that, or run `slipfork drop {fork} -f` to discard the fork anyway",
+                        reason.lines().next().unwrap_or_default()
+                    ),
+                )
+            }
             Self::StoreUnusable(failure) | Self::Ledger(failure) => failure,
         }
+    }
+}
+
+/// `1 commit` or `N commits`.
+fn commit_count(commits: usize) -> String {
+    if commits == 1 {
+        "1 commit".to_owned()
+    } else {
+        format!("{commits} commits")
     }
 }
 

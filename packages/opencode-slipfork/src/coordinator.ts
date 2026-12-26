@@ -2,8 +2,9 @@
  * Pure policy for `@slipfork/opencode`: every CLI effect flows through the injected
  * {@link SlipforkGateway}, and every path decision is derived from the injected project root.
  *
- * The coordinator owns one rule the CLI cannot know: a fork is reaped only when this plugin
- * created it, so a session that merely opens an existing checkout never destroys it.
+ * The coordinator owns two rules the CLI cannot know: the plugin drops only forks it created (a
+ * session that merely opens an existing checkout never destroys it), and it drops them only at
+ * unload or when OpenCode removes the worktree, never on idle and never by forcing.
  */
 import { basename } from "node:path";
 
@@ -114,7 +115,6 @@ export function describeWorld(binding: Binding): string {
 
 export class SlipforkWorktreeCoordinator {
   private readonly bindings = new Map<string, Binding>();
-  private readonly sessions = new Map<string, Set<string>>();
   private readonly dropped = new Set<string>();
 
   constructor(
@@ -135,7 +135,7 @@ export class SlipforkWorktreeCoordinator {
     return { directory: this.adoptFork(forked) };
   }
 
-  /** Record a fork the CLI just created; it becomes reapable by the session that owns it. */
+  /** Record a fork the CLI just created; the plugin drops it at unload unless a drop is refused. */
   adoptFork(forked: ForkedWorld): string {
     const directory = normalizeDirectory(forked.project);
     this.dropped.delete(forked.fork);
@@ -208,31 +208,12 @@ export class SlipforkWorktreeCoordinator {
     return binding === undefined ? undefined : describeWorld(binding);
   }
 
-  /** Remember which session owns a checkout, but only for a fork this plugin created. */
-  bindSession(sessionID: string, directory: string): void {
-    const binding = this.bindingFor(directory);
-    if (binding === undefined || !binding.owned) return;
-    const forks = this.sessions.get(sessionID) ?? new Set<string>();
-    forks.add(binding.fork);
-    this.sessions.set(sessionID, forks);
-  }
-
-  /** Reap exactly the forks `sessionID` created; a failed drop becomes an operator warning. */
-  async reapSession(sessionID: string): Promise<string[]> {
-    const forks = this.sessions.get(sessionID);
-    this.sessions.delete(sessionID);
-    const warnings: string[] = [];
-    for (const fork of forks ?? []) {
-      try {
-        await this.dropFork(fork, false);
-      } catch (error) {
-        warnings.push(`cannot drop fork '${fork}': ${(error as Error).message}`);
-      }
-    }
-    return warnings;
-  }
-
-  /** Plugin unload: drop every fork this plugin created, never one it only observed. */
+  /**
+   * Plugin unload: drop every fork this plugin created, never one it only observed.
+   *
+   * The drop never forces. A refusal (commits only the fork holds, a dirty checkout, or a parent
+   * that cannot be asked) keeps the fork on disk, and the warning carries the CLI's `next:` remedy.
+   */
   async releaseAll(): Promise<string[]> {
     const warnings: string[] = [];
     for (const binding of this.bindings.values()) {
@@ -240,10 +221,9 @@ export class SlipforkWorktreeCoordinator {
       try {
         await this.dropFork(binding.fork, false);
       } catch (error) {
-        warnings.push(`cannot drop fork '${binding.fork}': ${(error as Error).message}`);
+        warnings.push(`kept fork '${binding.fork}': ${(error as Error).message}`);
       }
     }
-    this.sessions.clear();
     return warnings;
   }
 
