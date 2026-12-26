@@ -96,16 +96,18 @@ Use it when a source edit in a mounted checkout needs a fresh process, because t
 
 ```console
 $ slipfork restart
-✓ [1/1] restarting  acme-shop  restarted  215ms
-✓ [6/6] start     api      running  <1ms
-✓ start     cache    running  <1ms
-✓ start     pg       running  <1ms
-✓ [5/6] start     web      running  <1ms
-✓ Restarted acme-shop (4 pods)
+✓ [1/1] restarting  acme-shop        restarted  927ms
+✓ [ 9/11] start     api              running  267ms
+✓ start     cache            running  267ms
+✓ start     pg               running  307ms
+✓ [11/11] start     web              running  916ms
+✓ [10/11] start     worker           running  927ms
+✓ Restarted acme-shop (5 pods)
 ```
 
-A restarted service can take a moment to answer. The first request right after `restart` returns may get
-`Bad Gateway`, so retry before you conclude that the restart failed.
+`restart` returns once each restarted service answers under the same rule `up` applies to its boot. A service with a port must accept on it, postgres must accept on its socket and answer for its databases, and a portless service passes once its 650 ms crash window ends without it exiting.
+
+A service that exits while it starts, or never answers within 30 s (postgres's socket within 10 s), fails `restart` with one line and `next: slipfork logs <id>`.
 
 ??? note "`up --no-cache` rebuilds every image for one run"
 
