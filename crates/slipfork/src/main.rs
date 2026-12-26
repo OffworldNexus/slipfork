@@ -130,8 +130,17 @@ fn main() -> ExitCode {
             compose::column_source(terminal.cols),
             host,
             renderer.wall().clone(),
-        ),
+        )
+        .with_machine(machine_name()),
     )
+}
+
+/// The machine name `auth` pairs under: the kernel's host name, or empty when it cannot be read.
+/// `auth` turns an empty name into a stderr warning rather than pairing under a made-up one.
+fn machine_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_default()
 }
 
 /// Emits one typed failure and returns its exit status.

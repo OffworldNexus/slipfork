@@ -102,6 +102,7 @@ fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
         "secret" => vec!["secret", "list", "--json"],
         "docker" => vec!["docker", "logout", "docker.io", "--json"],
         "open" => vec!["open", "--json"],
+        "auth" => vec!["auth", "--json"],
         "fmt" => vec!["fmt", "--check", "--json"],
         "migrate" => vec!["migrate", "--json"],
         _ => return None,

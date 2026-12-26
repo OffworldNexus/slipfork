@@ -5,7 +5,7 @@
 # Ratchet: a new live suite or test binary folds into an existing journey, or this number goes up in
 # the same PR with the reason in the PR body. Lower it whenever a suite is merged or deleted.
 live_suites = 40
-test_binaries = 94
+test_binaries = 95
 # Live suites a lead runs on the lab VM for one diff. CI's `live` job runs all of them on the PR.
 vm_suites_per_diff = 3
 

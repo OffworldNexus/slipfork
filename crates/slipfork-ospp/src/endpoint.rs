@@ -18,6 +18,7 @@ pub struct OsppEndpoint {
     host: String,
     port: u16,
     path: String,
+    secure: bool,
 }
 
 impl OsppEndpoint {
@@ -29,6 +30,9 @@ impl OsppEndpoint {
             .host_str()
             .filter(|host| !host.is_empty())
             .ok_or_else(|| invalid("unknown", "missing host".to_owned()))?
+            // IPv6 literals come back bracketed; the endpoint keeps the bare address.
+            .trim_start_matches('[')
+            .trim_end_matches(']')
             .to_owned();
         let secure = match parsed.scheme() {
             "wss" => true,
@@ -61,6 +65,7 @@ impl OsppEndpoint {
             } else {
                 parsed.path().to_owned()
             },
+            secure,
         })
     }
 
@@ -77,6 +82,11 @@ impl OsppEndpoint {
     /// Effective port.
     pub const fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Whether the endpoint is `wss://` (TLS) rather than plaintext loopback `ws://`.
+    pub const fn is_secure(&self) -> bool {
+        self.secure
     }
 
     /// Absolute request path.
@@ -119,9 +129,19 @@ mod tests {
         assert_eq!(secure.host(), "ci.example.com");
         assert_eq!(secure.port(), 443);
         assert_eq!(secure.path(), "/ospp/v1");
+        assert!(secure.is_secure());
 
         let local = OsppEndpoint::parse("ws://127.0.0.1:9090/_ospp/v1").expect("ws loopback");
         assert_eq!(local.port(), 9090);
+        assert!(!local.is_secure());
+    }
+
+    #[test]
+    fn ipv6_loopback_keeps_the_bare_address_and_allows_plaintext() {
+        let local = OsppEndpoint::parse("ws://[::1]:9090/_ospp/v1").expect("ws ipv6 loopback");
+        assert_eq!(local.host(), "::1");
+        assert_eq!(local.port(), 9090);
+        assert!(!local.is_secure());
     }
 
     #[test]

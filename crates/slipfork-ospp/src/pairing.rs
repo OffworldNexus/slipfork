@@ -23,6 +23,15 @@ pub const HANDLE_HEX_LEN: usize = 64;
 /// Upper bound on the ALTCHA search space we are willing to brute-force.
 pub const MAX_ALTCHA_NUMBER: u64 = 5_000_000;
 
+/// Whether `c` is an invisible bidi or format character that can reorder or hide terminal text:
+/// zero-width spaces and marks, the bidi embedding and isolate controls, and the byte-order mark.
+pub fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+    )
+}
+
 /// Observable pairing progress, so the CLI can render a live status line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairPhase {
@@ -54,6 +63,15 @@ impl LivePairingUrl {
         if url.contains('#') {
             return Err(OsppError::InvalidPairingUrl(
                 "server-supplied pairing URL already has a fragment".to_owned(),
+            ));
+        }
+        if url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || is_invisible_format(c))
+        {
+            return Err(OsppError::InvalidPairingUrl(
+                "server-supplied pairing URL has whitespace, control, or invisible characters"
+                    .to_owned(),
             ));
         }
         if handle.len() != HANDLE_HEX_LEN || !handle.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -122,6 +140,37 @@ impl PairingState {
             ));
         }
         Ok(())
+    }
+}
+
+/// Picks the endpoint `auth` pairs with: `--ospp-endpoint`, then the positional URL, then the
+/// saved record. The winning URL passes the endpoint rules before any socket opens.
+pub fn resolve_endpoint(
+    flag: Option<&str>,
+    positional: Option<&str>,
+    record: Option<&PairingState>,
+) -> Result<OsppEndpoint, OsppError> {
+    if let Some(raw) = flag {
+        return OsppEndpoint::parse(raw);
+    }
+    if let Some(raw) = positional {
+        return OsppEndpoint::parse(raw);
+    }
+    let state = record.ok_or(OsppError::NoEndpoint)?;
+    OsppEndpoint::parse(&state.endpoint)
+}
+
+/// Refuses an endpoint that differs from the saved record's `endpoint`. The caller stops here,
+/// before any socket opens, and the record stays as it is.
+pub fn guard_record(
+    record: Option<&PairingState>,
+    endpoint: &OsppEndpoint,
+) -> Result<(), OsppError> {
+    match record {
+        Some(state) if state.endpoint != endpoint.as_str() => Err(OsppError::EndpointMismatch {
+            saved: state.endpoint.clone(),
+        }),
+        _ => Ok(()),
     }
 }
 
@@ -261,6 +310,73 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_slice(&decoded).expect("json");
         assert_eq!(payload["number"], 7);
         assert_eq!(payload["salt"], salt);
+    }
+
+    #[test]
+    fn endpoint_precedence_is_flag_then_positional_then_record_read_back() {
+        let directory = tempfile::TempDir::new_in("/var/tmp").expect("disk temp dir");
+        let store = PairingStore::new(directory.path());
+        assert!(matches!(
+            resolve_endpoint(None, None, None),
+            Err(OsppError::NoEndpoint)
+        ));
+        let saved = PairingState {
+            endpoint: "wss://ci.example.com/ospp".to_owned(),
+            account: "alice".to_owned(),
+            machine: "dev-laptop".to_owned(),
+        };
+        store.save(&saved).expect("save");
+        let record = store.load().expect("read back");
+        assert_eq!(record.as_ref(), Some(&saved));
+
+        let flagged = resolve_endpoint(
+            Some("ws://127.0.0.1:9/ospp"),
+            Some("wss://other.example.com/ospp"),
+            record.as_ref(),
+        )
+        .expect("the flag wins");
+        assert_eq!(flagged.as_str(), "ws://127.0.0.1:9/ospp");
+
+        let positional =
+            resolve_endpoint(None, Some("wss://other.example.com/ospp"), record.as_ref())
+                .expect("the positional wins over the record");
+        assert_eq!(positional.host(), "other.example.com");
+
+        let recorded =
+            resolve_endpoint(None, None, record.as_ref()).expect("the record is the fallback");
+        assert_eq!(recorded.as_str(), "wss://ci.example.com/ospp");
+        assert!(guard_record(record.as_ref(), &recorded).is_ok());
+
+        let other = OsppEndpoint::parse("wss://other.example.com/ospp").expect("parse");
+        match guard_record(record.as_ref(), &other) {
+            Err(OsppError::EndpointMismatch { saved: pairs_with }) => {
+                assert_eq!(pairs_with, "wss://ci.example.com/ospp");
+            }
+            unexpected => panic!("a different URL must be refused: {unexpected:?}"),
+        }
+        assert!(guard_record(None, &other).is_ok());
+        assert!(matches!(
+            resolve_endpoint(Some("https://ci.example.com/ospp"), None, record.as_ref()),
+            Err(OsppError::InvalidEndpoint { .. })
+        ));
+        assert_eq!(store.load().expect("still readable"), record);
+    }
+
+    #[test]
+    fn pairing_url_refuses_whitespace_control_and_invisible_characters() {
+        let handle = "cd".repeat(32);
+        for url in [
+            "https://ci.example.com/pair\n",
+            "https://ci.example.com/pa ir",
+            "https://ci.example.com/\u{1b}[31mpair",
+            "https://ci.example.com/\u{202E}pair",
+            "https://ci.example.com/\u{200B}pair",
+        ] {
+            assert!(
+                LivePairingUrl::with_handle(url, &handle).is_err(),
+                "{url:?}"
+            );
+        }
     }
 
     #[test]

@@ -86,6 +86,15 @@ pub enum OsppError {
     /// Nobody approved the pairing before the injected window elapsed.
     #[error("ospp-v1 pairing window closed\nnext: open the pairing URL again")]
     PairingWindowClosed,
+    /// No endpoint was named by a flag, a positional URL, or a saved pairing record.
+    #[error("ospp-v1 has no endpoint: pass a URL or pair once")]
+    NoEndpoint,
+    /// The saved pairing record names another endpoint than the one requested.
+    #[error("ospp-v1 record pairs {saved}, not the requested endpoint")]
+    EndpointMismatch {
+        /// The endpoint the record already pairs with.
+        saved: String,
+    },
     /// The operating-system random source failed.
     #[error("ospp-v1 entropy source failed: {0}")]
     Entropy(String),
