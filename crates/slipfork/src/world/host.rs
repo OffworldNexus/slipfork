@@ -97,6 +97,18 @@ impl HostEnv {
         host
     }
 
+    /// Whether this invocation is root only because `sudo` ran it: euid 0 with a non-root
+    /// `SUDO_UID` in the snapshotted environment. A genuine root login carries no `SUDO_UID`.
+    #[must_use]
+    pub fn root_via_sudo(&self) -> bool {
+        self.uid == 0
+            && self
+                .env
+                .get("SUDO_UID")
+                .and_then(|uid| uid.parse::<u32>().ok())
+                .is_some_and(|uid| uid != 0)
+    }
+
     /// `$XDG_DATA_HOME`, else `$HOME/.local/share`, read from the once-snapshotted environment.
     fn data_home(&self) -> PathBuf {
         self.env

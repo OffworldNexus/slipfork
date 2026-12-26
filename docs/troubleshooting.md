@@ -153,8 +153,7 @@ slipfork gc                    # delete what it can
 !!! warning "Do not run worlds under `sudo`"
 
     The package's install hook enables the user service and the system `:80` socket as root.
-    Running `slipfork up` as root puts the world outside your session and breaks the per-user
-    socket.
+    `slipfork up` refuses to run under `sudo`: it exits non-zero with one `next:` line, `run slipfork up as your user, not with sudo`, and writes nothing. Root-owned entries in your store would break every later `up`.
 
 ## Out of process slots
 
