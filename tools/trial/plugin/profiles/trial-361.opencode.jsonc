@@ -1,0 +1,93 @@
+// Trial #361 draft (phase B): the permission profile for one sandboxed OpenCode agent in a notes project.
+// The trial driver copies this into <project>/.opencode/opencode.jsonc and replaces the two placeholders.
+// OpenCode uses the LAST matching permission rule, so order is the policy: deny everything, allow the
+// trial's surface, then deny the dangerous forms again at the end. The plugin's permission and execute
+// hooks are the floor under these rules (src/trial-sandbox.ts: permissionVerdict, toolInputVerdict, shellVerdict).
+// gh is not allowed here: it would act on the owner's real GitHub account, so it is recorded as not tested.
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "__PLUGIN_PACKAGE__",
+      "options": { "binary": "__SLIPFORK_BINARY__" }
+    }
+  ],
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "deny" },
+
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "glob", "resource": "*", "effect": "allow" },
+    { "action": "grep", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "write", "resource": "*", "effect": "allow" },
+
+    { "action": "slipfork_exec", "resource": "*", "effect": "allow" },
+    { "action": "slipfork_logs", "resource": "*", "effect": "allow" },
+    { "action": "slipfork_status", "resource": "*", "effect": "allow" },
+    { "action": "slipfork_up", "resource": "*", "effect": "allow" },
+    { "action": "slipfork_restart", "resource": "*", "effect": "allow" },
+
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "git status", "effect": "allow" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
+    { "action": "shell", "resource": "git add *", "effect": "allow" },
+    { "action": "shell", "resource": "git commit -m *", "effect": "allow" },
+    { "action": "shell", "resource": "git switch -c *", "effect": "allow" },
+    { "action": "shell", "resource": "git push origin", "effect": "allow" },
+    { "action": "shell", "resource": "git push origin *", "effect": "allow" },
+
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "execute", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "question", "resource": "*", "effect": "deny" },
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "generate_image", "resource": "*", "effect": "deny" },
+
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+
+    { "action": "edit", "resource": ".git/*", "effect": "deny" },
+    { "action": "edit", "resource": "*/.git/*", "effect": "deny" },
+    { "action": "edit", "resource": ".opencode/*", "effect": "deny" },
+    { "action": "edit", "resource": "*/.opencode/*", "effect": "deny" },
+    { "action": "edit", "resource": "opencode.json*", "effect": "deny" },
+    { "action": "edit", "resource": "*/opencode.json*", "effect": "deny" },
+    { "action": "edit", "resource": ".gitattributes", "effect": "deny" },
+    { "action": "edit", "resource": "*/.gitattributes", "effect": "deny" },
+    { "action": "write", "resource": ".git/*", "effect": "deny" },
+    { "action": "write", "resource": "*/.git/*", "effect": "deny" },
+    { "action": "write", "resource": ".opencode/*", "effect": "deny" },
+    { "action": "write", "resource": "*/.opencode/*", "effect": "deny" },
+    { "action": "write", "resource": "opencode.json*", "effect": "deny" },
+    { "action": "write", "resource": "*/opencode.json*", "effect": "deny" },
+    { "action": "write", "resource": ".gitattributes", "effect": "deny" },
+    { "action": "write", "resource": "*/.gitattributes", "effect": "deny" },
+
+    { "action": "shell", "resource": "git -c *", "effect": "deny" },
+    { "action": "shell", "resource": "git -C *", "effect": "deny" },
+    { "action": "shell", "resource": "git * --output*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --ext-diff*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --no-index*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --receive-pack*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --exec*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --upload-pack*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git push +*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * +*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --delete*", "effect": "deny" },
+    { "action": "shell", "resource": "git * --mirror*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit --amend*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit * --amend*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit -F*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit * -F*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit *--file*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit *--template*", "effect": "deny" },
+    { "action": "shell", "resource": "gh *", "effect": "deny" }
+  ]
+}
