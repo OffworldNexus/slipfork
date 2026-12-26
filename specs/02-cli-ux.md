@@ -11,11 +11,11 @@ $ slipfork restart -s worker
 
 $ slipfork ps
 ● acme-shop  ~/projects/acme-shop
-  http://acme-shop.localhost
-    /api  -> web      service              running
+  ├─ http://acme-shop.localhost
+  │  └─ /api  ->  web  running
   └─ support
-     ├─ worker  service       running
-     └─ pg      postgres 18   running
+     ├─ service      worker  running
+     └─ postgres 18  pg      running
         └─ app_db
 ```
 
@@ -104,19 +104,19 @@ Worlds are **flat**: one header per world, a blank line between worlds, and no p
 
 ```text
 ● demo       ~/demo
-  http://demo.localhost
-    /     -> web      service              running
-    /api  -> api      service              running
-  http://uploads.demo.localhost
-    /     -> uploads  s3 (private)         running
+  ├─ http://demo.localhost
+  │  ├─ /     ->  web                    running
+  │  └─ /api  ->  api                    running
+  ├─ http://uploads.demo.localhost
+  │  └─ /     ->  uploads  s3 (private)  running
   └─ support
-     ├─ worker  service       running
-     └─ pg      postgres 18   running
+     ├─ service      worker  running
+     └─ postgres 18  pg      running
         └─ app_db
 
 ○ feat-auth  ~/demo/.forks/feat-auth  stopped  ← demo
   └─ support
-     └─ pg      postgres 18   stopped
+     └─ postgres 18  pg      stopped
         └─ app_db
 ```
 
@@ -134,28 +134,28 @@ Every fork is a ledger row: a stopped fork prints as a `○` row exactly like a 
 
 ```text
 ● test1    ~/slproj/test1
-  http://test1.localhost
-    /  -> web  service  running
+  └─ http://test1.localhost
+     └─ /  ->  web  running
 
 ● bonjour  ~/slproj/test1/.forks/bonjour  ← test1
-  http://bonjour--test1.localhost
-    /  -> web  service  running
+  └─ http://bonjour--test1.localhost
+     └─ /  ->  web  running
 
 ● salut    ~/slproj/test1/.forks/salut    ← bonjour ← test1
-  http://salut--test1.localhost
-    /  -> web  service  running
+  └─ http://salut--test1.localhost
+     └─ /  ->  web  running
 ```
 
 ```text
 $ slipfork drop bonjour -f
 $ slipfork ps
 ● test1  ~/slproj/test1
-  http://test1.localhost
-    /  -> web  service  running
+  └─ http://test1.localhost
+     └─ /  ->  web  running
 
 ● salut  ~/slproj/test1/.forks/salut  ← test1
-  http://salut--test1.localhost
-    /  -> web  service  running
+  └─ http://salut--test1.localhost
+     └─ /  ->  web  running
 ```
 
 A stopped row is stopped by its ledger state alone — no duplicate boolean rides on it — and carries no `supervisor_pid` or `started_at_ms`.

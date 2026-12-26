@@ -16,12 +16,14 @@ $ slipfork restart -s worker
 
 $ slipfork status
 ● acme-shop  ~/projects/acme-shop
-  http://acme-shop.localhost
-    /api  -> web      service              running
-  http://uploads.acme-shop.localhost
-    /     -> uploads  s3 (private)         running
+  ├─ http://acme-shop.localhost
+  │  └─ /api  ->  web                    running
+  ├─ http://uploads.acme-shop.localhost
+  │  └─ /     ->  uploads  s3 (private)  running
   └─ support
-     └─ service  worker  running
+     ├─ service      worker  running
+     └─ postgres 18  pg      running
+        └─ app_db
 ```
 
 ```mermaid
@@ -353,7 +355,7 @@ for the production shape — no bind, no dev-only services, and each image runs 
 
 ```console
 $ slipfork fork prod-check -F -dev
-✓ Ready -> http://prod-check--acme-shop.localhost
+✓ prod-check (4.1s) -> http://prod-check--acme-shop.localhost
 ```
 
 `-F` also accepts comma lists and `+`/`-` edits (`-F mail,dev`, `-F +mail`, `-F -mail`), and
@@ -427,12 +429,12 @@ $ printf '%s\n' "$GH_TOKEN" | slipfork docker login ghcr.io --username octo --pa
 ✓ Logged in to ghcr.io as octo
 
 $ slipfork docker pull postgres:18
-[1/1] FROM postgres:18
+[1/1] from postgres:18 ✓ (41ms)
 ✓ Pulled postgres:18 sha256:… sealed
 
 $ slipfork docker build backend --target runtime
-[1/6] FROM python:3.14-slim
-[2/6] ENV PYTHONUNBUFFERED=1
+[1/6] from python:3.14-slim ✓ (41ms)
+[2/6] env  PYTHONUNBUFFERED=1 ✓ (1ms)
 …
 ✓ Built backend sha256:… (5 hits, 0 misses)
 ```
@@ -542,16 +544,27 @@ Columns size to the longest id, so a long target never shears the tree.
 
 ## Boot progress
 
-Tasks finish one aligned line each; the bottom row is a fixed `apt`-style bar that never scrolls.
-Build, setup, hook and pod output never reaches the terminal — it goes to the world log.
+Each task prints one `[i/n]` row when it settles. A task that streams output first prints one `→` header row when its first output line arrives, then its `│`/`┃` lines, then its settled row.
+
+`│` marks stdout and `┃` marks stderr. On a colour terminal a live `apt`-style bar holds the bottom row while a step runs.
+
+A pipe or `NO_COLOR` terminal gets the same rows as plain lines, with no bar. Pod output after boot stays in the world log, which `slipfork logs` reads.
 
 ```console
 $ slipfork up
-• image     backend   cached                     1ms
-✓ resource  pg        postgres 18 ready         38ms
-✓ setup     backend   uv sync (up to date)       0ms
-✓ service   api       running -> /api           1.4s
-✓ Ready -> http://acme-shop.localhost
+✓ [1/4] image     api      cached  13ms
+✓ [2/4] resource  pg       ready  768ms
+→ [3/4] setup     uv sync  running
+  ┃ Resolved 15 packages in 4ms
+  ┃ Checked 15 packages in 0.64ms
+✓ [3/4] setup     uv sync  ready  1.2s
+→ [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
+  ┃ INFO:     Started server process [1]
+  ┃ INFO:     Waiting for application startup.
+  ┃ INFO:     Application startup complete.
+  ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.8s
+✓ Ready -> http://notes.localhost
 ```
 
 A successful run ends at `✓ Ready`; there is no trailing reminder. A cache hit says `cached`, never
@@ -559,9 +572,10 @@ A successful run ends at `✓ Ready`; there is no trailing reminder. A cache hit
 command, and leaves the captured output readable for inspection:
 
 ```console
-✗ image     api       failed                    84ms
-✗ Failed to build image api
-next: slipfork logs -r c91e04
+✗ [1/1] image  api  failed at 5/7  <1ms
+  ✗ 5/7 run  apt-get update
+✗ RUN api failed (exit 1)
+  next: slipfork logs -r 5be421
 ```
 
 A step that never opened a capture (an image whose run target is unreadable) prints its own remedy
@@ -663,8 +677,8 @@ Install the script the way your shell expects, for example
 | Contract | Behaviour |
 | :--- | :--- |
 | TTY-aware colour | ANSI only on a real terminal, `NO_COLOR` unset, `TERM` not `dumb` |
-| Fixed bottom bar | One row, clamped to the terminal width and redrawn on resize |
-| Clean scrollback | No spinner residue, sha256 lines, Dockerfile dumps or hook noise |
+| Live status row | On a colour terminal, one row at the bottom, clamped to the terminal width and redrawn on resize |
+| Clean scrollback | Each settled `[i/n]` row is one line, and the live row is erased before the verdict |
 | `--json` parity | The same fields with zero escapes; failures emit `{"error":{code,message,next}}` |
 | Actionable errors | `error: <one sentence>` plus exactly one `next: <command>` |
 | Auto-selection | `exec` picks the image's one service, or the image itself when it has none, from the folder's build context, else names the ids; `logs` picks the only candidate, else names the ids; `shell` follows the same folder rule as [`exec`](#run-things-inside) |
@@ -674,12 +688,13 @@ $ NO_COLOR=1 slipfork status
 $ slipfork up --json
 ```
 
-Under `--json`, `up` streams one NDJSON event per boot node and then
-`{world, url, elapsed_ms, nodes: [{kind, name, state, duration_ms}], no_cache}`; `restart`
-answers the same final shape without the flag, and `fork` answers
-`{fork, world, project, url, elapsed_ms, snapshot_ms}`.
+Under `--json`, `up` writes every daemon frame as one NDJSON line: `plan`, `started`, `step`, `log`, `finished`, `failed` and `ready`, and `note` only with `-v`.
+
+A successful `up` then ends with one object, `{world, url, elapsed_ms, nodes: [{kind, name, state, duration_ms}], no_cache}`, where `nodes` lists each node that finished or was up to date.
+
+`restart` prints that object without `no_cache` and streams no frames. `fork` streams its frames and ends with `{fork, world, project, url, elapsed_ms, snapshot_ms}`.
 
 ## Where next
 
 * [The Forkfile](forkfile.md) — what these commands boot.
-* [Tutorial](tutorial.md) — four steps from a Python API to a fork.
+* [Tutorial](tutorial.md) — five parts, from a Python API to a fork.

@@ -26,7 +26,7 @@ flowchart LR
 | Piece | Owns | Lives at |
 | :--- | :--- | :--- |
 | CLI | argv, rendering, `next:` remedies | your terminal |
-| Daemon | worlds, lifecycle, routing, vault | `<runtime_dir>/daemon.sock` |
+| Daemon | worlds, lifecycle, routing, vault | `$XDG_RUNTIME_DIR/daemon.sock` |
 | World namespace | one user + net + ipc namespace per world | kernel |
 | Pods | one `crun` container per service, resource or setup step | world namespace |
 
@@ -172,7 +172,7 @@ sequenceDiagram
 
 Service and image targets open `bash` when the rootfs has it (prompt `(<world>:<target>) \w$ `) and `sh` otherwise; postgres targets open `psql`, and valkey targets open `valkey-cli`.
 
-Pod output lands in `<store>/logs/<world>/<id>.log`, never the terminal. Each build, setup, hook or service start also gets its own `runs/<run_id>.log`, and the boot bar keeps exactly one row per task.
+During a boot, each build, setup, hook or service start streams its output under its own `[i/n]` row, and the boot bar keeps exactly one row per task. Each of those runs also keeps its capture in `<store>/logs/<world>/runs/<run_id>.log`. Pod output after boot lands in `<store>/logs/<world>/<id>.log`, which `slipfork logs` reads.
 
 `slipfork logs -r` replays the failed run after a cold `up`, and `slipfork logs --runs` lists every recorded run.
 
