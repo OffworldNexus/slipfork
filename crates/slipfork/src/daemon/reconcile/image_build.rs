@@ -17,7 +17,7 @@ use slipfork_world::{ImageNode, WorldName};
 
 use super::progress::{AttemptFailure, ImageAttempt, ImageSettle};
 use super::{diagnosis, pulled_head};
-use crate::daemon::image::{now_ms, pull_externals};
+use crate::daemon::image::{now_ms, pull_externals, stray_warning};
 use crate::world::{HostEnv, ImageHead};
 
 /// The values one world build's image seal shares across every declared image.
@@ -145,6 +145,14 @@ impl ImageBuild<'_> {
                     }
                 }
             })?;
+        if let Some(warning) = stray_warning(
+            &node.id,
+            &report.stray_copies,
+            self.project,
+            &request.context,
+        ) {
+            attempt.warn(&warning.text, &warning.dockerignore);
+        }
         let last = report.last;
         let executed = report.cache_misses;
         let settle = if report.cache_misses == 0 {

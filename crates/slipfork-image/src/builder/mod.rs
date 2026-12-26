@@ -25,7 +25,7 @@ use crate::context::BuildContext;
 use crate::dockerfile::{DockerfileParser, ImageConfig, Instruction, Stage};
 use crate::error::{Error, Result};
 use crate::inputs;
-use crate::plan::{BuildPlanner, RefResolver, StepTask};
+use crate::plan::{BuildPlanner, RefResolver, StepTask, stray_host_copies};
 use crate::puller::{OciPuller, PulledImage};
 use crate::reference::ImageReference;
 use crate::runtime::{CrunStepRuntime, StepHost, StepLog};
@@ -74,6 +74,9 @@ pub struct BuildReport {
     pub last: Option<StepTrace>,
     /// Manifest digest of the final stage's `FROM` image, when it has one.
     pub base_digest: Option<String>,
+    /// Host files a `COPY`/`ADD` copies in that usually stay out of an image, by name; reported
+    /// on every build, cached or not, and never excluded.
+    pub stray_copies: Vec<String>,
 }
 
 /// Declaration-ordered span of stages one build must evaluate.
@@ -194,6 +197,7 @@ impl NativeImageBuilder {
             runtime.ensure_crun()?;
         }
         let context = BuildContext::for_walk(&request.context, inputs::needs_context(walked))?;
+        let stray_copies = stray_host_copies(&context, walked);
         let resolver = RefResolver::new(
             &self.puller,
             self.layout.images_root(),
@@ -325,6 +329,7 @@ impl NativeImageBuilder {
             build_time: started.elapsed(),
             last: planned.last,
             base_digest: planned.base_digest,
+            stray_copies,
         })
     }
 }

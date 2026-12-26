@@ -34,6 +34,66 @@ pub(super) fn node_build_remedy(command: &str, tail: &[String]) -> Option<&'stat
     (install && refused).then_some(NODE_BUILD_REMEDY)
 }
 
+/// The remedy for a managed install that found no `package.json` because `dev` is off: a non-dev
+/// world never binds the checkout, so the install sees an empty `/project`.
+const NODE_MANIFEST_REMEDY: &str = "the checkout is not mounted because `dev` is off, so the install sees no `/project`; turn `dev` on with `slipfork features +dev`, then retry `slipfork up`";
+
+/// `Some` only for a node install whose output says it found no manifest while `dev` is off.
+pub(super) fn node_manifest_remedy(
+    command: &str,
+    tail: &[String],
+    dev: bool,
+) -> Option<&'static str> {
+    let install = node_tool_for_command(command).is_some();
+    let missing = tail
+        .iter()
+        .any(|line| names_missing_manifest(&crate::ui::strip(line)));
+    (install && missing && !dev).then_some(NODE_MANIFEST_REMEDY)
+}
+
+/// Whether one output line is an install tool's own no-manifest error: pnpm's
+/// `ERR_PNPM_NO_PKG_MANIFEST`, npm's `Could not read package.json` with `ENOENT`, or bun's
+/// `could not find a package.json file`. A line that merely mentions `package.json` (an outdated
+/// lockfile, a bad script) is not one. yarn 1 installs an empty project and prints none.
+fn names_missing_manifest(line: &str) -> bool {
+    line.contains("ERR_PNPM_NO_PKG_MANIFEST")
+        || (line.contains("Could not read package.json") && line.contains("ENOENT"))
+        || line.contains("Bun could not find a package.json file")
+}
+
+#[cfg(test)]
+mod manifest_remedy_tests {
+    use super::node_manifest_remedy;
+
+    /// Real no-manifest output, captured in an empty directory: pnpm 12.30, npm 12.2, bun 1.5.
+    const PNPM: &str = "ERR_PNPM_NO_PKG_MANIFEST  No package.json found in /project";
+    const NPM: &str = "npm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/project/package.json'";
+    const BUN: &str = "error: Bun could not find a package.json file to install from";
+
+    #[test]
+    fn each_install_tool_names_its_missing_manifest_only_while_dev_is_off() {
+        for (command, line) in [
+            ("pnpm install", PNPM),
+            ("npm install", NPM),
+            ("bun install", BUN),
+        ] {
+            let tail = [line.to_owned()];
+            assert!(
+                node_manifest_remedy(command, &tail, false).is_some(),
+                "{command}: {line}"
+            );
+            assert!(node_manifest_remedy(command, &tail, true).is_none());
+        }
+        assert!(node_manifest_remedy("npm test", &[NPM.to_owned()], false).is_none());
+    }
+
+    #[test]
+    fn an_outdated_lockfile_mentioning_package_json_is_not_a_missing_manifest() {
+        let outdated = "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with package.json";
+        assert!(node_manifest_remedy("pnpm install", &[outdated.to_owned()], false).is_none());
+    }
+}
+
 /// Whether a world-owned `node_modules` holds a finished install: one of the manager's markers is
 /// present, or, for a manager that leaves none, the directory has an entry. A deleted or emptied
 /// env is never finished, so its install runs again.
