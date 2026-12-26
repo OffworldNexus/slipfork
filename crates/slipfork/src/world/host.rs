@@ -107,6 +107,11 @@ impl HostEnv {
             .unwrap_or_else(|| PathBuf::from(format!("/var/tmp/slipfork-data-{}", self.uid)))
     }
 
+    /// `<data_home>/slipfork/store`: the store a project uses when no mount provides one.
+    pub(crate) fn fallback_store(&self) -> PathBuf {
+        self.data_home().join("slipfork").join("store")
+    }
+
     pub(crate) fn tool(&self, name: &str) -> Result<PathBuf, String> {
         for directory in &self.path {
             let candidate = directory.join(name);

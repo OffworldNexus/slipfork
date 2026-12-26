@@ -7,7 +7,7 @@
 
 mod build;
 mod pull;
-mod store_failure;
+pub(crate) mod store_failure;
 
 use std::collections::BTreeMap;
 use std::fs;

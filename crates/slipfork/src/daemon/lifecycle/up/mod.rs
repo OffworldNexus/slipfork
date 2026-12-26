@@ -11,6 +11,7 @@ mod exclude;
 mod heal;
 mod idle;
 mod plan;
+mod store;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -283,17 +284,14 @@ impl Core {
         if root_checkout != project {
             checkout::validate(self.host(), &root_checkout)?;
         }
+        self.rehome_stuck_store(&root_checkout)?;
         let adopted = self.adopt_moved(&root_checkout, &root_world)?;
         let store = adopted.map_or_else(|| self.store_root(&root_checkout), |row| row.store_root);
+        self.prove_new_store(&chain, &store)?;
         self.ledger
             .ensure_chain(store, chain, now_ms())
             .map_err(|error| match error {
-                LedgerError::NameTaken { world_name } => Failure::new(
-                    "world-name-taken",
-                    format!(
-                        "world `{world_name}` is already registered in this store\nnext: rename this checkout (its world name derives from the directory name) and retry"
-                    ),
-                ),
+                LedgerError::NameTaken { world_name } => store::name_taken(&world_name),
                 other => ledger_failure(other),
             })
     }

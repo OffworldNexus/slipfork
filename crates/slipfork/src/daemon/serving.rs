@@ -17,6 +17,7 @@ use super::door::Door;
 use super::frames::{self, FrameReader, write_frame};
 use super::identity::DaemonIdentity;
 use super::lifecycle::core::Core;
+use super::mount_source::MountSource;
 use super::reboot::Reboots;
 use super::{
     Failure, StartMode, Startup, host, ingress, lifecycle, lock, rpc, socket_path, startup_ledger,
@@ -36,6 +37,8 @@ pub(crate) struct Daemon {
     pub(super) identity: DaemonIdentity,
     /// The invoking process environment, snapshotted by the composition root.
     pub(super) env: BTreeMap<String, String>,
+    /// The host mount table, re-read for every request so a Btrfs mount made later is seen.
+    pub(super) mounts: MountSource,
     /// Open reboots per project: a followed `logs -f` waits on them instead of ending.
     pub(super) reboots: Reboots,
 }
@@ -47,6 +50,7 @@ impl Daemon {
         host: HostEnv,
         vcs: Arc<dyn VcsWorkspace>,
         mode: StartMode,
+        mounts: MountSource,
         term: &'static AtomicBool,
     ) -> Result<Option<Self>, Startup> {
         fs::create_dir_all(&host.state_dir).map_err(|error| {
@@ -129,6 +133,7 @@ impl Daemon {
             state_dir,
             identity,
             env,
+            mounts,
             reboots: Reboots::default(),
         }))
     }
@@ -150,9 +155,14 @@ impl Daemon {
     }
 
     pub(super) fn core(&self) -> Result<std::sync::MutexGuard<'_, Core>, Failure> {
-        self.core
+        let mut core = self
+            .core
             .lock()
-            .map_err(|_| Failure::new("daemon-poisoned", "daemon state lock is poisoned"))
+            .map_err(|_| Failure::new("daemon-poisoned", "daemon state lock is poisoned"))?;
+        // Every request decides against the mount table as it is now, so a Btrfs mount made after
+        // this daemon started is seen without a restart.
+        core.host.mount_table = self.mounts.read();
+        Ok(core)
     }
 
     fn handle_connection(&self, stream: UnixStream) -> io::Result<()> {
@@ -330,8 +340,13 @@ impl Daemon {
         // Refuse an unset `$env.KEY` against the request's own environment before anything starts.
         let project = lifecycle::up::project_path(params)?;
         lifecycle::up::require_env_refs(&project, &lifecycle::up::invoking_env(params)?, None)?;
+        // A note a `restart`/`fork` left undrained is dropped before this request sets its own, so
+        // it never rides on this boot's note line.
+        self.core()?.drop_adoption_note();
         // Settle any divergence from a previous daemon before deciding this boot.
         self.core()?.converge()?;
+        // A stuck row is re-homed before the image plan reads its recorded store.
+        self.core()?.rehome_stuck_store(&project)?;
         // Decide under the daemon lock, then release it: heal/reconcile run typed world calls
         // that must never block `ps`/`ping`, exactly like the `logs` stream path.
         // The head walks the build context, so it is computed before taking the lock.
