@@ -60,6 +60,53 @@ registered world or fork. For `restart` it can also be a service id.
 
 Without a target, `down` stops the project's world and `restart` restarts every service in it.
 
+### `up` or `restart`
+
+`up` compares the world with its plan, and acts on the first case that applies:
+
+- No live world, no pod directory, a supervisor process that is gone, or a control socket that does not
+  accept a connection: `up` boots the world.
+- A changed plan, `--no-cache`, a service without its pod bundle, or a `uv` environment missing on disk:
+  `up` reboots the world.
+- Otherwise the plan matches. `up` checks each service: when all are healthy it prints `up to date` and
+  leaves the pods running; when some are down, it restarts only those services and verifies them.
+
+The plan is made of:
+
+- the canonical `Forkfile` and the features that `-F` resolves to;
+- each image's `Dockerfile` and its resolved build `arg`s, a service port or domain included;
+- the files that a `COPY` or `ADD` in that image reads from its build context;
+- for each `uv` setup step, its lockfile and `pyproject.toml`.
+
+Editing a file that no `COPY` reads does not change the plan. In a checkout that is bind-mounted at
+`/project`, `up` therefore still reports `up to date` after an edit to `app.py`:
+
+```console
+$ sed -i 's/hello v1/hello v2/' app.py
+$ slipfork up
+• [1/1] world  acme-shop  up to date  <1ms
+✓ Ready -> http://acme-shop.localhost
+```
+
+When the plan changed, `up` reboots the world: every service restarts, including the ones you did not
+edit. Image layers stay cached and resource data is reused, so postgres keeps its databases.
+
+`restart` recycles the world's pods, or one service with `-s`, and prints no image or resource steps.
+Use it when a source edit in a mounted checkout needs a fresh process, because the service has no reload:
+
+```console
+$ slipfork restart
+✓ [1/1] restarting  acme-shop  restarted  215ms
+✓ [6/6] start     api      running  <1ms
+✓ start     cache    running  <1ms
+✓ start     pg       running  <1ms
+✓ [5/6] start     web      running  <1ms
+✓ Restarted acme-shop (4 pods)
+```
+
+A restarted service can take a moment to answer. The first request right after `restart` returns may get
+`Bad Gateway`, so retry before you conclude that the restart failed.
+
 ??? note "`up --no-cache` rebuilds every image for one run"
 
     It skips every sealed image and step lookup, re-executes every `Dockerfile` instruction and
@@ -91,7 +138,7 @@ slipfork gc [--dry-run]
 ```
 
 `NAME` defaults to the checkout's git branch for `fork`. `-f` (`--force`) makes `drop` discard
-uncommitted changes in the fork checkout.
+uncommitted changes in the fork checkout, and the commits that exist only in it.
 
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (typically a few hundred
 milliseconds on the reference VM, median about `230ms`, in the same order of magnitude however large
@@ -100,11 +147,44 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
 
 ??? note "What `drop` deletes, and what it refuses"
 
-    A fork is deleted with its data and row. A live fork is stopped first, and a dirty fork is
-    refused unless `-f`.
+    A fork is deleted with its data and row. A live fork is stopped first. A dirty fork (uncommitted
+    changes or untracked files) is refused unless `-f`, and so is a fork that holds commits only it
+    keeps (below). Both refusals happen before anything stops.
 
     A root whose checkout is gone is deleted with its forks, data and rows, and refused while it
     runs or a fork is active. A root that still has a checkout is refused.
+
+    **Commits only in the fork.** `drop` protects every commit the fork's own refs reach. A commit
+    is only in the fork when one of the fork's local branches, tags, stash entries or its detached
+    `HEAD` reaches it, and:
+
+    - none of the fork's remote-tracking refs reaches it, so pushed work is safe; and
+    - no ref, stash entry or `HEAD` of the parent checkout reaches it. Other worktrees' `HEAD`s do
+      not count, so a fork's detached `HEAD` is not kept by its own worktree. A linked worktree
+      shares its branches with the fork, so a branch the fork made is already kept there.
+
+    A fork with no `.git` of its own holds no commit, so `drop` never refuses it for commits. When
+    `git` cannot answer for the fork or its parent, `drop` refuses with `fork-commits-unverified`
+    and does not guess.
+
+    When a fork holds such commits, `drop` refuses with `fork-only-commits`, names each holder (a
+    `branch`, `tag`, `stash@{n}` or `detached HEAD`) and its commit count on one line, and prints one
+    `next:` git command. That command stores each holder in the parent under a new name: a branch as
+    `slipfork/<fork>/<branch>`, the detached `HEAD` as `slipfork/<fork>/detached`, a stash entry as
+    `slipfork/<fork>/stash-<n>`, and a tag as `refs/tags/slipfork/<fork>/<tag>`. It never moves a
+    parent ref, so a name the parent already uses gets a `-2` suffix. Run it, then run
+    `slipfork drop <fork>` again:
+
+    ```console
+    $ slipfork drop feat
+    error: fork `feat` has commits that exist only in it: branch feat (1 commit)
+    next: git -C '/home/me/app' fetch --no-tags '/home/me/app/.forks/feat' 'refs/heads/feat:refs/heads/slipfork/feat/feat'
+    $ git -C '/home/me/app' fetch --no-tags '/home/me/app/.forks/feat' 'refs/heads/feat:refs/heads/slipfork/feat/feat'
+    $ slipfork drop feat
+    ✓ Dropped feat (88ms)
+    ```
+
+    `-f` discards those commits too, and nothing stores them first.
 
 ### `gc`: sweep gone checkouts
 
@@ -160,6 +240,8 @@ $ slipfork gc --dry-run
 | `fork-outside-root` | A fork's checkout sits outside its gone root |
 | `store-unusable` | The store is not Btrfs, is unreadable, or its disk is unmounted |
 | `dirty-fork` | A fork a crashed `drop` left `deleting` has uncommitted changes |
+| `fork-only-commits` | A fork a crashed `drop` left `deleting` holds commits that exist only in it |
+| `fork-commits-unverified` | `git` could not answer for a fork a crashed `drop` left `deleting`, or for its parent |
 
 A `store-unusable` row also prints its cause line and one `next:` line under it, naming the store and `slipfork gc` as the retry.
 
@@ -268,6 +350,8 @@ slipfork logs --runs
 
 `logs -a` adds the postgres, valkey and s3 resource pods, and several targets merge in time order.
 Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catalog.
+
+`--last <N>` shows only the last N rendered lines of the merged output. With `-f` it defaults to 20 when you do not pass it.
 
 `logs -f` follows through a reboot: an `up` that reboots the world prints one `── world <name> is rebooting; reattaching ──` line, then continues with the new boot's rows. `down` ends the follow with `── world <name> stopped ──` and exit `0`; a reboot that fails ends it with the world's `next:` step.
 

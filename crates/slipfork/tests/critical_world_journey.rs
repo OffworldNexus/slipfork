@@ -1061,6 +1061,10 @@ fn world_up_restart_down_journey() {
     let good = journey.project("good", GOOD_FORKFILE);
     fs::write(good.join("probe.py"), S3_PROBE).expect("write probe.py");
 
+    // `sudo slipfork up` is refused before the first boot touches the store, and a genuine root
+    // login gets past the sudo rule. The first `up` below is the proof the user's own boot works.
+    assert_sudo_root_is_refused(&journey, &unshare, &good);
+
     // The owner's regression: `up` must never convert the checkout into a subvolume, adopt a
     // sibling, or replace a single inode. Record the identity before the first boot.
     assert!(
@@ -4133,4 +4137,110 @@ fn pyproject_only_edit_reinstalls_the_pod_env() {
 
     let down = journey.slipfork(&project, &["down"]);
     assert!(down.status.success(), "{}", stderr(&down));
+}
+
+/// `sudo slipfork up` from a user's checkout is refused before any store write or ledger open, and a
+/// genuine root login (no `SUDO_UID`) gets past the sudo rule to the missing-Forkfile refusal.
+fn assert_sudo_root_is_refused(journey: &Journey, unshare: &Path, project: &Path) {
+    let user = unsafe { libc::getuid() };
+    assert!(
+        user != 0,
+        "fail closed: run the live lab as a user, not root, so `SUDO_UID` names a non-root uid"
+    );
+
+    // 1. `sudo slipfork up`: euid 0 with the invoking user's `SUDO_UID` is refused up front.
+    let before = store_tree(&journey.store_root);
+    let refused = slipfork_as_userns_root(unshare, journey, project, Some(user));
+    let text = format!("{}{}", stdout(&refused), stderr(&refused));
+    assert!(
+        !refused.status.success(),
+        "`up` under sudo must exit non-zero:\n{text}"
+    );
+    let remedies = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("next:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        remedies,
+        ["next: run `slipfork up` as your user, not with sudo"],
+        "exactly one `next:` remedy:\n{text}"
+    );
+    assert!(!text.contains('\u{1b}'), "no ANSI under NO_COLOR:\n{text}");
+    assert_eq!(
+        store_tree(&journey.store_root),
+        before,
+        "a refused `up` must write nothing under the store"
+    );
+    assert!(
+        !journey.run.join("state/slipfork/state.db").exists(),
+        "a refused `up` must not open the ledger or start the daemon"
+    );
+
+    // 2. A genuine root login (no `SUDO_UID`) is not refused. A directory without a Forkfile stops
+    //    right after the check, so no root daemon is left behind.
+    let outside = journey.run.join("no-forkfile");
+    fs::create_dir_all(&outside).expect("create a directory without a Forkfile");
+    let root = slipfork_as_userns_root(unshare, journey, &outside, None);
+    let root_text = format!("{}{}", stdout(&root), stderr(&root));
+    assert!(
+        !root.status.success(),
+        "a directory without a Forkfile must still refuse `up`:\n{root_text}"
+    );
+    assert!(
+        root_text.contains("no Forkfile in"),
+        "a genuine root login must reach the missing-Forkfile refusal:\n{root_text}"
+    );
+    assert!(
+        !root_text.contains("as your user, not with sudo"),
+        "a genuine root login must not be refused by the sudo rule:\n{root_text}"
+    );
+}
+
+/// Runs `slipfork up` as uid 0 inside a user namespace, the credentials `sudo` leaves behind. With
+/// `sudo_uid` set the invoking user's `SUDO_UID` rides along; with `None` it is removed, so the
+/// process is a genuine root login.
+fn slipfork_as_userns_root(
+    unshare: &Path,
+    journey: &Journey,
+    project: &Path,
+    sudo_uid: Option<u32>,
+) -> Output {
+    let mut command = Command::new(unshare);
+    command
+        .args(["--user", "--map-root-user", "--"])
+        .arg(env!("CARGO_BIN_EXE_slipfork"))
+        .arg("up")
+        .current_dir(project)
+        .env("NO_COLOR", "1")
+        .env("XDG_RUNTIME_DIR", &journey.runtime)
+        .env("XDG_STATE_HOME", journey.run.join("state"))
+        .env("XDG_DATA_HOME", &journey.data_home);
+    match sudo_uid {
+        Some(uid) => command.env("SUDO_UID", uid.to_string()),
+        None => command.env_remove("SUDO_UID"),
+    };
+    command.output_explained(SLIPFORK_HINT)
+}
+
+/// Every entry under `root` with its owner uid, sorted: the store's shape before and after a refusal.
+fn store_tree(root: &Path) -> Vec<(PathBuf, u32)> {
+    let mut entries = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(children) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for child in children.flatten() {
+            let path = child.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(path.clone());
+            }
+            entries.push((path, meta.uid()));
+        }
+    }
+    entries.sort();
+    entries
 }

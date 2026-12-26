@@ -161,5 +161,111 @@ pub(super) fn body() {
         "{}",
         String::from_utf8_lossy(&drop.stderr)
     );
+    // Commits that exist only in a fork: `drop` refuses them and prints one git command that stores
+    // them in the project. Running that command makes a plain `drop` succeed; `-f` still discards.
+    let kept = lab.run(&["fork", "keep", "--json"]);
+    let _ = lab.json(&kept, "fork keep");
+    let keep_dir = lab.project.join(".forks").join("keep");
+    let kept_sha = commit_in_fork(&keep_dir, "only-in-fork.txt", "only in the fork");
+
+    let refused = lab.run(&["drop", "keep"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(
+        stderr.contains("fork `keep` has commits that exist only in it: branch keep (1 commit)"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("next:").count(), 1, "{stderr}");
+    let next = stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("next: "))
+        .unwrap_or_else(|| panic!("the refusal names one git command: {stderr}"))
+        .to_owned();
+    assert!(next.starts_with("git -C "), "{next}");
+
+    let refused_json = lab.run(&["drop", "keep", "--json"]);
+    assert_eq!(refused_json.status.code(), Some(1), "{refused_json:?}");
+    let error = String::from_utf8_lossy(&refused_json.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|frame| frame["error"].is_object())
+        .unwrap_or_else(|| panic!("a refused drop emits one error object: {refused_json:?}"));
+    assert_eq!(error["error"]["code"], "fork-only-commits", "{error}");
+    assert_eq!(error["error"]["next"], next.as_str(), "{error}");
+
+    let in_fork = git_in(&keep_dir, &["cat-file", "-t", &kept_sha]);
+    assert!(in_fork.status.success(), "a refused drop keeps the commit");
+    let rescue = Command::new("sh")
+        .arg("-c")
+        .arg(&next)
+        .output()
+        .expect("run the printed command");
+    assert!(
+        rescue.status.success(),
+        "the printed command must work: {}",
+        String::from_utf8_lossy(&rescue.stderr)
+    );
+    let in_project = git_in(&lab.project, &["cat-file", "-t", &kept_sha]);
+    assert_eq!(String::from_utf8_lossy(&in_project.stdout).trim(), "commit");
+    let branches = git_in(&lab.project, &["branch", "--list", "slipfork/keep/keep"]);
+    assert!(
+        String::from_utf8_lossy(&branches.stdout).contains("slipfork/keep/keep"),
+        "the rescue branch is named in the project"
+    );
+    let dropped = lab.run(&["drop", "keep"]);
+    assert!(
+        dropped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dropped.stderr)
+    );
+    assert!(!keep_dir.exists(), "the fork checkout is removed");
+    let still = git_in(&lab.project, &["cat-file", "-t", &kept_sha]);
+    assert_eq!(String::from_utf8_lossy(&still.stdout).trim(), "commit");
+
+    // `-f` still discards a fork whose commits exist only in it: the project never gets them.
+    let forced = lab.run(&["fork", "keep2", "--json"]);
+    let _ = lab.json(&forced, "fork keep2");
+    let forced_dir = lab.project.join(".forks").join("keep2");
+    let forced_sha = commit_in_fork(&forced_dir, "forced.txt", "forced only");
+    let forced_drop = lab.run(&["drop", "keep2", "-f", "--json"]);
+    let summary = lab.json(&forced_drop, "drop keep2 -f --json");
+    assert_eq!(summary["dropped"], "keep2", "{summary}");
+    assert!(!forced_dir.exists(), "the forced fork checkout is removed");
+    let lost = git_in(&lab.project, &["cat-file", "-t", &forced_sha]);
+    assert!(
+        !lost.status.success(),
+        "-f discards commits only the fork held"
+    );
+
     lab.daemons.0.assert_none_left();
+}
+
+/// One commit in a fork's checkout, authored by the test; returns the commit's full sha.
+fn commit_in_fork(directory: &Path, file: &str, message: &str) -> String {
+    fs::write(directory.join(file), format!("{message}\n")).expect("write the fork's file");
+    for args in [&["add", file][..], &["commit", "-q", "-m", message][..]] {
+        let status = Command::new(require_tool("git"))
+            .arg("-C")
+            .arg(directory)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "slipfork test")
+            .env("GIT_AUTHOR_EMAIL", "test@slipfork.invalid")
+            .env("GIT_COMMITTER_NAME", "slipfork test")
+            .env("GIT_COMMITTER_EMAIL", "test@slipfork.invalid")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+    String::from_utf8_lossy(&git_in(directory, &["rev-parse", "HEAD"]).stdout)
+        .trim()
+        .to_owned()
+}
+
+fn git_in(directory: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(require_tool("git"))
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .expect("run git")
 }

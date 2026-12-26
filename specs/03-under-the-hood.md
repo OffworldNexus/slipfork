@@ -214,11 +214,11 @@ Slipfork has **five explicit composition roots** and **zero** ambient OS/env pro
 | :--- | :--- | :--- |
 | `slipfork` | `Cli` (`clap` 4.6 + `clap_complete` + `clap_mangen`), `UiMode`, `BootTui` (append-only over `Pane`), `RawModeGuard`, `ReportRenderer`, `StreamRenderer`, `WallZone`, `Table`/`Column`/`ColumnWidths` (`ui/report/`), `Reconciler` (`daemon/reconcile/`), `ConvergeExecutor` (`daemon/lifecycle/converge.rs`), `DaemonClient`, `DaemonServer` | — |
 | `slipfork-forkfile` | `ForkfileCompiler`, `SecretValue` (redacted `Debug`, zeroize-on-drop), `BucketPolicy`, `DnsLabel`, `Formatter`, `SnowMigrator` | — |
-| `slipfork-world` | `BtrfsEngine`, `StateDb` + `ForkLedger` (`ledger/`), `BuildGraph` + `NodeKey` + `SnapshotStore` + `Lease` (`snapshot/`), `BootScheduler` (`Handle` + `spawn_blocking`), `PostgresLauncher`, `ValkeyLauncher`, `resources/s3/{server.rs,object_ops.rs,listing.rs,policy.rs}`, `WorldSupervisor` | `WorldEngine` → `BtrfsEngine` |
+| `slipfork-world` | `BtrfsEngine`, `StateDb` + `ForkLedger` (`ledger/`), `BuildGraph` + `NodeKey` + `SnapshotStore` + `Lease` (`snapshot/`), `BootScheduler` (`Handle` + `spawn_blocking`), `PostgresLauncher`, `ValkeyLauncher`, `resources/s3/{server.rs,object_ops.rs,listing.rs,policy.rs}`, `WorldSupervisor`, `LockPlan` + `CheckoutView` (§7.7) | `WorldEngine` → `BtrfsEngine` |
 | `slipfork-image` | `NativeImageBuilder`, `BuildPlanner`, `OciPuller`, `DockerfileExecutor` | `BaseImageBuilder` → `NativeImageBuilder` |
 | `slipfork-ingress` | `IngressRouter`, `HttpRelay` (`httparse` raw byte/WS proxy) | — |
 | `slipfork-ospp` | `WsOsppClient`, `FileSecretVault`, `DeviceIdentity`, `DumpReader` | `OsppClient` → `WsOsppClient`, `SecretVault` → `FileSecretVault` |
-| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`) → `GitWorkspace` |
+| `slipfork-vcs` | `GitWorkspace`, `GitExclude` (result type, `exclude.rs`), `CodeOwners` (`owners/`, §7.7) | `VcsWorkspace` (`branch`, `switch`, `dirtiness`, `ensure_excludes`) → `GitWorkspace` |
 | `slipfork-lsp` | `LspServer` | — |
 
 The canonical port set is strictly `WorldEngine`, `BaseImageBuilder`, `SecretVault`, `OsppClient`, and `VcsWorkspace` — zero single-impl mock traits sit beside them. The `<= 500`-line ceiling applies strictly to production modules (`crates/*/src/**/*.rs`); cohesive integration journeys under `crates/*/tests/**` (including the protected `critical_*` suites) are exempt so each workflow runs in one lab lifecycle.
@@ -585,7 +585,7 @@ Entities live in `ledger/entity/{mod,worlds,forks}.rs` (`WorldState` as `DeriveA
 | Entity (`DeriveEntityModel`) | Typed Columns & `sea_query` Constraints (`m0001_create_ledger`) |
 | :--- | :--- |
 | `worlds::Model` (`table_name = "worlds"`) | `id: i64` PK, `checkout_path: String` `UNIQUE`, `world_name: String`, `store_root: String`, `state: WorldState` (`Creating \| Booting \| Live \| Stopping \| Stopped \| Deleting \| Broken`, guarded by `Table::check(is_in)`), `supervisor_pid: Option<i64>`, `pods_dir: Option<String>`, `started_at_ms: Option<i64>`, `problem: Option<String>`, `updated_at_ms: i64`; `UNIQUE(store_root, world_name)` + partial unique `idx_worlds_active_name` (`Index::and_where` on `Creating..=Deleting`). |
-| `forks::Model` (`table_name = "forks"`) | `world_id: i64` PK (`FK worlds.id ON DELETE CASCADE`), `root_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_root`), `parent_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_parent`), `name: String`, `branch: String` (default `""`), `created_at_ms: i64`; `UNIQUE(root_id, name)`. |
+| `forks::Model` (`table_name = "forks"`) | `world_id: i64` PK (`FK worlds.id ON DELETE CASCADE`), `root_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_root`), `parent_id: i64` (`FK worlds.id ON DELETE RESTRICT`, `idx_forks_parent`), `name: String`, `branch: String` (default `""`), `created_at_ms: i64`, plus the owned-path record of `m0002` (§7.7); `UNIQUE(root_id, name)`. |
 
 A root takes `<basename>` when free on `store_root`, else `<basename[..58]>-<4hex(sha256(checkout_path))>` (`world_name <= 63` bytes and `control.sock < 108` bytes enforced upfront); a duplicate active name fails closed with `next: slipfork down <world_name>`. When a row's `checkout_path` is gone and the same world name appears under a new path, `up` adopts the row by rewriting `checkout_path` (keeping its lease and world data) and logs that once; if the old path still exists, `up` refuses with the same `next:`. A dead row whose `store_root` is wholly absent is never adopted: `up` removes its family through `Core::destroy_family` (no data exists to destroy) and logs one `retired …` line, then registers the new checkout fresh. `probe_store` classifies the store before any side effect: a Btrfs store adopts, a wholly absent store (its parent folder gone too) retires, and anything else (not Btrfs, unreadable, or a folder present while its disk is unmounted) refuses with one `next:`.
 
@@ -705,3 +705,83 @@ Live Btrfs VM acceptance journey (Slice 4):
 - **SQLite WAL on Btrfs:** `state.db` sits in `<state_dir>` (outside snapshots) with normal Btrfs CoW kept on (`FS_NOCOW_FL` disables CRC32C checksums); `wal_autocheckpoint = 1000` plus `PRAGMA wal_checkpoint(TRUNCATE)` on daemon shutdown bounds `-wal` below `2 MiB`.
 - **Daemon-vs-CLI binary skew:** `DaemonIdentity` replaces a stale daemon on upgrade before RPC dispatch, running `Migrator::up` once under `slipfork-daemon.lock`; downgraded binaries seeing unknown `seaql_migrations` fail closed with `next: upgrade slipfork`.
 - **`fork` latency (`< 2ms` ledger cost):** `fork` commits two tiny `WAL` + `synchronous(Full)` SeaORM transactions (`creating` before `CHECKPOINT`, `live` on `ready`, `~0.5–2ms` total on SSD/NVMe), holding zero DB locks across Btrfs ioctls, `CHECKPOINT`, or `git`.
+
+### 7.7 Owned paths: fixed rules and one locked view
+
+`slipfork fork --as` (`02` §5) decides once what a fork may change. The kernel then refuses the write inside the world, and `slipfork owners` answers for everything on the host.
+
+```mermaid
+flowchart LR
+  CO["parent checkout\nCODEOWNERS + --as list"] -->|"fork"| Row["forks row in state.db\n(rules, identities, baseline)"]
+  Row -->|"up / restart"| Plan["LockPlan\n(pins + read-only paths)"]
+  Plan --> View["world-init: one locked view\nof the checkout"]
+  View ==>|"rbind, rslave"| Pods["every pod: /project, WORKDIR, setup, exec"]
+  Row --> Ask["slipfork owners\n(plugin, human)"]
+```
+
+**What is fixed at creation.** Migration `m0002` adds to `forks` the `CODEOWNERS` path and text, the identities, and a baseline: the fork's first commit plus the blob id of each owned file that was already modified. The world never sees `state.db`, so editing `CODEOWNERS` in the fork changes nothing for that fork.
+
+- The rules come from the parent checkout as it is on disk. When the project is a subfolder of a repository, the file is looked up from the top of the git work tree and patterns apply from there.
+- `fork` refuses a parent fork whose own `slipfork owners` check fails, so a fork of a fork never makes a refused change look original. A fork that may change `CODEOWNERS` passes its version on to its own forks.
+- A fork with no record (created by an older build, or adopted from disk) is given one at its next `up`: the root checkout's rules, no identity, and the merge base with the root's `HEAD` as its first commit. Owned files it had already changed are therefore reported.
+
+**The locked view.** `slipfork-world-init` binds the checkout once in its own mount namespace, applies the `LockPlan` there, and every pod binds from that view, never from the host path. Pods hold no `CAP_SYS_ADMIN`, and a nested user namespace gets the locks as `MNT_LOCKED`.
+
+| Rule of the plan | Why (each one was tried on Btrfs) |
+| :--- | :--- |
+| Bind every parent folder of a locked path onto itself (a *pin*) | Without it, `mv db db2 && mkdir db` leaves the lock on `db2`. A pinned folder answers `EBUSY` to rename, delete and exchange. |
+| Pin every build context a pod binds | Without it, a pod can replace its context with a symlink and the next boot binds the link's target, a host folder, read-write. |
+| Lock a folder as a whole when all its files, and a new file in it, would be locked; otherwise lock its owned files one by one | A free file in a read-only folder can be written in place but not replaced, and most tools replace. |
+| Lock `.git` whole, and each submodule's `.git` | Locking `config` and `hooks` is not enough: a new `.git/commondir` made host `git status` run a planted command, and `git push -u` renames over `config`, which would drop a lock on that file. |
+| Reserve a missing folder (`/.opencode/`), a missing `.git`, and the `CODEOWNERS` places GitHub reads before the one in use | Slipfork creates an empty folder and locks it. Git does not list empty folders. |
+| Pass `ro` on a pod bind whose source is itself locked | `crun` clears the flag on the top mount of a bind that does not ask for it, though not on the mounts below. |
+| Open every path with `openat2(RESOLVE_BENEATH \| RESOLVE_NO_SYMLINKS)` | A symlink is never bound, so a world cannot turn a lock into a view of a host folder. |
+
+Wildcards match the files git tracks or would add, so `node_modules` is never walked. A pattern with no wildcard matches its path even when git ignores it. World-owned binds (`envs/`, `node_modules`, `.venv`) stack above the view and stay writable: what a pod writes there never reaches the checkout.
+
+| `CODEOWNERS` pattern | Matches | Does not match |
+| :--- | :--- | :--- |
+| `*` | every file | |
+| `*.js` | `a.js`, `src/a.js` | `a.jsx` |
+| `/docs/` | everything under the root `docs/` | `src/docs/a` |
+| `apps/` | everything under any `apps/` folder | a file named `apps` |
+| `docs/*` | `docs/a.md` | `docs/build/a.md` |
+| `**/logs` | everything under any `logs` | `logs.txt` |
+| `/apps/github` | that file, or everything under that folder | `x/apps/github` |
+
+Paths are case-sensitive, `#` starts a comment anywhere on a line, and lines using `!`, `[ ]` or `\#` are invalid and skipped, as [GitHub documents](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners). This table is the unit-test table.
+
+**Locks that come back.** When git on the host replaces a locked file (`git switch`, `git merge`), the kernel drops the lock from every namespace without an error. World-init adds `/proc/self/mountinfo` to its `poll(2)` loop, where a lost mount raises `POLLPRI`, and binds the path again; a path that is missing at that moment is retried on every tick of the loop.
+
+The new mount must be read-only before it is attached (`open_tree`, `mount_setattr`, `move_mount`): mounts propagate to running pods, but a later change of flags does not. `up` and `restart` send a new plan, which adds locks for files that appeared since.
+
+**Cost.** On the lab VM, 1000 single-file locks take 37 ms to place plus 18 ms per pod; 5000 take 990 ms plus 926 ms per pod. Slipfork places at most 1000 single-file locks per fork, counted line by line from the top of `CODEOWNERS`. A wildcard line that would pass the limit gets no single-file locks, and `fork` names it.
+
+**The check.** `slipfork owners` covers what a mount cannot: files that did not exist, wildcards over the limit, and symlinks.
+
+- It looks at uncommitted and untracked files, and at commits reached from the fork's branches or `HEAD` but not from its first commit, its remote-tracking refs, or the parent's refs. An upstream merge is therefore not the fork's change.
+- A file whose content equals the baseline again is not reported.
+- A nested repository the fork added is reported like `.git`.
+- The world cannot write `.git`, so what a check before `push` has seen is what gets pushed. The check before `commit` is an early warning.
+
+**Hooks.** A `core.hooksPath` inside the checkout (`.husky/_`) is a file the world can write. `fork` points the fork's own `.git/config` at its locked `.git/hooks` instead, and says so.
+
+| Limit | What still holds |
+| :--- | :--- |
+| A world can create a file that only a wildcard owns, such as a new `x.sql` | `slipfork owners` refuses it before commit and push; the next `up` or `restart` locks it |
+| Files of a wildcard over the 1000 limit stay writable in the world | `slipfork owners` refuses them before commit and push, and the plugin refuses the edit; owning folders avoids the limit |
+| An owned single file that does not exist cannot be reserved, because Slipfork cannot tell what an empty stand-in would break | Commit an empty file, or own its folder |
+| Between a host git command replacing a locked file and the new lock, a pod can write it (about 30 ms on the lab VM) | The check sees the change |
+| A hook you installed in `.git/hooks` that runs project code (`pre-commit`, `lefthook`) runs the fork's version of that code on the host | Give its configuration file an owner |
+| A nested repository added with `git add` runs its own `core.fsmonitor` at the next host `git status` or `git diff`, a person's included | The check reports it; the plugin runs its git with `diff.ignoreSubmodules=all` and `core.hooksPath=/dev/null` |
+| A world can swap a symlink between the plugin's question and the agent's edit | The check sees a change in the checkout; a target outside it is not seen |
+| Whoever runs commands on the host is not limited (`--as`, `sed -i`, `git push`), and that includes an agent whose shell is not restricted | GitHub's required code owner review |
+
+| Owner | Holds |
+| :--- | :--- |
+| `slipfork-vcs` `owners/` (`CodeOwners`, `OwnerPattern`) | The only `CODEOWNERS` parser and matcher, the may-this-fork-change-it decision over plain values, and the list of files a fork changed |
+| `slipfork-world` `checkout/lock.rs` (`LockPlan`) and `world_init/view.rs` (`CheckoutView`) | Which paths to pin, lock and reserve, as plain values; the mounts and the re-lock loop |
+| `slipfork-world` `ledger/` | The fixed record in `forks` (`m0002`) |
+| `slipfork` | `--as`, `owners`, notices, and wiring; no new port or trait |
+
+Proof: `critical_fork_live` covers no identity, the right one, another one, a user plus a team, a path with two owners, the parent rename, a host `git switch` under a running pod, and planted hooks and `core.*` commands. Pattern matching and folder folding are unit tests.

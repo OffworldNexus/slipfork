@@ -27,6 +27,16 @@ use super::emit::{emit_json, emit_stream};
 impl Session {
     /// Boots the world through the daemon and renders every boot node until ready.
     pub fn up(&self, args: &UpArgs) -> ExitCode {
+        // Refused before any store, ledger, or daemon work: a root `up` run through `sudo` would
+        // leave root-owned entries in the user's store, and every later `up` then fails on them.
+        if self.host().root_via_sudo() {
+            return self.report(
+                "sudo",
+                "refusing `up` under sudo: it would leave root-owned entries in the store",
+                "run `slipfork up` as your user, not with sudo",
+                args.json,
+            );
+        }
         if args.target.is_none()
             && let Err(code) = self.require_project(args.json)
         {

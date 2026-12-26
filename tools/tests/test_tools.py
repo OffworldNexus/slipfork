@@ -30,6 +30,7 @@ def _load_tool(name: str) -> ModuleType:
 guard_mod = _load_tool("guard")
 crit_mod = _load_tool("critical_guard")
 docs_honesty_mod = _load_tool("check_docs_honesty")
+site_source_mod = _load_tool("site_source")
 
 
 def _git_repo(tmp_path: Path) -> Path:
@@ -240,6 +241,38 @@ class ToolsTests(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("slipfork prune", errs[0])
         self.assertEqual(docs_honesty_mod.missing_nav_pages(tmp_path), ["install.md"])
+
+
+class SiteSourceTests(unittest.TestCase):
+    """The docs site tree is the highest stable release tag at or above v0.2.0."""
+
+    def test_highest_stable_tag_wins_numerically(self) -> None:
+        self.assertEqual(
+            site_source_mod.select_site_ref(["v0.2.0", "v0.9.0", "v0.10.0"]),
+            "v0.10.0",
+        )
+
+    def test_prereleases_and_nightlies_are_skipped(self) -> None:
+        tags = [
+            "v0.11.0-rc.1",
+            "v0.11.0-nightly.20260101",
+            "v0.10.0-rc.2",
+            "v0.2.0",
+        ]
+        self.assertEqual(site_source_mod.select_site_ref(tags), "v0.2.0")
+
+    def test_only_pre_site_releases_fall_back_to_develop(self) -> None:
+        self.assertEqual(
+            site_source_mod.select_site_ref(["v0.1.0", "v0.1.1"]), "develop"
+        )
+
+    def test_empty_tag_list_falls_back_to_develop(self) -> None:
+        self.assertEqual(site_source_mod.select_site_ref([]), "develop")
+
+    def test_blank_lines_and_surrounding_whitespace_are_ignored(self) -> None:
+        self.assertEqual(
+            site_source_mod.select_site_ref(["", "  v0.3.0 ", "\n"]), "v0.3.0"
+        )
 
 
 if __name__ == "__main__":

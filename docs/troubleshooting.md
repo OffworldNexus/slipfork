@@ -75,8 +75,6 @@ sudo systemctl enable --now slipfork-ingress.socket
 slipfork up
 ```
 
-A passing row reads like the `slipfork doctor` output above, with `✓` instead of `✗`.
-
 The Storage row adds a `Btrfs mounts:` line listing the Btrfs mounts you can write to whenever one exists (read-only, container and `/snap` mounts are left out), and names the one to `cd` into:
 
 ```console
@@ -153,8 +151,31 @@ slipfork gc                    # delete what it can
 !!! warning "Do not run worlds under `sudo`"
 
     The package's install hook enables the user service and the system `:80` socket as root.
-    Running `slipfork up` as root puts the world outside your session and breaks the per-user
-    socket.
+    `slipfork up` refuses to run under `sudo`: it exits non-zero with one `next:` line, `run slipfork up as your user, not with sudo`, and writes nothing. Root-owned entries in your store would break every later `up`.
+
+## A service fails to start
+
+A service that exits during boot stops `up` with its row and a `next:` line:
+
+```console
+$ slipfork up
+→ [7/7] start     flaky    running  python3 flaky.py
+  ┃ flaky: cannot reach app_db at 127.0.0.1:5432
+✗ [7/7] start     flaky    failed
+✗ start flaky failed (exit 3)
+  next: slipfork logs -r 4565b4
+```
+
+Read what that service printed:
+
+```console
+$ slipfork logs flaky --last 20
+── flaky started ──
+flaky ┃ flaky: cannot reach app_db at 127.0.0.1:5432
+```
+
+`--last 20` shows the last 20 lines the service rendered. The service's own line says what it failed on,
+and `exit 3` is the code its process returned. `slipfork logs -r <run id>` replays the whole failed run.
 
 ## Out of process slots
 
@@ -218,7 +239,7 @@ Then run `slipfork doctor` and boot again with `slipfork up`.
 | Symptom | Remedy |
 | :--- | :--- |
 | `not running · slipfork up starts it automatically` | Enable the user service (the Daemon block above), then restart it (block below) |
-| Doctor is green but the URL does not answer | Enable the ingress socket, then check that it is active (block below) |
+| The URL does not answer | `slipfork status` shows whether the world runs, and `slipfork logs <service>` shows what it printed (block below) |
 | `http://*.localhost · local domain routing inactive` | Enable the ingress socket (the Domains block above) |
 | `Address already in use` on port 80 (OS error) | Find the process holding port 80 (block below), then stop that other server |
 | `Permission denied` binding port 80 (OS error) | Enable the ingress socket (the Domains block above) |
@@ -232,10 +253,18 @@ Then run `slipfork doctor` and boot again with `slipfork up`.
 systemctl --user restart slipfork
 ```
 
-**Doctor is green, but the URL does not answer.** Enable the ingress socket, then check that it is active.
+**The URL does not answer.** Read the status and the service's log; they name the cause. The HTTP status
+narrows it: `421` means no world owns that `.localhost` host, `404` means no route matches the path, and
+`400` means a malformed request or a host outside `.localhost`.
 
 ```bash
-sudo systemctl enable --now slipfork-ingress.socket
+slipfork status
+slipfork logs <service>
+```
+
+The `:80` ingress socket must also be listening.
+
+```bash
 systemctl is-active slipfork-ingress.socket
 ```
 
@@ -258,7 +287,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 
 | Symptom | Remedy |
 | :--- | :--- |
-| `the slipfork daemon did not answer at …` (then `see daemon.log`) | Enable the user service and restart it (the Daemon blocks above) |
+| `the slipfork daemon did not answer at …` (then `see daemon.log`) | Read `daemon.log`, then run the doctor (the `slipfork doctor` block below) |
 | `error: the host ran out of process slots: …` | Raise the task cap (the [Out of process slots](#out-of-process-slots) section) |
 | `` error: no image's build context holds the project root `` | Run `shell` or `exec` from a folder inside an image's build context, or name the target (block below) |
 | Daemon keeps exiting | Read `<state_dir>/daemon.log`, then run the doctor (block below) |
@@ -273,6 +302,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then boot again |
 | `several routes match` | Open the one route you want by name (block below) |
 | `slipfork drop` refuses a dirty fork | Discard the checkout with `-f` (block below) |
+| `slipfork drop` refuses a fork with commits that exist only in it | Run the printed `next:` git command, then `slipfork drop` again (block below) |
 | `checkout missing` on a root or fork world | Restore the checkout to keep its data, delete the world (the drop block above), or run `slipfork gc` to delete the gone-checkout worlds it can; `slipfork gc --dry-run` previews it and lists what it keeps |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
@@ -322,6 +352,12 @@ slipfork open <service>
 slipfork drop <name> -f        # same as --force
 ```
 
+**Commits only in the fork.** `drop` names each branch (or detached `HEAD`) that holds commits no other ref keeps, and prints one `next:` git command. Run that command, which stores each holder in the project under a new name (`slipfork/<fork>/<branch>`, `slipfork/<fork>/detached`, `slipfork/<fork>/stash-<n>`, or a tag under `refs/tags/slipfork/<fork>/`) and never moves an existing ref, then run `slipfork drop <name>` again. Pushed commits and the project's own refs, stash entries and tags count as kept.
+
+```bash
+slipfork drop <name> -f        # discards those commits too
+```
+
 !!! note "Dropping a world whose checkout is gone"
 
     `slipfork drop <world>` deletes its data and rows. A root is refused while it runs, so run
@@ -329,8 +365,7 @@ slipfork drop <name> -f        # same as --force
 
     `slipfork gc` deletes the gone-checkout worlds it can and lists each one it keeps under `kept`, with its reason.
 
-`slipfork status` reads the daemon, not a cache, so a service it cannot prove is never shown as
-running.
+`slipfork logs <service>` is the first stop for a failing service: it prints what that service wrote.
 
 ## `.slipfork/` or `.forks/` in `git status`
 
@@ -341,10 +376,10 @@ A boot inside a git work tree adds both to the repository's exclude file, so the
 
     Add `/.slipfork/` and `/.forks/` to your `.gitignore` yourself, so every clone ignores them too.
 
-| Symptom | Cause | Fix |
-| :--- | :--- | :--- |
-| `?? .slipfork/` or `?? .forks/` in `git status` | The project was not in a git work tree at boot, or the exclude file could not be written (the boot printed a note naming it) | Make the named file writable, then run `slipfork down` and `slipfork up` so the boot writes the lines |
-| `.forks/` still exists after `slipfork drop` | Another fork or entry is still inside it | `slipfork ps` lists what remains; the directory goes once it is empty |
+| Symptom | Fix |
+| :--- | :--- |
+| `?? .slipfork/` or `?? .forks/` in `git status` | A boot inside a git work tree writes both lines to the exclude file. If the boot printed a note that it could not write that file, make the named file writable, then run `slipfork down` and `slipfork up`. Outside a work tree, add the lines to `.gitignore` yourself |
+| `.forks/` still exists after `slipfork drop` | `slipfork ps` lists what remains; the directory goes once it is empty |
 
 ## Where next
 
