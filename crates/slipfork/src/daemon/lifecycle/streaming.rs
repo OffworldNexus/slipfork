@@ -148,15 +148,22 @@ impl Daemon {
                 loop {
                     match client.poll() {
                         Ok(Some(StreamFrame::Output(event))) => {
-                            let frame = wire::event(
-                                &id,
-                                json!({
-                                    "kind": event.kind.as_str(),
-                                    "pod": event.pod,
-                                    "stream": event.stream.as_str(),
-                                    "line": event.line,
-                                }),
-                            );
+                            let mut row = json!({
+                                "kind": event.kind.as_str(),
+                                "pod": event.pod,
+                                "stream": event.stream.as_str(),
+                                "line": event.line,
+                            });
+                            if event.more {
+                                row["more"] = json!(true);
+                            }
+                            if event.unterminated {
+                                row["unterminated"] = json!(true);
+                            }
+                            if let Some(data) = &event.data {
+                                row["data"] = json!(data);
+                            }
+                            let frame = wire::event(&id, row);
                             if write_frame(writer, &frame).is_err() {
                                 return Err(Failure::new(
                                     "client-gone",
