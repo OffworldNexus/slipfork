@@ -260,6 +260,7 @@ class ScratchPatternShapeTests(unittest.TestCase):
             return SPECIAL_SAMPLES[pattern.name]
         names = [
             f"{pattern.name}-4242-1700000000000000000",
+            f"{pattern.name}-4242-1700000000000000000-12",  # built as RunRoot builds it
             f"{pattern.name}-4242-0a1b2c3d",
         ]
         if pattern.name in JOINED_LEGACY:
@@ -298,6 +299,30 @@ class ScratchPatternShapeTests(unittest.TestCase):
         self.assertIsNotNone(re.fullmatch(pattern.regex, "world-4242-0a1b2c3d"))
         self.assertIsNone(re.fullmatch(pattern.regex, "world-4242-123456789012345"))
         self.assertIsNone(re.fullmatch(pattern.regex, "world-1-2"))
+
+    def test_a_run_root_sequence_is_optional_decimal_and_only_on_the_nanos_form(
+        self,
+    ) -> None:
+        pattern = next(p for p in SCRATCH_PATTERNS if p.name == "world")
+        for name in (
+            "world-4242-1700000000000000000",
+            "world-4242-1700000000000000000-0",
+            "world-4242-1700000000000000000-12",
+            "world-4242-1700000000000000000-18446744073709551615",
+        ):
+            self.assertIsNotNone(re.fullmatch(pattern.regex, name), name)
+        for name in (
+            "world-4242-1700000000000000000-",  # an empty sequence
+            "world-4242-1700000000000000000-x",  # a non-digit sequence
+            "world-4242-1700000000000000000-1a",  # a hex sequence
+            "world-4242-1700000000000000000-7-8",  # two suffixes
+            "world-4242-1700000000000000000--7",  # a doubled separator
+            "world-4242-1700000000000000000-7 ",  # trailing junk
+            "world-4242-0a1b2c3d-7",  # the pre-#182 hex form never carried a sequence
+            "world-4242-12345678901234-7",  # 14 digits is no nanosecond stamp
+            "world-4242-7",  # a sequence with no stamp
+        ):
+            self.assertIsNone(re.fullmatch(pattern.regex, name), name)
 
     def test_names_the_reap_must_never_touch_match_no_pattern(self) -> None:
         for name in NEVER_MATCH + PROTECTED_NAMES:

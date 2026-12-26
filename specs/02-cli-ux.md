@@ -536,7 +536,7 @@ error: the host ran out of process slots: /user.slice/user-1000.slice/user@1000.
 next: slipfork doctor
 ```
 
-Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks, `initdb`) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and image-build `crun` steps.
+Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and the daemon's one-shot `crun` containers (image-build steps, the `initdb` seed of `03` §6.2).
 
 With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On every covered path, world boot included, the raw `os error` text moves to the `-v` `runtime:` row (§9.2). The plain line never shows it.
 

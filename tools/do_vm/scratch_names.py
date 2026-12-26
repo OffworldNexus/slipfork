@@ -1,7 +1,7 @@
 """The one list of live-suite scratch names `do_vm.py reap` may remove from the lab VM volume.
 
 A suite that runs under `SLIPFORK_TEST_ROOT` (the Btrfs mount root, `/var/lib/slipfork` on the VM)
-names its run root `<prefix>-<pid>-<nanos>`. Before #182 the same suites left `<prefix>-<pid>-<hex8>`
+names its run root `<prefix>-<pid>-<nanos>[-<sequence>]`. Before #182 the same suites left `<prefix>-<pid>-<hex8>`
 (and `<prefix><pid>-<hex8>` for `heads` and `restart`). Each pattern below is one suite prefix and an
 anchored ERE over the whole basename that covers both generations. Patterns are never globs.
 
@@ -13,9 +13,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-# One pid, then a nanosecond stamp (at least 16 digits; the epoch in nanoseconds has 19 today) or
-# exactly eight hex digits (pre-#182). Short tails such as `world-1-2` can never match.
-_TAIL = "([0-9]{16,}|[0-9a-f]{8})"
+# One pid, then a nanosecond stamp (at least 16 digits; the epoch in nanoseconds has 19 today) with an
+# optional decimal `-<sequence>` that `RunRoot` appends, or exactly eight hex digits (pre-#182, never
+# with a sequence). Short tails such as `world-1-2` can never match.
+_TAIL = "([0-9]{16,}|[0-9]{16,}-[0-9]{1,}|[0-9a-f]{8})"
 
 
 @dataclass(frozen=True, slots=True)
