@@ -35,6 +35,9 @@ pub(crate) mod notes;
 mod oneoff;
 mod pods;
 mod ready;
+
+pub(crate) use ready::RecycledReady;
+pub(crate) use resources::pod_readiness;
 mod resources;
 mod rootfs;
 mod steps;

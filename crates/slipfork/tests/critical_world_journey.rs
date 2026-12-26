@@ -92,9 +92,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 with pathlib.Path("order.txt").open("a") as order:
     order.write("svc")
 
+NONCE = os.urandom(8).hex()
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b"ok"
+        body = ("ok " + NONCE).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -1011,6 +1013,21 @@ fn ingress_exchange(runtime: &Path, request: &str) -> String {
         .read_to_string(&mut response)
         .expect("read the ingress response");
     response
+}
+
+/// A `GET /` for the `good` world through the real `:80` ingress.
+fn good_root(runtime: &Path) -> String {
+    ingress_exchange(
+        runtime,
+        "GET / HTTP/1.1\r\nHost: good.localhost\r\nConnection: close\r\n\r\n",
+    )
+}
+
+/// The trimmed body of one raw HTTP response; empty when it carries none.
+fn body_of(response: &str) -> &str {
+    response
+        .split_once("\r\n\r\n")
+        .map_or("", |(_, body)| body.trim())
 }
 
 /// A real `:80` connection is handed to `ingress.accept`, routed, and answered by the world pod.
@@ -2995,6 +3012,8 @@ fn world_up_restart_down_journey() {
     );
 
     // 5. Restart one service, then prove teardown leaves nothing behind.
+    let before = good_root(&journey.runtime);
+    assert!(before.starts_with("HTTP/1.1 200"), "{before}");
     let restart = journey.slipfork(&good, &["restart", "api"]);
     assert!(
         restart.status.success(),
@@ -3012,6 +3031,46 @@ fn world_up_restart_down_journey() {
         stdout(&restart).contains("Restarted api"),
         "{}",
         stdout(&restart)
+    );
+    // Restart returns only once the new process answers: the very next request must come from it.
+    let after_one = good_root(&journey.runtime);
+    assert!(
+        after_one.starts_with("HTTP/1.1 200") && body_of(&after_one) != body_of(&before),
+        "a request right after `restart api` must be answered by the new process\nbefore: {before}\nafter: {after_one}"
+    );
+    // The same rule for a whole-world restart: the next request is answered by a fresh `api`.
+    let restart_all = journey.slipfork(&good, &["restart"]);
+    assert!(
+        restart_all.status.success(),
+        "{}",
+        up_failure(
+            &journey.store_root,
+            "whole-world restart failed",
+            &restart_all
+        )
+    );
+    let after_all = good_root(&journey.runtime);
+    assert!(
+        after_all.starts_with("HTTP/1.1 200") && body_of(&after_all) != body_of(&after_one),
+        "a request right after a whole-world `restart` must be answered by the new process\nbefore: {after_one}\nafter: {after_all}"
+    );
+    // Postgres is ready only once its socket accepts and its databases answer, so `restart -s pg`
+    // returns after both: a client connecting right after it is never refused.
+    let restart_pg = journey.slipfork(&good, &["restart", "-s", "pg"]);
+    assert!(
+        restart_pg.status.success(),
+        "{}",
+        up_failure(&journey.store_root, "restart of pg failed", &restart_pg)
+    );
+    let pg_socket = slipfork_world::PostgresLauncher::new(
+        StoreLayout::at(&journey.store_root),
+        WorldName::parse("good").expect("the world name is valid"),
+    )
+    .socket_path("pg");
+    assert!(
+        UnixStream::connect(&pg_socket).is_ok(),
+        "postgres must accept on {} right after `restart -s pg`",
+        pg_socket.display()
     );
     let down = journey.slipfork(&good, &["down"]);
     assert!(down.status.success(), "final down: {}", stderr(&down));

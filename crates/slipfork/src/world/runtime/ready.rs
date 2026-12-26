@@ -2,7 +2,8 @@
 //! short-lived liveness checks for portless background workers.
 //!
 //! Every probe runs in [`Staged::await_ready`] with zero runtime locks held, so PG, Valkey, and
-//! independent services boot in parallel.
+//! independent services boot in parallel. A restart awaits its recycled pods through the same
+//! [`Ready`] values, so both paths wait by one rule.
 
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -16,6 +17,12 @@ use slipfork_world::{
 };
 
 use crate::world::supervise::BootSink;
+
+mod restart;
+
+pub(crate) use restart::RecycledReady;
+pub(super) use restart::service_ready;
+use restart::{gone, stopped_failure};
 
 /// Window during which an immediate crash of a portless service fails `up`.
 ///
@@ -77,6 +84,15 @@ pub(in crate::world) enum Ready {
     },
     /// A portless worker/probe pod watched briefly for an immediate non-zero crash.
     Portless { pods_dir: PathBuf, service: String },
+}
+
+/// Whether a readiness wait fails when its pod vanishes. A boot waits out a pod the init has not
+/// listed yet; a restart fails at once, because a pod that vanished while it was restarted was
+/// stopped by a `down` or a reboot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    Boot,
+    Restart,
 }
 
 /// One readiness poll's typed sink, the service capture directory it tails, and the launch time.
@@ -221,25 +237,7 @@ impl Staged {
 
     /// Finishes the node once its own readiness probe succeeds.
     pub(in crate::world) fn await_ready(self, pods_dir: &Path) -> Result<StepOutcome, BootFailure> {
-        let progress = self.progress;
-        match self.ready {
-            Ready::None => {}
-            Ready::Service {
-                pods_dir,
-                port,
-                label,
-                service,
-            } => wait_tcp(&pods_dir, port, &label, &service, progress)?,
-            Ready::Unix {
-                socket,
-                label,
-                service,
-                databases,
-            } => wait_unix(&socket, pods_dir, &label, &service, databases, progress)?,
-            Ready::Portless { pods_dir, service } => {
-                wait_portless(&pods_dir, &service, progress)?;
-            }
-        }
+        self.ready.settle(pods_dir, Watch::Boot, self.progress)?;
         Ok(StepOutcome {
             state: self.state,
             detail: self.detail,
@@ -249,12 +247,44 @@ impl Staged {
     }
 }
 
+impl Ready {
+    /// Waits until this node's pod answers, failing under `watch`'s rule if the pod vanishes.
+    fn settle(
+        self,
+        pods_dir: &Path,
+        watch: Watch,
+        progress: Option<Progress>,
+    ) -> Result<(), BootFailure> {
+        match self {
+            Ready::None => Ok(()),
+            Ready::Service {
+                pods_dir,
+                port,
+                label,
+                service,
+            } => wait_tcp(&pods_dir, port, &label, &service, progress, watch),
+            Ready::Unix {
+                socket,
+                label,
+                service,
+                databases,
+            } => wait_unix(
+                &socket, pods_dir, &label, &service, databases, progress, watch,
+            ),
+            Ready::Portless { pods_dir, service } => {
+                wait_portless(&pods_dir, &service, progress, watch)
+            }
+        }
+    }
+}
+
 fn wait_tcp(
     pods_dir: &Path,
     port: u16,
     label: &str,
     service: &str,
     progress: Option<Progress>,
+    watch: Watch,
 ) -> Result<(), BootFailure> {
     let started = Instant::now();
     let deadline = started + SERVICE_READY_CEILING;
@@ -275,11 +305,11 @@ fn wait_tcp(
         }
         if Instant::now() >= next_probe {
             next_probe = Instant::now() + EXIT_PROBE_INTERVAL;
-            if let Some(health) = pod_health(pods_dir, service) {
+            if let Some(failure) = gone(pods_dir, service, watch) {
                 if let Some(tail) = tail.as_mut() {
                     tail.settle();
                 }
-                return Err(exit_failure(service, health));
+                return Err(failure);
             }
         }
         if Instant::now() >= deadline {
@@ -303,6 +333,7 @@ fn wait_unix(
     service: &str,
     databases: Option<DatabaseBootstrap>,
     progress: Option<Progress>,
+    watch: Watch,
 ) -> Result<(), BootFailure> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs(10);
@@ -338,11 +369,11 @@ fn wait_unix(
         }
         if Instant::now() >= next_probe {
             next_probe = Instant::now() + EXIT_PROBE_INTERVAL;
-            if let Some(health) = pod_health(pods_dir, service) {
+            if let Some(failure) = gone(pods_dir, service, watch) {
                 if let Some(tail) = tail.as_mut() {
                     tail.settle();
                 }
-                return Err(exit_failure(service, health));
+                return Err(failure);
             }
         }
         if Instant::now() >= deadline {
@@ -363,6 +394,7 @@ fn wait_portless(
     pods_dir: &Path,
     service: &str,
     progress: Option<Progress>,
+    watch: Watch,
 ) -> Result<(), BootFailure> {
     let deadline = Instant::now() + PORTLESS_WINDOW;
     let mut tail = progress.map(|progress| ServiceTail::new(progress, service));
@@ -372,14 +404,24 @@ fn wait_portless(
         if let Some(tail) = tail.as_mut() {
             tail.drain();
         }
-        if let Some(health) = pod_health(pods_dir, service) {
-            if let Some(tail) = tail.as_mut() {
-                tail.settle();
+        match probe(pods_dir, service) {
+            Probe::Live => {}
+            Probe::Exited(health) => {
+                if let Some(tail) = tail.as_mut() {
+                    tail.settle();
+                }
+                return match health {
+                    ServiceHealth::Exited(0) => Ok(()),
+                    other => Err(exit_failure(service, other)),
+                };
             }
-            return match health {
-                ServiceHealth::Exited(0) => Ok(()),
-                other => Err(exit_failure(service, other)),
-            };
+            Probe::Missing if watch == Watch::Restart => {
+                if let Some(tail) = tail.as_mut() {
+                    tail.settle();
+                }
+                return Err(stopped_failure(service));
+            }
+            Probe::Missing => {}
         }
     }
     if let Some(tail) = tail.as_mut() {
@@ -388,14 +430,26 @@ fn wait_portless(
     Ok(())
 }
 
-/// One pod's health once the init has reaped it; `None` while it is still up or not listed yet.
-fn pod_health(pods_dir: &Path, service: &str) -> Option<ServiceHealth> {
-    let statuses = list_pods(pods_dir).ok()?;
-    let status = statuses.iter().find(|status| status.id == service)?;
+/// What a readiness wait sees of its pod: alive, exited (reaped by the init), or not listed.
+enum Probe {
+    Live,
+    Exited(ServiceHealth),
+    Missing,
+}
+
+/// One probe of a pod. `Missing` covers a pod the init has not listed yet and a world whose control
+/// socket no longer answers.
+fn probe(pods_dir: &Path, service: &str) -> Probe {
+    let Ok(statuses) = list_pods(pods_dir) else {
+        return Probe::Missing;
+    };
+    let Some(status) = statuses.iter().find(|status| status.id == service) else {
+        return Probe::Missing;
+    };
     if status.running && status.exit_code.is_none() {
-        return None;
+        return Probe::Live;
     }
-    Some(classify_service(status.exit_code))
+    Probe::Exited(classify_service(status.exit_code))
 }
 
 /// The one failure a premature pod exit produces, carrying its code only when it is known. It has
