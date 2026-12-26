@@ -60,7 +60,8 @@ def changed_paths(root: Path, base: str) -> list[str]:
 
 
 def live_suites(root: Path) -> list[str]:
-    return run(root, "make", "-s", "print-live-suites").split()
+    # Under `make check` a nested make also prints "Entering directory" lines, even with -s.
+    return run(root, "make", "-s", "--no-print-directory", "print-live-suites").split()
 
 
 def test_binaries(root: Path) -> int:
