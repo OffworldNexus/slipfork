@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use sea_orm::{ActiveModelTrait, ActiveValue, EntityTrait, TransactionTrait};
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait,
+};
 
 use super::super::entity::WorldState;
 use super::super::error::{LedgerError, LedgerResult};
@@ -65,6 +68,28 @@ impl StateDb {
             }
             tx.commit().await.map_err(LedgerError::db)?;
             adopted.ok_or(LedgerError::UnknownRow { id })
+        })
+    }
+
+    /// Points every row in `ids` at `store_root` in one statement: the re-home of a stuck family.
+    pub(crate) fn rehome_stores(
+        &self,
+        ids: &[i64],
+        store_root: &Path,
+        now_ms: i64,
+    ) -> LedgerResult<()> {
+        let conn = self.writer_conn()?;
+        let store_root = store_root.to_string_lossy().into_owned();
+        let ids = ids.to_vec();
+        self.run(async {
+            worlds::Entity::update_many()
+                .col_expr(worlds::Column::StoreRoot, Expr::value(store_root))
+                .col_expr(worlds::Column::UpdatedAtMs, Expr::value(now_ms))
+                .filter(worlds::Column::Id.is_in(ids))
+                .exec(conn)
+                .await
+                .map_err(super::support::unique_or_db)?;
+            Ok(())
         })
     }
 }

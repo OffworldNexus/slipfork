@@ -405,6 +405,16 @@ impl ForkLedger {
     pub fn retire_family(&self, root_id: i64) -> LedgerResult<()> {
         self.db.retire_family(root_id)
     }
+
+    /// Points every row in `ids` at `store_root` in one statement: the re-home of a stuck family,
+    /// whose recorded store never held a live world.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::ReadOnly`] on a reader, or a database error.
+    pub fn rehome_stores(&self, ids: &[i64], store_root: &Path, now_ms: i64) -> LedgerResult<()> {
+        self.db.rehome_stores(ids, store_root, now_ms)
+    }
 }
 
 fn path(path: &Path) -> String {

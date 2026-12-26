@@ -637,9 +637,9 @@ instead of a log command that resolves nowhere.
     Five rows: Storage, Containers, Daemon, Domains, Process limits. A clean host prints `✓ Ready`; otherwise
     the first line counts issues and each failing row carries its own `next:` command. A `⚠` row warns about
     a host near a task, process or open-file limit and still exits `0`; only a `✗` row counts toward the issues. `--json` adds
-    `warn` and `limits` to the `Process limits` entry.
+    `warn` to every check and `limits` to the `Process limits` entry.
 
-    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs.
+    Storage judges the folder you run it in; the `Btrfs mounts:` line lists the Btrfs mounts you can write to, and skips read-only, container and `/snap` mounts, so `cd` into one when this folder is not on Btrfs. A `⚠ Storage` row means this folder is not on Btrfs but a writable Btrfs mount exists: the verdict is `⚠ Ready, but not in this folder` and still exits `0`. A `✗ Storage` row reading `not usable` means the project's store cannot be prepared, and its `next:` names the fix.
 
 ## Shells and logs
 

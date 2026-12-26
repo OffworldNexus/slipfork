@@ -56,6 +56,11 @@ impl Check {
         Self::build(name, ok, false, parts, next, false, None)
     }
 
+    /// A row that passes but asks the reader to look (`⚠`): it never counts toward the verdict.
+    pub(crate) fn warned(name: &'static str, parts: Vec<Part>, next: Option<String>) -> Self {
+        Self::build(name, true, true, parts, next, false, None)
+    }
+
     /// The `Process limits` row: its warning level, its documentation-page remedy, and the raw
     /// numbers `--json` carries. Every field is decided here, never set afterwards.
     pub(crate) fn limits(
@@ -115,7 +120,7 @@ pub fn run(
             .collect();
         let status = renderer.json_exit(&json!({
             "ready": ready,
-            "cwd_ok": doctor.storage.ok,
+            "cwd_ok": doctor.storage.ok && !doctor.storage.warn,
             "btrfs_mounts": btrfs_mounts,
             "checks": checks,
         }));
@@ -126,7 +131,11 @@ pub fn run(
     let table = Table::new(&CHECK).indent("  ");
     let mut lines = Vec::new();
     if ready {
-        lines.push(palette.headline_ok("✓ Ready"));
+        lines.push(if doctor.storage.warn {
+            palette.warn("⚠ Ready, but not in this folder")
+        } else {
+            palette.headline_ok("✓ Ready")
+        });
     } else {
         let failed = doctor.checks().iter().filter(|check| !check.ok).count();
         lines.push(palette.headline_bad(&format!("✗ {failed} issue(s) found")));
@@ -148,14 +157,19 @@ pub fn run(
     if ready { status } else { ExitCode::FAILURE }
 }
 
-/// One `checks[]` entry. The `Process limits` entry also carries `warn` and its raw `limits`.
+/// One `checks[]` entry. Every entry carries `warn`; the `Process limits` entry also carries its raw
+/// `limits`.
 fn check_json(check: &Check) -> Value {
-    let mut entry = json!({ "name": check.name, "ok": check.ok, "detail": check.detail });
+    let mut entry = json!({
+        "name": check.name,
+        "ok": check.ok,
+        "warn": check.warn,
+        "detail": check.detail,
+    });
     if let Some(next) = &check.next {
         entry["next"] = json!(next);
     }
     if let Some(facts) = &check.limits {
-        entry["warn"] = json!(check.warn);
         entry["limits"] = limits::limits_json(facts);
     }
     entry
