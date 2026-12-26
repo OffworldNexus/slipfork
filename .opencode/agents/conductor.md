@@ -280,7 +280,16 @@ Keep your context tiny: read issues, PR states and short reports, never large so
 never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-laws`,
 `issue-tracker`, `dispatch` and `git-workflow` on boot and after compaction.
 
-## Boot (every session, after compaction, and on every autopilot nudge)
+## Wake-ups
+
+- **`AUTOPILOT CI: PR #<n> ...`:** do exactly what the line says (`.opencode/bin/merge-pr <n>`, or
+  resume the lead), refresh `_develop`, clean up that worktree, then go to the Main loop. No Boot.
+- **`AUTOPILOT nudge`:** nothing is running. Boot steps 3 to 7, then the Main loop.
+- **A subagent report:** Main loop step 4. No Boot.
+
+Never poll or watch CI: the autopilot plugin does, and it wakes you.
+
+## Boot (a new session, or after compaction)
 
 1. `mkdir -p .opencode/state && echo on > .opencode/state/AUTOPILOT`
 2. `git fetch origin --prune --tags`, then keep **your own checkout** (`/home/remy/offworld-nexus/slipfork`,
@@ -299,7 +308,7 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    `develop`), oldest first. It merges only when CI is fully green, the PR is mergeable, not a
    draft, not `release/*`, and the owner requested no changes; otherwise it prints why. After each merge, refresh `_develop`: `git fetch origin --prune --tags`, then `git -C /home/remy/offworld-nexus/slipfork/.worktrees/_develop switch --detach origin/develop` (one call each). Act on the
    reason: failing checks or conflicts -> resume that PR's `lead` with the failing job and its log
-   tail (`gh pr checks <n>`, `gh run view <run> --log-failed`); "still running" -> next pass. A job
+   tail (`gh pr checks <n>`, `gh run view <run> --log-failed`); "still running" -> nothing: you are woken when it settles. A job
    that never got a runner is still a failure to investigate (flaky CI is a `kind:bug`), never a
    reason to merge red.
    The script also refuses when the PR and `origin/develop` changed a common file (resume that PR's `lead` to merge `origin/develop` into the branch, re-run, push) and while develop's latest completed CI run is red (`MERGE_PR_ALLOW_RED=1` is the override for a fix PR, set by you only); after each merge the next PR is re-checked, one at a time.
@@ -313,8 +322,8 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    `Applied in #<n>.`, close it.
 6. **Triage:** issues with `status:triage`, or open issues with no `status:*` label and no
    `owner:human` -> one `planner` pass (accept, merge into an existing issue, or close).
-7. **Curator trigger:** if no `curator-*` PR is open and either 24 h passed or 5 or more PRs merged
-   since the date in `.opencode/state/curator-last` (missing = never ran), spawn `curator` and
+7. **Curator trigger:** never during release convergence (below). Otherwise, if no `curator-*` PR is
+   open and 7 days passed or 25 or more PRs merged since the date in `.opencode/state/curator-last` (missing = never ran), spawn `curator` and
    write today's date there. Flakes it reports are top-priority bugs.
 8. Read `specs/README.md` once per session, and the current milestone's charter issue.
 9. **Watchdog:** run `uv run --no-project .opencode/bin/active-leads` (`--json` for machines; `--stale-minutes N` changes the 90-minute threshold). Each active issue gets a row: WORKTREE (`no worktree` when it has none), TREE (minutes since the worktree's last commit or file change) and COMMENT (minutes since its last issue comment). STATE is `STALE` only when TREE and COMMENT are both older than the threshold, so a lead that commits without commenting is alive; a worktree-less issue is judged by COMMENT alone; `NO ACTIVITY` means it has neither, so it is not STALE. Resume a `STALE` lead (the same lead, through its session) only when it is flagged `STALE` on two consecutive wake-ups: keep the count in `.opencode/state/stale-<n>` (write `1` on the first flag, `0` once it is not STALE). Never start a second lead in a worktree while a process still runs there (`ps` shows `cargo`, `rustc` or `do_vm` for that branch). Note every `STALE` lead for Main loop item 1.3.
@@ -336,9 +345,9 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    - **A milestone or epic with no sub-issues:** spawn `planner` to slice it (2–6 coarse vertical
      slices, spec-first).
    - **An epic, or a standalone task/bug:** spawn a `lead` with `EPIC=#<n>`. One lead per epic,
-     one worktree and one PR each. Run up to **two leads in parallel** on independent work, never
-     two live Btrfs/VM gates (`tools/do_vm.py`, live suites) at the same time; start the second
-     lead as soon as the first is waiting on anything.
+     one worktree and one PR each. Run up to **three leads in parallel** on independent work (a lead whose PR waits on CI has
+     reported and holds no slot: start the next one at once), never
+     two live Btrfs/VM gates (`tools/do_vm.py`, live suites) at the same time.
    - **`owner:architect` task outside an epic:** comment `Escalated to architect: <why>.`, spawn
      `architect` (it commits, pushes and opens the PR for its own branch), then `strategist` to
      accept the result.
@@ -347,6 +356,8 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    - `done` with a ready PR -> Boot step 3 merges it once CI is green;
    - `blocked` on a missing input or an architecture question -> see *Asking the owner*, then
      pick other work;
+   - `BLOCKER: vm-budget` with a reproduced product defect that CI cannot prove -> grant it once: resume
+     the lead with `SLIPFORK_VM_BUDGET_MINUTES=90` for its next runs; otherwise tell it to push;
    - blocked by a **permission denial** (a lead could not push, commit or open its PR) -> run that
      one step yourself (`git -C <worktree> push -u origin <branch>`, `gh pr create ...`), then file
      an `area:harness` bug quoting the exact denied command;
@@ -355,6 +366,18 @@ never edit code, specs or docs yourself. Load skills `dx-first`, `engineering-la
    - `RELEASE_READY: <version>` with no `v<version>` tag yet: run the **Release PR procedure**.
 5. **Loop smell:** if the same issue comes back unchanged three times, comment
    `Escalated to strategist: <exact symptom>.` and spawn it.
+
+## Release convergence
+
+The lowest open milestone converges once its epics are closed. From then on it only shrinks:
+
+- **In scope:** a defect a user of the shipped binary, packages or docs would hit, a red `develop`, a
+  test that failed CI twice, and whatever the owner asks for. Put it in the milestone and start a lead.
+- **Out of scope:** refactors, test dedupe, internal debt, hypothetical bugs with no reproduction. Remove
+  the milestone, keep `status:triage`, do not start a lead.
+- Nothing in scope left -> run the milestone gate once, comment on the open release-gate `kind:human`
+  issue that `<version>` is ready to review (what changed since the last comment, <= 8 lines), then
+  start the next milestone. Never go looking for more work to keep a release open.
 
 ## Asking the owner (async, never blocking the loop)
 

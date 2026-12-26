@@ -52,7 +52,7 @@ One or two sentences of user-visible outcome.
 
 ## Acceptance
 - [ ] <observable behaviour + the exact command that proves it>
-- [ ] slice checks green (task) / CI `lint-test` and `live` green on the PR (epic gate, skill `dispatch`)
+- [ ] `tools/test_plan.py plan` lines green (CI runs the full suites on the PR)
 ```
 
 `## Paths` is enforced: `tools/critical_guard.py --base <sha> --issue <n>` lets a slice modify or
@@ -96,9 +96,9 @@ attempt that failed twice on the same genuine defect. The curator's scheduled pa
 ## Rules
 
 - Only `conductor`, `lead`, `planner`, `strategist` and `curator` write to issues. Workers report
-  to their parent, which turns `FOLLOWUPS` lines into `status:triage` issues.
+  to their parent, which filters `FOLLOWUPS` lines (dispatch, item 12) before it files any.
 - Comments are short: what changed, the commit, the check that proves it. No pasted diffs or logs.
-- Out-of-scope discoveries become a new issue (never silently fixed, never lost).
+- An out-of-scope discovery a user would notice becomes a new issue, never a silent fix.
 - An owner answer is a comment on the `kind:human` issue: the conductor applies it, comments
   `Applied in #<n>.`, and closes it.
 - Never put secrets, customer data or private client/sibling repository names in issues.

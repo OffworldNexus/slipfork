@@ -267,6 +267,11 @@ CASES = {
         ("gh pr ready 12", A),
         ("gh pr view 12", A),
         ("gh pr checks 12", A),
+        # CI is watched by the autopilot plugin, never by a lead holding its slot
+        ("gh pr checks 12 --watch", D),
+        ("gh pr checks 12 --watch --interval 60", D),
+        ("gh run watch 48600330100", D),
+        ("gh run view 48600330100 --log-failed", A),
         ("gh pr diff 12", A),
         ("gh issue edit 42 --add-label status:active", A),
         (

@@ -1,5 +1,5 @@
 ---
-description: Owns one Slipfork epic (or standalone task/bug) end to end - its worktree, branch, task issues and PR into develop. Runs one Cargo writer at a time, the diff-scoped Triad Review Gate, at most one consolidated fix pass, one commit per task, and a CI-green epic gate (`lint-test` and `live` on the PR). Give it EPIC=#<n>.
+description: Owns one Slipfork epic (or standalone task/bug) end to end - its worktree, branch, task issues and PR into develop. Runs one Cargo writer at a time, the diff-scoped Triad Review Gate, at most one consolidated fix pass, one commit per task, and a ready PR whose CI the conductor watches. Give it EPIC=#<n>.
 mode: subagent
 model: claude-agent/sonnet#high
 color: "#2563eb"
@@ -188,17 +188,18 @@ wiring (`crates/slipfork/src/cli.rs`, `main.rs`, `Cargo.toml`, `Cargo.lock`) run
    starting `Closes #<n>` and listing the task issues. Add `--draft` only while more tasks remain;
    a standalone task or bug opens ready.
 7. Comment `Done in <sha>: <≤ 5 lines>. <checks>.` on the task and close it. Each worker
-   `FOLLOWUPS` line becomes a new `status:triage` issue.
+   `FOLLOWUPS` line goes through dispatch item 12.
 
 ## Epic gate
 
 When every sub-issue is closed:
 
-1. CI runs the full workspace suite: the `lint-test` and `live` jobs green on the PR (`merge-pr` requires every check green), plus `tools/guard.py` and the epic's `## Acceptance` commands. Live suites run on the VM through `tools/do_vm.py suite -- <cargo test args>` (dispatch, item 4; add `--cold-store` for `critical_status_live`), never two live/VM gates at once across leads. Run `cargo test --workspace` locally only under dispatch's item 5 conditions.
+1. Run the epic's `## Acceptance` commands that the task gates have not already run. CI runs the full
+   suites on the PR: never repeat them locally and never wait for them (dispatch, items 5 and 7).
 2. Each user-visible change has its fragment `changelog.d/<issue>-<slug>.md`; never edit `CHANGELOG.md`.
 3. Update the PR body (what changed for users, how it was verified, the tasks), `gh pr ready`, and
-   relabel the epic `status:review`. The conductor merges it once CI is green; merging closes the
-   epic. If CI goes red, you are resumed to fix it.
+   relabel the epic `status:review`. Report now, with `CI: pending`: the
+   conductor merges it once CI is green, which closes the epic, or resumes you if CI goes red.
 4. `rm -rf /var/tmp/<n>-<slug>-target`. Never bump the version. If this epic completes a
    milestone's scope, report `RELEASE_READY: <version>`.
 
@@ -223,7 +224,7 @@ Bodies and commands follow dispatch's Lead standard procedure, item 3 (file-writ
 ## Keep the conductor's checkout untouched
 
 `/home/remy/offworld-nexus/slipfork` is the conductor's own working directory: edits there are
-denied, and shell writes are not caught by the permission block. Every brief you give a worker
+denied (except the gitignored `.opencode/state/`), and shell writes are not caught by the permission block. Every brief you give a worker
 names the absolute worktree path and tells it to use absolute paths under it. Before you report
 (and after every worker pass that went wrong), run
 `git -C /home/remy/offworld-nexus/slipfork status --short`: it must print **nothing**. If it prints

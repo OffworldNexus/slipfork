@@ -97,7 +97,7 @@ and the recurring dead-code / owner-intent curation pass.
      per worktree; serialize shared `cli.rs`/`main.rs`/`Cargo.toml` edits with native blocked-by edges; return
      `STATUS: needs_split` if a leaf explodes across `>= 4` subsystems). `lead` runs the parallel
      **Triad Review Gate**, filters cosmetic nits into at most 1 consolidated fix pass, runs
-     targeted crate tests per slice, and leaves the full workspace suite to CI: the epic gate is `lint-test` and `live` green on the PR (skill `dispatch`, Lead standard procedure).
+     targeted crate tests per slice, and leaves the full suites to CI. Tests are budgeted (skill `dispatch`, Lead standard procedure): `tools/test_plan.py plan` names what a diff runs locally, once, and nobody waits on CI.
 
 ---
 

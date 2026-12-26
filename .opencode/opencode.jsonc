@@ -231,6 +231,9 @@
     { "action": "shell", "resource": "gh pr view*", "effect": "allow" },
     { "action": "shell", "resource": "gh pr list*", "effect": "allow" },
     { "action": "shell", "resource": "gh pr checks*", "effect": "allow" },
+    // Nobody watches CI: the autopilot plugin wakes the conductor when a PR's checks settle.
+    { "action": "shell", "resource": "gh pr checks*--watch*", "effect": "deny" },
+    { "action": "shell", "resource": "gh run watch*", "effect": "deny" },
     { "action": "shell", "resource": "gh pr diff*", "effect": "allow" },
     { "action": "shell", "resource": "gh pr status*", "effect": "allow" },
     { "action": "shell", "resource": "gh pr merge*", "effect": "deny" },

@@ -1,0 +1,69 @@
+# The test budget: what one diff runs before its push, and how big the suites may grow.
+# Read by tools/test_plan.py (`plan`, `check`, `ci-scope`). Contract: TESTING_PLAN.md §5.
+
+[caps]
+# Ratchet: a new live suite or test binary folds into an existing journey, or this number goes up in
+# the same PR with the reason in the PR body. Lower it whenever a suite is merged or deleted.
+live_suites = 40
+test_binaries = 94
+# Live suites a lead runs on the lab VM for one diff. CI's `live` job runs all of them on the PR.
+vm_suites_per_diff = 3
+
+# Which live suites prove which source, most specific rule first: a file uses its first match only.
+[[live]]
+paths = ["crates/slipfork-image/src/registry*", "crates/slipfork-image/src/puller*", "crates/slipfork-image/src/credentials.rs"]
+suites = ["slipfork-image/critical_oci_live", "slipfork/critical_registry_live"]
+
+[[live]]
+paths = ["crates/slipfork-image/**", "crates/slipfork/src/daemon/image/**", "crates/slipfork/src/boot/build*"]
+suites = ["slipfork-image/critical_dockerfile_live", "slipfork/image_implicit_live"]
+
+[[live]]
+paths = ["crates/slipfork-world/src/snapshot/gc*", "crates/slipfork/src/world/gc.rs", "crates/slipfork/src/daemon/lifecycle/gc*"]
+suites = ["slipfork/gc_live", "slipfork/dead_root_btrfs"]
+
+[[live]]
+paths = ["crates/slipfork/src/daemon/lifecycle/drop*", "crates/slipfork/src/daemon/lifecycle/retire*"]
+suites = ["slipfork/drop_crash_live", "slipfork/gc_live"]
+
+[[live]]
+paths = ["crates/slipfork-world/src/btrfs/**", "crates/slipfork-world/src/snapshot/**"]
+suites = ["slipfork-world/critical_btrfs_live", "slipfork-world/critical_snapshot_graph", "slipfork/critical_fork_live"]
+
+[[live]]
+paths = ["crates/slipfork-world/src/pod*", "crates/slipfork-world/src/control/**", "crates/slipfork-world/src/supervisor/**", "crates/slipfork-world/src/namespaces.rs", "crates/slipfork-world/src/reap.rs", "crates/slipfork-world/src/bin/**"]
+suites = ["slipfork-world/critical_pod_runtime", "slipfork-world/pod_run_live", "slipfork/critical_world_journey"]
+
+[[live]]
+paths = ["crates/slipfork/src/world/fork.rs", "crates/slipfork/src/world/heads.rs", "crates/slipfork/src/daemon/lifecycle/fork/**", "crates/slipfork-vcs/**"]
+suites = ["slipfork/critical_fork_live", "slipfork/critical_heads_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/world/runtime/dev.rs", "crates/slipfork/src/world/runtime/dev/**", "crates/slipfork/src/world/runtime/nodes.rs", "crates/slipfork-forkfile/src/boot/node.rs", "crates/slipfork-forkfile/src/boot/prequel.rs"]
+suites = ["slipfork/node_modules_live", "slipfork/uv_dev_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/world/oneoff.rs", "crates/slipfork/src/commands/exec.rs", "crates/slipfork/src/commands/pty.rs", "crates/slipfork/src/world/target.rs"]
+suites = ["slipfork/critical_oneoff_live", "slipfork/cwd_target_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/boot/**", "crates/slipfork/src/ui/**", "crates/slipfork/src/status/**"]
+suites = ["slipfork/critical_status_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/daemon/client/**", "crates/slipfork/src/daemon/handoff.rs", "crates/slipfork/src/daemon/converge*", "crates/slipfork/src/daemon/converge/**", "crates/slipfork/src/daemon/lock.rs"]
+suites = ["slipfork/upgrade_handover_live", "slipfork/converge_orphan_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/doctor/**"]
+suites = ["slipfork/doctor_btrfs_live"]
+
+[[live]]
+paths = ["crates/slipfork/src/world/**", "crates/slipfork/src/daemon/**", "crates/slipfork-world/src/**", "crates/slipfork-ingress/**", "crates/slipfork-forkfile/src/boot/**"]
+suites = ["slipfork/critical_world_journey"]
+
+# CI jobs a pull request may skip. Pushes to develop always run everything.
+[ci]
+live = ["crates/**", "Cargo.toml", "Cargo.lock", "Makefile", "support/**", "scripts/purge-store.sh", ".github/workflows/ci.yml"]
+live_except = ["crates/slipfork-lsp/**"]
+desktop = ["crates/slipfork-lsp/**", "crates/slipfork-forkfile/**", "Cargo.toml", "Cargo.lock", "Makefile", ".github/workflows/ci.yml"]

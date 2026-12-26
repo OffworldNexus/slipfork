@@ -50,6 +50,8 @@ entries (default 50) are removed per run, oldest first. The store `.slipfork-sto
 
 The lab VM gate is an exclusive `flock` on `/var/tmp/slipfork-vm-gate.lock` (`SLIPFORK_VM_GATE_LOCK` overrides the path). `sync`, `test`, `suite`, `ssh`, `reap` and `run-synced` hold it for their whole run, while `up`, `down` and `status` do not; `SLIPFORK_VM_GATE_HELD=1` says the caller already holds it, and `SLIPFORK_VM_GATE_TIMEOUT` (seconds, default 3600) bounds the wait.
 
+The lab VM budget is 45 gate minutes per branch (`tools/do_vm/budget.py`, ledger in `/var/tmp/slipfork-vm-budget/`). A spent branch is refused `suite` and `run-synced`: CI's `live` job proves the rest. `SLIPFORK_VM_BUDGET_MINUTES` grants more; `develop` and a detached HEAD are not limited.
+
 `suite -- <cargo test args>` is how a lead runs live suites on the VM. It takes the gate once, runs one `sync`, then runs `cargo test <args>` as the `slipfork` suite user, in the same environment `test` uses, and reaps lab daemons at the end. `--repeat N` (1 to 10, default 1) runs the same command N times in that one hold: a failed run does not stop the next, the exit is the first failing run's, and a repeated run ends with `N runs: P passed, F failed`. Each run streams live under a `[step/total]` header.
 
 `run-synced -- <command>` takes the gate once, runs one `sync`, then runs the command on the VM as **root**, in the owner envelope, under that same hold. It is the escape hatch for owner-envelope commands; live suites use `suite`, not `run-synced`, because they must run as the suite user. `sync` restarts `slipfork.service`: one sync per hold, and never hold the gate idle.

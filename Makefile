@@ -118,9 +118,11 @@ packages-check: typecheck js-test
 
 guard:
 	$(UV) run --no-project tools/guard.py
+	$(UV) run --no-project tools/test_plan.py check
 
 test-tools:
 	$(UV) run --no-project -m unittest discover -s tools/tests
+	bun test ./.opencode/plugins/autopilot
 
 # A strict build treats any warning as a failure; the highlight check then proves
 # the built pages carry coloured `forkfile` tokens (the `.mjs` lives under
