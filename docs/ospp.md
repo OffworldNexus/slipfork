@@ -1,10 +1,15 @@
 # OSPP v1
 
-OSPP v1 is the wire contract for pairing a machine with your CI, then receiving its secrets and sealed dumps. It is **extremely experimental**: no production server implements it yet, and the pairing client is a hidden command that no help text, completion or manpage lists.
+!!! warning "Extremely experimental"
 
-!!! note "Not wired into `slipfork up` yet"
+    No production server implements OSPP yet. The only server is the loopback reference server in the
+    test suite, and `slipfork up` does not use OSPP. The wire format can still change.
 
-    `slipfork up` does not subscribe to CI yet. Declare values with `secret()` in your `Forkfile` as before; they stay local. The sections below describe the wire contract the daemon will speak.
+OSPP lets your CI/CD system export development secrets to the local environments that run Slipfork.
+A world then boots with the values CI already holds, with no pasted tokens and no clear-text files.
+
+Today it is not wired in: `slipfork up` does not talk to CI. Declare values with `secret()` in your
+Forkfile, and they stay local.
 
 ```forkfile
 # forkfile: 0.1
@@ -18,17 +23,20 @@ env common {
 $ slipfork secret list
 ```
 
-`slipfork secret list` shows each declared secret, always redacted. The design removes the need for `.env` files, pasted tokens, and clear-text secrets on disk. Until CI is wired in, the values still come from your `Forkfile` and your shell.
+`slipfork secret list` shows each declared key, always with its value redacted.
 
-Frames are UTF-8 JSON text messages over the `ospp-v1` WebSocket subprotocol, always at version 2. The frame set is closed: an unknown type or field is a protocol violation, never ignored, and plaintext `ws://` is accepted only on loopback.
+The rest of this page is the wire contract that the pairing client implements. The client is not listed
+in CLI help, shell completion or the manpage.
 
-## One daemon, one identity
+## The pairing record
 
-The machine key (`device-key.json`), the pairing record (`ospp.json`) and the decrypted vault are per-user `0600` files under `~/.local/state/slipfork/` (or `$XDG_STATE_HOME/slipfork/`). The CLI never holds the long-lived key.
+A pairing is saved as `ospp.json`, one `0600` file in the state directory (`$XDG_STATE_HOME/slipfork/`, or
+`~/.local/state/slipfork/`).
 
 ## Authentication and first pairing
 
-The machine proves possession of its P-256 key over a transcript bound to fresh nonces. First-time enrolment adds an ALTCHA proof of work and a browser approval step.
+The machine proves possession of its P-256 key over a transcript bound to fresh nonces. First-time
+enrolment adds an ALTCHA proof of work and a browser approval step.
 
 ```mermaid
 sequenceDiagram
@@ -63,7 +71,9 @@ The 32-byte handle appears only in the URL fragment, so access logs and `Referer
 
 ## Frames
 
-Seven client frames open, attach and ask; nine server frames answer, push and refuse.
+Seven client frames open, attach and ask; nine server frames answer, push and refuse. The frame set is
+closed: an unknown type or field is a protocol violation, never ignored. Plaintext `ws://` is accepted
+only on loopback.
 
 | Direction | Frame | Key fields |
 | :--- | :--- | :--- |
@@ -84,11 +94,13 @@ Seven client frames open, attach and ask; nine server frames answer, push and re
 | server | `dump_ready` | `id`, `url` |
 | server | `error` | `id`, `code`, `message` |
 
-`subscribe` carries the feature-evaluated `Forkfile` exactly once, plus the verbatim Git `remote`. Claims are **IDs only**: `vars`, `secrets`, `resources`, `domains` and `components` name what stays local; everything unclaimed resolves server-side.
+`subscribe` carries the feature-evaluated `Forkfile` once, plus the verbatim Git `remote`. Claims are
+**IDs only**: `vars`, `secrets`, `resources`, `domains` and `components` name what stays local, and
+everything unclaimed resolves server-side.
 
 ## Secrets stay local
 
-Values are sealed with HPKE against a keypair generated per subscription. The private key lives only in the daemon's memory, and each ciphertext is bound to its destination by the AAD.
+Values are sealed with HPKE. The client never sends a bearer token.
 
 | Parameter | Value |
 | :--- | :--- |
@@ -98,11 +110,9 @@ Values are sealed with HPKE against a keypair generated per subscription. The pr
 | `info` / `aad` | `ospp-v1-secret` / `<service>:<env_key>` |
 | Ciphertext / wire | `enc` (65 bytes) ‖ sealed value, as `{ "encrypted": "<base64>" }` |
 
-Decryption happens in the daemon, never in the CLI, and resolved values reach only the `0600` vault or the pod's tmpfs. `env_updated` reuses the `components` shape and restarts affected services in place; there is no bearer token anywhere in the client.
-
 ## Sealed resource dumps
 
-A resource such as a PostgreSQL database arrives as an encrypted HTTPS stream written straight into the world data subvolume. A truncated stream leaves the world on its sealed base instead of a partial dump.
+A resource such as a PostgreSQL database arrives as an encrypted HTTPS stream.
 
 | Element | Value |
 | :--- | :--- |
@@ -113,17 +123,12 @@ A resource such as a PostgreSQL database arrives as an encrypted HTTPS stream wr
 | Limits | 1 MiB chunk, 16 KiB response headers, mandatory `Content-Length` |
 | Transport | `https://` anywhere, `http://` loopback only, zero redirects |
 
-The dump URL is single-use and short-lived, and no pooled connection outlives the stream.
-
-## Ingress is stateless
-
-The `:80` socket accepts, then forwards the descriptor to the daemon over `ingress.accept`. The daemon resolves the world and the longest route prefix; nothing in the ingress knows a project name.
-
 ## Errors
 
 Every refusal is an `error` frame. Handshake, pairing and authentication failures also close the socket.
 
-The table gives, for each server `error` code, the text that follows `error: ` and what to do about it. A code outside the table prints `error: CI sent an unrecognised error code: <code>`.
+The table gives, for each server `error` code, the text that follows `error: ` and what to do about it. A
+code outside the table prints `error: CI sent an unrecognised error code: <code>`.
 
 | Code | `error:` text | What to do |
 | :--- | :--- | :--- |
@@ -142,8 +147,8 @@ The table gives, for each server `error` code, the text that follows `error: ` a
 
 !!! warning "Fail closed, by design"
 
-    There is no version negotiation, no weaker auth, no local fallback and no partial decode. A
-    refusal that is not one of these codes never happened on this protocol.
+    A refusal that is not one of these codes is not a valid OSPP outcome. There is no weaker auth, no
+    local fallback and no partial decode.
 
 ## Where next
 
