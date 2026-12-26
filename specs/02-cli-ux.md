@@ -529,7 +529,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 `dev` is built in and active for every `up`, `fork` and `env`. `slipfork features` prints the resolved set with `IMPLIES` and persists edits (`+mail`, `-dev`, `enable`, `disable`, `reset`) into `.slipfork/features.json`.
 
-`up`, `fork` and `env` accept `-F/--features` and `--no-default-features` (`up` and `fork` persist; `env` evaluates only, and forks inherit the parent's `.slipfork/features.json`). With `dev` active Slipfork bind-mounts the live checkout; with `dev` off nothing is bound and pods run their image's native `ENTRYPOINT`/`CMD`.
+`up`, `fork` and `env` accept `-F/--features` and `--no-default-features` (`up` and `fork` persist; `env` evaluates only, and forks inherit the parent's `.slipfork/features.json`). With `dev` active Slipfork bind-mounts the live checkout; with `dev` off nothing is bound and pods run their image's native `ENTRYPOINT`/`CMD`. A managed `pnpm`, `npm` or `bun` install that then finds no `package.json` says the checkout is not mounted because `dev` is off, and names the fix: `slipfork features +dev`, then `slipfork up`.
 
 ## 7. Terminal gate split and `--json`
 
