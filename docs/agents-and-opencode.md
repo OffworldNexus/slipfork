@@ -84,7 +84,7 @@ opens an existing `.forks/<name>` checkout never destroys it.
 | `SLIPFORK_WORLD` | `billing-api--acme-shop` | Target the fork world in a script or preview |
 | `SLIPFORK_URL` | `http://billing-api--acme-shop.localhost` | Open or curl the fork directly |
 
-The child process inherits only `PATH`, `SYSTEMROOT`, `HOME`, `XDG_RUNTIME_DIR` and `XDG_STATE_HOME`.
+The child process inherits only `PATH`, `SYSTEMROOT`, `HOME`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME`.
 When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolute path; [Install](#install) shows the object form.
 
 ## Fork, work, drop
@@ -93,13 +93,13 @@ When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolu
 $ slipfork fork billing-api
 ✓ billing-api (4.9s) -> http://billing-api--acme-shop.localhost
 $ slipfork status
-● acme-shop  ~/projects/acme-shop
-  http://acme-shop.localhost
-    /     -> web      service              running
+● acme-shop    ~/projects/acme-shop
+  └─ http://acme-shop.localhost
+     └─ /  ->  web  running
 
-● billing-api  ~/projects/acme-shop/.forks/billing-api
-  http://billing-api--acme-shop.localhost
-    /     -> web      service              running
+● billing-api  ~/projects/acme-shop/.forks/billing-api  ← acme-shop
+  └─ http://billing-api--acme-shop.localhost
+     └─ /  ->  web  running
 $ slipfork drop billing-api
 ```
 
