@@ -256,6 +256,8 @@ impl super::Daemon {
                 let (project, world, no_cache) = self.up_target(params)?;
                 let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
+                // The reboot opens before the live world detaches, so a follower sees it at once.
+                let reboot = self.reboots.claim(&super::rpc::key_of(&project));
                 let plan = self
                     .core()?
                     .detach_live(&super::rpc::key_of(&project))
@@ -265,7 +267,9 @@ impl super::Daemon {
                 super::lifecycle::up::reconcile(plan);
                 let mut session = self.core()?.begin_up(params, planned, None)?;
                 session.plan_already_announced();
-                let mut reply = session.run(self, emit)?;
+                let booted = session.run(self, emit);
+                reboot.settle(booted.is_ok());
+                let mut reply = booted?;
                 // The boot stream already printed `✓ Ready`; mark the reply so the CLI never
                 // fabricates a `Restarted (0 pods)` line for a full rebuild.
                 if let Some(value) = reply.as_object_mut() {

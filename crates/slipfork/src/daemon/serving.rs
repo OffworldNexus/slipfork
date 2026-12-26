@@ -18,6 +18,7 @@ use super::frames::{self, FrameReader, write_frame};
 use super::identity::DaemonIdentity;
 use super::lifecycle::core::Core;
 use super::mount_source::MountSource;
+use super::reboot::Reboots;
 use super::{
     Failure, StartMode, Startup, host, ingress, lifecycle, lock, rpc, socket_path, startup_ledger,
     wire,
@@ -38,6 +39,8 @@ pub(crate) struct Daemon {
     pub(super) env: BTreeMap<String, String>,
     /// The host mount table, re-read for every request so a Btrfs mount made later is seen.
     pub(super) mounts: MountSource,
+    /// Open reboots per project: a followed `logs -f` waits on them instead of ending.
+    pub(super) reboots: Reboots,
 }
 
 impl Daemon {
@@ -131,6 +134,7 @@ impl Daemon {
             identity,
             env,
             mounts,
+            reboots: Reboots::default(),
         }))
     }
 
@@ -214,20 +218,13 @@ impl Daemon {
                 continue;
             }
             if request.method == "logs" {
-                let plan = match self.core() {
-                    Ok(mut core) => core.plan_logs_stream(&request.params),
-                    Err(failure) => Err(failure),
-                };
-                // The core lock is released here: a followed stream must never block `up`/`down`.
+                // The core lock is taken only to plan: a followed stream never blocks `up`/`down`.
                 let value = {
                     let probe = writer.try_clone()?;
                     let mut emit =
                         |event: Value| write_frame(&mut writer, &wire::event(&id, event)).is_ok();
                     let mut alive = || !frames::peer_closed(&probe);
-                    match plan {
-                        Ok(plan) => plan.run(&mut emit, &mut alive),
-                        Err(failure) => Err(failure),
-                    }
+                    self.run_logs(&request.params, &mut emit, &mut alive)
                 };
                 match value {
                     Ok(value) => {
@@ -385,6 +382,8 @@ impl Daemon {
                 let (project, world, no_cache) = self.up_target(params)?;
                 let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
+                // The reboot opens before the live world detaches, so a follower sees it at once.
+                let reboot = self.reboots.claim(&rpc::key_of(&project));
                 let plan = self
                     .core()?
                     .detach_live(&rpc::key_of(&project))
@@ -394,7 +393,9 @@ impl Daemon {
                 lifecycle::up::reconcile(plan);
                 let mut session = self.core()?.begin_up(params, planned, None)?;
                 session.plan_already_announced();
-                session.run(self, emit).map(Some)
+                let booted = session.run(self, emit);
+                reboot.settle(booted.is_ok());
+                booted.map(Some)
             }
             lifecycle::up::UpAction::Boot => {
                 let (project, world, no_cache) = self.up_target(params)?;

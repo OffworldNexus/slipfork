@@ -18,6 +18,7 @@ pub(crate) mod lease;
 mod lifecycle;
 mod lock;
 pub(crate) mod mount_source;
+mod reboot;
 mod reconcile;
 mod rpc;
 mod serving;
