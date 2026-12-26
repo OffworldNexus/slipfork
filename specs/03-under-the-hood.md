@@ -25,8 +25,7 @@ Everything lives natively on one Btrfs mount — your checkout (`~/projects/demo
 ├── home/you/projects/demo/                       # Project subvolume (code + node_modules + .slipfork/)
 │   └── .forks/feat-auth/                         # CoW project snapshot (one ioctl)
 └── .slipfork-store/
-    ├── snapshots/<key>/ + <key>.json             # Sealed content-addressed nodes: bases, Dockerfile steps (§6)
-    ├── templates/postgres-<tag> + postgres-<tag>.lock  # Golden initdb cluster per image (PostgresTemplate + InitLock, RDONLY)
+    ├── snapshots/<key>/ + <key>.json             # Sealed content-addressed nodes: bases, Dockerfile steps, PG seeds (§6.5)
     ├── images/{oci,refs,cache-mounts}/           # OCI blobs, remembered tag digests, RUN --mount=type=cache dirs
     ├── logs/<world>/<id>.log                     # Persistent pod/resource/service logs (survives failed up & down)
     ├── logs/<world>/runs/index.jsonl             # One catalog record per executed run (survives failed up & down)
@@ -62,7 +61,7 @@ A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0
 
 ```mermaid
 flowchart LR
-  Seed["templates/postgres-18 (default)\n(golden initdb per image, RDONLY)"] -.->|"up (one CoW ioctl)"| Pg["worlds/demo.pg.pg\n(+ world_epoch)"]
+  Seed["snapshots/SEED_KEY\n(initdb cluster per image digest, RDONLY)"] -.->|"up (one CoW ioctl)"| Pg["worlds/demo.pg.pg\n(+ world_epoch)"]
   Proj["~/projects/demo\n(code + deps + .slipfork/)"] ==>|"fork (one CoW ioctl; plain checkout is copied)"| FProj[".forks/feat-auth"]
   World["worlds/demo\n(s3 + valkey + lease + world stamp)"] ==>|"fork (one CoW ioctl)"| FWorld["worlds/feat-auth--demo"]
   Pg ==>|"fork (CHECKPOINT + syncfs, then CoW)"| FPg["worlds/feat-auth--demo.pg.pg"]
@@ -75,7 +74,7 @@ flowchart LR
 
     Retention keeps the newest 20 successful runs per world and never prunes a `failed` or crashed (`running`) record, so the artifact an operator needs outlives every teardown; `down` deletes only `<runtime_dir>/pods/<world>` and `<store>/pods/<world>/`, and `drop` removes the world's logs.
 
-**Pod user baseline.** Service and build pods run as the image's resolved `USER` — `0:0` (container root) when a Dockerfile declares none — mapped 1:1 onto the invoking host uid/gid inside the world user namespace, so the rootfs stays invoking-uid-owned. Postgres, Valkey, and PG-template pods pass no image identity and instead run as the invoking host uid/gid with a synthetic `slipfork` account; the image's own `/etc/passwd` and `/etc/group` stay authoritative, and a synthetic pair is written only for an explicit image identity that has no passwd entry (for example a numeric `USER`). Root gets Docker's `14`-capability set and any non-root uid gets an empty set.
+**Pod user baseline.** Service and build pods run as the image's resolved `USER` — `0:0` (container root) when a Dockerfile declares none — mapped 1:1 onto the invoking host uid/gid inside the world user namespace, so the rootfs stays invoking-uid-owned. Postgres and Valkey pods pass no image identity and instead run as the invoking host uid/gid with a synthetic `slipfork` account; the image's own `/etc/passwd` and `/etc/group` stay authoritative, and a synthetic pair is written only for an explicit image identity that has no passwd entry (for example a numeric `USER`). Root gets Docker's `14`-capability set and any non-root uid gets an empty set.
 
 Unprivileged pods get a writable `0755` `/home/slipfork` inside their CoW rootfs and `HOME=/home/slipfork` in `config.json` whenever the merged image/Forkfile env leaves `HOME` unset, empty, or `/root`; a declared non-`/root` `HOME` always wins and uid `0` keeps `/root`. Images such as `python:3.13-slim` and `node:22-slim` therefore need no `ENV HOME` change for `uv`, `pnpm`, `git`, or `bash` to write caches.
 
@@ -333,7 +332,7 @@ inputs  = sorted "name=value\0" pairs listed per kind below
 | `step` (`RUN`) | sealed subvolume | previous step | `config=<ENV/WORKDIR/USER/SHELL digest>`, every in-scope `ARG` value |
 | `step` (`COPY`/`ADD`) | sealed subvolume | previous step (+ `--from` stage/external key) | context copy: `sources=<Merkle(path, mode, bytes or link target)>` over paths the sources match after `.dockerignore`; `--from`: `sources=from:<source key>:<paths>`; remote `ADD`: `--checksum`, else the URL |
 | `image` | record only | last step | final config digest (`ENV`, `WORKDIR`, `USER`, `ENTRYPOINT`, `CMD`, `EXPOSE`) |
-| `seed` | sealed subvolume (`PGDATA`) | the node's resolved `postgres` image (default `postgres:18`) | `initdb` argv + resolved image reference |
+| `seed` | sealed subvolume (`PGDATA`) | — for an `initdb` cluster; the `initdb` seed for a cloud dump (§6.5) | `image=<key of the resolved postgres image>` (default `postgres:18`), `initdb` argv, `template_version` |
 | `effect` | lease entry | image | phase, slot, rendered command, `when changed(...)` input Merkle |
 | `service` | lease entry | image | canonical compiled service spec (command, env text with world values, ports, routes) |
 | `world` | lease `head` | every seed, effect, service | `spec` = compiled runtime spec digest: resources, routes, domains, active features |
@@ -343,6 +342,7 @@ A `COPY --from`/`ADD --from` step's `sources` input is the **source node key** (
 - `ENV`, `WORKDIR`, `USER`, `SHELL`, `ARG`, `LABEL`, `EXPOSE`, `CMD` create no subvolume; they fold into the next step's `config` and the `image` node.
 - A `COPY` key sees only the files it copies, so an edit elsewhere in the context invalidates nothing.
 - A floating `FROM` tag resolves through the remembered tag → digest map (`images/refs`); only first sight, `docker pull`, and `--no-cache` hit the registry.
+- A `seed` names its Postgres image as an input, never as a parent: a slot starts as a clone of its first sealed parent, and a `PGDATA` slot must never start as a clone of the image rootfs.
 - Secret values never enter a key: keys hash `Forkfile` text and secret references, and the compiler already refuses secret-tainted `arg`s.
 - The graph **head** is the `world` key; an image's head is its `image` key.
 - `WorldPlan` derives seed, effect, service, and world keys from any image-key map, so a fork re-keys its world entries over its parent's leased image keys without reading a `Dockerfile` (§6.5).
@@ -369,7 +369,7 @@ One `SnapshotStore` (`slipfork-world`, owned by `__daemon`) holds every sealed n
 
 It returns `Reconciled { head, built, reused, pruned, pin }`, or `ReconcileFailed { node, run_id, line, cause, built, reused }`. Every executed node mints a run id in the world's run catalog (§1), so the failure row's `next: slipfork logs -r <id>` always resolves; nodes sealed before a failure stay valid, so the retry resumes after them.
 
-`materialize: Fn(&Node, &Path, &mut dyn FnMut(&str)) -> Result<Facts> + Send + Sync` is a closure the `Reconciler` builds per node kind; there is no new trait. `OciPuller` unpacks a `base` into its slot from the planned manifest digest and clones a pre-pulled `external` rootfs into its slot, `NativeImageBuilder` applies one `step` or returns an `image` node's OCI config as facts, and `seed` runs `initdb` in a one-shot build container on the node's resolved Postgres image through the daemon's `StepHost` (the empty slot bound as `PGDATA`), never a world pod.
+`materialize: Fn(&Node, &Path, &mut dyn FnMut(&str)) -> Result<Facts> + Send + Sync` is a closure the `Reconciler` builds per node kind; there is no new trait. `OciPuller` unpacks a `base` into its slot from the planned manifest digest and clones a pre-pulled `external` rootfs into its slot, `NativeImageBuilder` applies one `step` or returns an `image` node's OCI config as facts, and an `initdb` `seed` runs `initdb` in a one-shot build container on the node's resolved Postgres image through the daemon's `StepHost` (the empty slot bound as `PGDATA`, running as the image's `postgres` user because `initdb` refuses root), never a world pod.
 
 !!! note "Externals are pre-pulled before reconcile"
     `__daemon` owns every pull: it reconciles `up`/`restart`/`docker build`/`docker pull` and pre-pulls each `COPY --from` external into `images/oci/<digest>` during reconcile, so the planner keys the `external` node by that digest and the materializer clones the sealed rootfs into the node slot.
@@ -461,11 +461,22 @@ sequenceDiagram
 
 ### 6.5 Forks and world data
 
-- World data (`worlds/<world>`, `worlds/<world>.pg.<id>`) stays mutable and named by world; only the PG `seed` is content-addressed, and every world that cloned it leases it.
+- World data (`worlds/<world>`, `worlds/<world>.pg.<id>`) stays mutable and named by world; only the PG `seed` is content-addressed.
+- `WorldHeads` records one seed key per `postgres` resource, and `Lease.seeds` is that set, sorted and deduplicated. The key is planned on every `up`, so the head is the same before and after the first boot.
+- Each seed is reconciled as its own graph, headed by the seed key, after the daemon has pulled the Postgres image: the materializer reads that sealed rootfs from `images/oci/`. The world head only hashes the key, so it needs no node on disk.
+- The daemon runs that reconcile only when `worlds/<world>.pg.<id>` does not exist yet; `__supervise` then clones `snapshots/<seed key>/` and fails closed with `next: slipfork up` if it is missing or unsealed. A world or fork that already owns its `PGDATA` leases the key without rebuilding the node. `initdb` output streams live under that resource's `postgres` boot row.
+- After `down` and `slipfork gc`, a swept seed costs one `initdb` for the next new world. An existing `PGDATA` is an independent CoW subvolume and loses nothing.
+- A sealed cloud dump (`05` §8) is a second `seed` whose parent is the `initdb` seed: its slot starts as a clone of the empty cluster, and the dump is restored into it. A truncated stream abandons the slot, so the `initdb` seed stays intact.
 - `fork` derives its service, effect, and world keys from its own compiled `Forkfile` values over the parent's leased image keys, so no context is hashed inside the `snapshot_ms` budget. Its next `up` is Idle unless an image key really differs.
 - An image whose key differs because an `arg` reads a world URL keeps booting the parent's head (`cached ~1ms`); the fork's next `up` rebuilds just the steps that consume that `arg`.
 - The fork's lease names its parent as `origin`; effect keys the parent already applied stay current, so hooks print `up to date`.
 - A `world_epoch` mismatch between lease and PG stamp re-runs every effect, exactly as today.
+
+!!! warning "Not shipped yet"
+    The `0.2.0` binary still seals `<store>/templates/postgres-<tag>` through `PostgresTemplate` and writes an empty `seeds` list. One change adds the seed node and deletes that path.
+
+!!! info "Why the cluster is a graph node"
+    A cloud dump needs a parent to clone, a slot to abandon on a truncated stream, and a lease that `gc` honours. `SnapshotStore` already provides all three, so the `initdb` cluster and the dump share it instead of keeping a second staging, lock and seal path beside it.
 
 ### 6.6 Legacy paths the shipped store replaced
 
@@ -476,9 +487,9 @@ sequenceDiagram
 | Digest-named sealed rootfs directories | `SnapshotStore` `<store>/snapshots/<key>/` nodes; `OciPuller` keeps blobs and `images/refs.json`, unpacks into a snapshot slot, and TTL-sweeps `.partial-*` staging under `<images>/oci`. |
 | `ImageCache` + `images/{flight,pull,log,record}.rs` | Deleted; singleflight moves into `SnapshotStore`, run notes and build logs into `Reconciler`. |
 | World currentness (`up` Idle) vs conditional hook skip | `Lease` (`.slipfork-lease.json`, written by `__daemon`) owns `head` currentness and `gc` image pinning; `WorldStampStore` (`.slipfork-world-stamp.json`) + `.slipfork-pg-stamp.json` + `StampStore` (`.slipfork/setup-*.stamp`, `StepStamp`, `step_digest`, `BootGraph::with_gated`) gate `0ms` `@<tool>` and hook skips when `world_epoch` pairs match. |
-| PG `initdb` golden cluster | `PostgresTemplate` + `InitLock` seal `<store>/templates/postgres-<tag>`, where the name is the resolved image reference with every byte outside `[A-Za-z0-9._]` replaced by `-` (`postgres:18` is `postgres-18`, `postgres:17` is `postgres-17`); the stamp is `<image>/initdb/v1` and `PgSeed` owns the canonical `initdb` argv. The default `postgres-18` is unchanged, a declared `version` gets its own template, and a stale stamp rebuilds. |
+| `PostgresTemplate`, `InitLock`, `<store>/templates/` | The `initdb` `seed` node of `SnapshotStore`, built by `__daemon`. `PgSeed` keeps the canonical `initdb` argv and `template_version` (`<image>/initdb/v1`), so a declared `version` or a moved image digest gets its own seed. Planned, see the note in §6.5. |
 | `up_plan` `fingerprint`, `Fingerprint`, registry fingerprints, `inputs_predate`, `services_bundled` | Deleted; `up_plan` compares the planned world `head` with `lease.head`. |
-| `BtrfsEngine`, `StoreLayout` | Unchanged primitives; `StoreLayout` owns `snapshots_root()` and the `worlds/`/`templates/` layout. |
+| `BtrfsEngine`, `StoreLayout` | Unchanged primitives; `StoreLayout` owns `snapshots_root()` and the `worlds/` layout. |
 
 ### 6.7 Shipped subsystems & delivery proof
 
