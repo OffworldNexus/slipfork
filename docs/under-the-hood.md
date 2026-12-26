@@ -147,7 +147,7 @@ The ingress holds no route table: it forwards one descriptor, and the daemon mat
 | `slipfork-world` | subvolumes, snapshots, namespaces, pods, boot/reap |
 | `slipfork-image` | OCI pulls and native `Dockerfile` builds |
 | `slipfork-ingress` | HTTP/WS framing and `.localhost` route matching |
-| `slipfork-ospp` | OSPP v1 frames, device keys, HPKE, sealed dumps |
+| `slipfork-ospp` | OSPP v1, extremely experimental with no production server yet: the wire client for letting CI/CD export development secrets to local environments (frames, HPKE, sealed dumps) |
 | `slipfork-vcs` | worktrees, branch topology, dirty snapshots |
 
 ## One PTY, one log file
@@ -178,6 +178,6 @@ During a boot, each build, setup, hook or service start streams its output under
 
 ## Where next
 
-* [OSPP v1](ospp.md) — the wire contract. Pairing is extremely experimental and hidden; encrypted secrets and sealed dumps are specified but not yet used by `slipfork up`.
+* [OSPP v1](ospp.md) — extremely experimental, with no production server yet. It is the contract for letting CI/CD export development secrets to local environments; `slipfork up` does not use it yet.
 * [Agents & OpenCode](agents-and-opencode.md) — one fork per agent session.
 * [Troubleshooting](troubleshooting.md) — the real message behind every failed boot.
