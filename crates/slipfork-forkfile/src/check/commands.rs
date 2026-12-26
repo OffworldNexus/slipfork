@@ -37,13 +37,25 @@ impl Checker {
             if let CommandPart::Prop { id, prop, span } = part
                 && symbols.contains(id)
             {
+                // A retired spelling is remedied with its new name, so the hint never names a removed property.
+                let written: &str = match symbols
+                    .get(id)
+                    .and_then(|symbol| symbol.kind.renamed_property(prop))
+                {
+                    Some(renamed) => renamed,
+                    None => prop,
+                };
                 let next = if symbols
                     .get(id)
                     .is_some_and(|symbol| symbol.kind.properties().is_some())
                 {
-                    let key = format!("{}_{}", id.to_ascii_uppercase(), prop.to_ascii_uppercase());
+                    let key = format!(
+                        "{}_{}",
+                        id.to_ascii_uppercase(),
+                        written.to_ascii_uppercase()
+                    );
                     format!(
-                        "put the value in an `env` entry, `env {{ {key} = {id}.{prop} }}`, then write `${key}`"
+                        "put the value in an `env` entry, `env {{ {key} = {id}.{written} }}`, then write `${key}`"
                     )
                 } else {
                     format!("`{id}` has no properties; drop `.{prop}` or write the value yourself")

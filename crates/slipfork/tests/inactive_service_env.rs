@@ -24,7 +24,7 @@ mod lab_daemons;
 use serde_json::Value;
 
 /// `worker` is declared only under `on mail`, which is off until `-F +mail`.
-const FORKFILE: &str = "# forkfile: 0.1\n\nfeatures {\n  mail\n}\n\nimage api . {\n  env {\n    API_URL = worker.url\n  }\n\n  on mail {\n    service worker {\n      port 9000\n      run: app\n    }\n  }\n}\n";
+const FORKFILE: &str = "# forkfile: 0.1\n\nfeatures {\n  mail\n}\n\nimage api . {\n  env {\n    API_URL = worker.private_url\n  }\n\n  on mail {\n    service worker {\n      port 9000\n      run: app\n    }\n  }\n}\n";
 
 struct Lab {
     root: PathBuf,
@@ -99,7 +99,7 @@ fn env_refuses_an_inactive_service_read_and_resolves_it_once_the_branch_is_enabl
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         stderr.contains(
-            "Forkfile:9:15: `worker.url` points at service `worker`, which is not active on this branch"
+            "Forkfile:9:15: `worker.private_url` points at service `worker`, which is not active on this branch"
         ),
         "{}",
         text(&refused)
@@ -117,7 +117,7 @@ fn env_refuses_an_inactive_service_read_and_resolves_it_once_the_branch_is_enabl
     assert_eq!(error["error"]["code"], "invalid-forkfile", "{error}");
     assert_eq!(
         error["error"]["message"],
-        "Forkfile:9:15: `worker.url` points at service `worker`, which is not active on this branch"
+        "Forkfile:9:15: `worker.private_url` points at service `worker`, which is not active on this branch"
     );
     assert_eq!(
         error["error"]["next"],

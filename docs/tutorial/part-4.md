@@ -76,7 +76,7 @@ image front {
     on dev {
         # the API's address inside the world, read by the server load
         env {
-            API_URL = web.url
+            API_URL = web.private_url
         }
 
         service front {

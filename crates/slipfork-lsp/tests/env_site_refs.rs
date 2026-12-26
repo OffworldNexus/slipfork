@@ -85,3 +85,60 @@ fn escaped_and_env_split_sites_are_not_references_and_env_split_shows_the_refusa
     }
     client.finish();
 }
+
+const RETIRED_URI: &str = "file:///lab/RetiredName.Forkfile";
+const RETIRED_SOURCE: &str = r#"# forkfile: 0.1
+
+image api . {
+  env {
+    API = web.url
+  }
+
+  service web {
+    port 3000
+    run: app
+  }
+}
+"#;
+
+#[test]
+fn a_retired_service_address_is_named_as_renamed_in_diagnostics_and_hover() {
+    let mut client = Client::spawn();
+    let initialize = client.request(
+        "initialize",
+        json!({ "processId": null, "rootUri": null, "capabilities": {} }),
+    );
+    assert!(initialize.get("capabilities").is_some(), "{initialize}");
+    client.notify("initialized", json!({}));
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": RETIRED_URI, "languageId": "forkfile", "version": 1, "text": RETIRED_SOURCE } }),
+    );
+
+    let published = client.notification("textDocument/publishDiagnostics");
+    let messages: Vec<&str> = published["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter_map(|diagnostic| diagnostic["message"].as_str())
+        .collect();
+    assert!(
+        messages.iter().any(
+            |message| message.starts_with("`web.url` was renamed to `web.private_url`\nnext: ")
+        ),
+        "{published}"
+    );
+
+    // Line 4 is `    API = web.url`; column 11 sits inside `web`.
+    let hover = client.request(
+        "textDocument/hover",
+        json!({
+            "textDocument": { "uri": RETIRED_URI },
+            "position": { "line": 4, "character": 11 },
+        }),
+    );
+    let value = hover["contents"]["value"].as_str().expect("hover markdown");
+    assert!(value.contains("retired name"), "{value}");
+    assert!(value.contains("`web.private_url`"), "{value}");
+    client.finish();
+}

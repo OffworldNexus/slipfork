@@ -79,9 +79,10 @@ The folder test runs wherever the project directory is known, so every command t
 ```forkfile
 postgres pg { database app_db }
 valkey cache
+s3 assets { policy public-read }
 
 image api . {
-  arg DB_URL = app_db.url
+  arg ASSETS_URL = assets.url
   arg VALKEY_PORT = cache.port
   arg PORT = web.port
   on dev { arg DEBUG = "1" }
@@ -94,9 +95,9 @@ image api . {
 }
 ```
 
-A service's `port` must be declared unconditionally in its body; a `port` inside `on dev` never satisfies `web.port`, `web.host` or `web.url`. An arg whose expression does not evaluate fails at `Forkfile:line:col`, naming the arg and the valid properties; no build arg is ever silently dropped.
+A service's `port` must be declared unconditionally in its body; a `port` inside `on dev` never satisfies `web.port`, `web.private_host` or `web.private_url`. An arg whose expression does not evaluate fails at `Forkfile:line:col`, naming the arg and the valid properties; no build arg is ever silently dropped.
 
-`web.host` and `web.url` are runtime values, so an `arg` that names either one fails statically at `Forkfile:line:col` with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
+`web.private_host` and `web.private_url` are runtime values, so an `arg` that names either one fails statically at `Forkfile:line:col` with `next: use 'env' for runtime service addresses; 'arg' takes build-time values such as web.port`.
 
 `workdir`, `dockerfile` and `stage` override inside the block. Build-time `arg`s are never runtime `env`, and a secret-tainted `arg` in any `on` branch fails the file.
 
@@ -164,30 +165,32 @@ A double-quoted string interpolates with `"${<expr>}"`, so URLs compose without 
 
 ### Service properties
 
-A service's loopback address reaches `env` as `web.host`, `web.port` and `web.url`, where `web` is the service id. `web.host` is `127.0.0.1` and `web.url` is `http://127.0.0.1:<port>`, so a sibling service calls it without a hard-coded port.
+A service's loopback address reaches `env` as `web.private_host`, `web.port` and `web.private_url`, where `web` is the service id. `web.private_host` is `127.0.0.1` and `web.private_url` is `http://127.0.0.1:<port>`, so a sibling service calls it without a hard-coded port.
 
-`self.url` stays the public `<world>.localhost` URL, and `web.url` never leaves the world.
+`self.url` stays the public `<world>.localhost` URL, and `web.private_url` never leaves the world.
 
 | Property | Value | In `env` | In `arg` |
 | :--- | :--- | :---: | :---: |
-| `web.host` | `127.0.0.1` | yes | no (runtime) |
+| `web.private_host` | `127.0.0.1` | yes | no (runtime) |
 | `web.port` | the declared `port` | yes | yes |
-| `web.url` | `http://127.0.0.1:<port>` | yes | no (runtime) |
+| `web.private_url` | `http://127.0.0.1:<port>` | yes | no (runtime) |
 | `web.name` | unchanged | yes | yes |
 
-All three address properties need the service's unconditional `port`. A missing or conditional `port` fails at `Forkfile:line:col` with `next: declare 'port' unconditionally in service 'web'`. An unknown property such as `web.foo` fails at the same location and lists the valid ones: `web.host`, `web.port`, `web.url`, `web.name`.
+All three address properties need the service's unconditional `port`. A missing or conditional `port` fails at `Forkfile:line:col` with `next: declare 'port' unconditionally in service 'web'`. An unknown property such as `web.foo` fails at the same location and lists the valid ones: `web.private_host`, `web.port`, `web.private_url`, `web.name`.
+
+The retired `<service>.url` and `<service>.host` are removed with no alias. Each fails at `Forkfile:line:col`, and its `next:` names `<service>.private_url` or `<service>.private_host`. `<service>.port` is unchanged.
 
 A fork resolves its own world's copy of the service, so the value always points inside that world.
 
-A service declared only under an `on` branch that is off is not running. An `env` value that reads it (`worker.url`, `worker.host`, `worker.port` or `worker.name`) fails at `Forkfile:line:col` with `next: declare 'worker' for the active features, or drop the value`, and the boot refuses.
+A service declared only under an `on` branch that is off is not running. An `env` value that reads it (`worker.private_url`, `worker.private_host`, `worker.port` or `worker.name`) fails at `Forkfile:line:col` with `next: declare 'worker' for the active features, or drop the value`, and the boot refuses.
 
 `-F +feature` re-evaluates the branch, so a read of a service declared under it resolves once that branch is on. `name` is refused too, because a service that is not running is not in the world the read would name.
 
-No readiness wait is added: `web.url` is a literal, so the boot DAG is unchanged. A consumer that calls the API at request time must tolerate an API that is not up yet.
+No readiness wait is added: `web.private_url` is a literal, so the boot DAG is unchanged. A consumer that calls the API at request time must tolerate an API that is not up yet.
 
-`run:` and hook commands gain no new token, and §7 is unchanged. A `$<id>.<prop>` read where `<id>` is a declared symbol, such as `$web.url` or `$backend.url` for an `image`, fails at `Forkfile:line:col` on the `$`: the shell would expand `$<id>` to empty.
+`run:` and hook commands gain no new token, and §7 is unchanged. A `$<id>.<prop>` read where `<id>` is a declared symbol, such as `$web.private_url` or `$backend.url` for an `image`, fails at `Forkfile:line:col` on the `$`: the shell would expand `$<id>` to empty.
 
-For a symbol with properties, the `next:` line names the `env` entry to write instead, such as `env { WEB_URL = web.url }` and then `$WEB_URL`; an `image` has no properties, so `next:` says to drop the property. Names that declare no symbol, such as `$HOME.bak`, stay shell text.
+For a symbol with properties, the `next:` line names the `env` entry to write instead, such as `env { WEB_PRIVATE_URL = web.private_url }` and then `$WEB_PRIVATE_URL`; an `image` has no properties, so `next:` says to drop the property. Names that declare no symbol, such as `$HOME.bak`, stay shell text.
 
 A command reads the value through the env var that the `env` entry defines, e.g. `$API_URL`.
 
@@ -204,7 +207,7 @@ image api . {
 
 image frontend ./frontend {
   env {
-    API_URL = web.url
+    API_URL = web.private_url
   }
 
   service front {

@@ -82,7 +82,7 @@ image api {
 image front {
     # the API's address inside the world; the server load reads it at runtime
     env {
-        API_URL = web.url
+        API_URL = web.private_url
     }
 
     service front {
@@ -98,7 +98,7 @@ image front {
 
 `/api` goes to the API with its prefix kept; `/` goes to the front, and the longest match keeps `/api` away from it. `@pnpm` is the same managed install as `@uv`, [explained in part 1](part-1.md#declare-the-world), but for the front's Node dependencies.
 
-The `env` block gives the front `web.url`, the API's address inside the world, which is `http://127.0.0.1:8000`. That address never leaves the world: browsers keep using the public domain and `/api`, and only the front's server calls the API.
+The `env` block gives the front `web.private_url`, the API's address inside the world, which is `http://127.0.0.1:8000`. That address never leaves the world: browsers keep using the public domain and `/api`, and only the front's server calls the API.
 
 ### Write the front's page
 

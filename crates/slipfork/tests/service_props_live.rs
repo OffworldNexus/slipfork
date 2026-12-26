@@ -1,5 +1,5 @@
 //! Live (real Btrfs, real `crun` pods, real registry pull) proof that a service's loopback address
-//! reaches `env` as `web.url`. The `front` pod reads `$API_URL`, fetches the `web` service through
+//! reaches `env` as `web.private_url`. The `front` pod reads `$API_URL`, fetches the `web` service through
 //! it, and answers through the ingress with the fetched body. A fork resolves its own world's copy
 //! of the same literal: `http://127.0.0.1:8000` is the same string in both worlds, and each world's
 //! pods share that world's network namespace, so the stamp the fork's front fetches comes from the
@@ -48,12 +48,12 @@ const SERVICE_URL: &str = "http://127.0.0.1:8000";
 const DOCKERFILE: &str = "FROM python:3.13-slim\nWORKDIR /project\n";
 
 // `web` is the API; `front` reads its address from `$API_URL`, which the image-level `env` entry
-// defines as `web.url`. Both services are in one image, so both pods get the same literal.
+// defines as `web.private_url`. Both services are in one image, so both pods get the same literal.
 const FORKFILE: &str = r#"# forkfile: 0.1
 image app . {
   dockerfile Dockerfile
   env {
-    API_URL = web.url
+    API_URL = web.private_url
   }
   service web {
     port 8000
@@ -72,7 +72,7 @@ const UNSET_FORKFILE: &str = r#"# forkfile: 0.1
 image app . {
   dockerfile Dockerfile
   env {
-    API_URL = web.url
+    API_URL = web.private_url
   }
   before-start: printf %s $env.SVCPROPS_MISSING > hook.txt
   service web {
@@ -104,7 +104,7 @@ HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
 "#;
 
 // The front fetches the API at request time, never at startup: the boot DAG has no readiness wait
-// for `web.url`, so an API that is not up yet answers 503 instead of crashing the front.
+// for `web.private_url`, so an API that is not up yet answers 503 instead of crashing the front.
 const FRONT_PY: &str = r#"import sys
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -279,7 +279,7 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
     let root = await_api(&run.runtime, WORLD);
     assert!(
         root.contains(&format!("API_URL={SERVICE_URL}\n")),
-        "the front pod must see `API_URL` = `web.url`:\n{root}"
+        "the front pod must see `API_URL` = `web.private_url`:\n{root}"
     );
     let root_stamp = stamp_of(&root);
 
@@ -299,7 +299,7 @@ fn service_url_reaches_the_api_in_its_own_world_and_in_a_fork() {
         "the fork's front must reach its own API, not the root's:\nroot: {root}\nfork: {forked}"
     );
 
-    // An unset `$env.KEY` still refuses the boot before anything starts, with `web.url` in `env`.
+    // An unset `$env.KEY` still refuses the boot before anything starts, with `web.private_url` in `env`.
     let unset = run.project(UNSET_WORLD, UNSET_FORKFILE);
     let refused = run
         .command(&unset, &["up"])
