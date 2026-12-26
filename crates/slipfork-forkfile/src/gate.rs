@@ -72,61 +72,6 @@ pub fn each_enabled<'a, I: GatedItem>(
     }
 }
 
-/// Visits every declaration under `items` in declaration order, descending through every `on` branch
-/// whichever feature set selects it. The static counterpart of [`each_enabled`]: a check that must
-/// hold whatever the features are walks here, and never matches `On` itself.
-pub(crate) fn each_declared<'a, I: GatedItem>(items: &'a [I], visit: &mut impl FnMut(&'a I)) {
-    for item in items {
-        match item.gated() {
-            Some(on) => on.for_each_branch(&mut |body| match body {
-                crate::ast::OnBody::Inline(inner) => {
-                    each_declared(std::slice::from_ref(&**inner), visit);
-                }
-                crate::ast::OnBody::Block(block) => each_declared(block.items.as_slice(), visit),
-            }),
-            None => visit(item),
-        }
-    }
-}
-
-/// Every command declared under an image's body, in declaration order, through every `on` branch:
-/// the hooks of the image and of each of its services, and every command line of a block hook.
-pub(crate) fn declared_commands(items: &[ImageItem]) -> Vec<&Command> {
-    let mut commands = Vec::new();
-    each_declared(items, &mut |item| match item {
-        ImageItem::BeforeStart(hook)
-        | ImageItem::PreDeploy(hook)
-        | ImageItem::PostDeploy(hook)
-        | ImageItem::FailedDeploy(hook) => push_hook(hook, &mut commands),
-        ImageItem::Service(service) => {
-            each_declared(service.body.items.as_slice(), &mut |service_item| {
-                if let ServiceItem::BeforeStart(hook)
-                | ServiceItem::PreDeploy(hook)
-                | ServiceItem::PostDeploy(hook)
-                | ServiceItem::FailedDeploy(hook)
-                | ServiceItem::Run(hook) = service_item
-                {
-                    push_hook(hook, &mut commands);
-                }
-            });
-        }
-        _ => {}
-    });
-    commands
-}
-
-/// Pushes one hook's commands: its inline command, or every command line of its block.
-fn push_hook<'a>(hook: &'a Hook, commands: &mut Vec<&'a Command>) {
-    match &hook.body {
-        HookBody::Inline(command) => commands.push(command),
-        HookBody::Block(block) => each_declared(block.items.as_slice(), &mut |item| {
-            if let CommandItem::Command(command) = item {
-                commands.push(command);
-            }
-        }),
-    }
-}
-
 impl Hook {
     /// The active commands in declaration order; nested `on` branches flatten recursively.
     ///

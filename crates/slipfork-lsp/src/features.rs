@@ -202,10 +202,18 @@ fn location(uri: &str, text: &TextDocument, span: slipfork_forkfile::Span) -> Va
 
 fn tool_hover(name: &str) -> String {
     match PrequelTool::lookup(name) {
-        Some(tool) => format!(
-            "**`@{}`** installs dependencies before this command runs.\n\nInstall: `{}`\n\nWorkspace lockfile: `{}`",
-            tool.name, tool.install, tool.lockfile
-        ),
+        Some(tool) => {
+            let lockfiles: Vec<String> = tool
+                .lockfile_names()
+                .map(|lockfile| format!("`{lockfile}`"))
+                .collect();
+            format!(
+                "**`@{}`** installs dependencies before this command runs.\n\nInstall: `{}`\n\nWorkspace lockfile: {}",
+                tool.name,
+                tool.install,
+                lockfiles.join(" or ")
+            )
+        }
         None => format!(
             "**`@{}`** is not an auto-prequel tool.\n\nUse `@uv`, `@poetry`, `@pnpm`, `@npm`, `@yarn`, `@bun`, `@composer`, `@bundle`, `@go`, or `@cargo`.",
             name

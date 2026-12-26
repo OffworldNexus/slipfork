@@ -76,15 +76,13 @@ pub fn compile_unrooted(source: &str) -> Result<CheckedForkfile, Diagnostics> {
     check(&document).map_err(|(_, diagnostics)| diagnostics)
 }
 
-/// The load every boot path uses: [`compile_unrooted`] plus the folder and lockfile tests. Every
-/// implicit `image <id>` needs `./<id>` to be a folder under `project`, so a missing folder refuses on
-/// its id token before any pod starts. An `@bun` command needs `bun.lock` or `bun.lockb` in its image
-/// folder or above it, so a project without one refuses on the command's span. `up`, the daemon, the
-/// supervisor, `ps`, `open`, and `features` all call this with their project root.
+/// The load every boot path uses: [`compile_unrooted`] plus the folder test. Every implicit `image <id>`
+/// needs `./<id>` to be a folder under `project`, so a missing folder refuses on its id token before
+/// any pod starts. `up`, the daemon, the supervisor, `ps`, `open`, and `features` all call this with
+/// their project root.
 pub fn compile_in(source: &str, project: &std::path::Path) -> Result<CheckedForkfile, Diagnostics> {
     let checked = compile_unrooted(source)?;
     image::refuse_missing_folders(&checked.document, project)?;
-    image::refuse_missing_lockfiles(&checked.document, project)?;
     Ok(checked)
 }
 
