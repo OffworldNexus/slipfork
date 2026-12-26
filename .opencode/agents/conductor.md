@@ -398,12 +398,19 @@ The lowest open milestone converges once its epics are closed. From then on it o
 Publishing is tag-driven (`packages.yml` on `v*` tags): the owner merges the release PR and tags.
 
 1. `git worktree add -b release/<version> .worktrees/release-<version> origin/develop`.
-2. In it: set `[workspace.package] version` in `Cargo.toml`, refresh `Cargo.lock`, rename
-   `uv run --no-project tools/changelog_release.py --version <version> --date <YYYY-MM-DD>`, which
-   assembles `changelog.d/*.md` and whatever is under `## [Unreleased]` into `## [<version>] - <date>`
-   in `CHANGELOG.md` and deletes the fragments; then the full workspace check
-   (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings &&
-   cargo test --workspace`) and `uv run --no-project tools/guard.py`.
+2. In it: set `[workspace.package] version` in `Cargo.toml` and refresh `Cargo.lock`. Then:
+   - Check `## [Unreleased]` in `CHANGELOG.md` for lines that a fragment from a PR merged after
+     those lines were written supersedes (the fragment's text names the behaviour it replaces), and
+     fix those lines in this PR.
+   - If `CHANGELOG.md` already has a `## [<version>]` heading and no `v<version>` tag exists, move
+     its bullets directly under `## [Unreleased]` (add that heading above them if missing), then
+     delete the `## [<version>]` heading line. If the tag exists, leave it and pick the next version.
+   - Run `uv run --no-project tools/changelog_release.py --version <version> --date <YYYY-MM-DD>`
+     (it exits 2 on a duplicate `## [<version>]` heading). It assembles `changelog.d/*.md` and
+     whatever is under `## [Unreleased]` into `## [<version>] - <date>` in `CHANGELOG.md` and deletes
+     the fragments. Then merge any `###` subsection heading the new section repeats into one.
+   - Run the full workspace check (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings &&
+     cargo test --workspace`) and `uv run --no-project tools/guard.py`.
 3. Commit `Release v<version>` (only `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the deleted
    `changelog.d/` fragments, with
    `git add -- <files>`), then, as separate calls:

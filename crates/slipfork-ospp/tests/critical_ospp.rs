@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use slipfork_ospp::{
-    DumpReader, FileDeviceKeyStore, FileSecretVault, OsppClaims, OsppClient, OsppError,
-    OsppTimeouts, PUBLIC_KEY_HEX_LEN, PairPhase, PairingStore, Secret, SecretVault,
+    DumpReader, FileDeviceKeyStore, FileSecretVault, OsppClaims, OsppClient, OsppEndpoint,
+    OsppError, OsppTimeouts, PUBLIC_KEY_HEX_LEN, PairPhase, PairingStore, Secret, SecretVault,
     SoftwareP256Key, SoftwareP256Signer, SubscribeRequest, SubscriptionEnv, SubscriptionKey,
     WsOsppClient, open_dump_stream,
 };
@@ -428,4 +428,62 @@ fn ospp_v1_lifecycle_pairs_subscribes_streams_and_vaults() {
     );
     assert!(error.to_string().contains("next:"), "{error}");
     idle.shutdown();
+}
+
+/// A loopback TCP listener that accepts one connection and holds it silent until `release` is
+/// sent or 30 s pass, so a handshake against it can only end at its own bound.
+fn silent_listener() -> (
+    u16,
+    std::sync::mpsc::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind silent listener");
+    let port = listener.local_addr().expect("silent addr").port();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        if let Ok((_stream, _)) = listener.accept() {
+            let _ = held.recv_timeout(Duration::from_secs(30));
+        }
+    });
+    (port, release, thread)
+}
+
+/// One pairing attempt with a 300 ms handshake bound, and how long it took to end.
+fn bounded_pair(
+    endpoint: OsppEndpoint,
+) -> (Result<slipfork_ospp::PairingApproval, OsppError>, Duration) {
+    let signer = SoftwareP256Signer::new(
+        SoftwareP256Key::from_scalar_bytes(&[0x11; 32]).expect("fixed machine key"),
+    );
+    let client = WsOsppClient::new(
+        endpoint,
+        Arc::new(signer),
+        None,
+        OsppTimeouts {
+            handshake: Duration::from_millis(300),
+            ..timeouts()
+        },
+    );
+    let started = Instant::now();
+    let result = client.pair("dev-laptop", &mut |_| {}, &mut |_| Ok(()));
+    (result, started.elapsed())
+}
+
+#[test]
+fn a_silent_server_ends_the_handshake_at_its_bound_on_plain_and_tls() {
+    for scheme in ["ws", "wss"] {
+        let (port, release, silent) = silent_listener();
+        let endpoint =
+            OsppEndpoint::parse(&format!("{scheme}://127.0.0.1:{port}/ospp")).expect("loopback");
+        let (result, elapsed) = bounded_pair(endpoint);
+        let error = result.expect_err("a silent server is refused");
+        assert!(matches!(error, OsppError::Timeout), "{scheme}: {error}");
+        // The bound is 300 ms; 10 s only proves the wait ended at the bound, not at the 30 s hold.
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "{scheme}: the handshake ran past its bound: {elapsed:?}"
+        );
+        let _ = release.send(());
+        silent.join().expect("silent server thread");
+    }
 }

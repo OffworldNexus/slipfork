@@ -17,6 +17,7 @@ use crate::{doctor, status};
 
 pub(crate) use crate::ui::report::emit_stdout as emit;
 
+mod auth;
 mod docker;
 mod env;
 mod exec;
@@ -27,6 +28,7 @@ mod pty;
 mod secret;
 mod streams;
 mod timeparse;
+pub use auth::AuthArgs;
 pub use docker::{DockerArgs, DockerVerb};
 pub use env::EnvArgs;
 pub use exec::{ExecArgs, TargetArgs};
@@ -52,6 +54,8 @@ pub struct Session {
     wall: WallZone,
     /// `-v`: every renderer this session builds shows the verbose-only rows.
     verbose: bool,
+    /// The machine name `auth` pairs under; the composition root injects it once.
+    machine: String,
 }
 
 impl Session {
@@ -107,6 +111,7 @@ impl Session {
             host,
             wall,
             verbose: false,
+            machine: String::new(),
         }
     }
 
@@ -120,6 +125,13 @@ impl Session {
     #[must_use]
     pub(crate) fn with_verbose(mut self, verbose: bool) -> Self {
         self.verbose = verbose;
+        self
+    }
+
+    /// Carries the machine name the composition root read once into `auth`.
+    #[must_use]
+    pub fn with_machine(mut self, machine: String) -> Self {
+        self.machine = machine;
         self
     }
 
