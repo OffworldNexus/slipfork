@@ -170,7 +170,10 @@ fn rewrite(entry: &Entry, target: &str) -> String {
             let rest = path
                 .strip_prefix(entry.matcher.as_str())
                 .unwrap_or_default();
-            format!("{}{query}", join_destination(destination, rest))
+            format!(
+                "{}{query}",
+                join_destination(destination, &segment_remainder(rest))
+            )
         }
         RouteKind::Exact(destination) => format!("{destination}{query}"),
     }
@@ -207,7 +210,8 @@ fn trim_destination(destination: &str) -> &str {
     }
 }
 
-/// `true` when `prefix` covers `path` on a URL path-segment boundary.
+/// `true` when `prefix` covers `path` on a URL path-segment boundary. A prefix that ends in `/`
+/// (`/old/`) already is that boundary, so the request remainder may start with any segment.
 fn prefix_matches(prefix: &str, path: &str) -> bool {
     if prefix.is_empty() || prefix == "/" {
         return true;
@@ -215,7 +219,18 @@ fn prefix_matches(prefix: &str, path: &str) -> bool {
     let Some(rest) = path.strip_prefix(prefix) else {
         return false;
     };
-    rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')
+    prefix.ends_with('/') || rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')
+}
+
+/// A non-empty remainder after a matched prefix starts with `/`, even when the matcher (`/`, or
+/// `/old/`) already consumed that slash. An empty remainder stays empty, so the destination alone
+/// is forwarded.
+fn segment_remainder(rest: &str) -> String {
+    if rest.is_empty() || rest.starts_with('/') {
+        rest.to_owned()
+    } else {
+        format!("/{rest}")
+    }
 }
 
 /// Reject targets that are not safe origin-form paths.

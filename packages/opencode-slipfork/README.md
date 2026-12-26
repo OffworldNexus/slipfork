@@ -4,18 +4,43 @@ Parallel agents on one checkout collide on files, ports, and databases. This Ope
 
 ## Install
 
+Clone Slipfork, install the plugin's dependencies with `bun`, then point OpenCode at the checkout.
+
 ```console
-$ bun add -d @slipfork/opencode
+$ git clone https://github.com/OffworldNexus/slipfork
+$ cd slipfork/packages/opencode-slipfork && bun install
 ```
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
-  "plugin": ["@slipfork/opencode"]
+  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
 }
 ```
 
-The plugin drives the `slipfork` binary already on your `PATH`; set `binary` in the plugin options when it lives elsewhere. Boot the parent world once per project with `slipfork up`.
+Use the absolute path of your clone. The checkout must stay where it is, because the config points at it; `git pull` and `bun install` in that folder update the plugin.
+
+If `slipfork` is not on `PATH`, use the object form and set `binary` to its absolute path:
+
+```jsonc
+// .opencode/opencode.jsonc
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/slipfork/packages/opencode-slipfork",
+      "options": { "binary": "/absolute/path/to/slipfork" }
+    }
+  ]
+}
+```
+
+Check that OpenCode loads the plugin by running this in your project. It prints a `slipfork` row whose path is your checkout.
+
+```console
+$ opencode plugin list
+```
+
+Right after the server starts, `No plugins found` can appear while the plugin loads; run the command again. Boot the parent world once per project with `slipfork up`.
 
 ## What each session gets
 
@@ -37,4 +62,4 @@ Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so
 
 ## Remedies
 
-The plugin surfaces Slipfork's own `message` + `next:` remedy verbatim — a non-Btrfs project points at the mount fix, a dirty checkout points at `--force`. When a failure carries no decoded remedy, run `slipfork doctor`; when `slipfork` is not found, install it or set `binary` in `.opencode/opencode.jsonc`.
+The plugin surfaces Slipfork's own `message` + `next:` remedy verbatim — a non-Btrfs project points at the mount fix, a dirty checkout points at `--force`. When a failure carries no decoded remedy, run `slipfork doctor`; when `slipfork` is not found, install it or use the `binary` object form shown in [Install](#install).

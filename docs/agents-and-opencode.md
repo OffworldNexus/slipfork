@@ -3,16 +3,45 @@
 Parallel agents editing one checkout collide on files, ports and databases. This plugin gives every
 OpenCode session its own Btrfs fork — code, dependencies and live data — behind its own URL.
 
+## Install
+
+Clone Slipfork, install the plugin's dependencies with `bun`, then point OpenCode at the checkout.
+
 ```console
-$ bun add -d @slipfork/opencode
+$ git clone https://github.com/OffworldNexus/slipfork
+$ cd slipfork/packages/opencode-slipfork && bun install
 ```
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
-  "plugin": ["@slipfork/opencode"]
+  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
 }
 ```
+
+Use the absolute path of your clone. The checkout must stay where it is, because the config points at it; `git pull` and `bun install` in that folder update the plugin.
+
+If `slipfork` is not on `PATH`, use the object form and set `binary` to its absolute path:
+
+```jsonc
+// .opencode/opencode.jsonc
+{
+  "plugins": [
+    {
+      "package": "/absolute/path/to/slipfork/packages/opencode-slipfork",
+      "options": { "binary": "/absolute/path/to/slipfork" }
+    }
+  ]
+}
+```
+
+Check that OpenCode loads the plugin by running this in your project. It prints a `slipfork` row whose path is your checkout.
+
+```console
+$ opencode plugin list
+```
+
+Right after the server starts, `No plugins found` can appear while the plugin loads; run the command again.
 
 Boot the parent world once with `slipfork up`. The plugin drives the `slipfork` binary already on
 your `PATH`, so it adds no second CLI and no embedded world logic.
@@ -56,7 +85,7 @@ opens an existing `.forks/<name>` checkout never destroys it.
 | `SLIPFORK_URL` | `http://billing-api--acme-shop.localhost` | Open or curl the fork directly |
 
 The child process inherits only `PATH`, `SYSTEMROOT`, `HOME`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME`.
-When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolute path.
+When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolute path; [Install](#install) shows the object form.
 
 ## Fork, work, drop
 
