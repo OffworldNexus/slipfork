@@ -60,6 +60,53 @@ registered world or fork. For `restart` it can also be a service id.
 
 Without a target, `down` stops the project's world and `restart` restarts every service in it.
 
+### `up` or `restart`
+
+`up` compares the world with its plan, and acts on the first case that applies:
+
+- No live world, no pod directory, a supervisor process that is gone, or a control socket that does not
+  accept a connection: `up` boots the world.
+- A changed plan, `--no-cache`, a service without its pod bundle, or a `uv` environment missing on disk:
+  `up` reboots the world.
+- Otherwise the plan matches. `up` checks each service: when all are healthy it prints `up to date` and
+  leaves the pods running; when some are down, it restarts only those services and verifies them.
+
+The plan is made of:
+
+- the canonical `Forkfile` and the features that `-F` resolves to;
+- each image's `Dockerfile` and its resolved build `arg`s, a service port or domain included;
+- the files that a `COPY` or `ADD` in that image reads from its build context;
+- for each `uv` setup step, its lockfile and `pyproject.toml`.
+
+Editing a file that no `COPY` reads does not change the plan. In a checkout that is bind-mounted at
+`/project`, `up` therefore still reports `up to date` after an edit to `app.py`:
+
+```console
+$ sed -i 's/hello v1/hello v2/' app.py
+$ slipfork up
+• [1/1] world  acme-shop  up to date  <1ms
+✓ Ready -> http://acme-shop.localhost
+```
+
+When the plan changed, `up` reboots the world: every service restarts, including the ones you did not
+edit. Image layers stay cached and resource data is reused, so postgres keeps its databases.
+
+`restart` recycles the world's pods, or one service with `-s`, and prints no image or resource steps.
+Use it when a source edit in a mounted checkout needs a fresh process, because the service has no reload:
+
+```console
+$ slipfork restart
+✓ [1/1] restarting  acme-shop  restarted  215ms
+✓ [6/6] start     api      running  <1ms
+✓ start     cache    running  <1ms
+✓ start     pg       running  <1ms
+✓ [5/6] start     web      running  <1ms
+✓ Restarted acme-shop (4 pods)
+```
+
+A restarted service can take a moment to answer. The first request right after `restart` returns may get
+`Bad Gateway`, so retry before you conclude that the restart failed.
+
 ??? note "`up --no-cache` rebuilds every image for one run"
 
     It skips every sealed image and step lookup, re-executes every `Dockerfile` instruction and
@@ -268,6 +315,8 @@ slipfork logs --runs
 
 `logs -a` adds the postgres, valkey and s3 resource pods, and several targets merge in time order.
 Bare `logs -r` replays the latest failed run, and `--runs` lists the whole catalog.
+
+`--last <N>` shows only the last N rendered lines of the merged output. With `-f` it defaults to 20 when you do not pass it.
 
 `logs -f` follows through a reboot: an `up` that reboots the world prints one `── world <name> is rebooting; reattaching ──` line, then continues with the new boot's rows. `down` ends the follow with `── world <name> stopped ──` and exit `0`; a reboot that fails ends it with the world's `next:` step.
 
