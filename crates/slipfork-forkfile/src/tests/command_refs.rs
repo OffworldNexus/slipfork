@@ -1,7 +1,7 @@
 use super::*;
 
-/// `$web.url` at line 10, columns 15 to 23: four spaces of indent plus `run: curl `.
-const RUN_LINE: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.url/health\n  }\n}\n";
+/// `$web.private_url` at line 10, columns 15 to 31: four spaces of indent plus `run: curl `.
+const RUN_LINE: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.private_url/health\n  }\n}\n";
 
 /// `$cache.host` at line 6, columns 22 to 33.
 const BEFORE_START: &str = "# forkfile: 0.1\n\nvalkey cache\n\nimage backend . {\n  before-start: curl $cache.host\n  service web {\n    port 3000\n    route /\n  }\n}\n";
@@ -9,11 +9,11 @@ const BEFORE_START: &str = "# forkfile: 0.1\n\nvalkey cache\n\nimage backend . {
 /// `$backend.url` on an `image` id, which has no properties: line 7, columns 15 to 27.
 const IMAGE_READ: &str = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $backend.url\n  }\n}\n";
 
-/// A service that reuses its image slot: `$api.url` at line 9, columns 15 to 23.
-const SLOT_READ: &str = "# forkfile: 0.1\n\ndomain main\n\nimage api . {\n  service api {\n    port 8000\n    route /api\n    run: curl $api.url\n  }\n}\n";
+/// A service that reuses its image slot: `$api.private_url` at line 9, columns 15 to 31.
+const SLOT_READ: &str = "# forkfile: 0.1\n\ndomain main\n\nimage api . {\n  service api {\n    port 8000\n    route /api\n    run: curl $api.private_url\n  }\n}\n";
 
 /// One read inside an `on dev:` line (line 8) and one inside an inactive `on !dev` block (line 10).
-const ON_BRANCHES: &str = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run {\n      on dev: curl $web.url\n      on !dev {\n        node $web.url\n      }\n    }\n  }\n}\n";
+const ON_BRANCHES: &str = "# forkfile: 0.1\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run {\n      on dev: curl $web.private_url\n      on !dev {\n        node $web.private_url\n      }\n    }\n  }\n}\n";
 
 /// Shell text that names no declared symbol, plus a bare declared `$web`, `$port`, and `$port.url`.
 const SHELL_TEXT: &str = "# forkfile: 0.1\n\ndomain main\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: sh -c 'echo $HOME.bak $foo.bar $nope.url $web $port $port.url $env.KEY $1.x'\n  }\n}\n";
@@ -45,20 +45,20 @@ fn single_refusal(source: &str) -> Diagnostic {
 fn run_line_refuses_the_property_read_at_its_dollar_with_one_remedy() {
     let diag = single_refusal(RUN_LINE);
     assert_eq!((diag.span.start.line, diag.span.start.col), (10, 15));
-    assert_eq!((diag.span.end.line, diag.span.end.col), (10, 23));
+    assert_eq!((diag.span.end.line, diag.span.end.col), (10, 31));
     assert_eq!(
         diag.message,
-        "`$web.url` is shell text in a command: the shell expands `$web` to empty"
+        "`$web.private_url` is shell text in a command: the shell expands `$web` to empty"
     );
     assert_eq!(
         diag.next,
-        "put the value in an `env` entry, `env { WEB_URL = web.url }`, then write `$WEB_URL`"
+        "put the value in an `env` entry, `env { WEB_PRIVATE_URL = web.private_url }`, then write `$WEB_PRIVATE_URL`"
     );
     let caret = format!("{}^", " ".repeat(14));
     let rendered = refusals(RUN_LINE).render(RUN_LINE);
     assert!(
         rendered.starts_with(&format!(
-            "Forkfile:10:15\n    run: curl $web.url/health\n{caret}\n"
+            "Forkfile:10:15\n    run: curl $web.private_url/health\n{caret}\n"
         )),
         "{rendered}"
     );
@@ -98,10 +98,10 @@ fn an_image_id_is_refused_and_its_remedy_drops_the_property() {
 fn a_service_sharing_its_image_slot_gets_the_env_remedy() {
     let diag = single_refusal(SLOT_READ);
     assert_eq!((diag.span.start.line, diag.span.start.col), (9, 15));
-    assert_eq!((diag.span.end.line, diag.span.end.col), (9, 23));
+    assert_eq!((diag.span.end.line, diag.span.end.col), (9, 31));
     assert_eq!(
         diag.next,
-        "put the value in an `env` entry, `env { API_URL = api.url }`, then write `$API_URL`"
+        "put the value in an `env` entry, `env { API_PRIVATE_URL = api.private_url }`, then write `$API_PRIVATE_URL`"
     );
 }
 
@@ -139,12 +139,26 @@ fn property_read_takes_two_identifiers_joined_by_one_dot() {
     assert_eq!(crate::lexer::property_read("a"), None);
 }
 
+/// A retired `$web.url` in a `run:` command: the remedy names the new property, never the old one.
+const RETIRED_RUN: &str = "# forkfile: 0.1\n\ndomain main\nvalkey cache\n\nimage backend . {\n  service web {\n    port 3000\n    route /\n    run: curl $web.url/health\n  }\n}\n";
+
+#[test]
+fn a_retired_name_in_a_run_command_is_remedied_with_the_new_spelling() {
+    let diag = single_refusal(RETIRED_RUN);
+    assert_eq!(
+        diag.next,
+        "put the value in an `env` entry, `env { WEB_PRIVATE_URL = web.private_url }`, then write `$WEB_PRIVATE_URL`"
+    );
+    assert!(!diag.next.contains("web.url }"), "{}", diag.next);
+    assert!(!diag.next.contains("WEB_URL"), "{}", diag.next);
+}
+
 #[test]
 fn property_read_text_round_trips_through_fmt_and_lowering() {
     let doc = parse(RUN_LINE).expect("parses");
     let formatted = format(&doc);
     assert!(
-        formatted.contains("run: curl $web.url/health\n"),
+        formatted.contains("run: curl $web.private_url/health\n"),
         "{formatted}"
     );
     assert_eq!(doc, parse(&formatted).expect("formatted output reparses"));

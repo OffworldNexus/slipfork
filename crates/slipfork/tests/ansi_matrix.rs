@@ -80,6 +80,17 @@ fn assert_plain(output: &Output, args: &[&str]) {
     }
 }
 
+/// Hidden verbs: absent from `VERBS` and `--help`, yet still run through every per-verb check.
+const HIDDEN_VERBS: &[(&str, &[&str])] = &[("auth", &["--ospp-endpoint", "--json"])];
+
+/// Every verb the per-verb checks cover: the shipped table, then the hidden verbs.
+fn checked_verbs() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    VERBS
+        .iter()
+        .map(|verb| (verb.name, verb.flags))
+        .chain(HIDDEN_VERBS.iter().copied())
+}
+
 /// A `--json` invocation that reaches the handler and yields exactly one JSON object.
 fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
     Some(match verb {
@@ -157,15 +168,14 @@ fn verb_table_matches_the_real_help_surface() {
         listed, table,
         "`slipfork::surface::VERBS` drifted from `slipfork --help`; a new verb must join the matrix"
     );
-    for verb in VERBS {
-        let help = run(root, &[verb.name, "--help"]);
-        assert!(help.status.success(), "`{} --help` must succeed", verb.name);
+    for (name, flags) in checked_verbs() {
+        let help = run(root, &[name, "--help"]);
+        assert!(help.status.success(), "`{name} --help` must succeed");
         let text = String::from_utf8(help.stdout).expect("help is UTF-8");
-        for flag in verb.flags {
+        for flag in flags {
             assert!(
                 text.contains(*flag),
-                "`{} --help` is missing {flag}: {text}",
-                verb.name
+                "`{name} --help` is missing {flag}: {text}"
             );
         }
     }
@@ -175,16 +185,16 @@ fn verb_table_matches_the_real_help_surface() {
 fn every_shipped_verb_is_plain_and_json_is_parseable() {
     let lab = Lab::new();
     let root = &*lab.root;
-    for verb in VERBS {
-        let help = [verb.name, "--help"];
+    for (name, flags) in checked_verbs() {
+        let help = [name, "--help"];
         assert_plain(&run(root, &help), &help);
         assert_plain(
             &command_pipe(root).args(help).output_explained(BINARY_HINT),
             &help,
         );
 
-        let mut bare = vec![verb.name];
-        if verb.name == "drop" {
+        let mut bare = vec![name];
+        if name == "drop" {
             bare.push("feat-auth");
         }
         assert_plain(&run(root, &bare), &bare);
@@ -193,9 +203,8 @@ fn every_shipped_verb_is_plain_and_json_is_parseable() {
             &bare,
         );
 
-        if verb.flags.contains(&"--json") {
-            let probe = json_probe(verb.name)
-                .unwrap_or_else(|| panic!("`{}` needs a JSON probe", verb.name));
+        if flags.contains(&"--json") {
+            let probe = json_probe(name).unwrap_or_else(|| panic!("`{name}` needs a JSON probe"));
             let output = run(root, &probe);
             assert_plain(&output, &probe);
             let text = String::from_utf8(output.stdout).expect("stdout is UTF-8");

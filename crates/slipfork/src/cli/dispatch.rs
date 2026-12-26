@@ -44,6 +44,22 @@ pub fn run(argv: Vec<OsString>, session: Session) -> ExitCode {
     dispatch(cli, session)
 }
 
+/// The tree the completion scripts are generated from: the visible verbs with the global flags.
+///
+/// clap_complete 4.6 ignores `hide` on subcommands, so hidden verbs are dropped here instead.
+fn completion_command() -> clap::Command {
+    let full = Cli::command();
+    clap::Command::new("slipfork")
+        .version(env!("CARGO_PKG_VERSION"))
+        .disable_help_subcommand(true)
+        .args(full.get_arguments().cloned())
+        .subcommands(
+            full.get_subcommands()
+                .filter(|verb| !verb.is_hide_set())
+                .cloned(),
+        )
+}
+
 fn choice(color: bool) -> ColorChoice {
     if color {
         ColorChoice::Always
@@ -207,7 +223,7 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             path: path.unwrap_or_else(|| PathBuf::from("snow.yml")),
         }),
         Command::Completions { shell } => {
-            let mut command = Cli::command();
+            let mut command = completion_command();
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut command, "slipfork", &mut script);
             // `slipfork completions bash | head` closes the pipe early; that is normal shell
