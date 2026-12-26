@@ -220,16 +220,21 @@ One home per artifact: build/check helpers live in `scripts/` (`build-bundle`, `
 
 Parallel agents editing one checkout collide on files, ports, and databases. `@slipfork/opencode` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
+Install from a Slipfork checkout; the package is not on npm. Clone the repository, run `bun install` in the plugin folder, then point the project's config at that absolute path (the checkout must stay put; `git pull` and `bun install` update it).
+
 ```console
-$ bun add -d @slipfork/opencode
+$ git clone https://github.com/OffworldNexus/slipfork
+$ cd slipfork/packages/opencode-slipfork && bun install
 ```
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
-  "plugin": ["@slipfork/opencode"]
+  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
 }
 ```
+
+`opencode plugin list` in the project prints `slipfork  local  <checkout path>` once the plugin loads.
 
 The plugin shells out to the `slipfork` binary already on your `PATH` (or the `binary` option), so it adds no second CLI and no embedded world logic. Boot the parent world once with `slipfork up`; every fork then appears under it in `slipfork status`.
 
@@ -249,4 +254,4 @@ Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so
 !!! warning "Sessions are ephemeral"
     A fork is snapshotted at create time. Commit work you need to keep before ending the session; the plugin drops only the forks it created and never touches an existing `.forks/<name>` checkout.
 
-When the CLI refuses — a non-Btrfs project, a dirty checkout — the plugin surfaces the CLI's own `message` + `next:` remedy verbatim. Run `slipfork doctor` when no decoded remedy arrives, and set `binary` in the plugin options when `slipfork` is not on `PATH`.
+When the CLI refuses — a non-Btrfs project, a dirty checkout — the plugin surfaces the CLI's own `message` + `next:` remedy verbatim. Run `slipfork doctor` when no decoded remedy arrives, and, when `slipfork` is not on `PATH`, set `binary` in the object form of the plugin entry: `{ "package": "<checkout>/packages/opencode-slipfork", "options": { "binary": "<absolute path to slipfork>" } }`.
