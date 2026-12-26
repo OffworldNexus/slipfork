@@ -294,7 +294,7 @@ $ slipfork gc
 **Image nodes.** `gc` then clears every `<store>/snapshots/` node no running world uses, with zero grace instead of the `24h` window of §6.3.
 
 !!! info "A stopped world with a checkout restarts cold"
-    `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
+    `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world; while a boot is in flight or a reconcile holds the cache lock, it skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
 
 **Rows.** A real run streams each phase as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. Each phase row is the shared boot row: its state is `done` and its detail counts what it did (`2 deleted`, `10 cleared`).
 
@@ -308,7 +308,7 @@ A real run then prints the `kept` lines and its verdict; the per-world and per-n
 - **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`; any `kept` lines still print above it.
 - **`--json`:** pure JSON, no ANSI, `{"cold":[{"world","kind":"root"|"fork","checkout"}],"dry_run":bool,"elapsed_ms":N,"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable","detail"?,"next"?}],"nodes":[{"key","kind"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}]}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
 - **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
-- **Remedies:** each kept `store-unusable` world prints one cause line and one `next:` naming its store and the retry `slipfork gc`, under its `kept` row; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
+- **Remedies:** each kept `store-unusable` world prints one cause line and one `next:` naming its store and the retry `slipfork gc`, under its `kept` row; a skipped sweep (a held lock or a boot in flight) prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
 
 ## 6. Unified real-PTY `shell`, `logs`, `doctor` and the daily verbs
 
@@ -522,7 +522,7 @@ Unit tests pin `WallZone::from_time_zone`, `named`, and `fixed` against fixed ep
 | :--- | :--- | :--- |
 | Live `up`/`restart`/`fork`/`down`/`drop` boot narrative | `boot/` `BootTui` (the one append-only narrative) over `Pane` (sole owner of the `\r\x1b[2K` status line) + `BootProgress`, `StepSettlement`, `FailureFacts`, `ConnectNotice::Ephemeral { color }` | `boot/failure.rs`, `BootTui` `Palette`/`println!`, `Node { success, state }`, `ImageEnd`, `ImageTally` `self.total` bug, `world::fail` |
 | `docker build`/`pull`, `logs`, `logs -r`, `--runs` | `ReportRenderer` inner-step + `Stream` rows, `StreamRenderer`, 12-char digest `Table`/`Column`/`ColumnWidths` | `commands/docker/printer.rs` (`EventPrinter`), `commands/streams/render.rs`, SGR-`2` `paint` in `runs.rs`, raw `eprintln!` in `exec.rs` |
-| `status`/`ps` trees, `doctor`, `env`/`secret`/`features`/`open`/`fmt`/`migrate`, `main`/usage errors | `Report`, `Section`, `Entry`, `Row`, `Outcome`, `Done`, `Counter`, `Verdict`; public re-exports `Palette`, `Table`, `Failure` from `ui/report/mod.rs`; only the `paint`, `table`, `failure` helpers are `pub(super)` | `commands/auth.rs` (dormant), `ui/failure.rs` (`split_remedy`, `failure_block`), hand-rolled clock types, `status::rows::State`, `Session::{fail,report,report_details}` |
+| `status`/`ps` trees, `doctor`, `env`/`secret`/`features`/`open`/`fmt`/`migrate`, `main`/usage errors | `Report`, `Section`, `Entry`, `Row`, `Outcome`, `Done`, `Counter`, `Verdict`; public re-exports `Palette`, `Table`, `Failure` from `ui/report/mod.rs`; only the `paint`, `table`, `failure` helpers are `pub(super)` | dormant `Auth` wiring (commented in `cli/dispatch.rs` and `cli/verbs.rs`; no `commands/auth.rs`), `ui/failure.rs` (`split_remedy`, `failure_block`), hand-rolled clock types, `status::rows::State`, `Session::{fail,report,report_details}` |
 | Wall clock | `WallZone` (`from_time_zone`/`named`/`fixed`) injected into `ReportRenderer` | `unsafe` `tzset`/`localtime_r` |
 
 **Grep gate (`tools/guard.py`):** zero `println!`, `eprintln!`, `print!`, or `eprint!` under `crates/slipfork/src/**`, with exactly four allowlisted sinks — `ui/report/render.rs`, `ui/report/exit.rs`, `daemon/**`, and `world/supervise.rs` — so no CLI module prints raw and every byte flows through the typed `Report` layer.
@@ -536,7 +536,7 @@ error: the host ran out of process slots: /user.slice/user-1000.slice/user@1000.
 next: slipfork doctor
 ```
 
-Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks, `initdb`) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and image-build `crun` steps.
+Every spawn site routes its OS error through `ProcessSlots` (`03-under-the-hood.md` §5), and its numbers are read at failure time through `HostEnv`. The covered sites are daemon auto-spawn, the `__supervise` spawn behind `up`, world boot (`unshare`, `slirp4netns`), pod launches and `run-once` pods (setup, hooks) through the world control socket (`crun`), `exec` and PTY `shell`, one-off `exec` pods, and the daemon's one-shot `crun` containers (image-build steps, the `initdb` seed of `03` §6.2).
 
 With an unlimited or unreadable cgroup the line reads `error: the host ran out of process slots: the per-user process limit was reached`, with the same `next:`. The cgroup and its numbers are shown only when that cgroup is at least 95% of its finite `pids.max` (the doctor's fail level); a cgroup below that reads the generic line, because another limit such as `RLIMIT_NPROC` refused the spawn. On every covered path, world boot included, the raw `os error` text moves to the `-v` `runtime:` row (§9.2). The plain line never shows it.
 

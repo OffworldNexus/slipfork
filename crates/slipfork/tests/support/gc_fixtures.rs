@@ -9,6 +9,22 @@ use crate::daemon_reap;
 use crate::dead_root::runtime_of;
 const FORKFILE: &str = "# forkfile: 0.1\nimage app . {\n  dockerfile Dockerfile\n  service web {\n    run: sh -c 'exec sleep 600'\n  }\n}\n";
 
+/// Holds the checkout's next boot in a new `before-start` hook, so the hook's stamp is stale and it
+/// runs. The hook marks `.git/slipfork-started` and waits until the journey removes the hold file
+/// `.git/slipfork-hold`: the boot is then held after its images are sealed and before its lease is
+/// written. `.git` is never part of a build context.
+pub fn hold_next_boot(dir: &Path) {
+    const HOOK: &str = "    before-start: sh -c 'if [ -e /project/.git/slipfork-hold ]; then touch /project/.git/slipfork-started; while [ -e /project/.git/slipfork-hold ]; do sleep 0.1; done; fi'\n";
+    let path = dir.join("Forkfile");
+    let forkfile = fs::read_to_string(&path).expect("read the Forkfile");
+    let held = forkfile.replacen("    run: ", &format!("{HOOK}    run: "), 1);
+    assert_ne!(
+        held, forkfile,
+        "the Forkfile has a service `run:` to hold before"
+    );
+    fs::write(&path, held).expect("write the held Forkfile");
+}
+
 /// The Btrfs scratch base: `SLIPFORK_TEST_ROOT`, else `/var/tmp`. Read here, once per test file.
 pub fn scratch_base() -> PathBuf {
     std::env::var_os("SLIPFORK_TEST_ROOT").map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from)

@@ -241,6 +241,7 @@ impl super::Daemon {
             super::lifecycle::core::RestartAction::Restarted(value) => Ok(Some(value)),
             super::lifecycle::core::RestartAction::Reconcile => {
                 let (project, world, no_cache) = self.up_target(params)?;
+                let _boot = self.core()?.boot_marker();
                 let planned = self.preplan(&project, &world, no_cache, emit)?;
                 let plan = self
                     .core()?
