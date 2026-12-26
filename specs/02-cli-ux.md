@@ -294,7 +294,7 @@ $ slipfork gc
 **Image nodes.** `gc` then clears every `<store>/snapshots/` node no running world uses, with zero grace instead of the `24h` window of §6.3.
 
 !!! info "A stopped world with a checkout restarts cold"
-    `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world and of a boot that is in flight; when a reconcile holds the cache lock, `gc` skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
+    `down` has already unlinked its lease, so the sweep cannot tie a node to a stopped world: whenever the sweep clears a node, every stopped world that keeps its checkout is listed under `cold`, and its next `up` rebuilds what it needs. `gc` keeps the nodes of every running world; while a boot is in flight or a reconcile holds the cache lock, it skips the node sweep, names the cause in `nodes_skipped_reason`, and still deletes the worlds.
 
 **Rows.** A real run streams each phase as `[step/total]` (`worlds`, then `nodes`), with a live spinner and elapsed time on a colour TTY, and a `plan` frame announces both before the first `started`. Each phase row is the shared boot row: its state is `done` and its detail counts what it did (`2 deleted`, `10 cleared`).
 
@@ -308,7 +308,7 @@ A real run then prints the `kept` lines and its verdict; the per-world and per-n
 - **Nothing to do:** `✓ Nothing to collect` and exit `0`, with no `next:`; any `kept` lines still print above it.
 - **`--json`:** pure JSON, no ANSI, `{"cold":[{"world","kind":"root"|"fork","checkout"}],"dry_run":bool,"elapsed_ms":N,"kept":[{"world","reason":"running"|"fork-active"|"fork-checkout"|"fork-outside-root"|"store-unusable","detail"?,"next"?}],"nodes":[{"key","kind"}],"nodes_skipped":bool,"nodes_skipped_reason":string|null,"worlds":[{"world","kind":"root"|"fork","checkout","forks":N}]}`; with `--dry-run` the `worlds` and `nodes` arrays are the ones that would go, and failures stay `{"error":{code,message,next}}`.
 - **Exit codes:** `0` for success and for a run that kept worlds; `1` when a deletion fails midway (`next:` names the world and `slipfork gc` as the retry, and every row whose data was not destroyed is kept); `2` for a bad flag.
-- **Remedies:** each kept `store-unusable` world prints one cause line and one `next:` naming its store and the retry `slipfork gc`, under its `kept` row; a lock-skipped sweep prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
+- **Remedies:** each kept `store-unusable` world prints one cause line and one `next:` naming its store and the retry `slipfork gc`, under its `kept` row; a skipped sweep (a held lock or a boot in flight) prints `next: slipfork gc` once the boot ends, and an unreadable lease (which fails closed and names its file) prints `next:` to repair or delete that file, then run `slipfork gc`.
 
 ## 6. Unified real-PTY `shell`, `logs`, `doctor` and the daily verbs
 

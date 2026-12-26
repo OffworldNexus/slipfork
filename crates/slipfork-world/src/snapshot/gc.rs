@@ -20,6 +20,10 @@ pub const GC_GRACE_MS: u64 = 24 * 60 * 60 * 1000;
 /// The one reason a sweep gives when a reconcile holds the snapshots lock.
 pub const LOCKED_REASON: &str = "a reconcile holds the snapshots lock";
 
+/// The one reason the node sweep gives while a boot is in flight: its sealed images are unleased
+/// until its lease is written at `ready`.
+pub const BOOT_IN_FLIGHT_REASON: &str = "a boot is in flight";
+
 /// Which worlds' leases protect the nodes they lease.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LeaseScope {

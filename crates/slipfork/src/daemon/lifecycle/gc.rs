@@ -13,7 +13,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use slipfork_vcs::Dirty;
 use slipfork_world::snapshot::{
-    GcOutcome, GcPlanOutcome, LOCKED_REASON, LeaseScope, PrunedNode, SnapshotStore,
+    BOOT_IN_FLIGHT_REASON, GcOutcome, GcPlanOutcome, LOCKED_REASON, LeaseScope, PrunedNode,
+    SnapshotStore,
 };
 use slipfork_world::{
     BtrfsEngine, Dirtiness, ForkName, LedgerRows, StoreLayout, WorldName, WorldRow, WorldState,
@@ -410,6 +411,14 @@ impl Core {
         serving: &BTreeSet<i64>,
         dry_run: bool,
     ) -> Result<NodeSweep, Failure> {
+        // A boot seals its images before it writes the lease that names them, so until `ready` a
+        // sealed node is unleased: no store may be swept while any boot is in flight.
+        if self.boot_in_flight() {
+            return Ok(NodeSweep {
+                nodes: Vec::new(),
+                skipped_reason: Some(BOOT_IN_FLIGHT_REASON.to_owned()),
+            });
+        }
         let now = u64::try_from(crate::daemon::now_ms()).unwrap_or(0);
         let stores: BTreeSet<PathBuf> = rows
             .worlds
