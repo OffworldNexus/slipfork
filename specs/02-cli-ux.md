@@ -47,7 +47,7 @@ Resolution is deterministic and happens before any daemon mutation.
 
 ### Project root
 
-Every project verb (`up`, `down`, `restart`, `ps`, `exec`, `shell`, `logs`, `env`, `open`, `secret`, `features`, `fork`, and `docker`) acts on one project root, found the way git finds `.git`: the nearest folder at or above the working directory that holds a `Forkfile` or an existing `.slipfork` record.
+Every project verb (`up`, `down`, `restart`, `ps`, `exec`, `shell`, `logs`, `env`, `open`, `secret`, `features`, `fork`, `owners`, and `docker`) acts on one project root, found the way git finds `.git`: the nearest folder at or above the working directory that holds a `Forkfile` or an existing `.slipfork` record.
 
 The working directory wins when it holds one, and a `<project>/.forks/<name>` checkout is its own project, so `slipfork up` inside a fork boots that fork. Every project verb resolves this root once, so no two verbs can disagree about which project a subfolder belongs to.
 
@@ -237,6 +237,96 @@ A failed `fork` rolls back atomically: it stops its supervisor and pods and drop
 
 `drop` is a single-node splice: in `salut ← bonjour ← test1`, dropping `bonjour` re-parents `salut` onto `test1` in the same transaction, so the next `ps` reads `salut ← test1`, `merci ← salut ← test1` keeps serving `200 OK`, and only `bonjour`'s subvolumes are destroyed.
 
+### Files with an owner: `fork --as`
+
+A fork can change any file that has no owner in `CODEOWNERS`. A file with an owner is read-only in the fork, unless you give the fork that owner's identity when you create it.
+
+```text
+# .github/CODEOWNERS
+/.github/     @xowap
+/.opencode/   @xowap
+/Forkfile     @xowap @acme/platform
+```
+
+```console
+$ slipfork fork add-search
+• owners  14 paths are read-only in this fork (.github/CODEOWNERS)
+✓ add-search (4.9s) -> http://add-search--demo.localhost
+
+$ slipfork fork update-agents --as @xowap,@acme/platform
+• owners  this fork may change what @xowap, @acme/platform own (.github/CODEOWNERS)
+✓ update-agents (4.8s) -> http://update-agents--demo.localhost
+```
+
+`--as` takes a comma-separated list and can be repeated: `--as @xowap --as @acme/platform` is the same list. Write each identity as `CODEOWNERS` writes it, a user, a team or an email; case does not matter.
+
+- **Any one owner is enough.** `Forkfile` above is writable with `@xowap` or with `@acme/platform`.
+- **A team is its own label.** `@xowap` does not include `@acme/platform`. Slipfork never asks GitHub who is in a team.
+- **An identity is a permission you give, not proof of who is acting.** Anyone who can run `slipfork fork` on the host can give one.
+- **It never changes and never spreads.** The rules and the identities are fixed when the fork is created, and a fork of a fork starts with none of its parent's identities.
+- **The main world is not affected.** Rules apply to forks only.
+
+`CODEOWNERS` is read as GitHub reads it: `.github/`, then the root, then `docs/`, first file found; the last matching line wins, and a line with no owner makes its path free. A line GitHub would skip as invalid is skipped here too, with a warning that names its line number.
+
+Two things are locked without being listed. No identity unlocks `.git` from inside a world. The `CODEOWNERS` file is locked unless the fork holds the identity that owns it; when no line gives it an owner, it is locked in every fork.
+
+| `fork` notices | Line |
+| :--- | :--- |
+| `*` has an owner the fork does not hold | `⚠ owners  the whole project is read-only in this fork: * belongs to @acme/team (.github/CODEOWNERS:1)` |
+| An identity owns nothing | `⚠ owners  --as @xowpa owns nothing in .github/CODEOWNERS` |
+| Owned files that do not exist yet (a missing folder is locked, `03` §7.7) | `• owners  3 owned files do not exist yet: checked by slipfork owners, not locked` |
+| Too many single files (`03` §7.7) | `⚠ owners  *.ts matches 4312 files, too many to lock: checked by slipfork owners` |
+| Hooks inside the checkout | `• owners  git hooks in .husky/_ are off in this fork` |
+
+!!! warning "`* @team` locks everything"
+    Many dev servers write a cache at the project root, so they will not start in such a fork. Leave the folders that forks work in without an owner, on a later line, and prefer folders to single files:
+
+    ```text
+    *          @acme/team   # everything is owned: read-only in a fork
+    /src/                   # no owner on a later line: forks may change it
+    /tests/
+    ```
+
+`status` and `ps` show the list in grey (`meta`) after the lineage, `● update-agents  ~/demo/.forks/update-agents  ← demo  as @xowap, @acme/platform`, and nothing when it is empty. `--json` always carries `"identities": []` on a fork.
+
+#### `slipfork owners`: may this fork change it?
+
+`slipfork owners [PATH]...` answers from the fork's fixed rules, and is the one place that decides. With no `PATH` it checks everything the fork changed: uncommitted files, new files, and the commits only this fork holds.
+
+```console
+$ slipfork owners Forkfile src/app.py
+✗ Forkfile    owned by @xowap or @acme/platform  refused
+✓ src/app.py  no owner
+error: this fork may not change Forkfile: it is owned by @xowap or @acme/platform
+  next: stop here; only the person who made this fork can allow it, by running `slipfork fork <new-name> --as @xowap` themselves
+```
+
+It exits `1` when a path is refused and `0` otherwise. A refusal names every owner that would unlock the file; when several paths are refused, the error line reads `this fork may not change 2 paths` and the `✗` rows name them. Outside a fork every path is allowed. A `PATH` is resolved through symlinks first, and one that ends outside the checkout is refused.
+
+`--json` prints `{"fork","identities":[…],"paths":[{"path","owners":[…],"writable":bool}]}`, and a refusal is the usual `{"error":{"code":"owned-path","message","next"}}`.
+
+The OpenCode plugin asks `slipfork owners <path>` before each file edit, and `slipfork owners` before each commit and push, and shows the refusal as it is. It never reads `CODEOWNERS`, and it has no way to pass `--as`.
+
+#### When a setup step hits a locked file
+
+Tools report a locked file in their own words, `Read-only file system` or `resource busy`. When a failed setup, hook or `exec` prints either one in a fork that has locked paths, the failure says why:
+
+```text
+✗ [2/4] setup  web  failed
+  ┃ EBUSY: resource busy or locked, rename '/project/pnpm-lock.yaml.2423' -> '/project/pnpm-lock.yaml'
+✗ setup web failed (exit 240)
+  pnpm-lock.yaml belongs to @acme/platform, and this fork does not have that identity
+  next: stop here; only the person who made this fork can allow it, by running `slipfork fork <new-name> --as @acme/platform` themselves
+```
+
+| Setup step, with its lockfile locked | Result |
+| :--- | :--- |
+| `uv sync`, `npm ci`, `pnpm install --frozen-lockfile` with a current lockfile | Works |
+| `uv add`, `uv lock`, `pnpm add` | Fails with the message above |
+| `npm install`, even with nothing to change | Fails: npm always rewrites `package-lock.json`; use `npm ci` |
+| `husky` in a `prepare` script | Prints `could not lock config file .git/config` and exits `0`, so the install goes on |
+| `git commit` inside a world | Fails: `.git` is read-only there; commit on the host |
+
 ### `gc`: sweep gone-checkout worlds and the unused image cache
 
 `slipfork gc [--dry-run]` is `drop` in bulk plus a cache sweep, so one command clears what a deleted checkout left behind (the `! checkout missing` rows of §3).
@@ -402,6 +492,8 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | :--- | :--- |
 | `slipfork up [TARGET] [--no-cache]` | Boot the project, `<project>/.forks/<name>`, or a registered world/fork; preflight `Forkfile` first; `--no-cache` rebuilds every image step |
 | `slipfork down [TARGET]` | Stop the project's world or the named world/fork; remove run subvolumes, keep data and logs. A root whose checkout and store are gone is removed; one whose checkout is gone but whose store is alive is stopped and kept (`drop` or `gc` deletes it) |
+| `slipfork fork [name] [--as <IDENTITY>[,…]]...` | Snapshot and boot a fork; `--as` lets it change the files those `CODEOWNERS` owners own (§5) |
+| `slipfork owners [PATH]...` | Say whether this fork may change each path, or everything it changed; exit `1` when one is refused (§5) |
 | `slipfork drop <root>` | Delete a root whose checkout is gone, with its forks, Btrfs data and rows; refused while it runs or a fork is active. A root with a checkout is refused |
 | `slipfork gc [--dry-run]` | Delete each stopped gone-checkout world that `drop` would delete, keeping the rest with a reason, then clear image nodes no running world uses (§5); `--dry-run` lists both and changes nothing |
 | `slipfork restart [TARGET] [-s SERVICE]` | Restart one service, a world/fork, or every service of the project's world through the append-only status line |
@@ -443,7 +535,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 - **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, `drop`, and `gc` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
-- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms}`; `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]` (the `Process limits` entry adds `warn` and `limits`, §6); `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3); failures → `{"error":{code,message,next}}`.
+- **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms, identities}`; `owners` → `{fork, identities, paths:[{path, owners, writable}]}` (§5); `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]` (the `Process limits` entry adds `warn` and `limits`, §6); `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3) and whose forks carry `identities` (§5); failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).
 
 ## 8. Docker-compatible registry verbs
