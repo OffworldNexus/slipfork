@@ -273,6 +273,7 @@ Never edit `/etc/hosts` for `.localhost`; the router resolves it and forwards to
 | `this CLI's own binary … could not be stat'ed` | Reinstall slipfork, then boot again |
 | `several routes match` | Open the one route you want by name (block below) |
 | `slipfork drop` refuses a dirty fork | Discard the checkout with `-f` (block below) |
+| `slipfork drop` refuses a fork with commits that exist only in it | Run the printed `next:` git command, then `slipfork drop` again (block below) |
 | `checkout missing` on a root or fork world | Restore the checkout to keep its data, delete the world (the drop block above), or run `slipfork gc` to delete the gone-checkout worlds it can; `slipfork gc --dry-run` previews it and lists what it keeps |
 | `slipfork open` prints a URL but no browser | Open that URL on a machine with a browser |
 | `cannot open <url>` | Install `xdg-open`, or open the URL manually |
@@ -320,6 +321,12 @@ slipfork open <service>
 
 ```bash
 slipfork drop <name> -f        # same as --force
+```
+
+**Commits only in the fork.** `drop` names each branch (or detached `HEAD`) that holds commits no other ref keeps, and prints one `next:` git command. Run that command, which stores each holder in the project under a new name (`slipfork/<fork>/<branch>`, `slipfork/<fork>/detached`, `slipfork/<fork>/stash-<n>`, or a tag under `refs/tags/slipfork/<fork>/`) and never moves an existing ref, then run `slipfork drop <name>` again. Pushed commits and the project's own refs, stash entries and tags count as kept.
+
+```bash
+slipfork drop <name> -f        # discards those commits too
 ```
 
 !!! note "Dropping a world whose checkout is gone"

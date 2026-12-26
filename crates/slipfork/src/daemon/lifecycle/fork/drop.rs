@@ -27,6 +27,32 @@ fn family_root_path(checkout: &Path) -> PathBuf {
 }
 
 impl Core {
+    /// Refuses the commits only `fork` holds, unless the caller passed `-f`. A failed check is a
+    /// refusal too: the commits cannot be proven kept.
+    fn refuse_fork_only(
+        &self,
+        fork: &ForkName,
+        checkout: &Path,
+        root_checkout: &Path,
+    ) -> Result<(), Failure> {
+        match self
+            .vcs
+            .fork_only_commits(checkout, root_checkout, fork.as_str())
+        {
+            Ok(only) if only.is_empty() => Ok(()),
+            Ok(only) => Err(Refusal::OnlyCommits {
+                fork: fork.as_str().to_owned(),
+                only,
+            }
+            .failure()),
+            Err(error) => Err(Refusal::CommitsUnverified {
+                fork: fork.as_str().to_owned(),
+                error,
+            }
+            .failure()),
+        }
+    }
+
     /// Whether the fork's family root row exists while its checkout is gone: then no project
     /// owns the fork any more, and the ledger row is the only way to name it.
     fn owner_root_gone(&self, resolved: &Resolved) -> bool {
@@ -255,6 +281,11 @@ impl Core {
                 format!("fork `{}` has uncommitted changes", fork.as_str()),
             ));
         }
+        // Commits only the fork holds are deleted with its checkout: refuse them before anything
+        // stops, unless `-f` accepted the loss. A fork whose checkout is gone has nothing to ask.
+        if !force && has_checkout {
+            self.refuse_fork_only(&fork, &checkout, &root_checkout)?;
+        }
         // One two-row plan before the first `started`: `stop` owns row 1, `delete` row 2, so every
         // frame echoes `[i/2]` and the fork name is the target on both phases.
         let plan = plan::drop_plan(fork.as_str());
@@ -271,6 +302,11 @@ impl Core {
             "pods stopped",
             elapsed_ms(stop_started),
         ));
+        // The fork's shell may commit while its pods drain, so the guard runs again before anything is
+        // deleted. A refusal here leaves the fork stopped and intact; a later `drop` checks afresh.
+        if !force && has_checkout {
+            self.refuse_fork_only(&fork, &checkout, &root_checkout)?;
+        }
         emit(plan.delete.started(format!("deleting {}", fork.as_str())));
         let delete_started = Instant::now();
         self.destroy_fork(ForkDoomed {

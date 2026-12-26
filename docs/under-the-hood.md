@@ -76,7 +76,7 @@ On the 4-vCPU reference VM, the snapshot step typically takes a few hundred mill
 
 A real 8-component `uvicorn --reload` + `vite dev` stack reaches all components ready and `200 OK` at a `~6-7s` median on the 4-vCPU dev VM (ceiling `< 15.0s`), because the app's own start-up (uvicorn bind, vite first-request transforms) dominates that time.
 
-`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout unless you pass `-f`, then deletes both snapshots.
+`slipfork drop billing-api` stops the fork world first, refuses a dirty checkout or a fork whose commits no other ref keeps unless you pass `-f`, then deletes both snapshots. "Keeps" means a branch, tag, stash entry or `HEAD` of the parent, or a remote-tracking ref of the fork, reaches the commit. The fork's own branches, tags, stash entries and detached `HEAD` are checked the same way.
 
 ## Native image engine
 
