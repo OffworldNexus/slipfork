@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use gc::{
-    GC_GRACE_MS, GcOutcome, GcPlan, GcPlanOutcome, GcReport, LOCKED_REASON, LeaseScope, PrunedNode,
-    SweepDecision, gc_mark_set, plan_sweep,
+    BOOT_IN_FLIGHT_REASON, GC_GRACE_MS, GcOutcome, GcPlan, GcPlanOutcome, GcReport, LOCKED_REASON,
+    LeaseScope, PrunedNode, SweepDecision, gc_mark_set, plan_sweep,
 };
 pub use graph::{BuildGraph, Node};
 pub use key::{KEY_DOMAIN, NodeKey, NodeKind, normalize_canon};
