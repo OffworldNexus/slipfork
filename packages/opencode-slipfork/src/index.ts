@@ -69,6 +69,8 @@ export default Plugin.define({
         new CliSlipforkGateway({ binary, env: childEnv() }),
       );
 
+      // The only reap: unload drops the forks this plugin created. There is no idle hook, because
+      // OpenCode goes idle after every reply and a dropped fork is never restored.
       yield* Effect.addFinalizer(() => absorbing(() => coordinator.releaseAll()));
 
       yield* ctx.worktree.transform((editor) => {
@@ -116,16 +118,9 @@ export default Plugin.define({
             },
           );
           if (info === undefined) return;
-          coordinator.bindSession(event.sessionID, info.location.directory);
           const line = coordinator.describeSession(info.location.directory);
           if (line !== undefined) event.system.push({ type: "text", text: line });
         }),
-      );
-
-      yield* ctx.session.hook("experimental.idle", (event) =>
-        event.background.length > 0
-          ? Effect.sync(() => {})
-          : absorbing(() => coordinator.reapSession(event.sessionID)),
       );
     }),
 });

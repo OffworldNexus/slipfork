@@ -23,8 +23,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use dead_root::{
-    NOW, Scratch, checkout, git_checkout, lab, ledger, named_rows, plain_base, register_root_at,
-    rows, run, runtime_of, text,
+    NOW, Scratch, checkout, git_checkout, git_fork, lab, ledger, named_rows, plain_base,
+    register_root_at, rows, run, runtime_of, text,
 };
 use slipfork_world::{ForkName, ForkRequest, WorldState};
 
@@ -215,10 +215,12 @@ fn drop_still_deletes_a_fork_it_owns() {
     let _lab = lab();
     let scratch = Scratch::new(&plain_base());
     let root = hello_root(&scratch);
+    git_checkout(&root);
     let fork = root.join(".forks/feat");
-    git_checkout(&fork);
+    git_fork(&root, &fork);
     fork_row(&scratch, "feat", true);
 
+    // The fork is a copy of its root's repository, so its one commit is already kept: no `-f`.
     let drop = run(scratch.root(), &root, &["drop", "feat"]);
 
     assert_eq!(drop.status.code(), Some(0), "{}", text(&drop));
