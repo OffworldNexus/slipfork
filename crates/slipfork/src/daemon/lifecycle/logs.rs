@@ -15,6 +15,7 @@ use slipfork_world::run_log::RunRecord;
 use super::super::Failure;
 use super::core::Core;
 
+mod follow;
 mod plan;
 mod replay;
 mod request;
