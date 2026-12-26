@@ -176,7 +176,9 @@ The successor then waits up to 15 s for the runtime lock, runs converge (adoptin
 !!! warning "Not overlapped"
     An empty daemon handed over by its typed `shutdown`, and the packaged unit restart (`systemctl --user restart slipfork`), still replace the daemon one after the other. They get Rule A only, so a connect inside the short exec-to-bind gap can still be refused.
 
-    Measured on a 4-vCPU lab VM under the packaged unit (`KillMode=process`). `daemon.sock` was probed every 10 ms, and `:80` with a `GET` for the world's `Host` at the interval in the table. The gap runs from the first refused connect to the first successful `ping` (min / median / max).
+    Measured on a 4-vCPU lab VM running the 0.2.0 build under the systemd user unit. The one-world rows ran with `KillMode=process`, the repo unit's setting; the no-world typed rows and five of the ten no-world restarts ran with the VM's stale unit, `KillMode=control-group`.
+
+    `daemon.sock` was probed every 10 ms, and `:80` with a `GET` for the world's `Host` at the interval in the table. The gap runs from the first refused connect to the first successful `ping` (min / median / max).
 
     | Case | Restarts | `daemon.sock` gap ms | `:80` resets | `:80` sample interval |
     |---|---|---|---|---|
