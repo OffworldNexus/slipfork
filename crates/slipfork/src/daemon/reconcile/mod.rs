@@ -216,8 +216,6 @@ impl super::Daemon {
         let requested = params.get("world").and_then(Value::as_str);
         let world = {
             let mut core = self.core()?;
-            // A note a `restart`/`fork` left undrained must never leak onto this request.
-            core.drop_adoption_note();
             // Registration precedes naming so the Idle head and `origin_world` see repaired
             // ancestry; the registered row owns the world id, including an adopted one.
             let row = core.ensure_chain(&project, requested)?;

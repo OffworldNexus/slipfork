@@ -14,12 +14,12 @@ use super::{Failure, failure};
 /// The world engine's own `Display` appends a `next:` line, so this mapping owns the whole
 /// remedy: a non-Btrfs root points at the workspace-image recipe, an unwritable child at that
 /// child's permissions, and anything else keeps the first-line cause with one plain retry hint.
-pub(super) fn store_failure(root: &Path, error: &slipfork_world::Error) -> Failure {
+pub(crate) fn store_failure(root: &Path, error: &slipfork_world::Error) -> Failure {
     let root_text = root.display();
     let (message, next) = match error {
         slipfork_world::Error::NotBtrfs { .. } => (
             format!("cannot prepare the image store: `{root_text}` is not on Btrfs"),
-            "mount a Btrfs workspace image in your home folder, then retry \u{2014} see docs/install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder".to_owned(),
+            "mount a Btrfs workspace image in your home folder, then retry \u{2014} see https://offworldnexus.github.io/slipfork/install/#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image".to_owned(),
         ),
         // `<root>` itself may exist while a root-owned child (`images`, `worlds`) does not, so
         // the io error's own path wins over the parent root here.
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(refusal.message.matches("\nnext: ").count(), 1);
         assert!(
             refusal.message.contains(
-                "docs/install.md#on-ext4-or-xfs-mount-a-btrfs-workspace-image-in-your-home-folder"
+                "https://offworldnexus.github.io/slipfork/install/#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image"
             ),
             "{}",
             refusal.message

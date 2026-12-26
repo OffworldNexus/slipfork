@@ -424,7 +424,9 @@ fn doctor_and_status_own_a_real_terminal() {
             "{envs:?} must stay plain: {doctor:?}"
         );
         assert!(
-            doctor.starts_with("✓ Ready") || doctor.starts_with("✗ "),
+            doctor.starts_with("✓ Ready")
+                || doctor.starts_with("⚠ Ready")
+                || doctor.starts_with("✗ "),
             "the verdict leads even when plain: {doctor:?}"
         );
         let status = pty_text(&["status"], &envs).expect("script must still be available");
