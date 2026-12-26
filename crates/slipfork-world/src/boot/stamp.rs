@@ -8,14 +8,14 @@ pub use epoch::{
 };
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use slipfork_forkfile::boot::{SetupNode, stamp_of};
 
 use crate::boot::{BootStep, HookPhase};
 use crate::error::{Error, Result};
-use crate::layout::PROJECT_STATE_DIR;
+use crate::layout::{HeldFolder, PROJECT_STATE_DIR};
 
 /// The stamp a conditional setup step must match to be skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub(crate) fn stamp_key(node: &SetupNode) -> String {
 /// otherwise every conditional step and fork hook re-runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StampStore {
-    root: PathBuf,
+    project: PathBuf,
     trusted: bool,
     fork_stamp: Option<WorldStamp>,
     /// Stamp keys whose recorded digest matches but whose on-disk outcome does not (an env that is
@@ -84,7 +84,7 @@ impl StampStore {
     #[must_use]
     pub fn gated(project: &Path, trusted: bool) -> Self {
         Self {
-            root: project.join(PROJECT_STATE_DIR),
+            project: project.to_path_buf(),
             trusted,
             fork_stamp: None,
             stale: BTreeSet::new(),
@@ -103,7 +103,7 @@ impl StampStore {
     #[must_use]
     pub fn for_fork(project: &Path, trusted: bool, fork_stamp: Option<WorldStamp>) -> Self {
         Self {
-            root: project.join(PROJECT_STATE_DIR),
+            project: project.to_path_buf(),
             trusted,
             fork_stamp: trusted.then_some(fork_stamp).flatten(),
             stale: BTreeSet::new(),
@@ -115,7 +115,8 @@ impl StampStore {
     pub fn is_current(&self, stamp: &StepStamp) -> bool {
         self.trusted
             && !self.stale.contains(&stamp.key)
-            && fs::read_to_string(self.root.join(&stamp.key))
+            && self
+                .recorded(&stamp.key)
                 .is_ok_and(|text| text.trim() == stamp.digest)
     }
 
@@ -140,14 +141,20 @@ impl StampStore {
         false
     }
 
+    /// The stamp `key` as recorded, read beneath the project and never through a link.
+    fn recorded(&self, key: &str) -> io::Result<String> {
+        HeldFolder::open(&self.project)?.read_text(&Path::new(PROJECT_STATE_DIR).join(key))
+    }
+
     /// Persists the digest atomically after a successful conditional step.
     pub fn record(&self, stamp: &StepStamp) -> Result<()> {
-        fs::create_dir_all(&self.root).map_err(|source| Error::io("create", &self.root, source))?;
-        let target = self.root.join(&stamp.key);
-        let temporary = self.root.join(format!("{}.tmp", stamp.key));
-        fs::write(&temporary, format!("{}\n", stamp.digest).as_bytes())
-            .map_err(|source| Error::io("write", &temporary, source))?;
-        fs::rename(&temporary, &target).map_err(|source| Error::io("rename", &target, source))
+        HeldFolder::open(&self.project)
+            .and_then(|project| project.ensure(Path::new(PROJECT_STATE_DIR)))
+            .and_then(|state| state.replace(&stamp.key, format!("{}\n", stamp.digest).as_bytes()))
+            .map_err(|source| {
+                let target = self.project.join(PROJECT_STATE_DIR).join(&stamp.key);
+                Error::io("write", &target, source)
+            })
     }
 }
 

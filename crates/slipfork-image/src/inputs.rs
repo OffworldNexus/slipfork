@@ -6,15 +6,15 @@
 //! no copy selects (a hook's or a service's own writes into the checkout, say) never moves it.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
 use crate::builder::stage_walk;
-use crate::context::BuildContext;
-use crate::copy;
+use crate::context::{BuildContext, BuildFiles};
+use crate::copy::{self, AddArchive};
 use crate::digest::hex;
 use crate::dockerfile::{BuildArgs, DockerfileParser, Instruction, Stage};
 use crate::error::{Error, Result};
@@ -85,11 +85,11 @@ fn is_literal(source: &str) -> bool {
 ///
 /// A plain source is hashed the way the builder keys it: [`source_merkle`] over the entries its walk
 /// matches. An `ADD` source that the builder unpacks straight from disk is not walked at all (it
-/// ignores `.dockerignore` and follows symlinks), so its archive bytes are folded in directly. The
-/// digest therefore never refuses an archive the builder would build.
+/// ignores `.dockerignore` and follows a link that stays in the context), so its archive bytes are
+/// folded in directly. The digest therefore never refuses an archive the builder would build.
 fn selected_digest(context: &BuildContext, sources: &[HostSource]) -> Result<String> {
     let mut plain = Vec::new();
-    let mut archives: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut archives: BTreeMap<String, AddArchive> = BTreeMap::new();
     for source in sources {
         let archive = if source.add {
             copy::add_archive(context, &source.path)?
@@ -97,28 +97,27 @@ fn selected_digest(context: &BuildContext, sources: &[HostSource]) -> Result<Str
             None
         };
         match archive {
-            Some(path) => {
-                archives.insert(source.path.clone(), path);
+            Some(archive) => {
+                archives.insert(source.path.clone(), archive);
             }
             None => plain.push(source.path.clone()),
         }
     }
     let mut hasher = Sha256::new();
     hasher.update(source_merkle(context, &plain)?.as_bytes());
-    for (name, path) in &archives {
+    for (name, archive) in archives {
         hasher.update(b"\0archive\0");
         hasher.update(name.as_bytes());
         hasher.update(b"\0");
-        hasher.update(file_digest(path)?.as_bytes());
+        hasher
+            .update(file_digest(archive.into_file(), &context.shown(Path::new(&name)))?.as_bytes());
     }
     Ok(hex(&hasher.finalize()))
 }
 
-/// The sha256 of one file's bytes, streamed so a large archive never sits in memory.
-///
-/// `fs::File::open` follows a symlink, so a symlinked archive hashes its target's bytes.
-fn file_digest(path: &Path) -> Result<String> {
-    let mut file = fs::File::open(path).map_err(|source| Error::io("open", path, source))?;
+/// The sha256 of one open file's bytes, streamed so a large archive never sits in memory. `path`
+/// names it in a failure.
+fn file_digest(mut file: File, path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -144,19 +143,17 @@ fn file_digest(path: &Path) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Propagates a missing/unreadable `Dockerfile`, a parse error, or a context walk failure.
+/// Propagates a parse error or a context walk failure.
 pub fn build_inputs_digest(
-    context: &Path,
-    dockerfile: &Path,
+    files: &BuildFiles,
     target: Option<&str>,
     args: &BuildArgs,
 ) -> Result<String> {
-    let source =
-        fs::read_to_string(dockerfile).map_err(|source| Error::io("read", dockerfile, source))?;
-    let stages = DockerfileParser::parse(&source)?;
+    let source = &files.dockerfile;
+    let stages = DockerfileParser::parse(source)?;
     let walk = stage_walk(&stages, target)?;
     let walked = &stages[..=walk.end];
-    let build_context = BuildContext::for_walk(context, needs_context(walked))?;
+    let build_context = BuildContext::for_walk(&files.context, needs_context(walked))?;
     let context_hash = match selected_sources(walked) {
         Some(sources) if !sources.is_empty() => selected_digest(&build_context, &sources)?,
         // No host source: the context is the empty one, so its hash is the empty digest.
@@ -181,6 +178,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::build_inputs_digest;
+    use crate::context::BuildFiles;
     use crate::dockerfile::BuildArgs;
 
     /// A real checkout under `/var/tmp` (never RAM `/tmp`), removed when the test ends.
@@ -219,13 +217,9 @@ mod tests {
         }
 
         fn digest(&self) -> String {
-            build_inputs_digest(
-                &self.root,
-                &self.root.join("Dockerfile"),
-                None,
-                &BuildArgs::new(),
-            )
-            .expect("digest the inputs")
+            let files = BuildFiles::open(&self.root, &self.root.join("Dockerfile"))
+                .expect("open the build files");
+            build_inputs_digest(&files, None, &BuildArgs::new()).expect("digest the inputs")
         }
     }
 

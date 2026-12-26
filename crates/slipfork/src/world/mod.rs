@@ -32,12 +32,11 @@ pub(crate) use runtime::notes::RunNotes;
 pub(crate) use runtime::{node_envs_ready, uv_envs_ready};
 pub(crate) use target::{TargetError, Targets};
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use slipfork_forkfile::FeatureEdit;
-use slipfork_world::{ForkLedger, PROJECT_STATE_DIR, WorldName};
+use slipfork_world::{ForkLedger, HeldFolder, PROJECT_STATE_DIR, WorldName};
 
 /// Step wall time in whole milliseconds, clamped for a pathological clock jump.
 pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
@@ -274,10 +273,8 @@ impl<'a> WorldIdentities<'a> {
     }
 }
 
-/// The legacy `<project>/.slipfork/world.json` path; never read as identity.
-fn legacy_record(project: &Path) -> PathBuf {
-    project.join(PROJECT_STATE_DIR).join("world.json")
-}
+/// The legacy record inside the project's state folder; never read as identity.
+const LEGACY_RECORD: &str = "world.json";
 
 /// Settles a stale `.slipfork/world.json` against the ledger that now owns identity.
 ///
@@ -285,8 +282,13 @@ fn legacy_record(project: &Path) -> PathBuf {
 /// ledger row exists, a record naming a different world fails closed with one line and one
 /// `next: rm .slipfork/world.json`; a matching record is removed because the row is the only owner.
 fn settle_record(project: &Path, registered: Option<&WorldName>) -> Result<(), String> {
-    let path = legacy_record(project);
-    let recorded = fs::read_to_string(&path)
+    let Ok(state) =
+        HeldFolder::open(project).and_then(|project| project.folder(Path::new(PROJECT_STATE_DIR)))
+    else {
+        return Ok(());
+    };
+    let recorded = state
+        .read_text(Path::new(LEGACY_RECORD))
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|value| value.get("world")?.as_str().map(str::to_owned))
@@ -298,13 +300,19 @@ fn settle_record(project: &Path, registered: Option<&WorldName>) -> Result<(), S
             "`.slipfork/world.json` names world `{recorded}`, but this checkout is registered as `{registered}`\nnext: rm .slipfork/world.json"
         ));
     }
-    let _ = fs::remove_file(&path);
+    let _ = state.remove(LEGACY_RECORD);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+
+    fn legacy_record(project: &Path) -> PathBuf {
+        project.join(PROJECT_STATE_DIR).join(LEGACY_RECORD)
+    }
 
     fn temp(prefix: &str) -> tempfile::TempDir {
         tempfile::Builder::new()

@@ -159,7 +159,7 @@ impl Session {
         let Some(mut client) = self.existing_daemon(json) else {
             return ExitCode::FAILURE;
         };
-        let mut renderer = StreamRenderer::verbatim(self.renderer());
+        let mut renderer = StreamRenderer::passthrough(self.renderer());
         let stdin = std::io::stdin();
         let input_fd = stdin.as_raw_fd();
         let mut input = stdin.lock();

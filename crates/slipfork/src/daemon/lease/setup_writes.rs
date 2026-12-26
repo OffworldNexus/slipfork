@@ -10,13 +10,12 @@
 //! a service that writes unrelated files into the checkout never moves a head part.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use slipfork_forkfile::boot::SetupNode;
-use slipfork_world::PROJECT_STATE_DIR;
+use slipfork_world::{HeldFolder, PROJECT_STATE_DIR};
 
 use super::Parts;
 
@@ -56,7 +55,9 @@ impl Journal {
 
 /// Drops the journal, so a boot never inherits a setup write from an earlier boot.
 pub(crate) fn reset(project: &Path) {
-    let _ = fs::remove_file(path(project));
+    let _ = HeldFolder::open(project)
+        .and_then(|project| project.folder(Path::new(PROJECT_STATE_DIR)))
+        .and_then(|state| state.remove(JOURNAL));
 }
 
 /// Whether the boot may adopt `current` in place of `planned`: see the module docs. A journal that
@@ -82,24 +83,25 @@ fn accepted(planned: &Parts, current: &Parts, writes: &Writes) -> bool {
         })
 }
 
+/// The journal's path as a message names it; every access goes through the held project.
 fn path(project: &Path) -> PathBuf {
     project.join(PROJECT_STATE_DIR).join(JOURNAL)
 }
 
+/// Written beneath the held project: a `.slipfork` that is a link is refused, never written through.
 fn write(project: &Path, writes: &Writes) -> io::Result<()> {
-    fs::create_dir_all(project.join(PROJECT_STATE_DIR))?;
-    let target = path(project);
-    let temporary = target.with_extension("json.tmp");
     let bytes = serde_json::to_vec(writes).map_err(io::Error::other)?;
-    fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, &target)
+    HeldFolder::open(project)?
+        .ensure(Path::new(PROJECT_STATE_DIR))?
+        .replace(JOURNAL, &bytes)
 }
 
 /// The journal as written: a missing journal is empty; an unreadable or corrupt one is an error that
 /// names its file, so nothing is ever excused by a journal that cannot be trusted.
 fn read(project: &Path) -> Result<Writes, String> {
     let target = path(project);
-    match fs::read(&target) {
+    let journal = Path::new(PROJECT_STATE_DIR).join(JOURNAL);
+    match HeldFolder::open(project).and_then(|project| project.read(&journal)) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map_err(|error| format!("`{}` is corrupt: {error}", target.display())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Writes::new()),
@@ -233,5 +235,27 @@ mod tests {
         assert!(accepts(project, &planned("s0"), &planned("s1")));
         reset(project);
         assert!(read(project).expect("read after reset").is_empty());
+    }
+
+    /// A `.slipfork` that is a link refuses every access, and the folder it names is left untouched.
+    #[test]
+    fn a_linked_state_folder_is_never_written_read_or_cleared() {
+        let dir = tempfile::TempDir::new_in("/var/tmp").expect("disk-backed lab");
+        let project = dir.path().join("project");
+        let beside = dir.path().join("beside");
+        fs::create_dir_all(&project).expect("project dir");
+        fs::create_dir_all(&beside).expect("folder beside the project");
+        let kept = beside.join("setup-writes.json");
+        fs::write(&kept, b"{}").expect("a file of the same name");
+        std::os::unix::fs::symlink(&beside, project.join(".slipfork")).expect("link the folder");
+        assert!(read(&project).is_err());
+        let note = Journal::new(&project).note(SETUP.to_owned(), "s1".to_owned());
+        assert!(
+            note.is_err(),
+            "a linked state folder fails the step: {note:?}"
+        );
+        reset(&project);
+        assert_eq!(fs::read(&kept).expect("the file is still there"), b"{}");
+        assert_eq!(fs::read_dir(&beside).expect("list the folder").count(), 1);
     }
 }

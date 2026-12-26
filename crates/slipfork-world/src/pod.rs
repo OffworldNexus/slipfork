@@ -29,6 +29,14 @@ pub enum BindSource {
     Host(PathBuf),
     /// A file written into this pod's tmpfs bundle, named in [`PodSpec::files`].
     Bundle(String),
+    /// A context folder: opened beneath `project` at each launch and bound from that descriptor
+    /// (`pins/<index>` in the bundle), so the pod gets the folder that was checked.
+    Context {
+        /// The checkout root the folder is contained in.
+        project: PathBuf,
+        /// The folder, relative to `project`; `""` for the root.
+        rel: PathBuf,
+    },
 }
 
 /// Whether a pod rootfs under `<pods>/<world>` is snapshotted with its world on `fork`.
@@ -180,6 +188,21 @@ impl PodSpec {
         }
         for bind in &self.binds {
             absolute(&self.id, "bind destination", &bind.destination)?;
+            if let BindSource::Context { project, rel } = &bind.source
+                && (!project.is_absolute()
+                    || rel.is_absolute()
+                    || rel
+                        .components()
+                        .any(|part| matches!(part, std::path::Component::ParentDir)))
+            {
+                return Err(Error::InvalidPod {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "context bind `{}` is not a folder inside its project",
+                        bind.destination
+                    ),
+                });
+            }
             if let BindSource::Bundle(name) = &bind.source {
                 if !self.files.iter().any(|file| &file.name == name) {
                     return Err(Error::InvalidPod {
@@ -258,7 +281,7 @@ pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBun
     for bind in &spec.binds {
         let destination = rooted(&spec.rootfs, &bind.destination);
         match &bind.source {
-            BindSource::Host(_) => {
+            BindSource::Host(_) | BindSource::Context { .. } => {
                 if !destination.is_dir() {
                     fs::create_dir_all(&destination)
                         .map_err(|source| Error::io("create", &destination, source))?;
@@ -360,10 +383,11 @@ fn oci_config(
             "options": ["ro", "rbind"]
         }));
     }
-    for bind in &spec.binds {
+    for (index, bind) in spec.binds.iter().enumerate() {
         let source = match &bind.source {
             BindSource::Host(path) => path.clone(),
             BindSource::Bundle(name) => bundle.join(name),
+            BindSource::Context { .. } => bundle.join("pins").join(index.to_string()),
         };
         let mut options = vec!["rbind"];
         if bind.read_only {

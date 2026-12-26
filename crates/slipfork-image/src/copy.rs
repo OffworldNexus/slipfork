@@ -1,9 +1,11 @@
 //! `COPY`/`ADD` filesystem application inside a writable step snapshot.
 
-use std::fs;
-use std::io::{self, Read};
+use std::fs::{self, File, Metadata};
+use std::io;
 use std::os::unix::fs::{chown, lchown, symlink};
 use std::path::{Path, PathBuf};
+
+use slipfork_world::{HeldEntry, HeldFolder, HeldKind};
 
 use crate::context::{BuildContext, ContextEntry};
 use crate::dockerfile::CopyOptions;
@@ -12,6 +14,10 @@ use crate::fetch;
 use crate::ignore::SourcePattern;
 use crate::metadata::{Mtime, set_mode, set_mtime};
 use crate::runtime::rooted;
+
+mod archive;
+
+pub(crate) use archive::{AddArchive, add_archive};
 
 /// Where a `COPY`/`ADD` destination lands: the writable step rootfs plus the stage's current
 /// `WORKDIR`, so a relative destination resolves exactly as Docker resolves it.
@@ -100,10 +106,14 @@ pub(crate) fn copy_context(
                     .unwrap_or(&entry.relative);
                 dest_abs.join(stripped)
             };
-            copy_entry(&entry.absolute, &target, entry.is_dir, options)?;
-            if entry.is_dir {
-                directories.push((target, source_mtime(&entry.absolute)?));
-            }
+            let source = context.shown(&entry.relative);
+            copy_entry(
+                context.open(entry)?,
+                &source,
+                &target,
+                options,
+                &mut directories,
+            )?;
         }
     }
     // A directory's mtime lands after every child: writing a child re-stamps its parent.
@@ -140,24 +150,21 @@ pub(crate) fn copy_rootfs(
             let mut collected = Vec::new();
             walk(&source_abs, Path::new(""), &mut collected)?;
             if !dest_existed {
-                directories.push((dest_abs.clone(), source_mtime(&source_abs)?));
+                directories.push((dest_abs.clone(), source_mtime(&metadata, &source_abs)?));
             }
-            for (relative, absolute, is_dir) in collected {
+            for (relative, absolute) in collected {
                 let target = dest_abs.join(&relative);
-                copy_entry(&absolute, &target, is_dir, options)?;
-                if is_dir {
-                    directories.push((target, source_mtime(&absolute)?));
-                }
+                let entry = stage_entry(&absolute)?;
+                copy_entry(entry, &absolute, &target, options, &mut directories)?;
             }
-        } else if dest_is_dir {
-            copy_entry(
-                &source_abs,
-                &dest_abs.join(source_abs.file_name().unwrap_or_default()),
-                false,
-                options,
-            )?;
         } else {
-            copy_entry(&source_abs, &dest_abs, false, options)?;
+            let target = if dest_is_dir {
+                dest_abs.join(source_abs.file_name().unwrap_or_default())
+            } else {
+                dest_abs.clone()
+            };
+            let entry = stage_entry(&source_abs)?;
+            copy_entry(entry, &source_abs, &target, options, &mut directories)?;
         }
     }
     for (directory, mtime) in directories.iter().rev() {
@@ -194,16 +201,12 @@ pub(crate) fn add_context(
                 "use an `http://` or `https://` URL, or a path inside the build context",
             ));
         }
-        let normalized = normalize(source);
-        let path = context.root().join(&normalized);
-        if path.is_file()
-            && let Some(archive) = open_archive(&path)?
-        {
+        if let Some(archive) = add_archive(context, source)? {
             let dest_abs = destination.resolve(dest)?;
             let created = !dest_abs.exists();
             fs::create_dir_all(&dest_abs)
                 .map_err(|source| Error::io("create", &dest_abs, source))?;
-            let mut archive = tar::Archive::new(archive);
+            let mut archive = tar::Archive::new(archive.reader()?);
             // The `tar` crate restores header mtimes by default (`preserve_mtime: true`), so the
             // `ADD` archive path needs no metadata pass of its own.
             archive
@@ -289,49 +292,76 @@ fn is_dir(entries: &[ContextEntry], source: &str) -> bool {
         .any(|entry| entry.relative == Path::new(source) && entry.is_dir)
 }
 
-fn copy_entry(source: &Path, dest: &Path, is_dir: bool, options: CopyOptions) -> Result<()> {
+/// Opens one entry of a sealed stage rootfs; its own name is never followed when it is a link.
+fn stage_entry(path: &Path) -> Result<HeldEntry> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(step(format!("`{}` names no stage entry", path.display())));
+    };
+    HeldFolder::open(parent)
+        .and_then(|parent| parent.entry(Path::new(name)))
+        .map_err(|source| Error::io("open", path, source))
+}
+
+/// Writes one opened entry at `dest`; `source` names it in a failure. A folder is queued on
+/// `directories` with its source mtime: its mode and mtime are applied by the caller once its
+/// children are written, so a `--chmod=555` directory never blocks its own contents and a child
+/// never re-stamps it.
+fn copy_entry(
+    entry: HeldEntry,
+    source: &Path,
+    dest: &Path,
+    options: CopyOptions,
+    directories: &mut Vec<(PathBuf, Mtime)>,
+) -> Result<()> {
     let owner = options.owner;
-    if is_dir {
+    // Docker `COPY` preserves the source mtime; a fresh file or link is stamped `now`, so the
+    // source timestamp is restored explicitly (on a symlink without following it).
+    let mtime = source_mtime(&entry.metadata, source)?;
+    if matches!(entry.kind, HeldKind::Folder) {
         fs::create_dir_all(dest).map_err(|source| Error::io("create", dest, source))?;
         chown(dest, Some(owner.uid), Some(owner.gid))
             .map_err(|source| Error::io("chown", dest, source))?;
-        // Directory mode and mtime are applied by the caller once their children are written, so a
-        // `--chmod=555` directory never blocks its own contents and a child never re-stamps it.
+        directories.push((dest.to_path_buf(), mtime));
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|source| Error::io("create", parent, source))?;
     }
-    let symlink_entry = fs::symlink_metadata(source)
-        .map_err(|source_err| Error::io("inspect", source, source_err))?
-        .file_type()
-        .is_symlink();
-    // Docker `COPY` preserves the source mtime; `fs::copy` and `symlink` stamp `now`, so the
-    // source timestamp is restored explicitly (on a symlink without following it).
-    let mtime = source_mtime(source)?;
-    if symlink_entry {
-        let target = fs::read_link(source)
-            .map_err(|source_err| Error::io("readlink", source, source_err))?;
-        let _ = fs::remove_file(dest);
-        symlink(&target, dest).map_err(|source_err| Error::io("symlink", dest, source_err))?;
-    } else {
-        fs::copy(source, dest).map_err(|source_err| Error::io("copy", dest, source_err))?;
-    }
+    let is_link = match entry.kind {
+        HeldKind::Link(target) => {
+            let _ = fs::remove_file(dest);
+            symlink(&target, dest).map_err(|error| Error::io("symlink", dest, error))?;
+            true
+        }
+        HeldKind::File(mut input) => {
+            let mut output =
+                File::create(dest).map_err(|error| Error::io("create", dest, error))?;
+            io::copy(&mut input, &mut output).map_err(|error| Error::io("copy", dest, error))?;
+            output
+                .set_permissions(entry.metadata.permissions())
+                .map_err(|error| Error::io("chmod", dest, error))?;
+            false
+        }
+        HeldKind::Folder | HeldKind::Other => {
+            return Err(step(format!(
+                "`{}` is not a file, folder or symlink",
+                source.display()
+            )));
+        }
+    };
     lchown(dest, Some(owner.uid), Some(owner.gid))
         .map_err(|source| Error::io("chown", dest, source))?;
-    if !symlink_entry {
+    if !is_link {
         apply_chmod(dest, options.mode)?;
     }
-    set_mtime(dest, mtime, !symlink_entry)
+    set_mtime(dest, mtime, !is_link)
 }
 
-/// The mtime a `COPY` must carry from `source` onto its destination.
-fn source_mtime(source: &Path) -> Result<Mtime> {
-    let metadata = fs::symlink_metadata(source)
-        .map_err(|source_err| Error::io("inspect", source, source_err))?;
+/// The mtime a `COPY` must carry from the entry `metadata` describes onto its destination.
+fn source_mtime(metadata: &Metadata, source: &Path) -> Result<Mtime> {
     let modified = metadata
         .modified()
-        .map_err(|source_err| Error::io("read the mtime of", source, source_err))?;
+        .map_err(|error| Error::io("read the mtime of", source, error))?;
     Mtime::from_system_time(modified, source)
 }
 
@@ -356,7 +386,7 @@ fn apply_chmod_tree(root: &Path, mode: Option<u32>, root_is_new: bool) -> Result
     }
     let mut collected = Vec::new();
     walk(root, Path::new(""), &mut collected)?;
-    for (_, absolute, _) in collected {
+    for (_, absolute) in collected {
         let metadata = fs::symlink_metadata(&absolute)
             .map_err(|source| Error::io("inspect", &absolute, source))?;
         if !metadata.file_type().is_symlink() {
@@ -366,7 +396,7 @@ fn apply_chmod_tree(root: &Path, mode: Option<u32>, root_is_new: bool) -> Result
     Ok(())
 }
 
-fn walk(root: &Path, relative: &Path, out: &mut Vec<(PathBuf, PathBuf, bool)>) -> Result<()> {
+fn walk(root: &Path, relative: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
     let directory = root.join(relative);
     for child in fs::read_dir(&directory).map_err(|source| Error::io("read", &directory, source))? {
         let child = child.map_err(|source| Error::io("read", &directory, source))?;
@@ -375,7 +405,7 @@ fn walk(root: &Path, relative: &Path, out: &mut Vec<(PathBuf, PathBuf, bool)>) -
         let metadata = fs::symlink_metadata(&absolute)
             .map_err(|source| Error::io("inspect", &absolute, source))?;
         let is_dir = metadata.is_dir();
-        out.push((relative.clone(), absolute, is_dir));
+        out.push((relative.clone(), absolute));
         if is_dir {
             walk(root, &relative, out)?;
         }
@@ -391,49 +421,6 @@ fn normalize(source: &str) -> String {
     } else {
         source.to_owned()
     }
-}
-
-/// The archive an `ADD` source is read from straight off disk, or `None` when the source goes through
-/// the context walk instead.
-///
-/// [`add_context`] takes exactly this decision before any walk: a file that opens as an archive is
-/// unpacked from disk, following symlinks and ignoring `.dockerignore`. A digest that needs the bytes
-/// the builder reads asks here instead of matching the walk, so it never refuses what `ADD` builds.
-pub(crate) fn add_archive(context: &BuildContext, source: &str) -> Result<Option<PathBuf>> {
-    let path = context.root().join(normalize(source));
-    if !path.is_file() {
-        return Ok(None);
-    }
-    Ok(open_archive(&path)?.map(|_| path))
-}
-
-/// Opens `path` when it is a gzip/zstd/plain tar archive; `None` for an ordinary file.
-///
-/// One magic probe decides both "is this an archive" and which decompressor to wrap, so `ADD`
-/// never sniffs the same header twice.
-fn open_archive(path: &Path) -> Result<Option<Box<dyn Read>>> {
-    let mut probe = fs::File::open(path).map_err(|source| Error::io("open", path, source))?;
-    let mut magic = [0u8; 512];
-    let read = io::Read::read(&mut probe, &mut magic).unwrap_or(0);
-    let head = &magic[..read];
-    let gzip = head.starts_with(&[0x1f, 0x8b]);
-    let zstd = head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]);
-    let tar = head.len() >= 262 && &head[257..262] == b"ustar";
-    if !(gzip || zstd || tar) {
-        return Ok(None);
-    }
-    let file = fs::File::open(path).map_err(|source| Error::io("open", path, source))?;
-    let reader: Box<dyn Read> = if gzip {
-        Box::new(flate2::read::GzDecoder::new(file))
-    } else if zstd {
-        Box::new(
-            zstd::stream::read::Decoder::new(file)
-                .map_err(|source| Error::io("open", path, source))?,
-        )
-    } else {
-        Box::new(file)
-    };
-    Ok(Some(reader))
 }
 
 fn step(message: String) -> Error {

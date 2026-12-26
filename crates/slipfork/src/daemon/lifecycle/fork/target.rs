@@ -40,10 +40,31 @@ impl ForkTarget {
         require_env_refs(&self.project, &self.env, self.features.as_ref())
     }
 
+    /// Refuses a project that is a subfolder of another repository, before anything is created: a
+    /// fork would have no git of its own, so git would read the enclosing repository for it.
+    fn refuse_subfolder(&self) -> Result<(), Failure> {
+        let Some(root) = self
+            .vcs
+            .repository_root_above(&self.project)
+            .map_err(|error| vcs_failure(&error))?
+        else {
+            return Ok(());
+        };
+        let project = self.project.display();
+        let top = root.display();
+        Err(Failure::new(
+            "fork-subfolder",
+            format!(
+                "`{project}` is a subfolder of the repository `{top}`, so it cannot be forked\nnext: put the Forkfile at `{top}`, then run `slipfork up` and `slipfork fork` there"
+            ),
+        ))
+    }
+
     /// Resolves the fork slug outside all locks, returning `(branch_name, fork, preflight_ms)`.
     pub(in crate::daemon) fn prepare_outside_locks(
         &self,
     ) -> Result<(String, ForkName, u64), Failure> {
+        self.refuse_subfolder()?;
         let started = Instant::now();
         let raw_name = match &self.requested_name {
             Some(name) => name.clone(),
