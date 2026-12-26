@@ -8,7 +8,6 @@
 //! from `snapshots/*.json`.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use slipfork_forkfile::FeatureSet;
@@ -92,7 +91,11 @@ impl ImageIdentities {
                 "run `slipfork up` to rebuild this world",
             )
         };
-        let source = fs::read_to_string(node.paths(project).dockerfile)
+        let paths = node
+            .paths(project)
+            .map_err(|refusal| unreadable(refusal.to_string()))?;
+        let source = paths
+            .read_dockerfile()
             .map_err(|error| unreadable(error.to_string()))?;
         let stages =
             DockerfileParser::parse(&source).map_err(|error| unreadable(error.to_string()))?;

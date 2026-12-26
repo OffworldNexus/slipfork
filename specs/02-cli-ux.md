@@ -19,7 +19,7 @@ $ slipfork ps
         └─ app_db
 ```
 
-Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`, `TERM=dumb`, pipes, and `--json` emit zero escapes:
+Interactive colour terminals apply one role-based SGR palette, while `NO_COLOR`, `TERM=dumb`, pipes, and `--json` emit zero escapes from Slipfork's own rows (a piped `exec`, with no PTY and `--json` off, passes the child's own bytes through):
 
 | Role | SGR | Tokens |
 | :--- | :--- | :--- |
@@ -225,7 +225,7 @@ A successful `up` settles the final rows into scrollback, drops the status line,
   next: slipfork logs -r 3f9c21
 ```
 
-`NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[` bytes and zero SGR; pipes emit append-only `→`/`✓`/`•`/`✗` rows with zero `\r`, and `--json` is pure NDJSON.
+`NO_COLOR`, `TERM=dumb` and pipes emit zero `\x1b[` bytes and zero SGR; pipes emit append-only `→`/`✓`/`•`/`✗` rows with zero `\r`, and `--json` is pure NDJSON. These rules cover Slipfork's own rows: a piped `exec` (no PTY, `--json` off) passes the child's own bytes through unchanged.
 
 ## 5. Two-tier `fork` and `drop`
 
@@ -533,7 +533,7 @@ slipfork exec --no-interactive api -- python3 -c 'import sys; print(sys.stdin.is
 
 ## 7. Terminal gate split and `--json`
 
-- **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r`; `--json` serializes the same typed `Report` events and final payload.
+- **Modes:** a colour TTY owns exactly one in-place status line (prefixed `\r\x1b[2K`; while a phase runs it is that phase's live row — counter, verb, target, command, elapsed — and between phases it is a panel frame of spinner + a 24-cell bar only when `cols >= 80` (dropped without shearing the counter) + `done/total` + `pct%` + label + elapsed clock) while settled rows append to scrollback; `NO_COLOR` / `TERM=dumb` emits append-only plain rows with zero `\x1b[` and zero `\r` (no rewritten line); a pipe emits append-only rows with zero `\x1b[` and zero `\r` (Slipfork's own rows only: a piped `exec` passes the child's own bytes through); `--json` serializes the same typed `Report` events and final payload.
 - **Plan frame:** `up`, `restart`, `fork`, `down`, `drop`, and `gc` stream `{"event":"plan","rows":[{"kind","name"}…],"total":N}` before the first `started`; `--json` forwards it verbatim with zero escapes.
 - **Payloads:** `up`/`restart` → `{world, url, elapsed_ms, nodes:[{kind,name,state,duration_ms}]}` (`up` adds `no_cache`); `down` → `{world, elapsed_ms, removed}` (`removed` is true only when a gone root's row was removed); `fork` → `{fork, world, project, url, elapsed_ms, snapshot_ms, identities}`; `owners` → `{fork, identities, paths:[{path, owners, writable}]}` (§5); `drop` → `{dropped, elapsed_ms}`; `gc` → `{dry_run, worlds, nodes, cold, kept, nodes_skipped, nodes_skipped_reason, elapsed_ms}` (§5); `doctor` → an object carrying `ready`, `cwd_ok`, `btrfs_mounts` and `checks:[{name,ok,detail,next?}]` (the `Process limits` entry adds `warn` and `limits`, §6); `status`/`ps` → `{worlds:[...]}`, whose postgres `services[]` entries carry `databases` (§3) and whose forks carry `identities` (§5); failures → `{"error":{code,message,next}}`.
 - **Ephemeral daemon:** auto-start emits one `Entry::Notice` (`•`, `38;5;244`) on stderr through `ReportRenderer` when the user service is not enabled (`docs/install.sh` and distro packages enable both units).

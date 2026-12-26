@@ -92,7 +92,7 @@ impl WorldBuild<'_> {
             let command = node
                 .from
                 .clone()
-                .unwrap_or_else(|| node.paths(project).dockerfile.display().to_string());
+                .unwrap_or_else(|| node.dockerfile_path(project).display().to_string());
             let started = Instant::now();
             // The announced counter is resolved once from the merged plan, never re-walked downstream.
             let position = PlanPosition {

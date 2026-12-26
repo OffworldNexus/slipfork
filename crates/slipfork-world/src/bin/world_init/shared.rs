@@ -24,6 +24,8 @@ pub(crate) struct PodInfo {
     pub log: PathBuf,
     /// How many times this pod was launched (1 = started, >1 = restarted).
     pub launches: usize,
+    /// The context binds each launch pins again, so a relaunch from this bundle re-opens them.
+    pub pins: Vec<crate::pod::pins::Pin>,
 }
 
 /// State shared between the init loop and the socket threads it spawns.

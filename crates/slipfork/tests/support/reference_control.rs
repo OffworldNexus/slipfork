@@ -226,6 +226,9 @@ fn output(id: &str, pod: &str, stream: Stream, kind: OutputKind, line: &str) -> 
         stream,
         kind,
         ts_ms: None,
+        more: false,
+        data: None,
+        unterminated: false,
         line: line.to_owned(),
     }
 }

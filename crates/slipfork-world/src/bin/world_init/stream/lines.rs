@@ -8,13 +8,14 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::ChildStdin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use base64::Engine as _;
 use slipfork_world::control::{
-    self, ControlError, FrameLines, InitFrame, PROTOCOL_VERSION, Request, Stream,
+    self, ControlError, FrameLines, InitFrame, PROTOCOL_VERSION, Piece, Request, Stream,
 };
+use slipfork_world::pod_log::CHUNK;
 
 use crate::pod::PodInfo;
 use crate::{Fault, REMEDY_PROTOCOL, REMEDY_RUNTIME};
@@ -111,9 +112,74 @@ pub(super) fn write_output(
             stream: stream_kind,
             kind,
             ts_ms,
+            more: false,
+            data: None,
+            unterminated: false,
             line: line.to_owned(),
         },
     )
+}
+
+/// Writes one bounded child-output piece: UTF-8 bytes as `line`, anything else as base64 `data`.
+pub(super) fn write_piece(
+    stream: &mut UnixStream,
+    request_id: &str,
+    pod: &str,
+    stream_kind: Stream,
+    piece: &Piece,
+) -> Result<(), Fault> {
+    let (line, data) = match std::str::from_utf8(&piece.bytes) {
+        Ok(text) => (text.to_owned(), None),
+        Err(_) => (
+            String::new(),
+            Some(base64::engine::general_purpose::STANDARD.encode(&piece.bytes)),
+        ),
+    };
+    reply(
+        stream,
+        &InitFrame::Output {
+            v: PROTOCOL_VERSION,
+            id: request_id.to_owned(),
+            pod: Some(pod.to_owned()),
+            stream: stream_kind,
+            kind: slipfork_world::OutputKind::Line,
+            ts_ms: None,
+            more: piece.more,
+            data,
+            unterminated: piece.unterminated,
+            line,
+        },
+    )
+}
+
+/// Reads one child stream to its end and sends bounded pieces, so no frame outgrows [`CHUNK`].
+///
+/// Reads raw bytes, never `lines()`: a non-UTF-8 byte cannot end the read early, and a line of any
+/// length arrives as `more` pieces instead of one oversized frame.
+pub(super) fn pump_pieces(
+    mut source: impl Read,
+    kind: Stream,
+    sender: &mpsc::Sender<(Stream, Piece)>,
+) {
+    let mut lines = FrameLines::new();
+    let mut chunk = vec![0_u8; CHUNK];
+    loop {
+        match source.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                for piece in lines.feed_pieces(&chunk[..read], CHUNK) {
+                    if sender.send((kind, piece)).is_err() {
+                        return;
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    if let Some(piece) = lines.finish_pieces() {
+        let _ = sender.send((kind, piece));
+    }
 }
 
 pub(super) fn refuse(

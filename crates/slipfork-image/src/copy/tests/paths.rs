@@ -8,7 +8,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use crate::dockerfile::{CopyOptions, ImageConfig};
 use crate::metadata::{Mtime, set_mtime};
 
-use super::super::{Destination, add_context, apply_chmod_tree, copy_context, copy_rootfs};
+use super::super::{
+    Destination, add_archive, add_context, apply_chmod_tree, copy_context, copy_rootfs,
+};
 use super::{context, lab, owner};
 
 /// A fixed instant every `COPY` fixture source is stamped with, so a copy that writes `now`
@@ -325,4 +327,83 @@ fn archive_chmod_tree_applies_to_entries_and_never_follows_a_symlink() {
     );
 
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A context folder replaced by a link after the walk is refused by the copy, the content key and
+/// the whole-context hash, although the folder behind the link has the same files.
+#[test]
+fn a_context_folder_replaced_by_a_link_is_refused() {
+    let (context_root, context) = context(&[("app/sub/main.py", "inside\n")]);
+    let beside = lab("beside");
+    fs::create_dir_all(beside.join("sub")).expect("create the folder beside the context");
+    fs::write(beside.join("sub/main.py"), "beside\n").expect("write the file beside");
+    fs::rename(context_root.join("app"), context_root.join("moved")).expect("move app aside");
+    symlink(&beside, context_root.join("app")).expect("link app");
+    let rootfs = lab("rootfs-replaced");
+    let sources = ["app/sub/main.py".to_owned()];
+
+    let copied = copy_context(
+        &context,
+        &sources,
+        "/main.py",
+        Destination::new(&rootfs, "/"),
+        CopyOptions::new(owner(&rootfs), None),
+    );
+    assert!(copied.is_err(), "the copy must refuse the link");
+    assert!(!rootfs.join("main.py").exists(), "nothing was copied");
+    assert!(crate::plan::source_merkle(&context, &sources).is_err());
+    assert!(context.hash().is_err());
+
+    for root in [&context_root, &beside, &rootfs] {
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+/// `ADD` refuses a link that leads outside the context, at its own name or on the way, before the
+/// target is unpacked or copied. A relative link inside the context is followed.
+#[test]
+fn an_add_source_that_leads_outside_the_context_is_refused() {
+    let (context_root, context) = context(&[("real/keep.txt", "keep\n")]);
+    let beside = lab("beside-add");
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(4);
+    header.set_mode(0o644);
+    tar.append_data(&mut header, "a.txt", &b"tar\n"[..])
+        .expect("append a tar entry");
+    let bytes = tar.into_inner().expect("finish the tar");
+    fs::write(beside.join("bundle.tar"), &bytes).expect("write the archive beside");
+    fs::write(context_root.join("real/bundle.tar"), &bytes).expect("write the archive inside");
+    symlink(beside.join("bundle.tar"), context_root.join("out.tar")).expect("link the archive");
+    symlink(&beside, context_root.join("folder")).expect("link the folder");
+    symlink("real/bundle.tar", context_root.join("in.tar")).expect("link inside");
+    let rootfs = lab("rootfs-add");
+    let add = |source: &str| {
+        add_context(
+            &context,
+            &[source.to_owned()],
+            "/out/",
+            Destination::new(&rootfs, "/"),
+            CopyOptions::new(owner(&rootfs), None),
+        )
+    };
+
+    for source in ["out.tar", "folder/bundle.tar"] {
+        let refusal = add(source).expect_err(source).to_string();
+        assert!(
+            refusal.contains("leads outside the build context"),
+            "{source}: {refusal}"
+        );
+        assert!(add_archive(&context, source).is_err(), "{source}");
+        assert!(!rootfs.join("out").exists(), "{source} wrote nothing");
+    }
+    add("in.tar").expect("a relative link inside the context");
+    assert_eq!(
+        fs::read_to_string(rootfs.join("out/a.txt")).expect("the unpacked file"),
+        "tar\n"
+    );
+
+    for root in [&context_root, &beside, &rootfs] {
+        let _ = fs::remove_dir_all(root);
+    }
 }

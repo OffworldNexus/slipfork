@@ -332,7 +332,7 @@ Options:
   -h, --help     Print help
 ```
 
-`NO_COLOR`, `TERM=dumb` and pipes print zero escape codes.
+`NO_COLOR`, `TERM=dumb` and pipes print zero escape codes from Slipfork's own rows. A piped `exec` (no terminal, `--json` off) passes the child's own bytes through unchanged.
 
 ### Look around
 

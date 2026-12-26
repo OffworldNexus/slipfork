@@ -5,14 +5,13 @@
 //! checkout; `up`/`fork`/`features` write it, while `env` only ever evaluates an override.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_forkfile::{Diagnostic, FeatureEdit, FeatureSet};
-use slipfork_world::PROJECT_STATE_DIR;
+use slipfork_world::{HeldFolder, PROJECT_STATE_DIR};
 
 /// The persisted file name, inside the project's state directory.
 const FEATURES_FILE: &str = "features.json";
@@ -75,7 +74,8 @@ impl WorldFeatures {
     /// Returns one line naming the path when the file exists but cannot be read or parsed.
     pub fn load(project: &Path) -> Result<Self, String> {
         let path = Self::path(project);
-        match fs::read_to_string(&path) {
+        let file = Path::new(PROJECT_STATE_DIR).join(FEATURES_FILE);
+        match HeldFolder::open(project).and_then(|project| project.read_text(&file)) {
             Ok(text) => serde_json::from_str(&text).map_err(|error| {
                 format!("`{}` is not valid features JSON: {error}", path.display())
             }),
@@ -84,23 +84,18 @@ impl WorldFeatures {
         }
     }
 
-    /// Rewrites the file atomically (`tmp` + rename), so a reader never sees a half-written edit list.
+    /// Rewrites the file atomically (`tmp` + rename) beneath the project, so a reader never sees a
+    /// half-written edit list and a `.slipfork` that is a link is never written through.
     ///
     /// # Errors
     ///
     /// Propagates directory creation, serialization, write, and rename failures.
     pub fn save(&self, project: &Path) -> Result<(), String> {
-        let path = Self::path(project);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("create `{}`: {error}", parent.display()))?;
-        }
-        let temporary = path.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(self).map_err(|error| error.to_string())?;
-        fs::write(&temporary, bytes)
-            .map_err(|error| format!("write `{}`: {error}", temporary.display()))?;
-        fs::rename(&temporary, &path)
-            .map_err(|error| format!("rename `{}`: {error}", path.display()))
+        HeldFolder::open(project)
+            .and_then(|project| project.ensure(Path::new(PROJECT_STATE_DIR)))
+            .and_then(|state| state.replace(FEATURES_FILE, &bytes))
+            .map_err(|error| format!("write `{}`: {error}", Self::path(project).display()))
     }
 
     /// Resolves this configuration against `doc` through the compiler's canonical expansion.

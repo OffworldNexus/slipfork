@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use slipfork_world::{PROJECT_STATE_DIR, StoreLayout, WorldName};
+use slipfork_world::{HeldFolder, PROJECT_STATE_DIR, StoreLayout, WorldName};
 
 use super::append::{self, AppendLog};
 use crate::daemon::Failure;
@@ -34,7 +34,9 @@ pub(super) fn open(
     let log_dir = boot_log_dir(store_root, world);
     fs::create_dir_all(&log_dir).map_err(|error| append::dir_refusal(&log_dir, &error))?;
     // A checkout `supervisor.log` left by an older `up` is stale and Slipfork-owned; NotFound is normal.
-    let _ = fs::remove_file(project.join(PROJECT_STATE_DIR).join("supervisor.log"));
+    let _ = HeldFolder::open(project)
+        .and_then(|project| project.folder(Path::new(PROJECT_STATE_DIR)))
+        .and_then(|state| state.remove("supervisor.log"));
     // A side file a failed earlier boot left must never reach this boot's exit.
     let _ = fs::remove_file(StoreLayout::at(store_root).host_boot_errno(world));
     // A journal from an earlier boot must never let this boot adopt a lockfile it did not write.

@@ -26,8 +26,8 @@ pub use call::{RequestError, request, request_within};
 pub use config::{configure_s3, launch_pod, list_pods, run_once};
 pub use dial::dial_tcp;
 pub use frames::{
-    ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Stream, check_version,
-    decode_init_frame, encode,
+    ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Piece, Stream,
+    check_version, decode_init_frame, encode,
 };
 pub use oneoff::{
     ONEOFF_TIMEOUT, OneOffAnswer, OneOffCall, OneOffRefusal, discard_one_off, launch_one_off,

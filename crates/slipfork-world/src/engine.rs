@@ -242,7 +242,10 @@ impl WorldEngine for BtrfsEngine {
         let family = layout::fork_family(project, world)?;
         let project_is_subvolume = btrfs::is_subvolume_path(project)?;
         let forks_dir = layout::project_forks_dir(&family.root);
-        fs::create_dir_all(&forks_dir).map_err(|source| Error::io("create", &forks_dir, source))?;
+        // A `.forks` that is a link is refused, so no fork is ever written outside the project.
+        layout::HeldFolder::open(&family.root)
+            .and_then(|root| root.ensure(Path::new(layout::FORKS_DIR)))
+            .map_err(|source| Error::io("create", &forks_dir, source))?;
         let project_snapshot = layout::project_fork_path(&family.root, fork);
         let forked = StoreLayout::fork_world_name(&family.root_world, fork);
         let world_source = self.layout.world(world);

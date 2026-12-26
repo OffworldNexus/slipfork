@@ -14,6 +14,7 @@ use slipfork_world::control::FrameLines;
 use slipfork_world::pod_log::{CHUNK, LogSink, now_ms};
 use slipfork_world::{PodSpec, StoreLayout};
 
+use super::pins::{Pin, hold, pins_of};
 use crate::shared::{LaunchClaim, PodInfo, WorldShared, exit_code, reap_zombies, wait_child};
 use crate::{Fault, REMEDY_CRUN, REMEDY_POD, REMEDY_RUNTIME, canonical};
 
@@ -71,7 +72,8 @@ pub(crate) fn launch_on_shared(shared: &WorldShared, pod: &PodSpec) -> Result<i3
             .divider(&pod.id, restarted)
             .map_err(|source| Fault::cause(action, REMEDY_RUNTIME, source))?;
     }
-    let pid = crun_run(shared, &bundle, &pod.id, Arc::clone(&sink))?;
+    let pins = pins_of(&pod.binds);
+    let pid = crun_run(shared, &bundle, &pod.id, Arc::clone(&sink), &pins)?;
     let _ = shared.take_status(pid);
     shared.set_logs_root(logs_dir);
     if let Ok(mut logs) = shared.logs.lock() {
@@ -88,6 +90,7 @@ pub(crate) fn launch_on_shared(shared: &WorldShared, pod: &PodSpec) -> Result<i3
                 workdir: pod.workdir.clone(),
                 log,
                 launches: 1,
+                pins,
             },
         );
     }
@@ -136,6 +139,7 @@ pub(crate) fn run_once_on_shared(
             REMEDY_CRUN,
         ));
     }
+    let _held = hold(&bundle, &pins_of(&pod.binds))?;
     let action = format!("pod `{}` run-once with crun", pod.id);
     let mut child = shared
         .crun_command()
@@ -271,7 +275,10 @@ pub(super) fn crun_run(
     bundle: &Path,
     id: &str,
     sink: Arc<Mutex<LogSink>>,
+    pins: &[Pin],
 ) -> Result<i32, Fault> {
+    // The pins hold until `crun` returns: the pod's own mounts already exist by then.
+    let _held = hold(bundle, pins)?;
     let action = format!("pod `{id}` launch with crun");
     let pid_file = bundle.join("init.pid");
     let _ = fs::remove_file(&pid_file);
