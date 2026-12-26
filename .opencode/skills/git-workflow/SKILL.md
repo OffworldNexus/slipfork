@@ -9,7 +9,7 @@ description: One branch, one worktree and one PR into develop per epic (or stand
 flowchart LR
   E["epic #42 status:ready"] -->|lead| W["worktree .worktrees/42-fork-gc<br/>branch 42-fork-gc from origin/develop"]
   W -->|one commit per task| P["PR into develop: Closes #42"]
-  P -->|epic gate: CI green + acceptance| R["PR ready, #42 status:review"]
+  P -->|epic gate: acceptance| R["PR ready, #42 status:review"]
   R -->|CI green: conductor runs merge-pr| D[develop]
   D -->|milestone gate RELEASE_READY| V["release/0.3.0 PR: version + dated CHANGELOG"]
   V -->|owner merges, tags v0.3.0| PUB["packages.yml publishes"]
@@ -49,9 +49,9 @@ flowchart LR
 6. **Explicit staging:** `git -C <worktree> status --short` first, then
    `git -C <worktree> add -- <explicit files>`; never `git add .`, `-A` or broad globs.
 7. **Checks:** the per-task test gate (CI-first) is defined once, in skill `dispatch` (Lead standard
-   procedure, item 5); this skill does not repeat it. The epic gate is CI's `lint-test` and `live`
-   jobs green on the PR, plus the epic's `## Acceptance` commands, `tools/guard.py` and its
-   `changelog.d/` fragment. Milestone and release gates run the full workspace check
+   procedure, item 5); this skill does not repeat it. The epic gate is the epic's
+   `## Acceptance` commands and its `changelog.d/` fragment; the lead then reports, and `merge-pr`
+   demands every CI check green. Milestone and release gates run the full workspace check
    (`cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`)
    and `guard.py`, once.
 8. **Commits:** message written to a file, `git -C <worktree> commit -F <file>`:

@@ -12,6 +12,7 @@ description: Rules for Slipfork zero-mock lab E2E journeys, protected critical t
 2. **Consolidated Lab E2E Journeys & Protected Critical Tests:**
    - Protected critical suites (`crates/*/tests/critical_*.rs` and `**/tests/critical/**`) are mechanically guarded by `tools/critical_guard.py` and run directly with `cargo test --test 'critical_*'`.
    - **Consolidate Slow Boots:** Group related assertions (happy-path lifecycle + fail-closed refusal + secret redaction + clean world & `-pgid` process-group teardown) into **one cohesive lab E2E journey** per workflow rather than booting 15 separate daemons for 1-line checks.
+   - **Budget:** `tools/test_plan.py plan` picks what a diff runs locally, `tools/test_budget.toml` caps live suites and test binaries, and a branch gets 45 lab VM minutes (skill `dispatch`, items 4, 5, 10 and 11). A new check goes into an existing journey; when a new journey is needed, fold an old one into it.
 
 3. **Algorithm-Only Unit Tests & Dead-Fallback Pruning:**
    - Write inline `#[cfg(test)]` unit tests strictly for pure, subtle algorithms: DAG cycle detection & wave ordering, Merkle content hashing, `Forkfile` mode inheritance, `??`/`!!` precedence, and secret-taint propagation.
