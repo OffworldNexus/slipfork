@@ -11,7 +11,6 @@ mod rows;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,7 +20,7 @@ use slipfork_world::{Cache, Node, Observed, SnapshotError, SnapshotStore, WorldE
 use crate::Architecture;
 use crate::BaseImageBuilder;
 use crate::cache_mounts::CacheMounts;
-use crate::context::BuildContext;
+use crate::context::{BuildContext, BuildFiles};
 use crate::dockerfile::{DockerfileParser, ImageConfig, Instruction, Stage};
 use crate::error::{Error, Result};
 use crate::inputs;
@@ -171,19 +170,31 @@ impl NativeImageBuilder {
         self.architecture
     }
 
-    /// Evaluates `request`, streaming `RUN` output to `log` and reusing sealed snapshot nodes.
-    ///
-    /// `now_ms` is the caller's wall clock; the build never reads ambient time itself.
+    /// Evaluates `request` from the files its own paths name; see [`Self::build_files`].
     pub fn build(
         &self,
         request: &BuildRequest,
         log: &mut StepLog<'_>,
         now_ms: u64,
     ) -> Result<BuildReport> {
+        let files = BuildFiles::open(&request.context, &request.dockerfile)?;
+        self.build_files(request, &files, log, now_ms)
+    }
+
+    /// Evaluates `request` over the already opened `files`, streaming `RUN` output to `log` and
+    /// reusing sealed snapshot nodes. The request's own paths are never read.
+    ///
+    /// `now_ms` is the caller's wall clock; the build never reads ambient time itself.
+    pub fn build_files(
+        &self,
+        request: &BuildRequest,
+        files: &BuildFiles,
+        log: &mut StepLog<'_>,
+        now_ms: u64,
+    ) -> Result<BuildReport> {
         let started = Instant::now();
-        let source = fs::read_to_string(&request.dockerfile)
-            .map_err(|source| Error::io("read", &request.dockerfile, source))?;
-        let stages = DockerfileParser::parse(&source)?;
+        let source = files.dockerfile.as_str();
+        let stages = DockerfileParser::parse(source)?;
         let walk = stage_walk(&stages, request.target.as_deref())?;
         let walked = &stages[..=walk.end];
         log.plan_width(instruction_width(walked));
@@ -196,7 +207,7 @@ impl NativeImageBuilder {
         {
             runtime.ensure_crun()?;
         }
-        let context = BuildContext::for_walk(&request.context, inputs::needs_context(walked))?;
+        let context = BuildContext::for_walk(&files.context, inputs::needs_context(walked))?;
         let stray_copies = stray_host_copies(&context, walked);
         let resolver = RefResolver::new(
             &self.puller,
@@ -213,7 +224,7 @@ impl NativeImageBuilder {
                     // live view and the run capture both name what the engine rejected.
                     if let Some((place, keyword, args)) = error
                         .line()
-                        .and_then(|line| instruction_at(walked, &source, line))
+                        .and_then(|line| instruction_at(walked, source, line))
                     {
                         log.started(place, keyword, &args);
                         log.failed(Duration::ZERO, error.exit_code());

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use slipfork_forkfile::compile_in;
 use slipfork_image::{
-    BuildArgs, BuildEvent, BuildRequest, Cache, NativeImageBuilder, StepLog,
+    BuildArgs, BuildEvent, BuildFiles, BuildRequest, Cache, NativeImageBuilder, StepLog,
     planned_instruction_width,
 };
 use slipfork_world::world_plan_with;
@@ -93,7 +93,9 @@ pub(crate) fn build(
         ));
     }
 
-    let paths = node.paths(&request.project);
+    let paths = node
+        .paths(&request.project)
+        .map_err(|refusal| failure("context", refusal.message, &refusal.next))?;
     let target = target.or_else(|| doc.eval_image_stage_with(&component, &features));
     let identities = WorldIdentities::open(host.state_dir.clone())
         .map_err(|message| failure("ledger", message, "run `slipfork doctor` and retry"))?;
@@ -113,15 +115,15 @@ pub(crate) fn build(
         build_args.declare(key, value);
     }
     let build_request = BuildRequest {
-        context: paths.context,
-        dockerfile: paths.dockerfile,
+        context: paths.context.clone(),
+        dockerfile: paths.dockerfile.clone(),
         args: build_args,
         target,
         externals: BTreeMap::new(),
     };
     let lab = ImageLab::for_project(host, &request.project)?;
     let step_host = lab.step_host(host)?;
-    let source = fs::read_to_string(&build_request.dockerfile).map_err(|error| {
+    let dockerfile = paths.read_dockerfile().map_err(|error| {
         failure(
             "dockerfile",
             format!(
@@ -131,8 +133,19 @@ pub(crate) fn build(
             "create the Dockerfile named by this image, then retry",
         )
     })?;
+    let context = paths.folder().map_err(|error| {
+        failure(
+            "context",
+            format!("cannot open `{}`: {error}", paths.context.display()),
+            "create the build context folder named by this image, then retry",
+        )
+    })?;
+    let files = BuildFiles {
+        context,
+        dockerfile,
+    };
     let planned_width =
-        planned_instruction_width(&source, build_request.target.as_deref()).unwrap_or(0);
+        planned_instruction_width(&files.dockerfile, build_request.target.as_deref()).unwrap_or(0);
     let puller = lab.puller(host);
     let mut closed = false;
     let mut pump = |frame: ImageFrame| {
@@ -147,15 +160,19 @@ pub(crate) fn build(
         let mut bus = |event: BuildEvent<'_>| pump(ImageFrame::from_event(event));
         let mut log = StepLog::with_events(&mut bus);
         log.plan_width(planned_width);
-        let pulled =
-            super::pull_externals(&source, build_request.target.as_deref(), &puller, &mut log)
-                .map_err(|error| {
-                    failure(
-                        "image-build",
-                        format!("pull external image failed: {}", error.cause()),
-                        "check the `COPY --from` reference and registry credentials, then retry",
-                    )
-                })?;
+        let pulled = super::pull_externals(
+            &files.dockerfile,
+            build_request.target.as_deref(),
+            &puller,
+            &mut log,
+        )
+        .map_err(|error| {
+            failure(
+                "image-build",
+                format!("pull external image failed: {}", error.cause()),
+                "check the `COPY --from` reference and registry credentials, then retry",
+            )
+        })?;
         let build_puller = lab.puller(host).sharing_flights(&puller);
         let builder = NativeImageBuilder::new(
             Arc::clone(&lab.engine),
@@ -165,11 +182,12 @@ pub(crate) fn build(
             step_host,
         )
         .with_cache(if no_cache { Cache::Cold } else { Cache::Warm });
-        builder.build(
+        builder.build_files(
             &BuildRequest {
                 externals: pulled,
                 ..build_request.clone()
             },
+            &files,
             &mut log,
             now_ms(),
         )

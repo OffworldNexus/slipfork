@@ -4,6 +4,7 @@
 //! log pumps, [`stop`] owns group kill and restart.
 
 mod launch;
+pub(crate) mod pins;
 mod stop;
 
 use std::fs;

@@ -121,7 +121,7 @@ impl<'a> ImageAttempt<'a> {
             .iter()
             .find(|node| node.id == image)
             .filter(|node| node.from.is_none())
-            .map(|node| node.paths(project).dockerfile);
+            .map(|node| node.dockerfile_path(project));
         emit(json!({
             "event": "started",
             "step": step,

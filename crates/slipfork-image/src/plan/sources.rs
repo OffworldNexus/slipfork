@@ -5,10 +5,9 @@
 //! directory prefixes all come from one walk. A file a `COPY` never names cannot move its step key.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
@@ -16,7 +15,7 @@ use crate::context::{BuildContext, ContextEntry};
 use crate::copy;
 use crate::digest::hex;
 use crate::dockerfile::{Instruction, Stage};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::fetch;
 
 /// The inputs a `COPY` step hashes: one source Merkle over every matched entry.
@@ -67,25 +66,15 @@ pub(crate) fn source_merkle(context: &BuildContext, sources: &[String]) -> Resul
     }
     let mut hasher = Sha256::new();
     for entry in selected.values() {
-        let metadata = fs::symlink_metadata(&entry.absolute)
-            .map_err(|source| Error::io("inspect", &entry.absolute, source))?;
+        let opened = context.open(entry)?;
         hasher.update(entry.relative.to_string_lossy().as_bytes());
         hasher.update([0]);
-        hasher.update(metadata.mode().to_be_bytes());
+        hasher.update(opened.metadata.mode().to_be_bytes());
         hasher.update([0]);
         if entry.is_dir {
             continue;
         }
-        let bytes = if metadata.file_type().is_symlink() {
-            fs::read_link(&entry.absolute)
-                .map_err(|source| Error::io("readlink", &entry.absolute, source))?
-                .as_os_str()
-                .as_encoded_bytes()
-                .to_vec()
-        } else {
-            fs::read(&entry.absolute)
-                .map_err(|source| Error::io("read", &entry.absolute, source))?
-        };
+        let bytes = context.bytes(entry, opened)?;
         hasher.update((bytes.len() as u64).to_be_bytes());
         hasher.update(&bytes);
     }
@@ -110,14 +99,18 @@ pub(crate) fn stray_host_copies(context: &BuildContext, stages: &[Stage]) -> Vec
             let Ok(matches) = copy::matched_entries(context, source) else {
                 continue;
             };
-            names.extend(matches.into_iter().filter_map(stray_name));
+            names.extend(
+                matches
+                    .into_iter()
+                    .filter_map(|entry| stray_name(context, entry)),
+            );
         }
     }
     names.into_iter().collect()
 }
 
 /// The name a stray entry is reported under, or `None` for an ordinary entry.
-fn stray_name(entry: &ContextEntry) -> Option<String> {
+fn stray_name(context: &BuildContext, entry: &ContextEntry) -> Option<String> {
     let inside = entry.relative.components().find_map(|component| {
         let name = component.as_os_str().to_str()?;
         matches!(name, ".venv" | "node_modules" | "__pycache__").then(|| name.to_owned())
@@ -126,7 +119,7 @@ fn stray_name(entry: &ContextEntry) -> Option<String> {
         return inside;
     }
     let name = entry.relative.file_name()?.to_str()?;
-    let stray = !entry.is_dir && (is_env_file(name) || is_private_key(name, &entry.absolute));
+    let stray = !entry.is_dir && (is_env_file(name) || is_private_key(name, context, entry));
     stray.then(|| name.to_owned())
 }
 
@@ -140,21 +133,20 @@ fn is_env_file(name: &str) -> bool {
 
 /// Well-known SSH private key names, or a `.pem`/`.key` file whose first bytes carry a private key
 /// header. The header is the test, so a `.pub` file or a certificate never matches.
-fn is_private_key(name: &str, path: &Path) -> bool {
+fn is_private_key(name: &str, context: &BuildContext, entry: &ContextEntry) -> bool {
     if matches!(name, "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519") {
         return true;
     }
     if !(name.ends_with(".pem") || name.ends_with(".key")) {
         return false;
     }
-    // Only a regular file is opened: a symlink (which may point at a key elsewhere) or a FIFO that
-    // would block the read is never a key this copy carries.
-    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
-        return false;
-    }
+    // Only a regular file is opened: a symlink (which may point at a key elsewhere) or a FIFO is
+    // never a key this copy carries.
     let mut head = Vec::new();
-    let read =
-        fs::File::open(path).and_then(|file| file.take(PRIVATE_KEY_PROBE).read_to_end(&mut head));
+    let read = context
+        .root()
+        .file(&entry.relative)
+        .and_then(|file| file.take(PRIVATE_KEY_PROBE).read_to_end(&mut head));
     read.is_ok() && String::from_utf8_lossy(&head).contains("PRIVATE KEY-----")
 }
 

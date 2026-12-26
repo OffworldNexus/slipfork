@@ -44,7 +44,10 @@ pub(super) fn dev_binds(
     if let Some(mount) = mount {
         for destination in mount.overlays.iter().filter(|dest| dest.as_str() != "/") {
             binds.push(Bind {
-                source: BindSource::Host(mount.context.clone()),
+                source: BindSource::Context {
+                    project: project.to_path_buf(),
+                    rel: PathBuf::from(&mount.context_rel),
+                },
                 destination: destination.clone(),
                 read_only: false,
             });

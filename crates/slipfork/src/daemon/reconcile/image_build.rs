@@ -4,14 +4,13 @@
 //! per-image call takes only the plan node and its progress attempt.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::num::NonZeroUsize;
 use std::path::Path;
 
 use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_image::{
-    BuildRequest, NativeImageBuilder, OciPuller, StepTrace, planned_instruction_width,
+    BuildFiles, BuildRequest, NativeImageBuilder, OciPuller, StepTrace, planned_instruction_width,
 };
 use slipfork_world::{ImageNode, WorldName};
 
@@ -80,14 +79,27 @@ impl ImageBuild<'_> {
         node: &ImageNode,
         attempt: &mut ImageAttempt<'_>,
     ) -> Result<(ImageHead, ImageSettle, Option<StepTrace>, usize), AttemptFailure> {
-        let paths = node.paths(self.project);
-        let source = fs::read_to_string(&paths.dockerfile).map_err(|error| {
+        let paths = node.paths(self.project).map_err(|refusal| {
+            AttemptFailure::bare(format!("build `{}` refused: {refusal}", node.id))
+        })?;
+        let dockerfile = paths.read_dockerfile().map_err(|error| {
             AttemptFailure::bare(format!(
                 "build `{}` failed: cannot read `{}`: {error}\nnext: create the Dockerfile named by this image, then retry",
                 node.id,
                 paths.dockerfile.display()
             ))
         })?;
+        let context = paths.folder().map_err(|error| {
+            AttemptFailure::bare(format!(
+                "build `{}` failed: cannot open `{}`: {error}\nnext: create the build context folder named by this image, then retry",
+                node.id,
+                paths.context.display()
+            ))
+        })?;
+        let files = BuildFiles {
+            context,
+            dockerfile,
+        };
         let args = crate::world::build_args(
             self.doc,
             self.world.as_str(),
@@ -97,22 +109,23 @@ impl ImageBuild<'_> {
         );
         let target = self.doc.eval_image_stage_with(&node.id, self.features);
         let request = BuildRequest {
-            context: paths.context,
-            dockerfile: paths.dockerfile,
+            context: paths.context.clone(),
+            dockerfile: paths.dockerfile.clone(),
             args,
             target: target.clone(),
             externals: BTreeMap::new(),
         };
-        let width = planned_instruction_width(&source, target.as_deref()).unwrap_or(0);
+        let width = planned_instruction_width(&files.dockerfile, target.as_deref()).unwrap_or(0);
         let report = attempt
             .events(|log| {
                 log.plan_width(width);
-                let externals = pull_externals(&source, target.as_deref(), self.puller, log)?;
-                self.builder.build(
+                let externals = pull_externals(&files.dockerfile, target.as_deref(), self.puller, log)?;
+                self.builder.build_files(
                     &BuildRequest {
                         externals,
                         ..request.clone()
                     },
+                    &files,
                     log,
                     now_ms(),
                 )
