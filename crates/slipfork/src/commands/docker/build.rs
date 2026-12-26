@@ -152,6 +152,24 @@ impl<'a> ImageStream<'a> {
                     self.write_note(2, text);
                 }
             }
+            ImageFrame::Warning {
+                name,
+                text,
+                dockerignore,
+            } => {
+                if self.json {
+                    self.write_json(&json!({
+                        "event": "warning",
+                        "name": name,
+                        "text": text,
+                        "dockerignore": dockerignore,
+                    }));
+                } else {
+                    let block = self.renderer.palette().warning_block(text, dockerignore);
+                    let result = writeln!(io::stderr(), "{block}");
+                    self.write_result(result);
+                }
+            }
         }
     }
 

@@ -9,7 +9,7 @@ use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, StepOutcome, Str
 use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
-use super::nodes::node_build_remedy;
+use super::nodes::{node_build_remedy, node_manifest_remedy};
 use super::ready::{Ready, Staged};
 use crate::world::supervise::BootSink;
 
@@ -147,7 +147,8 @@ impl WorldRuntime {
                 );
             }
             // pnpm refused a dependency's build script: that install owns its own remedy.
-            let node_remedy = node_build_remedy(&command, &tail);
+            let node_remedy = node_build_remedy(&command, &tail)
+                .or_else(|| node_manifest_remedy(&command, &tail, self.features.contains("dev")));
             let mut message = line;
             for line in visible_tail(tail, is_uv_install) {
                 message.push_str("\n  ");
