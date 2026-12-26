@@ -120,6 +120,7 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - A daemon's convergence no longer deletes the running pods of another daemon that shares the same Btrfs mount: the `<store>/pods` sweep is now scoped to its own worlds, like the runtime pod sweep.
 - A fresh `@bun` project no longer needs a lockfile: the first `up` installs and writes `bun.lock`, like `@pnpm`, `@npm` and `@yarn`. (#314).
 - The OpenCode plugin install in the docs and the plugin README no longer names `@slipfork/opencode` on npm, which is not published. It installs from a Slipfork checkout with `bun install`, and the config uses the `plugins` key that OpenCode V2 reads.
+- `slipfork gc` no longer clears an image node that an `up`, `restart` or `fork` has sealed but not yet leased. While a boot is in flight, `gc` skips the node sweep, names `a boot is in flight` in `nodes_skipped_reason`, and still deletes the gone-checkout worlds; run `slipfork gc` again once the boot ends.
 
 ### Removed
 
