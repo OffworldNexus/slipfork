@@ -176,7 +176,7 @@ pub(crate) fn build(
     };
     // Only a finished build warns: a failed one prints its failure and no stray warning.
     if let Ok(built) = &outcome
-        && let Some(text) = stray_warning(
+        && let Some(warning) = stray_warning(
             &component,
             &built.stray_copies,
             &request.project,
@@ -185,7 +185,8 @@ pub(crate) fn build(
     {
         pump(ImageFrame::Warning {
             name: component.clone(),
-            text,
+            text: warning.text,
+            dockerignore: warning.dockerignore,
         });
     }
     if closed {

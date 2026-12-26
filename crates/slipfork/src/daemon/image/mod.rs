@@ -55,7 +55,11 @@ pub(crate) enum ImageFrame {
     /// One engine narration line.
     Note { text: String },
     /// A build warning for `name` (the image), shown whether or not the build ran a step.
-    Warning { name: String, text: String },
+    Warning {
+        name: String,
+        text: String,
+        dockerignore: String,
+    },
 }
 
 /// The one warning an image copying stray host files earns. It names the `.dockerignore` its build
@@ -66,17 +70,28 @@ pub(crate) fn stray_warning(
     names: &[String],
     project: &Path,
     context: &Path,
-) -> Option<String> {
+) -> Option<StrayWarning> {
     if names.is_empty() {
         return None;
     }
     let ignore = context.join(".dockerignore");
     let shown = ignore.strip_prefix(project).unwrap_or(&ignore);
-    Some(format!(
-        "warning: image `{image}` copies files that usually stay out: {}\nnext: add them to {}",
-        names.join(", "),
-        shown.display()
-    ))
+    Some(StrayWarning {
+        text: format!(
+            "image `{image}` copies files that usually stay out: {}",
+            names.join(", ")
+        ),
+        dockerignore: shown.display().to_string(),
+    })
+}
+
+/// One stray-copy warning as the frame carries it: the sentence naming the files, and the
+/// `.dockerignore` that would exclude them. Human renderers compose their `next:` line from it.
+pub(crate) struct StrayWarning {
+    /// `image `<id>` copies files that usually stay out: <names>`, with no prefix and no `next:`.
+    pub(crate) text: String,
+    /// The `.dockerignore` the image's context reads, relative to the checkout.
+    pub(crate) dockerignore: String,
 }
 
 impl ImageFrame {

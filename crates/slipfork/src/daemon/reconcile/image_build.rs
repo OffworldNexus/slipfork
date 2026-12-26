@@ -145,13 +145,13 @@ impl ImageBuild<'_> {
                     }
                 }
             })?;
-        if let Some(text) = stray_warning(
+        if let Some(warning) = stray_warning(
             &node.id,
             &report.stray_copies,
             self.project,
             &request.context,
         ) {
-            attempt.warn(&text);
+            attempt.warn(&warning.text, &warning.dockerignore);
         }
         let last = report.last;
         let executed = report.cache_misses;

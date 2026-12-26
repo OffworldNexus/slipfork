@@ -201,14 +201,15 @@ impl Palette {
         self.tint(text, "36")
     }
 
-    /// A warning line: its leading `warning:` word takes the caution colour, and the rest of the
-    /// text stays verbatim (names are never cut). Colour is off under `NO_COLOR`, pipes and `--json`.
+    /// The two human lines of one stray-copy warning: `warning: <text>` with its caution word
+    /// coloured, then `next:` naming the `.dockerignore` to edit. Names are never cut, and colour is
+    /// off under `NO_COLOR`, pipes and `--json`. Every human renderer of the frame calls this.
     #[must_use]
-    pub fn warning_text(self, text: &str) -> String {
-        match text.strip_prefix("warning:") {
-            Some(rest) => format!("{}{rest}", self.warn("warning:")),
-            None => text.to_owned(),
-        }
+    pub fn warning_block(self, text: &str, dockerignore: &str) -> String {
+        format!(
+            "{} {text}\nnext: add them to {dockerignore}",
+            self.warn("warning:")
+        )
     }
 
     /// A yellow caution mark (`•` for an orphaned world).

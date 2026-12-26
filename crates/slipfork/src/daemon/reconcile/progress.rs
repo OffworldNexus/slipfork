@@ -231,11 +231,12 @@ impl<'a> ImageAttempt<'a> {
 
     /// Publishes one `warning` frame now. It skips the withheld buffer on purpose: a warning is
     /// true of a cached build too, and a cached attempt drops the rows it withheld.
-    pub(super) fn warn(&mut self, text: &str) {
+    pub(super) fn warn(&mut self, text: &str, dockerignore: &str) {
         (self.emit)(serde_json::json!({
             "event": "warning",
             "name": &self.image,
             "text": text,
+            "dockerignore": dockerignore,
         }));
     }
 
