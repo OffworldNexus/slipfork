@@ -91,6 +91,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
     _run("nodemods", "crates/slipfork/tests/node_modules_live/common.rs"),
     _run("boot-slots", "crates/slipfork/tests/boot_process_slots_live.rs"),
     _run("ra", "crates/slipfork/tests/root_adopt_live.rs"),
+    _run("store-mount", "crates/slipfork/tests/support/store_journey.rs"),
     _run("ra-c", "legacy: a pre-#182 root-adopt sandbox", literal=False),
     _run("run-root-panic", "crates/slipfork/tests/run_root_live.rs"),
     _run("svcprops", "crates/slipfork/tests/service_props_live.rs"),
@@ -143,6 +144,7 @@ OUTSIDE_STORE: dict[str, str] = {
     "slipfork-skew": "daemon_skew_live.rs: run root under /var/tmp (format! prefix)",
     "slipfork-world": "slipfork-world pod_control_lab.rs: run root under /var/tmp",
     "slipfork-image": "slipfork-image image_core_lab.rs: plain dirs under /var/tmp",
+    "slipfork-store-mount": "store_journey.rs: plain disk run root under /var/tmp (its Btrfs root is `store-mount`)",
 }
 
 _CRITICAL_REGISTRY_LAB = "crates/slipfork/tests/critical_registry/lab.rs"
