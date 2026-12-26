@@ -1,14 +1,15 @@
 //! The desired head: the canonical spec digest every `up` compares against the leased head, and the
 //! named parts that digest is built from.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
-use slipfork_world::{NodeKey, WorldName, WorldPlan, plan_epoch};
+use slipfork_world::{
+    ContextRefusal, HeldFolder, NodeKey, WorldName, WorldPlan, leaves_folder, plan_epoch,
+};
 
 use super::{Head, Parts};
 use crate::daemon::Failure;
@@ -57,9 +58,16 @@ pub(super) fn spec_head(
         // head, so `up` reconciles instead of taking the Idle path.
         if node.tool.as_deref() == Some("uv") {
             let manifest = project.join(&node.directory).join("pyproject.toml");
-            let bytes = match fs::read(&manifest) {
+            // Read beneath the project, never through a link: a manifest reached through one is refused
+            // before any byte of it is hashed.
+            let rel = node.directory.join("pyproject.toml");
+            let bytes = match HeldFolder::open(project).and_then(|project| project.read(&rel)) {
                 Ok(bytes) => Some(bytes),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) if leaves_folder(&error) => {
+                    let refusal = ContextRefusal::of("uv manifest", &rel, &error);
+                    return Err(Failure::new("lease-head", refusal.to_string()));
+                }
                 Err(error) => {
                     return Err(Failure::new(
                         "lease-head",

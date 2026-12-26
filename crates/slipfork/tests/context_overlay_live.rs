@@ -345,5 +345,84 @@ fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
         venv.join("slipfork-sentinel").is_file(),
         "a pod removed files from the host's `api/.venv`"
     );
+
+    // Regression check: `restart` binds the context folder that is there now. The `api` folder is
+    // replaced by a new folder with the same project files and a marker, and the relaunched pod must
+    // see the marker. A bind by path would pass this too, so it does not prove the pin itself.
+    let api_first = run.root.join("api-first");
+    fs::rename(&api, &api_first).expect("move the api context aside");
+    fs::create_dir(&api).expect("recreate the api context");
+    for name in ["pyproject.toml", "uv.lock", "Dockerfile"] {
+        fs::copy(api_first.join(name), api.join(name)).expect("copy an api project file");
+    }
+    fs::write(api.join("slipfork-marker"), b"recreated\n").expect("write the marker");
+    let relaunched = run.slipfork(&["restart"]);
+    assert!(
+        relaunched.status.success(),
+        "restart after the context folder was recreated must relaunch the pods:\n{}{}",
+        stdout(&relaunched),
+        stderr(&relaunched)
+    );
+    let marker = run.slipfork(&[
+        "exec",
+        API,
+        "--",
+        "sh",
+        "-c",
+        "cat /project/slipfork-marker",
+    ]);
+    assert!(
+        marker.status.success() && stdout(&marker).contains("recreated"),
+        "a relaunch after the context folder was recreated must bind the new folder:\n{}{}",
+        stdout(&marker),
+        stderr(&marker)
+    );
+
+    // A context that resolves outside the project refuses the next boot. The `front` folder is
+    // replaced by a link to a folder beside the project: the restart must refuse and name the context
+    // with a `next:` line.
+    let outside = run.root.join("outside-context");
+    fs::create_dir_all(&outside).expect("create the folder outside the project");
+    fs::write(outside.join("slipfork-sentinel"), b"outside-only-marker\n")
+        .expect("write the sentinel");
+    fs::rename(&front, run.root.join("front-moved")).expect("move the front context aside");
+    // The folder beside the project is a complete copy of the context, so the only thing that can
+    // refuse the boot is the link itself, not a missing `Dockerfile`.
+    for entry in fs::read_dir(run.root.join("front-moved")).expect("list the front context") {
+        let entry = entry.expect("read a front context entry");
+        if entry
+            .file_type()
+            .expect("type a front context entry")
+            .is_file()
+        {
+            fs::copy(entry.path(), outside.join(entry.file_name())).expect("copy a front file");
+        }
+    }
+    std::os::unix::fs::symlink(&outside, &front).expect("link the front context outside");
+    let refused = run.slipfork(&["restart"]);
+    let text = format!("{}{}", stdout(&refused), stderr(&refused));
+    assert!(
+        !refused.status.success(),
+        "a context that resolves outside the project must refuse the boot:\n{text}"
+    );
+    assert!(
+        text.lines().any(|line| line.starts_with("next: ")),
+        "the refusal must end with one `next:` line:\n{text}"
+    );
+    // Nothing from the folder outside the project reached the store: a refused restart copies, hashes
+    // and reads no byte of it, so the marker written only there is found nowhere under the store.
+    if run.store_root.exists() {
+        let found = std::process::Command::new("grep")
+            .args(["-rlF", "outside-only-marker"])
+            .arg(&run.store_root)
+            .output()
+            .expect("search the store");
+        assert_eq!(
+            found.status.code(),
+            Some(1),
+            "a refused restart left outside bytes in the store:\n{}",
+            stdout(&found)
+        );
+    }
     run.daemons.0.assert_none_left();
 }

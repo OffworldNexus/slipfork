@@ -1,14 +1,48 @@
 //! Build context walking, `.dockerignore` filtering, and deterministic content hashing.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use slipfork_world::{FORKS_DIR, PROJECT_STATE_DIR, STORE_DIR};
+use slipfork_world::{FORKS_DIR, HeldEntry, HeldFolder, PROJECT_STATE_DIR, STORE_DIR};
 
 use crate::digest::hex;
 use crate::error::{Error, Result};
 use crate::ignore::Dockerignore;
+
+/// What one build reads from the host, opened once: the held context folder and the `Dockerfile`
+/// text. Every `COPY`/`ADD`, key and digest reads beneath that folder, never through its path.
+#[derive(Debug, Clone)]
+pub struct BuildFiles {
+    /// The context folder.
+    pub context: HeldFolder,
+    /// The `Dockerfile`'s text.
+    pub dockerfile: String,
+}
+
+impl BuildFiles {
+    /// Opens the folder `context` and reads `dockerfile`, which must name a file inside it, beneath
+    /// the held folder: the text is read through the descriptor, never through the path.
+    pub fn open(context: &Path, dockerfile: &Path) -> Result<Self> {
+        let context_folder =
+            HeldFolder::open(context).map_err(|source| Error::io("open", context, source))?;
+        let rel = dockerfile.strip_prefix(context).map_err(|_| {
+            Error::io(
+                "read",
+                dockerfile,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "the Dockerfile is not inside the build context",
+                ),
+            )
+        })?;
+        Ok(Self {
+            dockerfile: context_folder
+                .read_text(rel)
+                .map_err(|source| Error::io("read", dockerfile, source))?,
+            context: context_folder,
+        })
+    }
+}
 
 /// VCS metadata, reserved unconditionally at any depth: build-tool state, never user input.
 /// `.dockerignore` cannot re-include it, and `COPY . .` deliberately diverges from Docker here so
@@ -20,8 +54,6 @@ const VCS_METADATA: &str = ".git";
 pub struct ContextEntry {
     /// POSIX-style relative path used by `COPY`/`ADD` and cache keys.
     pub relative: PathBuf,
-    /// Absolute path on disk.
-    pub absolute: PathBuf,
     /// Whether the entry is a directory.
     pub is_dir: bool,
 }
@@ -29,7 +61,7 @@ pub struct ContextEntry {
 /// A build context: the `.dockerignore` rules plus the files they let through.
 #[derive(Debug, Clone)]
 pub struct BuildContext {
-    root: PathBuf,
+    root: HeldFolder,
     ignore: Dockerignore,
     entries: Vec<ContextEntry>,
 }
@@ -38,9 +70,9 @@ impl BuildContext {
     /// An empty context for `Dockerfile`s with zero host `COPY`/`ADD` instructions, avoiding
     /// unnecessary directory walks across mounted dev checkouts.
     #[must_use]
-    pub fn empty(root: &Path) -> Self {
+    pub fn empty(root: &HeldFolder) -> Self {
         Self {
-            root: root.to_path_buf(),
+            root: root.clone(),
             ignore: Dockerignore::default(),
             entries: Vec::new(),
         }
@@ -48,26 +80,27 @@ impl BuildContext {
 
     /// The context for one build walk: the full `.dockerignore`-filtered walk when a host
     /// `COPY`/`ADD` needs it, otherwise the empty context the builder keys against.
-    pub fn for_walk(root: &Path, needs_context: bool) -> Result<Self> {
+    pub fn for_walk(root: &HeldFolder, needs_context: bool) -> Result<Self> {
         if needs_context {
-            Self::load(root)
+            Self::walked(root)
         } else {
             Ok(Self::empty(root))
         }
     }
 
-    /// Loads `<root>/.dockerignore` and indexes the included entries.
+    /// Opens the folder `root` and indexes the entries its `.dockerignore` lets through.
     pub fn load(root: &Path) -> Result<Self> {
-        let ignore_path = root.join(".dockerignore");
-        let ignore = match fs::read_to_string(&ignore_path) {
+        let held = HeldFolder::open(root).map_err(|source| Error::io("open", root, source))?;
+        Self::walked(&held)
+    }
+
+    fn walked(root: &HeldFolder) -> Result<Self> {
+        let mut context = Self::empty(root);
+        let ignore = Path::new(".dockerignore");
+        context.ignore = match root.read_text(ignore) {
             Ok(text) => Dockerignore::parse(&text),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Dockerignore::default(),
-            Err(source) => return Err(Error::io("read", &ignore_path, source)),
-        };
-        let mut context = Self {
-            root: root.to_path_buf(),
-            ignore,
-            entries: Vec::new(),
+            Err(source) => return Err(Error::io("read", &context.shown(ignore), source)),
         };
         let mut entries = Vec::new();
         context.walk(&mut entries)?;
@@ -76,10 +109,29 @@ impl BuildContext {
         Ok(context)
     }
 
-    /// The context root the caller injected.
-    #[must_use]
-    pub fn root(&self) -> &Path {
+    /// The held context root every source is read beneath.
+    pub(crate) fn root(&self) -> &HeldFolder {
         &self.root
+    }
+
+    /// The path of `relative` as a message shows it.
+    pub(crate) fn shown(&self, relative: &Path) -> PathBuf {
+        self.root.path().join(relative)
+    }
+
+    /// Opens one walked entry beneath the context root: a link stays a link, and an entry that is
+    /// now reached through one is refused.
+    pub(crate) fn open(&self, entry: &ContextEntry) -> Result<HeldEntry> {
+        self.root
+            .entry(&entry.relative)
+            .map_err(|source| Error::io("open", &self.shown(&entry.relative), source))
+    }
+
+    /// The bytes a content key hashes for one opened entry: file content, or a link's own target.
+    pub(crate) fn bytes(&self, entry: &ContextEntry, opened: HeldEntry) -> Result<Vec<u8>> {
+        opened
+            .bytes()
+            .map_err(|source| Error::io("read", &self.shown(&entry.relative), source))
     }
 
     /// Every entry that survived `.dockerignore`, sorted for determinism.
@@ -97,20 +149,7 @@ impl BuildContext {
             }
             hasher.update(entry.relative.to_string_lossy().as_bytes());
             hasher.update(b"\0");
-            // A symlink is hashed by its target: `fs::read` would follow it (and fail on a
-            // link to a directory, which a generated `.venv/bin/python` really is).
-            let metadata = fs::symlink_metadata(&entry.absolute)
-                .map_err(|source| Error::io("inspect", &entry.absolute, source))?;
-            let bytes = if metadata.file_type().is_symlink() {
-                fs::read_link(&entry.absolute)
-                    .map_err(|source| Error::io("readlink", &entry.absolute, source))?
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .to_vec()
-            } else {
-                fs::read(&entry.absolute)
-                    .map_err(|source| Error::io("read", &entry.absolute, source))?
-            };
+            let bytes = self.bytes(entry, self.open(entry)?)?;
             hasher.update((bytes.len() as u64).to_be_bytes());
             hasher.update(&bytes);
         }
@@ -120,23 +159,18 @@ impl BuildContext {
     fn walk(&self, entries: &mut Vec<ContextEntry>) -> Result<()> {
         let mut stack = vec![PathBuf::new()];
         while let Some(relative) = stack.pop() {
-            let directory = self.root.join(&relative);
-            let children =
-                fs::read_dir(&directory).map_err(|source| Error::io("read", &directory, source))?;
-            for child in children {
-                let child = child.map_err(|source| Error::io("read", &directory, source))?;
-                let name = child.file_name();
+            let children = self
+                .root
+                .entries(&relative)
+                .map_err(|source| Error::io("read", &self.shown(&relative), source))?;
+            for (name, file_type) in children {
                 let relative = relative.join(&name);
                 if Self::reserved(&relative) || self.ignore.is_ignored(&relative) {
                     continue;
                 }
-                let absolute = child.path();
-                let metadata = fs::symlink_metadata(&absolute)
-                    .map_err(|source| Error::io("inspect", &absolute, source))?;
-                let is_dir = metadata.is_dir();
+                let is_dir = file_type.is_dir();
                 entries.push(ContextEntry {
                     relative: relative.clone(),
-                    absolute,
                     is_dir,
                 });
                 if is_dir {

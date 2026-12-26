@@ -87,7 +87,7 @@ pub use builder::{
     StepTrace, external_references, instruction_width, planned_instruction_width, stage_walk,
 };
 pub use cache_mounts::CacheMounts;
-pub use context::{BuildContext, ContextEntry};
+pub use context::{BuildContext, BuildFiles, ContextEntry};
 pub use credentials::RegistryCredentials;
 pub use dockerfile::{
     BuildArgs, CacheMount, Command, CopySpec, DockerfileParser, ImageConfig, Instruction, Owner,

@@ -1,6 +1,5 @@
 //! Pod stop and restart: concurrent group-kill teardown, one bounded deadline, zero survivors.
 
-use std::fs;
 use std::io;
 use std::sync::Arc;
 use std::thread;
@@ -76,7 +75,13 @@ impl InitWorld {
                     )
                 })?;
             }
-            let pid = crun_run(&self.shared, &info.bundle, id, Arc::clone(&sink))?;
+            let pid = crun_run(
+                &self.shared,
+                &info.bundle,
+                id,
+                Arc::clone(&sink),
+                &info.pins,
+            )?;
             let _ = self.shared.take_status(pid);
             if let Ok(mut pids) = self.shared.pids.lock() {
                 pids.insert(id.clone(), pid);
@@ -122,7 +127,7 @@ impl InitWorld {
             if let Ok(mut containers) = self.shared.pods.lock()
                 && let Some(container) = containers.remove(id)
             {
-                let _ = fs::remove_dir_all(&container.bundle);
+                super::pins::remove_bundle(&container.bundle);
             }
         }
         if let Ok(mut logs) = self.shared.logs.lock() {

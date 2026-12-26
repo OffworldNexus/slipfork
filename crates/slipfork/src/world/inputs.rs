@@ -9,7 +9,7 @@ use std::path::Path;
 
 use slipfork_forkfile::FeatureSet;
 use slipfork_forkfile::ast::Forkfile;
-use slipfork_image::BuildArgs;
+use slipfork_image::{BuildArgs, BuildFiles};
 use slipfork_world::{ImageNode, WorldName};
 
 /// Production ingress scheme every resolved `arg` URL uses; `.localhost` is plain HTTP.
@@ -47,17 +47,17 @@ pub(crate) fn image_inputs(
         .iter()
         .filter(|image| image.from.is_none())
         .filter_map(|image| {
-            let paths = image.paths(project);
+            // A context the boot preflight refuses has no digest; that boot never reaches a build.
+            let paths = image.paths(project).ok()?;
             let target = doc.eval_image_stage_with(&image.id, features);
             let args = build_args(doc, world.as_str(), INGRESS_SCHEME, &image.id, features);
-            slipfork_image::build_inputs_digest(
-                &paths.context,
-                &paths.dockerfile,
-                target.as_deref(),
-                &args,
-            )
-            .ok()
-            .map(|digest| (image.id.clone(), digest))
+            let files = BuildFiles {
+                context: paths.folder().ok()?,
+                dockerfile: paths.read_dockerfile().ok()?,
+            };
+            slipfork_image::build_inputs_digest(&files, target.as_deref(), &args)
+                .ok()
+                .map(|digest| (image.id.clone(), digest))
         })
         .collect()
 }

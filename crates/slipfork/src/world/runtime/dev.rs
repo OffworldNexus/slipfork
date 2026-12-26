@@ -5,13 +5,12 @@
 //! every mapping between a pod path and the host directory behind it.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use slipfork_forkfile::ast::Forkfile;
 use slipfork_forkfile::{FeatureSet, node_mount_target};
 use slipfork_image::{DockerfileParser, Stage, stage_walk};
-use slipfork_world::ImageNode;
+use slipfork_world::{ContextRefusal, HeldFolder, ImageNode};
 
 use crate::world::ImageHead;
 
@@ -172,11 +171,11 @@ pub(super) fn overmount_point(
     project: &Path,
     pod: &str,
 ) -> Result<PathBuf, String> {
-    let point = backing_point(dev, project, pod)?;
-    if !mount_point_present(&point)? {
-        fs::create_dir(&point).map_err(|error| format!("create `{}`: {error}", point.display()))?;
-    }
-    Ok(point)
+    let rel = backing_rel(dev, pod)?;
+    HeldFolder::open(project)
+        .and_then(|project| project.ensure(&rel))
+        .map_err(|error| beneath_refusal(&rel, &error))?;
+    Ok(project.join(rel))
 }
 
 /// The host directory a venv mask at the in-pod path `pod` covers, or `None` when the checkout has no
@@ -187,32 +186,33 @@ pub(super) fn existing_mount_point(
     project: &Path,
     pod: &str,
 ) -> Result<Option<PathBuf>, String> {
-    let point = backing_point(dev, project, pod)?;
-    Ok(mount_point_present(&point)?.then_some(point))
+    let rel = backing_rel(dev, pod)?;
+    match HeldFolder::open(project).and_then(|project| project.folder(&rel)) {
+        Ok(_) => Ok(Some(project.join(rel))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(beneath_refusal(&rel, &error)),
+    }
 }
 
-fn backing_point(dev: Option<&DevMount>, project: &Path, pod: &str) -> Result<PathBuf, String> {
-    host_path(dev, project, pod).ok_or_else(|| {
+/// The project-relative folder an overmount or venv mask at the in-pod path `pod` covers.
+fn backing_rel(dev: Option<&DevMount>, pod: &str) -> Result<PathBuf, String> {
+    project_rel(dev, pod).ok_or_else(|| {
         format!("no host directory backs `{pod}`\nnext: keep the directory inside the checkout")
     })
 }
 
-/// Whether `point` is already a real directory a bind can cover: `false` when nothing is there. A
-/// symlink is refused even when it points at a directory, and so is anything else that is not one.
-fn mount_point_present(point: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(point) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
-            "`{}` is a symlink, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
-            point.display()
-        )),
-        Ok(meta) if meta.is_dir() => Ok(true),
-        Ok(_) => Err(format!(
-            "`{}` is not a directory, so a pod's own copy cannot cover it\nnext: remove it, then run `slipfork up`",
-            point.display()
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("inspect `{}`: {error}", point.display())),
+/// [`host_path`] relative to the project, for an access beneath the project's own descriptor.
+fn project_rel(dev: Option<&DevMount>, pod: &str) -> Option<PathBuf> {
+    if let Some(mount) = dev
+        && let Some(inside) = mount.overlay_remainder(pod)
+    {
+        return Some(Path::new(&mount.context_rel).join(inside));
     }
+    strip_dir(pod, CHECKOUT).map(PathBuf::from)
+}
+
+fn beneath_refusal(rel: &Path, error: &std::io::Error) -> String {
+    ContextRefusal::of("folder", rel, error).to_string()
 }
 
 /// The host directory a pod path resolves to, when this pod has one. An overlay backs its
@@ -251,6 +251,8 @@ enum Plan {
 /// Per-image dev verdicts, derived once before the world boots.
 #[derive(Debug, Default)]
 pub(super) struct DevMounts {
+    /// The checkout every context is contained in; re-checked at each derivation, not only at boot.
+    project: PathBuf,
     plans: BTreeMap<String, Plan>,
 }
 
@@ -269,18 +271,27 @@ impl DevMounts {
     ) -> Self {
         let mut plans = BTreeMap::new();
         if !features.contains("dev") {
-            return Self { plans };
+            return Self {
+                project: project.to_path_buf(),
+                plans,
+            };
         }
         for node in images {
             if node.from.is_some() {
                 continue;
             }
-            let paths = node.paths(project);
+            let paths = match node.paths(project) {
+                Ok(paths) => paths,
+                Err(refusal) => {
+                    plans.insert(node.id.clone(), Plan::Refuse(refusal.to_string()));
+                    continue;
+                }
+            };
             let Some(rel) = relative_context(project, &paths.context) else {
                 plans.insert(node.id.clone(), Plan::Refuse(outside_checkout(&node.id)));
                 continue;
             };
-            let Ok(source) = fs::read_to_string(&paths.dockerfile) else {
+            let Ok(source) = paths.read_dockerfile() else {
                 continue;
             };
             let Ok(stages) = DockerfileParser::parse(&source) else {
@@ -315,7 +326,10 @@ impl DevMounts {
             };
             plans.insert(node.id.clone(), plan);
         }
-        Self { plans }
+        Self {
+            project: project.to_path_buf(),
+            plans,
+        }
     }
 
     /// Refuses a dev boot before any pod launches when any active Dockerfile-built image runs
@@ -349,6 +363,11 @@ impl DevMounts {
                 refusal,
             }) => (rel, context, context_dest.as_deref(), refusal),
         };
+        // Every pod, one-off and setup derives its binds here, so the context is contained again at
+        // each derivation: a context that is no longer a real folder inside the project is refused.
+        HeldFolder::project(&self.project)
+            .and_then(|project| project.build_context(Path::new(rel), Path::new("Dockerfile")))
+            .map_err(|refusal| refusal.to_string())?;
         let workdir = normalize(&built.workdir);
         if !workdir.starts_with('/') || workdir == "/" {
             return Err(refusal.clone());

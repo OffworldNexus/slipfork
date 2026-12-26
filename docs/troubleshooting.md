@@ -381,6 +381,16 @@ A boot inside a git work tree adds both to the repository's exclude file, so the
 | `?? .slipfork/` or `?? .forks/` in `git status` | A boot inside a git work tree writes both lines to the exclude file. If the boot printed a note that it could not write that file, make the named file writable, then run `slipfork down` and `slipfork up`. Outside a work tree, add the lines to `.gitignore` yourself |
 | `.forks/` still exists after `slipfork drop` | `slipfork ps` lists what remains; the directory goes once it is empty |
 
+## A build context is refused
+
+A boot (`slipfork up`, `slipfork restart`, `slipfork fork`) refuses when an image's build context, its `Dockerfile` or its `.dockerignore` is a symlink, or resolves outside the project. The refusal names the path and ends with one `next:` line.
+
+An `ADD` source may be a relative link to a file inside its build context. A link that leads outside the context, or an absolute link, is refused.
+
+Replace the link with a real folder or file inside the project, then run `slipfork up`. A context that points at another folder on disk is not built, in the main world or in a fork.
+
+A running pod keeps the context folder it launched with. After you replace a context folder, run `slipfork restart`: the relaunched pods bind the new folder. `slipfork exec` attaches to the running pod and does not rebind it.
+
 ## Where next
 
 * [Under the hood](under-the-hood.md) — daemon, namespace and routing layout.

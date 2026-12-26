@@ -5,71 +5,113 @@
 //! read; nothing is renamed, removed, or replaced.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::layout;
+use crate::layout::{self, HeldFolder, HeldKind};
 
 /// Recursively copies `from` into `to`, preserving directory/file modes and real symlinks.
 ///
-/// Directories are recreated with their mode, regular files through `fs::copy` (Btrfs answers
-/// that from `copy_file_range`, so payloads stay reflink/CoW-backed), and symlinks from
-/// `read_link` so they are never followed. A FIFO, socket, or device node has no meaning in a
-/// checkout and fails closed, as does a nested mount point.
+/// Directories are recreated with their mode, regular files through `io::copy` (Btrfs answers
+/// that from `copy_file_range`, so payloads stay reflink/CoW-backed), and symlinks as links, never
+/// followed. Both sides are reached beneath a held folder, so a folder or file replaced by a link
+/// during the copy is refused. A FIFO, socket, or device node has no meaning in a checkout and fails
+/// closed, as does a nested mount point.
 ///
 /// The top-level `.forks` and `.slipfork-store` entries are skipped: `.forks` holds Slipfork's own
 /// fork tree (copying it in would recurse into the destination) and `.slipfork-store` holds the
 /// Btrfs store, which must never be copied into a checkout even at the mount root.
 pub fn copy_checkout(from: &Path, to: &Path) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-
-    let metadata = fs::metadata(from).map_err(|source| Error::io("inspect", from, source))?;
-    let root_device = metadata.dev();
-    fs::create_dir_all(to).map_err(|source| Error::io("create", to, source))?;
-    fs::set_permissions(to, metadata.permissions())
+    let source = HeldFolder::open(from).map_err(|source| Error::io("inspect", from, source))?;
+    let root = source
+        .entry(Path::new(""))
+        .map_err(|source| Error::io("inspect", from, source))?;
+    let (Some(parent), Some(name)) = (to.parent(), to.file_name()) else {
+        return Err(Error::UnsupportedPath {
+            path: to.to_path_buf(),
+        });
+    };
+    fs::create_dir_all(parent).map_err(|source| Error::io("create", parent, source))?;
+    let target = HeldFolder::open(parent)
+        .and_then(|parent| parent.ensure(Path::new(name)))
+        .map_err(|source| Error::io("create", to, source))?;
+    target
+        .set_permissions(root.metadata.permissions())
         .map_err(|source| Error::io("chmod", to, source))?;
-    copy_dir(from, to, root_device, true)
+    let copy = CheckoutCopy {
+        source,
+        target,
+        device: root.metadata.dev(),
+    };
+    copy.folder(Path::new(""))
 }
 
-/// Reproduces the entries of `from` inside the already-created `to`.
-fn copy_dir(from: &Path, to: &Path, root_device: u64, top: bool) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
+/// One checkout copy: both roots held open, and the device the source must stay on.
+struct CheckoutCopy {
+    source: HeldFolder,
+    target: HeldFolder,
+    device: u64,
+}
 
-    for entry in fs::read_dir(from).map_err(|source| Error::io("read", from, source))? {
-        let entry = entry.map_err(|source| Error::io("read", from, source))?;
-        let name = entry.file_name();
-        if top && layout::is_managed_entry(&name) {
-            continue;
-        }
-        let source_path = from.join(&name);
-        let target_path = to.join(&name);
-        let metadata = fs::symlink_metadata(&source_path)
-            .map_err(|source| Error::io("inspect", &source_path, source))?;
-        if metadata.is_dir() {
-            if metadata.dev() != root_device {
-                return Err(Error::NestedMount { path: source_path });
+impl CheckoutCopy {
+    /// Reproduces the entries of the folder `rel`, which already exists in the target.
+    fn folder(&self, rel: &Path) -> Result<()> {
+        let from = self.source.path().join(rel);
+        let entries = self
+            .source
+            .entries(rel)
+            .map_err(|source| Error::io("read", &from, source))?;
+        for (name, _) in entries {
+            if rel.as_os_str().is_empty() && layout::is_managed_entry(&name) {
+                continue;
             }
-            fs::create_dir(&target_path)
-                .map_err(|source| Error::io("create", &target_path, source))?;
-            fs::set_permissions(&target_path, metadata.permissions())
-                .map_err(|source| Error::io("chmod", &target_path, source))?;
-            copy_dir(&source_path, &target_path, root_device, false)?;
-        } else if metadata.file_type().is_symlink() {
-            let target = fs::read_link(&source_path)
-                .map_err(|source| Error::io("read", &source_path, source))?;
-            symlink(&target, &target_path)
-                .map_err(|source| Error::io("symlink", &target_path, source))?;
-        } else if metadata.is_file() {
-            fs::copy(&source_path, &target_path)
-                .map_err(|source| Error::io("copy", &source_path, source))?;
-            fs::set_permissions(&target_path, metadata.permissions())
-                .map_err(|source| Error::io("chmod", &target_path, source))?;
-        } else {
-            return Err(Error::UnsupportedEntry { path: source_path });
+            self.entry(&rel.join(name))?;
+        }
+        Ok(())
+    }
+
+    fn entry(&self, rel: &Path) -> Result<()> {
+        let from = self.source.path().join(rel);
+        let to = self.target.path().join(rel);
+        let entry = self
+            .source
+            .entry(rel)
+            .map_err(|source| Error::io("inspect", &from, source))?;
+        let permissions = entry.metadata.permissions();
+        match entry.kind {
+            HeldKind::Folder => {
+                if entry.metadata.dev() != self.device {
+                    return Err(Error::NestedMount { path: from });
+                }
+                let folder = self
+                    .target
+                    .ensure(rel)
+                    .map_err(|source| Error::io("create", &to, source))?;
+                folder
+                    .set_permissions(permissions)
+                    .map_err(|source| Error::io("chmod", &to, source))?;
+                self.folder(rel)
+            }
+            HeldKind::Link(target) => self
+                .target
+                .create_link(rel, &target)
+                .map_err(|source| Error::io("symlink", &to, source)),
+            HeldKind::File(mut input) => {
+                let mut output = self
+                    .target
+                    .create_file(rel)
+                    .map_err(|source| Error::io("create", &to, source))?;
+                io::copy(&mut input, &mut output)
+                    .map_err(|source| Error::io("copy", &from, source))?;
+                output
+                    .set_permissions(permissions)
+                    .map_err(|source| Error::io("chmod", &to, source))
+            }
+            HeldKind::Other => Err(Error::UnsupportedEntry { path: from }),
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
