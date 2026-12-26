@@ -152,6 +152,15 @@ impl<'a> ImageStream<'a> {
                     self.write_note(2, text);
                 }
             }
+            ImageFrame::Warning { name, text } => {
+                if self.json {
+                    self.write_json(&json!({ "event": "warning", "name": name, "text": text }));
+                } else {
+                    let line = self.renderer.palette().warning_text(text);
+                    let result = writeln!(io::stderr(), "{line}");
+                    self.write_result(result);
+                }
+            }
         }
     }
 

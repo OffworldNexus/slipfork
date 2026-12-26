@@ -18,6 +18,7 @@ use slipfork_world::world_plan_with;
 
 use super::{
     Failure, ImageFrame, ImageLab, ImageRequest, client_closed, failure, now_ms, record_built,
+    stray_warning,
 };
 use crate::world::HostEnv;
 use crate::world::WorldIdentities;
@@ -173,6 +174,20 @@ pub(crate) fn build(
             now_ms(),
         )
     };
+    // Only a finished build warns: a failed one prints its failure and no stray warning.
+    if let Ok(built) = &outcome
+        && let Some(text) = stray_warning(
+            &component,
+            &built.stray_copies,
+            &request.project,
+            &build_request.context,
+        )
+    {
+        pump(ImageFrame::Warning {
+            name: component.clone(),
+            text,
+        });
+    }
     if closed {
         return Err(client_closed());
     }

@@ -201,6 +201,16 @@ impl Palette {
         self.tint(text, "36")
     }
 
+    /// A warning line: its leading `warning:` word takes the caution colour, and the rest of the
+    /// text stays verbatim (names are never cut). Colour is off under `NO_COLOR`, pipes and `--json`.
+    #[must_use]
+    pub fn warning_text(self, text: &str) -> String {
+        match text.strip_prefix("warning:") {
+            Some(rest) => format!("{}{rest}", self.warn("warning:")),
+            None => text.to_owned(),
+        }
+    }
+
     /// A yellow caution mark (`•` for an orphaned world).
     #[must_use]
     pub fn warn(self, text: &str) -> String {

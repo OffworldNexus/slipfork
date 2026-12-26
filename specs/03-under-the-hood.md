@@ -359,6 +359,7 @@ A `COPY --from`/`ADD --from` step's `sources` input is the **source node key** (
 
 - `ENV`, `WORKDIR`, `USER`, `SHELL`, `ARG`, `LABEL`, `EXPOSE`, `CMD` create no subvolume; they fold into the next step's `config` and the `image` node.
 - A `COPY` key sees only the files it copies, so an edit elsewhere in the context invalidates nothing.
+- A host `COPY`/`ADD` that really brings in `.env` or `.env.*` (not `.env.example`, `.sample`, `.template`, `.dist`), `.venv`, `node_modules`, `__pycache__` or a private key (a `id_*` key, or a `.pem`/`.key` file with a `PRIVATE KEY-----` header) warns once per image, on cached builds too, and names the `.dockerignore` its context reads. It only warns: the copy still writes what it matched, and a failed build prints no stray warning. `.git` never enters an image at all, because the context walk always reserves it, so it is never named. An `up` that skips the image seal repeats nothing.
 - A floating `FROM` tag resolves through the remembered tag → digest map (`images/refs`); only first sight, `docker pull`, and `--no-cache` hit the registry.
 - A `seed` names its Postgres image as an input, never as a parent: a slot starts as a clone of its first sealed parent, and a `PGDATA` slot must never start as a clone of the image rootfs.
 - Secret values never enter a key: keys hash `Forkfile` text and secret references, and the compiler already refuses secret-tainted `arg`s.

@@ -229,6 +229,16 @@ impl<'a> ImageAttempt<'a> {
         }
     }
 
+    /// Publishes one `warning` frame now. It skips the withheld buffer on purpose: a warning is
+    /// true of a cached build too, and a cached attempt drops the rows it withheld.
+    pub(super) fn warn(&mut self, text: &str) {
+        (self.emit)(serde_json::json!({
+            "event": "warning",
+            "name": &self.image,
+            "text": text,
+        }));
+    }
+
     /// Emits a frame live, or holds it until this attempt proves it is doing real work.
     fn publish(&mut self, frame: Value) {
         if self.live {

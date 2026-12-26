@@ -202,6 +202,9 @@ impl BootTui {
                 let actions = self.narrative.note(event, palette);
                 self.apply(actions, palette);
             }
+            "warning" => {
+                self.line(&palette.warning_text(event["text"].as_str().unwrap_or_default()))
+            }
             "finished" | "up-to-date" => self.finished_node(event, palette),
             "failed" => self.failed_node(event, palette),
             "ready" => self.ready_event(event),
