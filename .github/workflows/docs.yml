@@ -1,8 +1,15 @@
 name: Docs
 
-# Builds the documentation site on every pull request and every push to
-# `develop`, and deploys it there (and on dispatch) so the URL the README's hero
-# advertises is the site this repository reviewed.
+# Builds the documentation site on every pull request and publishes it on every push
+# to `develop` and on dispatch. The published tree is the latest stable release tag
+# (`vX.Y.Z` with X.Y.Z >= 0.2.0, chosen by `tools/site_source.py`), and `develop` until
+# that tag exists, so the URL the README's hero advertises describes the shipped
+# product rather than unreleased work.
+#
+# A pull request builds and gates its own tree and never deploys. The `github-pages`
+# environment only accepts deployments from `develop`, so a stable tag push cannot
+# deploy from its own ref: it dispatches this workflow on `develop`, which checks out
+# the selected tag, builds it and deploys it.
 #
 # This workflow owns the docs leg: the `--strict` build, the honesty gate, the
 # served `install.sh`, and the installer/workspace version consistency check.
@@ -27,6 +34,8 @@ permissions:
 jobs:
   build:
     name: 'strict build + honesty + served install.sh'
+    # A tag push only dispatches the develop run (see `dispatch-release`).
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -35,29 +44,56 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      # `make docs-check`'s honesty gate runs the real binary (`cargo run -p
-      # slipfork -- --help`), so this job needs the toolchain, not just Zensical.
+        with:
+          # Full history and tags: the published tree is chosen from the release tags.
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: astral-sh/setup-uv@v5
+      # A pull request builds its own tree. Any other run builds the latest stable
+      # release tag, or `develop` until one exists. The tag is checked out detached,
+      # so the Cargo.toml, docs and install.sh this job builds, gates and serves all
+      # come from that tag.
+      - name: Select the tree the site publishes
+        id: source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            echo "tree: this pull request's own tree"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          ref=$(git tag --list | uv run --no-project tools/site_source.py)
+          if [ "$ref" = develop ]; then
+            echo "tree: develop (no stable release tag at or above v0.2.0 yet)"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          else
+            git -c advice.detachedHead=false checkout --detach "refs/tags/$ref"
+            echo "tree: release tag $ref"
+            echo "tag=$ref" >> "$GITHUB_OUTPUT"
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: docs
-      - uses: astral-sh/setup-uv@v5
       - name: Warm the Zensical tool cache
         run: uvx zensical --version
       # A warning is a failure, and `validation.invalid_links = true` means every
       # internal link and anchor is resolved. The honesty gate then proves every
-      # `slipfork <verb>` printed in published docs exists in `--help`.
+      # `slipfork <verb>` printed in published docs exists in `--help`. It runs the
+      # real binary (`cargo run -p slipfork -- --help`), so this job needs the
+      # toolchain, not just Zensical.
       - name: Build the site with --strict
         run: make docs-check
       # The installer resolves its release at run time (`VERSION=""`), so there
       # is no stale literal to compare; what must hold is that nothing pins a
-      # version, that the site publishes the reviewed bytes, and that a `v*` tag
-      # is the workspace version. A tag that disagrees with Cargo.toml would
-      # advertise a release nobody can identify afterwards.
+      # version, that the site publishes the reviewed bytes, and that a release tag
+      # is the workspace version of its own tree. A tag that disagrees with Cargo.toml
+      # would advertise a release nobody can identify afterwards.
       - name: Installer and workspace version agree
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
+          SITE_TAG: ${{ steps.source.outputs.tag }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
@@ -73,8 +109,8 @@ jobs:
             echo "::error file=docs/install.sh::carries a hardcoded archive version; the installer must resolve the release it installs"
             exit 1
           fi
-          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
-            echo "::error file=Cargo.toml::tag $REF_NAME is not the workspace version $version: bump [workspace.package] before tagging"
+          if [ -n "$SITE_TAG" ] && [ "$SITE_TAG" != "v$version" ]; then
+            echo "::error file=Cargo.toml::release tag $SITE_TAG is not the workspace version $version: bump [workspace.package] before tagging"
             exit 1
           fi
           sh -n docs/install.sh
@@ -113,12 +149,13 @@ jobs:
     name: deploy to GitHub Pages
     needs: build
     # A pull request builds the site and stops there: the `github-pages`
-    # environment refuses a deployment from a feature branch.
+    # environment refuses a deployment from a feature branch. Only a run on
+    # `develop` deploys, so a release tag never deploys from its own ref.
     if: >-
       !cancelled() &&
       needs.build.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/develop'))
+      github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
       pages: write
@@ -130,3 +167,27 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
+  dispatch-release:
+    name: dispatch the site run on develop
+    # A stable release tag cannot deploy from its own ref. This job dispatches
+    # docs.yml on `develop` instead, and that run publishes the latest stable tag.
+    # Pre-release tags do not match the stable pattern and dispatch nothing.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch docs.yml on develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::notice::$TAG is not a stable release tag; the site is unchanged"
+            exit 0
+          fi
+          gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref develop
+          echo "dispatched docs.yml on develop; it publishes the latest stable release tag"

@@ -54,21 +54,29 @@ valkey cache
 s3 uploads
 ```
 
-| Service | Forkfile keyword | What you get |
-| :--- | :--- | :--- |
-| PostgreSQL 18 | [`postgres pg { database app_db }`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port`, `name`, `user`, `password` |
-| Valkey | [`valkey cache`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port` |
-| S3-compatible buckets | [`s3 uploads`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
+| Service | Forkfile keyword | What you get | Support level |
+| :--- | :--- | :--- | :--- |
+| PostgreSQL 18 | [`postgres pg { database app_db }`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port`, `name`, `user`, `password` | ◑ Supported |
+| Valkey 9 | [`valkey cache`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `host`, `port` | ◑ Supported |
+| S3-compatible buckets | [`s3 uploads`](https://offworldnexus.github.io/slipfork/forkfile/#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` | ◑ Supported |
+| CDN, cloud only | [`cdn edge`](https://offworldnexus.github.io/slipfork/forkfile/#resources) inside an `s3` | cloud binding; nothing boots locally | ◔ Experimental |
+| Mailpit as a first-class resource | not shipped | runs today as an [`image`](https://offworldnexus.github.io/slipfork/forkfile/) | ○ Planned |
+| MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB | not shipped | not shipped | ○ Planned |
 
 Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`. A Valkey `.url` uses the `redis://` scheme, so any Redis client connects; `slipfork shell cache` opens `valkey-cli` and `slipfork shell pg` opens `psql`.
 
 Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
 
-### Planned, not in 0.2.0
+### Support levels
 
-These services are not shipped in 0.2.0.
+Each level is earned by evidence in this repository, not by opinion.
 
-MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit as a first-class resource (it already runs as an `image`, see the [Forkfile reference](https://offworldnexus.github.io/slipfork/forkfile/))
+| Level | Earned when | Check it |
+| :--- | :--- | :--- |
+| ○ Planned | The binary has no keyword for it; a Forkfile that uses it fails the check. | Declare it: the check fails |
+| ◔ Experimental | The binary parses and checks it, and a repository test covers that. The CI `live` job does not boot it. | The test suite |
+| ◑ Supported | The CI `live` job boots it on real Btrfs: PostgreSQL and Valkey under `crun`, S3 as the native server with no pod. A fork clones its data in that job. | `make live-test` in CI |
+| ● Battle-tested | Supported, plus a real-use report filed as a GitHub issue in this repository that names the project and how long it has been used. | No service has one yet, so none is awarded |
 
 ## Worlds and forks
 
@@ -88,7 +96,8 @@ Checkout dependencies, database pages and bucket objects already live on Btrfs, 
 The daily verbs, one line each:
 
 ```bash
-slipfork up                  # boot the world and print ✓ Ready -> <url>
+slipfork up                  # boot the world and print ✓ Ready -> <url>, or up to date when nothing changed
+slipfork restart web         # recycle one service, e.g. after a source edit in a mounted checkout
 slipfork fork feat-auth      # snapshot code and data, boot a fork on its own URL
 slipfork drop feat-auth      # stop the fork and delete its snapshots
 slipfork gc --dry-run        # list what gc would delete; nothing changes

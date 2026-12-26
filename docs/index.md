@@ -165,18 +165,101 @@ valkey cache
 s3 uploads
 ```
 
-| Service | Forkfile keyword | What you get |
-| :--- | :--- | :--- |
-| PostgreSQL 18 | [`postgres pg { database app_db }`](forkfile.md#resources) | `url`, `host`, `port`, `name`, `user`, `password` |
-| Valkey | [`valkey cache`](forkfile.md#resources) | `url`, `host`, `port` |
-| S3-compatible buckets | [`s3 uploads`](forkfile.md#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` |
+| Service | Forkfile keyword | What you get | Support level |
+| :--- | :--- | :--- | :--- |
+| PostgreSQL 18 | [`postgres pg { database app_db }`](forkfile.md#resources) | `url`, `host`, `port`, `name`, `user`, `password` | ◑ Supported |
+| Valkey 9 | [`valkey cache`](forkfile.md#resources) | `url`, `host`, `port` | ◑ Supported |
+| S3-compatible buckets | [`s3 uploads`](forkfile.md#resources) | `url`, `endpoint`, `bucket`, `access_key`, `secret_key` | ◑ Supported |
+| CDN, cloud only | [`cdn edge`](forkfile.md#resources) inside an `s3` | cloud binding; nothing boots locally | ◔ Experimental |
+| Mailpit as a first-class resource | not shipped | runs today as an [`image`](forkfile.md) | ○ Planned |
+| MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB | not shipped | not shipped | ○ Planned |
 
-Each property hangs off the id you declare: `app_db.url`, `cache.url`, `uploads.url`. A Valkey `.url` uses the `redis://` scheme, so any Redis client connects; `slipfork shell cache` opens `valkey-cli` and `slipfork shell pg` opens `psql`.
+Each property hangs off the id you declare. This Forkfile runs as written, and the app reads the values from its environment:
+
+```forkfile
+# forkfile: 0.1
+
+domain main
+
+postgres pg {
+    database app_db
+}
+valkey cache
+s3 uploads
+
+env common {
+    DATABASE_URL = app_db.url
+    VALKEY_URL = cache.url
+    UPLOADS_URL = uploads.url
+    PUBLIC_URL = self.url
+    SECRET_KEY = secret(SECRET_KEY, random_string(50))
+}
+
+image app . {
+    use env common
+    env {
+        API_URL = api.private_url
+        API_HOST = api.private_host
+    }
+
+    service web {
+        port 3000
+        route /
+        run: python3 app.py --port $port --name web
+    }
+
+    service api {
+        port 8000
+        route /api
+        run: python3 app.py --port $port --name api
+    }
+}
+```
+
+`web` answers with the values it received:
+
+```console
+$ curl http://acme-shop.localhost/env
+{
+  "PORT": "3000",
+  "DATABASE_URL": "postgresql://postgres@127.0.0.1:5432/app_db",
+  "VALKEY_URL": "redis://127.0.0.1:6379/0",
+  "UPLOADS_URL": "http://uploads.acme-shop.localhost",
+  "PUBLIC_URL": "http://acme-shop.localhost",
+  "API_URL": "http://127.0.0.1:8000",
+  "API_HOST": "127.0.0.1"
+}
+```
+
+`slipfork env web` lists one service's variables; `slipfork env` with no argument lists every service's. It prints `UPLOADS_URL` as `[REDACTED]`. The
+service itself gets the plain URL, as the output above shows.
+
+```console
+$ slipfork env web
+API_HOST     = 127.0.0.1
+API_URL      = http://127.0.0.1:8000
+DATABASE_URL = postgresql://postgres@127.0.0.1:5432/app_db
+PUBLIC_URL   = http://acme-shop.localhost
+SECRET_KEY   = [REDACTED]
+UPLOADS_URL  = [REDACTED]
+VALKEY_URL   = redis://127.0.0.1:6379/0
+```
+
+`api.private_url` is the loopback address of the `api` service, so `web` calls it without a hard-coded
+port. It follows the port you declare: `port 8000` gives `http://127.0.0.1:8000`, and changing the port
+and running `slipfork up` moves it.
+
+A Valkey `.url` uses the `redis://` scheme, so any Redis client connects; `slipfork shell cache` opens `valkey-cli` and `slipfork shell pg` opens `psql`.
 
 Buckets are private by default; `policy public-read` opens one. Each bucket serves at `<bucket>.<world>.localhost`, and a fork clones the data of every service here.
 
-### Planned, not in 0.2.0
+### Support levels
 
-These services are not shipped in 0.2.0.
+Each level is earned by evidence in this repository, not by opinion.
 
-MariaDB, MySQL, MongoDB, OpenSearch, Kafka, RabbitMQ, Neo4j, ClickHouse, Memcached, NATS, Meilisearch, Cassandra/ScyllaDB, Mailpit as a first-class resource (it already runs as an `image`, see the [Forkfile reference](forkfile.md))
+| Level | Earned when | Check it |
+| :--- | :--- | :--- |
+| ○ Planned | The binary has no keyword for it; a Forkfile that uses it fails the check. | Declare it: the check fails |
+| ◔ Experimental | The binary parses and checks it, and a repository test covers that. The CI `live` job does not boot it. | The test suite |
+| ◑ Supported | The CI `live` job boots it on real Btrfs: PostgreSQL and Valkey under `crun`, S3 as the native server with no pod. A fork clones its data in that job. | `make live-test` in CI |
+| ● Battle-tested | Supported, plus a real-use report filed as a GitHub issue in this repository that names the project and how long it has been used. | No service has one yet, so none is awarded |

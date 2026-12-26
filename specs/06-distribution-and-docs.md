@@ -199,6 +199,7 @@ The pipeline runs with `permissions: contents: read`. An external organization p
 
 | File / tool | Contract |
 | :--- | :--- |
+| Published tree | The latest stable release tag `vX.Y.Z` with `X.Y.Z >= 0.2.0`, chosen by `tools/site_source.py`; `develop` until that tag exists. `install.sh` is served from the same tree. Pull requests build their own tree and never deploy. |
 | `zensical.toml` | `docs_dir = "docs"`, nav lists only shipped pages, Mermaid fences enabled, `validation.invalid_links = true` |
 | `README.md` | Problem-first: what a world is, then a copy-pasteable `slipfork up` in the first 25 lines |
 | `CHANGELOG.md` | Keep-a-Changelog sections per release; each entry names a user-visible behavior |
