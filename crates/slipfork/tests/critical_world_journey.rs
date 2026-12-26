@@ -1476,6 +1476,120 @@ fn world_up_restart_down_journey() {
         stdout(&exec)
     );
 
+    // 1b-bis. Large exec output: a child writing 20 MiB as one unterminated line must return every
+    // byte and its exit code, and the world must still answer afterwards. The check is exact
+    // (length and bytes), never "non-empty".
+    let big = journey.slipfork(
+        &good,
+        &[
+            "exec",
+            "api",
+            "--",
+            "python3",
+            "-c",
+            "import sys; sys.stdout.buffer.write(('a' * 19922944 + '\\u20ac' * 349525 + '\\n').encode('utf-8')); sys.exit(9)",
+        ],
+    );
+    // 19922944 ASCII bytes + 349525 three-byte characters + one newline = 20 MiB exactly, and the
+    // 64 KiB piece boundaries fall inside characters, so the bytes must survive a split UTF-8 char.
+    let mut big_expected: Vec<u8> = vec![b'a'; 19_922_944];
+    big_expected.extend("\u{20ac}".repeat(349_525).as_bytes());
+    big_expected.push(b'\n');
+    assert_eq!(big_expected.len(), 20 << 20);
+    let still = journey.slipfork(&good, &["exec", "api", "--", "sh", "-c", "printf still-up"]);
+    let status = journey.slipfork(&good, &["status"]);
+    assert_eq!(
+        big.status.code(),
+        Some(9),
+        "a 20 MiB exec must forward the child's exit code\nstderr: {}\nstill-up stderr: {}\nstatus: {}",
+        stderr(&big),
+        stderr(&still),
+        stdout(&status)
+    );
+    assert!(
+        big.stdout == big_expected,
+        "a 20 MiB exec must return every byte: got {} of {} bytes\nstderr: {}\nstill-up stderr: {}\nstatus: {}",
+        big.stdout.len(),
+        big_expected.len(),
+        stderr(&big),
+        stderr(&still),
+        stdout(&status)
+    );
+    assert!(
+        still.status.success() && stdout(&still).contains("still-up"),
+        "the world must still answer after a 20 MiB exec: {}\nstatus: {}",
+        stderr(&still),
+        stdout(&status)
+    );
+
+    // A piped line whose ANSI escape straddles the 64 KiB piece boundary passes through byte for
+    // byte: a piped `exec` forwards the child's own escapes and `\r`.
+    let escaped = journey.slipfork(
+        &good,
+        &[
+            "exec",
+            "api",
+            "--",
+            "python3",
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'a' * 65535 + b'\\x1b[31mred\\x1b[0m\\r\\n'); sys.exit(0)",
+        ],
+    );
+    let mut escaped_expected = vec![b'a'; 65535];
+    escaped_expected.extend_from_slice(b"\x1b[31mred\x1b[0m\r\n");
+    assert!(
+        escaped.status.success() && escaped.stdout == escaped_expected,
+        "a piped line must pass through byte for byte across a piece boundary: got {} bytes, exit {:?}\nstderr: {}",
+        escaped.stdout.len(),
+        escaped.status.code(),
+        stderr(&escaped)
+    );
+
+    // Piped `exec` passes the child's bytes through unchanged: `\r\n`, an escape, empty lines, and a
+    // final line with no newline (none invented), stdout to stdout and stderr to stderr.
+    let passthrough = journey.slipfork(
+        &good,
+        &[
+            "exec",
+            "api",
+            "--",
+            "python3",
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'out\\r\\n' + b'\\x1b[31mred\\x1b[0m\\n\\n' + b'tail-no-newline'); sys.stderr.buffer.write(b'err-only\\n'); sys.exit(0)",
+        ],
+    );
+    let passthrough_expected: &[u8] = b"out\r\n\x1b[31mred\x1b[0m\n\ntail-no-newline";
+    assert!(
+        passthrough.status.success()
+            && passthrough.stdout == passthrough_expected
+            && passthrough.stderr == b"err-only\n",
+        "piped `exec` must pass the child's bytes through unchanged, stderr on stderr: exit {:?}\nstdout: {:?}\nstderr: {:?}",
+        passthrough.status.code(),
+        passthrough.stdout,
+        passthrough.stderr
+    );
+
+    // Non-UTF-8 bytes (and a newline after each group) must come back exactly, not cut at the first
+    // invalid byte as a text reader would.
+    let binary = journey.slipfork(
+        &good,
+        &[
+            "exec",
+            "api",
+            "--",
+            "python3",
+            "-c",
+            "import sys; sys.stdout.buffer.write(bytes([255, 254, 128, 10]) * 3); sys.exit(0)",
+        ],
+    );
+    assert!(
+        binary.status.success() && binary.stdout == [255_u8, 254, 128, 10].repeat(3),
+        "non-UTF-8 exec output must come back byte for byte: got {} bytes, exit {:?}\nstderr: {}",
+        binary.stdout.len(),
+        binary.status.code(),
+        stderr(&binary)
+    );
+
     let missing = journey.slipfork(&good, &["logs", "nope"]);
     assert!(!missing.status.success(), "an unknown pod must fail closed");
     let missing_err = stderr(&missing);

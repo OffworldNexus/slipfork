@@ -127,6 +127,15 @@ pub enum InitFrame {
         /// Epoch milliseconds when the line was captured, when known.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ts_ms: Option<u64>,
+        /// `true` when this piece continues the line before it: no line break follows it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        more: bool,
+        /// Base64 bytes of a piece that is not UTF-8; `line` is then empty.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<String>,
+        /// `true` when the stream ended here without a line break after this piece.
+        #[serde(default, skip_serializing_if = "is_false")]
+        unterminated: bool,
         /// The line, without its terminator.
         line: String,
     },
@@ -180,6 +189,8 @@ pub fn check_version(version: u32) -> Result<()> {
 #[derive(Debug, Default)]
 pub struct FrameLines {
     pending: Vec<u8>,
+    /// The last [`Piece`] `feed_pieces` emitted left its line open (`more`).
+    continued: bool,
 }
 
 impl FrameLines {
@@ -234,5 +245,138 @@ impl FrameLines {
         } else {
             Some(std::mem::take(&mut self.pending))
         }
+    }
+
+    /// Ends a [`Self::feed_pieces`] stream: the trailing partial line, or an empty closing piece
+    /// when the last piece left its line open. `None` when the stream already ended on a line break.
+    pub fn finish_pieces(&mut self) -> Option<Piece> {
+        if self.pending.is_empty() && !self.continued {
+            return None;
+        }
+        self.continued = false;
+        Some(Piece {
+            bytes: std::mem::take(&mut self.pending),
+            more: false,
+            unterminated: true,
+        })
+    }
+
+    /// Appends bytes and returns bounded [`Piece`]s, so no piece is longer than `cap` bytes.
+    ///
+    /// A line that ends within the first `cap` bytes is one whole piece; a longer one is cut into
+    /// `cap`-byte pieces marked `more`. Rebuilding each whole line with its `\n` and each `more`
+    /// piece as-is returns the input byte for byte, whatever the cut.
+    pub fn feed_pieces(&mut self, bytes: &[u8], cap: usize) -> Vec<Piece> {
+        let cap = cap.max(1);
+        self.extend(bytes);
+        let mut pieces = Vec::new();
+        loop {
+            let window = self.pending.len().min(cap);
+            if let Some(index) = self.pending[..window]
+                .iter()
+                .position(|byte| *byte == b'\n')
+            {
+                let rest = self.pending.split_off(index + 1);
+                let mut line = std::mem::replace(&mut self.pending, rest);
+                line.truncate(index);
+                self.continued = false;
+                pieces.push(Piece {
+                    bytes: line,
+                    more: false,
+                    unterminated: false,
+                });
+            } else if self.pending.len() >= cap {
+                let cut = char_safe_cut(&self.pending[..cap]);
+                let rest = self.pending.split_off(cut);
+                let chunk = std::mem::replace(&mut self.pending, rest);
+                self.continued = true;
+                pieces.push(Piece {
+                    bytes: chunk,
+                    more: true,
+                    unterminated: false,
+                });
+            } else {
+                return pieces;
+            }
+        }
+    }
+}
+
+/// One bounded piece of a stream: a whole line (`more == false`, terminator removed) or the next
+/// part of a longer line (`more == true`). See [`FrameLines::feed_pieces`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    /// The bytes exactly as the producer wrote them.
+    pub bytes: Vec<u8>,
+    /// Whether the line continues in the next piece.
+    pub more: bool,
+    /// The stream ended without a line break after this piece (its closing piece).
+    pub unterminated: bool,
+}
+
+/// Where a full cut window may end without splitting a UTF-8 code point: before a trailing
+/// incomplete sequence, which the next piece carries. A window on a boundary, or with invalid
+/// bytes, is cut whole; invalid bytes then travel exactly as base64 `data`.
+fn char_safe_cut(window: &[u8]) -> usize {
+    match std::str::from_utf8(window) {
+        Err(error) if error.error_len().is_none() && error.valid_up_to() > 0 => error.valid_up_to(),
+        _ => window.len(),
+    }
+}
+
+/// Serde skip predicate: a `false` continuation flag stays off the wire.
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FrameLines, Piece};
+
+    /// Rebuilds a stream: each piece's bytes, plus the line break that ends a whole line.
+    fn rebuild(pieces: &[Piece]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for piece in pieces {
+            out.extend_from_slice(&piece.bytes);
+            if !piece.more && !piece.unterminated {
+                out.push(b'\n');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn utf8_lines_are_never_cut_inside_a_code_point() {
+        let input = "aé€😀b\n€€€€€\n".as_bytes();
+        let mut lines = FrameLines::new();
+        let mut pieces = Vec::new();
+        for byte in input.chunks(1) {
+            pieces.extend(lines.feed_pieces(byte, 4));
+        }
+        pieces.extend(lines.finish_pieces());
+        assert!(pieces.iter().all(|piece| piece.bytes.len() <= 4));
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| std::str::from_utf8(&piece.bytes).is_ok()),
+            "a valid UTF-8 line must never be cut inside a code point"
+        );
+        assert_eq!(rebuild(&pieces), input);
+    }
+
+    #[test]
+    fn pieces_stay_bounded_and_rebuild_the_exact_stream() {
+        let input = b"abcdefghij\nxy\n\nwxyz\nlong-without-end";
+        let mut lines = FrameLines::new();
+        let mut pieces = Vec::new();
+        for chunk in input.chunks(3) {
+            pieces.extend(lines.feed_pieces(chunk, 4));
+        }
+        pieces.extend(lines.finish_pieces());
+        assert!(pieces.iter().all(|piece| piece.bytes.len() <= 4));
+        assert_eq!(
+            rebuild(&pieces),
+            b"abcdefghij\nxy\n\nwxyz\nlong-without-end"
+        );
     }
 }

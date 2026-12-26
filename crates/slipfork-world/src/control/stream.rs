@@ -34,8 +34,14 @@ pub struct OutputEvent {
     pub kind: OutputKind,
     /// Epoch milliseconds when the line was captured, when the producer knew it.
     pub ts_ms: Option<u64>,
-    /// Text without its terminator (empty for `eof`).
+    /// Text without its terminator (empty for `eof`, and for a `data` piece).
     pub line: String,
+    /// `true` when this piece continues the line before it (see [`InitFrame::Output`]).
+    pub more: bool,
+    /// Base64 bytes of a piece that is not UTF-8, exactly as the producer wrote them.
+    pub data: Option<String>,
+    /// The stream ended without a line break after this piece (see [`InitFrame::Output`]).
+    pub unterminated: bool,
 }
 
 /// One frame the init sent for a streaming request.
@@ -161,6 +167,9 @@ impl StreamClient {
                     stream,
                     kind,
                     ts_ms,
+                    more,
+                    data,
+                    unterminated,
                     line,
                     ..
                 } if id == self.id => {
@@ -170,6 +179,9 @@ impl StreamClient {
                         kind,
                         ts_ms,
                         line,
+                        more,
+                        data,
+                        unterminated,
                     })));
                 }
                 InitFrame::Reply { id, ok, error, .. } if id == self.id => {
