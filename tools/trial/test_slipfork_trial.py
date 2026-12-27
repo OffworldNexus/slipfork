@@ -57,7 +57,13 @@ class Refusals(TrialCase):
     def test_refuses_every_subcommand_and_flag_outside_the_list(self) -> None:
         cases = [
             ["fork", "x"],
-            ["drop", "x"],
+            ["fork", "x", "--force"],
+            ["fork", "--json"],
+            ["drop"],
+            ["drop", "x", "--all"],
+            ["drop", "x", "-f", "-f"],
+            ["drop", "x", "--json", "--json"],
+            ["drop", "../x"],
             ["gc"],
             ["secret", "list"],
             ["down", "x"],
@@ -369,6 +375,216 @@ class CopyFilters(TrialCase):
             self.assertEqual((project / "conflict.py").read_text(), "host-c")
             self.assertEqual(len(refused), 1)
             self.assertIn("conflict.py", refused[0])
+
+
+def git_repo(path: Path) -> Path:
+    """A real repository with one commit on main and an origin inside TESTS (real git, no stubs)."""
+    path.mkdir(parents=True)
+    origin = path.parent / f"{path.name}-origin.git"
+    for args, cwd in (
+        (["init", "-q", "--bare", "-b", "main", str(origin)], path.parent),
+        (["init", "-q", "-b", "main"], path),
+        (["config", "user.name", "trial"], path),
+        (["config", "user.email", "trial@slipfork.invalid"], path),
+        (["remote", "add", "origin", str(origin)], path),
+    ):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+    (path / "app.py").write_text("print('v1')\n")
+    (path / ".gitignore").write_text(".forks/\n.opencode/\n")
+    subprocess.run(["git", "add", "-A"], cwd=path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "base"], cwd=path, check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "push", "-q", "origin", "HEAD:refs/heads/main"],
+        cwd=path,
+        check=True,
+        capture_output=True,
+    )
+    return path
+
+
+class ForkPaths(TrialCase):
+    def test_a_fork_folder_resolves_to_its_project_and_vm_fork(self) -> None:
+        fork = PROJECT / ".forks" / "health" / "api"
+        fork.mkdir(parents=True)
+        project = wrapper.resolve_project(str(fork))
+        self.assertEqual(project.fork, "health")
+        self.assertEqual(project.rest, ("notes", ".forks", "health", "api"))
+        self.assertEqual(
+            project.vm_dir,
+            "/var/lib/slipfork/trial-361-t361-tests/notes/.forks/health/api",
+        )
+        self.assertEqual(project.root_host, PROJECT.resolve())
+        self.assertEqual(
+            project.root_vm_dir, "/var/lib/slipfork/trial-361-t361-tests/notes"
+        )
+
+    def test_the_project_itself_is_not_a_fork(self) -> None:
+        project = wrapper.resolve_project(str(PROJECT))
+        self.assertIsNone(project.fork)
+        self.assertEqual(project.root_host, PROJECT.resolve())
+
+    def test_other_forbidden_names_stay_refused_inside_a_fork(self) -> None:
+        for bad in [
+            PROJECT / ".forks",
+            PROJECT / ".forks" / "health" / ".opencode",
+            PROJECT / "sub" / ".forks" / "health",
+            PROJECT / ".forks" / "Bad Name",
+        ]:
+            with self.subTest(cwd=str(bad)):
+                bad.mkdir(parents=True, exist_ok=True)
+                with self.assertRaises(wrapper.Refused):
+                    wrapper.resolve_project(str(bad))
+
+    def test_check_args_passes_the_plugins_fork_and_drop_calls(self) -> None:
+        self.assertEqual(
+            wrapper.check_args(["fork", "health", "--json"]),
+            ["fork", "health", "--json"],
+        )
+        self.assertEqual(wrapper.check_args(["drop", "health"]), ["drop", "health"])
+        self.assertEqual(
+            wrapper.check_args(["drop", "health", "-f"]),
+            ["drop", "health", "--force"],
+        )
+        self.assertEqual(
+            wrapper.check_args(["drop", "health", "--force", "--json"]),
+            ["drop", "health", "--force", "--json"],
+        )
+
+    def test_a_parent_script_never_touches_the_vms_forks(self) -> None:
+        project = wrapper.resolve_project(str(PROJECT))
+        script = wrapper.remote_script(project, ["status", "--json"], ".")
+        self.assertIn('-not -path "$PROJ/.forks/*"', script)
+        self.assertIn('--exclude="./.forks/*"', script)
+
+    def test_map_paths_names_vm_paths_as_the_host_folder(self) -> None:
+        vm = "/var/lib/slipfork/trial-361-r/notes"
+        blob = json.dumps(
+            {"project": vm + "/.forks/health", "url": "http://health.localhost"}
+        ).encode()
+        mapped = wrapper.map_paths(blob, vm, "/host/notes").decode()
+        self.assertIn('"project": "/host/notes/.forks/health"', mapped)
+        self.assertIn("http://health.localhost", mapped)
+        other = b"error: /var/lib/slipfork/trial-361-r/notes-other is not ours"
+        self.assertEqual(wrapper.map_paths(other, vm, "/host/notes"), other)
+
+    def test_status_keeps_the_project_and_its_forks_only(self) -> None:
+        vm = "/var/lib/slipfork/trial-361-t361-tests/notes"
+        document = {
+            "worlds": [
+                {
+                    "world": "notes",
+                    "path": vm,
+                    "forks": [
+                        {"world": "health--notes", "path": vm + "/.forks/health"}
+                    ],
+                },
+                {"world": "notes-b", "path": vm + "-b"},
+            ]
+        }
+        out = wrapper.filter_status(json.dumps(document).encode(), vm, str(PROJECT))
+        rows = json.loads(out)["worlds"]
+        self.assertEqual([row["world"] for row in rows], ["notes"])
+        self.assertEqual(
+            rows[0]["forks"][0]["path"], str(PROJECT / ".forks" / "health")
+        )
+
+
+class HostForks(TrialCase):
+    def test_a_host_fork_is_a_branch_copy_without_forks_and_excluded(self) -> None:
+        root = git_repo(TESTS / "fork-root")
+        (root / ".forks" / "old").mkdir(parents=True)
+        (root / ".forks" / "old" / "stale.txt").write_text("x")
+        target = wrapper.create_host_fork(root, "health")
+        self.assertEqual(target, root / ".forks" / "health")
+        self.assertFalse((target / ".forks").exists())
+        self.assertEqual((target / "app.py").read_text(), "print('v1')\n")
+        branch = subprocess.run(
+            ["git", "-C", str(target), "branch", "--show-current"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(branch, "health")
+        exclude = (root / ".git" / "info" / "exclude").read_text()
+        self.assertIn("/.forks/", exclude.splitlines())
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(status, "")
+
+    def test_a_drop_refuses_dirty_work_and_commits_only_the_fork_holds(self) -> None:
+        root = git_repo(TESTS / "drop-root")
+        target = wrapper.create_host_fork(root, "health")
+        self.assertIsNone(wrapper.fork_holds_work(target, "health"))
+        (target / "app.py").write_text("print('v2')\n")
+        self.assertEqual(
+            wrapper.fork_holds_work(target, "health"), "has uncommitted changes"
+        )
+        subprocess.run(
+            ["git", "-C", str(target), "commit", "-qam", "health"],
+            check=True,
+            capture_output=True,
+            env=dict(
+                os.environ,
+                GIT_AUTHOR_NAME="trial",
+                GIT_AUTHOR_EMAIL="t@x.invalid",
+                GIT_COMMITTER_NAME="trial",
+                GIT_COMMITTER_EMAIL="t@x.invalid",
+            ),
+        )
+        self.assertIn(
+            "holds commits",
+            wrapper.fork_holds_work(target, "health") or "",
+        )
+        subprocess.run(
+            ["git", "-C", str(target), "push", "-q", "origin", "health"],
+            check=True,
+            capture_output=True,
+        )
+        self.assertIsNone(wrapper.fork_holds_work(target, "health"))
+
+
+class LifecycleRefusals(TrialCase):
+    def test_a_fork_call_from_inside_a_fork_is_refused_before_the_vm(self) -> None:
+        inside = PROJECT / ".forks" / "health"
+        inside.mkdir(parents=True)
+        done = run_wrapper(inside, "fork", "other", "--json")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        error = json.loads(done.stdout)["error"]
+        self.assertEqual(error["code"], "trial-refused")
+        self.assertIn("project folder", error["message"])
+
+    def test_a_drop_of_a_dirty_host_fork_is_refused_before_the_vm(self) -> None:
+        root = git_repo(TESTS / "drop-cli")
+        target = wrapper.create_host_fork(root, "health")
+        (target / "app.py").write_text("print('v2')\n")
+        done = run_wrapper(root, "drop", "health")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        error = json.loads(done.stdout)["error"]
+        self.assertEqual(error["code"], "trial-refused")
+        self.assertEqual(error["message"], "fork health has uncommitted changes")
+        self.assertEqual(
+            error["next"],
+            "commit and push the fork's work, then drop it again; a fork with work is dropped by hand with -f",
+        )
+        self.assertTrue(target.is_dir())
+
+    def test_a_fork_whose_folder_is_already_on_the_host_is_refused_before_the_vm(
+        self,
+    ) -> None:
+        (PROJECT / ".forks" / "health").mkdir(parents=True)
+        done = run_wrapper(PROJECT, "fork", "health", "--json")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        error = json.loads(done.stdout)["error"]
+        self.assertEqual(error["code"], "trial-refused")
+        self.assertEqual(
+            error["message"], "a fork folder named health is already on the host"
+        )
 
 
 if __name__ == "__main__":

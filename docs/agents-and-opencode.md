@@ -3,6 +3,8 @@
 Parallel agents editing one checkout collide on files, ports and databases. This plugin gives every
 OpenCode session its own Btrfs fork — code, dependencies and live data — behind its own URL.
 
+For one recipe that lets an agent work in its own fork and open a pull request, read [part 7 of the tutorial](tutorial/part-7.md).
+
 ## Install
 
 Clone Slipfork, install the plugin's dependencies with `bun`, then point OpenCode at the checkout.

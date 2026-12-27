@@ -354,4 +354,6 @@ export const variables = defineEnvVars({
 
 ## What's next?
 
-You have one Forkfile that runs the API and the front in two shapes, and a fork that tests a change beside them. When you're ready for more, read the [Forkfile reference](../forkfile.md) for resources, routes, hooks and secrets, or the [CLI reference](../cli.md) for every verb.
+You have one Forkfile that runs the API and the front in two shapes, and a fork that tests a change beside them.
+
+[Part 7](part-7.md) lets an agent make a change in a fork and open a pull request. When you're ready for more, read the [Forkfile reference](../forkfile.md) for resources, routes, hooks and secrets, or the [CLI reference](../cli.md) for every verb.
