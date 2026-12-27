@@ -157,6 +157,15 @@ fn fmt_checks_rewrites_and_emits_pure_json() {
     let json = lab.run(&["fmt", "--json"]);
     assert!(json.status.success());
     assert_eq!(lab.read("Forkfile"), CANONICAL);
+
+    // A `Forkfile` that is a link is refused, and the file it names keeps its bytes.
+    lab.write("beside.forkfile", UNFORMATTED);
+    fs::remove_file(lab.dir.join("Forkfile")).expect("drop the Forkfile");
+    std::os::unix::fs::symlink("beside.forkfile", lab.dir.join("Forkfile"))
+        .expect("link the Forkfile");
+    let linked = lab.run(&["fmt"]);
+    assert!(!linked.status.success(), "a linked Forkfile is refused");
+    assert_eq!(lab.read("beside.forkfile"), UNFORMATTED);
 }
 
 #[test]
@@ -200,6 +209,15 @@ fn migrate_prints_a_forkfile_that_reparses_and_writes_in_place() {
         "{}",
         text(&forced.stderr)
     );
+
+    // A linked `Forkfile` is refused even with `--force`, and the file it names keeps its bytes.
+    fs::remove_file(lab.dir.join("Forkfile")).expect("drop the written Forkfile");
+    lab.write("beside.forkfile", "keep\n");
+    std::os::unix::fs::symlink("beside.forkfile", lab.dir.join("Forkfile"))
+        .expect("link the Forkfile");
+    let linked = lab.run(&["migrate", "--write", "--force"]);
+    assert!(!linked.status.success(), "a linked Forkfile is refused");
+    assert_eq!(lab.read("beside.forkfile"), "keep\n");
 
     let json = lab.run(&["migrate", "--json"]);
     assert!(json.status.success());

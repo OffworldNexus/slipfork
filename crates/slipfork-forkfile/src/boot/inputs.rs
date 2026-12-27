@@ -7,10 +7,53 @@ use super::clean;
 use super::node::{NODE_MANIFESTS, node_tool};
 use super::uv::UV_MANIFEST;
 
-pub(super) fn read_inputs(root: &Path, patterns: &[PathBuf]) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+/// Where a setup node's inputs are read from. A plain path reads the host beneath it; a folder the
+/// caller holds open reads only what lies beneath that folder, so a checkout's inputs never reach
+/// through a link.
+pub trait InputSource {
+    /// The bytes of the regular file `rel`, or `None` when it is absent, unreadable or not a file.
+    fn read_input(&self, rel: &Path) -> Option<Vec<u8>>;
+    /// Whether `rel` is a regular file.
+    fn is_file_input(&self, rel: &Path) -> bool;
+}
+
+impl InputSource for Path {
+    fn read_input(&self, rel: &Path) -> Option<Vec<u8>> {
+        fs::read(self.join(rel)).ok()
+    }
+
+    fn is_file_input(&self, rel: &Path) -> bool {
+        self.join(rel).is_file()
+    }
+}
+
+impl InputSource for PathBuf {
+    fn read_input(&self, rel: &Path) -> Option<Vec<u8>> {
+        self.as_path().read_input(rel)
+    }
+
+    fn is_file_input(&self, rel: &Path) -> bool {
+        self.as_path().is_file_input(rel)
+    }
+}
+
+impl<T: InputSource + ?Sized> InputSource for &T {
+    fn read_input(&self, rel: &Path) -> Option<Vec<u8>> {
+        (**self).read_input(rel)
+    }
+
+    fn is_file_input(&self, rel: &Path) -> bool {
+        (**self).is_file_input(rel)
+    }
+}
+
+pub(super) fn read_inputs<R: InputSource + ?Sized>(
+    root: &R,
+    patterns: &[PathBuf],
+) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     patterns
         .iter()
-        .map(|pattern| (pattern.clone(), fs::read(root.join(pattern)).ok()))
+        .map(|pattern| (pattern.clone(), root.read_input(pattern)))
         .collect()
 }
 
@@ -28,8 +71,8 @@ fn manifests_of(tool: Option<&str>) -> &'static [&'static str] {
 /// `.npmrc` for a node install). Each is hashed whether present or absent, so an edit to any one
 /// alone stales the install. Declared patterns stay the declared lockfile set, so callers that list
 /// them are unaffected.
-pub(super) fn stamp_inputs(
-    root: &Path,
+pub(super) fn stamp_inputs<R: InputSource + ?Sized>(
+    root: &R,
     directory: &Path,
     tool: Option<&str>,
     patterns: &[PathBuf],
@@ -37,7 +80,7 @@ pub(super) fn stamp_inputs(
     let mut inputs = read_inputs(root, patterns);
     for name in manifests_of(tool) {
         let manifest = clean(&directory.join(name));
-        let bytes = fs::read(root.join(&manifest)).ok();
+        let bytes = root.read_input(&manifest);
         inputs.push((manifest, bytes));
     }
     inputs

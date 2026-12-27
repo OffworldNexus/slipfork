@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use slipfork_forkfile::boot::{SetupNode, stamp_of};
+use slipfork_forkfile::boot::{InputSource, SetupNode, stamp_of};
 
 use crate::boot::{BootStep, HookPhase};
 use crate::error::{Error, Result};
@@ -32,8 +32,8 @@ impl StepStamp {
     /// This stamp as the checkout holds it once the step has run: the digest a fresh plan computes
     /// from the inputs now on disk, such as the lockfile the install just wrote.
     #[must_use]
-    pub fn settled(&self, project: &Path) -> Self {
-        let node = self.node.settled(project);
+    pub fn settled<R: InputSource + ?Sized>(&self, source: &R) -> Self {
+        let node = self.node.settled(source);
         Self {
             key: self.key.clone(),
             digest: node.stamp.clone(),

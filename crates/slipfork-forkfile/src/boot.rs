@@ -21,6 +21,7 @@ pub use node_workspace::NodeWorkspace;
 mod prequel;
 pub use prequel::{DirectBin, PREQUEL_TOOLS, PrequelTool, ToolExec, direct_bin};
 mod inputs;
+pub use inputs::InputSource;
 use inputs::stamp_inputs;
 mod planner;
 use planner::Planner;
@@ -70,7 +71,7 @@ impl SetupNode {
     /// Whether only this tool's own lockfile moved since the plan: the node is a tool install whose
     /// sole declared input is that lockfile, and the manifests beside it still hash as planned.
     #[must_use]
-    pub fn lock_only_moved(&self, root: &Path) -> bool {
+    pub fn lock_only_moved<R: InputSource + ?Sized>(&self, root: &R) -> bool {
         let [_lockfile] = self.patterns.as_slice() else {
             return false;
         };
@@ -89,7 +90,7 @@ impl SetupNode {
     /// Nodes with no patterns are always due, and a missing or unreadable input
     /// can never be current.
     #[must_use]
-    pub fn is_current(&self, root: &Path) -> bool {
+    pub fn is_current<R: InputSource + ?Sized>(&self, root: &R) -> bool {
         if self.patterns.is_empty() {
             return false;
         }
@@ -108,7 +109,7 @@ impl SetupNode {
     /// once the step has run and its lockfile exists. The runtime records this digest, so the next
     /// plan and any fork cloned from this checkout read the install as current.
     #[must_use]
-    pub fn settled(&self, root: &Path) -> Self {
+    pub fn settled<R: InputSource + ?Sized>(&self, root: &R) -> Self {
         let inputs = stamp_inputs(root, &self.directory, self.tool.as_deref(), &self.patterns);
         Self {
             stamp: stamp_of(&inputs),
@@ -140,7 +141,11 @@ impl BootPlan {
 
 /// Synthesizes the deduplicated `@<tool>` / `when changed(...)` setup nodes under `features`.
 #[must_use]
-pub fn boot_plan_with(doc: &Forkfile, root: &Path, features: &FeatureSet) -> BootPlan {
+pub fn boot_plan_with<R: InputSource + ?Sized>(
+    doc: &Forkfile,
+    root: &R,
+    features: &FeatureSet,
+) -> BootPlan {
     Planner::plan(doc, root, features)
 }
 

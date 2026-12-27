@@ -13,14 +13,14 @@ use crate::error::{Error, Result};
 use crate::fetch;
 use crate::ignore::SourcePattern;
 use crate::metadata::{Mtime, set_mode, set_mtime};
-use crate::runtime::rooted;
 
 mod archive;
 
 pub(crate) use archive::{AddArchive, add_archive};
 
 /// Where a `COPY`/`ADD` destination lands: the writable step rootfs plus the stage's current
-/// `WORKDIR`, so a relative destination resolves exactly as Docker resolves it.
+/// `WORKDIR`, so a relative destination resolves exactly as Docker resolves it. Every destination is
+/// resolved beneath the rootfs, so a link inside the image is followed as the image would follow it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Destination<'a> {
     rootfs: &'a Path,
@@ -33,9 +33,9 @@ impl<'a> Destination<'a> {
         Self { rootfs, workdir }
     }
 
-    /// Resolves `dest` inside the rootfs: an absolute destination roots at `/`, a relative one
-    /// joins `WORKDIR`, empty and `.` segments collapse, and any `..` is refused.
-    pub(crate) fn resolve(&self, dest: &str) -> Result<PathBuf> {
+    /// The image path `dest` names, relative to the rootfs: an absolute destination roots at `/`, a
+    /// relative one joins `WORKDIR`, empty and `.` segments collapse, and any `..` is refused.
+    pub(crate) fn relative(&self, dest: &str) -> Result<PathBuf> {
         if dest.split('/').any(|segment| segment == "..") {
             return Err(step(format!("destination `{dest}` escapes the image root")));
         }
@@ -44,7 +44,7 @@ impl<'a> Destination<'a> {
         } else {
             format!("{}/{dest}", self.workdir)
         };
-        let mut path = self.rootfs.to_path_buf();
+        let mut path = PathBuf::new();
         for segment in joined.split('/') {
             if !segment.is_empty() && segment != "." {
                 path.push(segment);
@@ -53,11 +53,21 @@ impl<'a> Destination<'a> {
         Ok(path)
     }
 
+    /// The rootfs, held open. A destination is resolved once beneath this descriptor (`in_root_dir`
+    /// or `in_root_entry`), and the write then uses the host path that resolution returned. Nothing
+    /// re-checks that path before the write, so the guarantee assumes no other process writes the
+    /// rootfs between the two; the build materializes one node at a time.
+    pub(crate) fn root(&self) -> Result<HeldFolder> {
+        HeldFolder::open(self.rootfs).map_err(|source| Error::io("open", self.rootfs, source))
+    }
+
     /// Whether `dest` names a directory given the full instruction's source count: a trailing
     /// slash, more than one source, or an already-existing directory makes every source keep its
     /// own file name inside `dest`.
     pub(crate) fn is_directory(&self, dest: &str, source_count: usize) -> Result<bool> {
-        Ok(dest.ends_with('/') || source_count > 1 || self.resolve(dest)?.is_dir())
+        Ok(dest.ends_with('/')
+            || source_count > 1
+            || self.root()?.in_root_is_dir(&self.relative(dest)?))
     }
 }
 
@@ -78,7 +88,8 @@ pub(crate) fn copy_context(
         }
     }
     let sources: Vec<String> = sources.iter().map(|source| normalize(source)).collect();
-    let dest_abs = destination.resolve(dest)?;
+    let root = destination.root()?;
+    let dest_rel = destination.relative(dest)?;
     let dest_is_dir = destination.is_directory(dest, sources.len())? || {
         let single = sources.first().map(String::as_str).unwrap_or(".");
         is_dir(context.entries(), single) || single == "."
@@ -96,20 +107,21 @@ pub(crate) fn copy_context(
             matches.len() == 1 && !matches[0].is_dir && matches[0].relative == Path::new(source);
         for entry in matches {
             let target = if source_is_file && !dest_is_dir {
-                dest_abs.clone()
+                dest_rel.clone()
             } else if source_is_file {
-                dest_abs.join(entry.relative.file_name().unwrap_or_default())
+                dest_rel.join(entry.relative.file_name().unwrap_or_default())
             } else {
                 let stripped = entry
                     .relative
                     .strip_prefix(source)
                     .unwrap_or(&entry.relative);
-                dest_abs.join(stripped)
+                dest_rel.join(stripped)
             };
             let source = context.shown(&entry.relative);
             copy_entry(
                 context.open(entry)?,
                 &source,
+                &root,
                 &target,
                 options,
                 &mut directories,
@@ -133,38 +145,51 @@ pub(crate) fn copy_rootfs(
     options: CopyOptions,
 ) -> Result<()> {
     let sources: Vec<String> = sources.iter().map(|source| normalize(source)).collect();
-    let dest_abs = destination.resolve(dest)?;
+    let stage =
+        HeldFolder::open(source_root).map_err(|source| Error::io("open", source_root, source))?;
+    let root = destination.root()?;
+    let dest_rel = destination.relative(dest)?;
     let dest_is_dir = destination.is_directory(dest, sources.len())? || {
         let first = sources.first().map(String::as_str).unwrap_or("/");
-        rooted(source_root, first).is_dir()
+        stage.in_root_is_dir(stage_rel(first))
     };
     let mut directories: Vec<(PathBuf, Mtime)> = Vec::new();
     // An existing destination directory keeps its own mode; only directories this copy creates
     // receive `--chmod`.
-    let dest_existed = dest_abs.exists();
+    let dest_existed = root.in_root_dir(&dest_rel, false).is_ok();
     for source in &sources {
-        let source_abs = rooted(source_root, source);
+        let source_abs = stage_source(&stage, source)?;
         let metadata = fs::symlink_metadata(&source_abs)
             .map_err(|_| step(format!("`{source}` does not exist in the source stage")))?;
         if metadata.is_dir() {
             let mut collected = Vec::new();
             walk(&source_abs, Path::new(""), &mut collected)?;
             if !dest_existed {
-                directories.push((dest_abs.clone(), source_mtime(&metadata, &source_abs)?));
+                let dest_dir = root
+                    .in_root_dir(&dest_rel, true)
+                    .map_err(|error| Error::io("create", &root.path().join(&dest_rel), error))?;
+                directories.push((dest_dir, source_mtime(&metadata, &source_abs)?));
             }
             for (relative, absolute) in collected {
-                let target = dest_abs.join(&relative);
                 let entry = stage_entry(&absolute)?;
-                copy_entry(entry, &absolute, &target, options, &mut directories)?;
+                let target = dest_rel.join(&relative);
+                copy_entry(entry, &absolute, &root, &target, options, &mut directories)?;
             }
         } else {
             let target = if dest_is_dir {
-                dest_abs.join(source_abs.file_name().unwrap_or_default())
+                dest_rel.join(source_abs.file_name().unwrap_or_default())
             } else {
-                dest_abs.clone()
+                dest_rel.clone()
             };
             let entry = stage_entry(&source_abs)?;
-            copy_entry(entry, &source_abs, &target, options, &mut directories)?;
+            copy_entry(
+                entry,
+                &source_abs,
+                &root,
+                &target,
+                options,
+                &mut directories,
+            )?;
         }
     }
     for (directory, mtime) in directories.iter().rev() {
@@ -202,10 +227,12 @@ pub(crate) fn add_context(
             ));
         }
         if let Some(archive) = add_archive(context, source)? {
-            let dest_abs = destination.resolve(dest)?;
-            let created = !dest_abs.exists();
-            fs::create_dir_all(&dest_abs)
-                .map_err(|source| Error::io("create", &dest_abs, source))?;
+            let root = destination.root()?;
+            let dest_rel = destination.relative(dest)?;
+            let created = root.in_root_dir(&dest_rel, false).is_err();
+            let dest_abs = root
+                .in_root_dir(&dest_rel, true)
+                .map_err(|error| Error::io("create", &root.path().join(&dest_rel), error))?;
             let mut archive = tar::Archive::new(archive.reader()?);
             // The `tar` crate restores header mtimes by default (`preserve_mtime: true`), so the
             // `ADD` archive path needs no metadata pass of its own.
@@ -233,15 +260,20 @@ pub(crate) fn add_context(
         copy_context(context, &plain, &local_dest, destination, options)?;
     }
     if !urls.is_empty() {
-        let dest_abs = destination.resolve(dest)?;
+        let root = destination.root()?;
+        let dest_rel = destination.relative(dest)?;
         for url in urls {
             let target = if dest_is_dir {
-                fs::create_dir_all(&dest_abs)
-                    .map_err(|source| Error::io("create", &dest_abs, source))?;
-                dest_abs.join(fetch::remote_name(url)?)
+                let dir = root
+                    .in_root_dir(&dest_rel, true)
+                    .map_err(|error| Error::io("create", &root.path().join(&dest_rel), error))?;
+                dir.join(fetch::remote_name(url)?)
             } else {
-                dest_abs.clone()
+                root.in_root_entry(&dest_rel, true)
+                    .map_err(|error| Error::io("create", &root.path().join(&dest_rel), error))?
             };
+            // A link at the name is replaced, never written through.
+            let _ = fs::remove_file(&target);
             fetch::fetch(url, &target, options)?;
         }
     }
@@ -292,6 +324,23 @@ fn is_dir(entries: &[ContextEntry], source: &str) -> bool {
         .any(|entry| entry.relative == Path::new(source) && entry.is_dir)
 }
 
+/// The path, relative to a stage rootfs, that a `COPY --from` source names.
+fn stage_rel(source: &str) -> &Path {
+    Path::new(source.trim_start_matches('/'))
+}
+
+/// The stage path `source` names, with its parent resolved inside the stage and its last component
+/// left unfollowed, so a link is copied as a link. The stage root names itself.
+fn stage_source(stage: &HeldFolder, source: &str) -> Result<PathBuf> {
+    let rel = stage_rel(source);
+    let found = if rel.file_name().is_some() {
+        stage.in_root_entry(rel, false)
+    } else {
+        stage.in_root_dir(rel, false)
+    };
+    found.map_err(|_| step(format!("`{source}` does not exist in the source stage")))
+}
+
 /// Opens one entry of a sealed stage rootfs; its own name is never followed when it is a link.
 fn stage_entry(path: &Path) -> Result<HeldEntry> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -302,14 +351,16 @@ fn stage_entry(path: &Path) -> Result<HeldEntry> {
         .map_err(|source| Error::io("open", path, source))
 }
 
-/// Writes one opened entry at `dest`; `source` names it in a failure. A folder is queued on
-/// `directories` with its source mtime: its mode and mtime are applied by the caller once its
-/// children are written, so a `--chmod=555` directory never blocks its own contents and a child
-/// never re-stamps it.
+/// Writes one opened entry at `rel` beneath the held `root`; `source` names it in a failure. The
+/// entry's parents are made inside the root, and a link or file already at the name is replaced,
+/// never written through. A folder is queued on `directories` with its source mtime: its mode and
+/// mtime are applied by the caller once its children are written, so a `--chmod=555` directory
+/// never blocks its own contents and a child never re-stamps it.
 fn copy_entry(
     entry: HeldEntry,
     source: &Path,
-    dest: &Path,
+    root: &HeldFolder,
+    rel: &Path,
     options: CopyOptions,
     directories: &mut Vec<(PathBuf, Mtime)>,
 ) -> Result<()> {
@@ -317,29 +368,33 @@ fn copy_entry(
     // Docker `COPY` preserves the source mtime; a fresh file or link is stamped `now`, so the
     // source timestamp is restored explicitly (on a symlink without following it).
     let mtime = source_mtime(&entry.metadata, source)?;
+    let shown = root.path().join(rel);
     if matches!(entry.kind, HeldKind::Folder) {
-        fs::create_dir_all(dest).map_err(|source| Error::io("create", dest, source))?;
-        chown(dest, Some(owner.uid), Some(owner.gid))
-            .map_err(|source| Error::io("chown", dest, source))?;
-        directories.push((dest.to_path_buf(), mtime));
+        let dest = root
+            .in_root_dir(rel, true)
+            .map_err(|error| Error::io("create", &shown, error))?;
+        chown(&dest, Some(owner.uid), Some(owner.gid))
+            .map_err(|source| Error::io("chown", &dest, source))?;
+        directories.push((dest, mtime));
         return Ok(());
     }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|source| Error::io("create", parent, source))?;
-    }
+    let dest = root
+        .in_root_entry(rel, true)
+        .map_err(|error| Error::io("create", &shown, error))?;
     let is_link = match entry.kind {
         HeldKind::Link(target) => {
-            let _ = fs::remove_file(dest);
-            symlink(&target, dest).map_err(|error| Error::io("symlink", dest, error))?;
+            let _ = fs::remove_file(&dest);
+            symlink(&target, &dest).map_err(|error| Error::io("symlink", &dest, error))?;
             true
         }
         HeldKind::File(mut input) => {
+            let _ = fs::remove_file(&dest);
             let mut output =
-                File::create(dest).map_err(|error| Error::io("create", dest, error))?;
-            io::copy(&mut input, &mut output).map_err(|error| Error::io("copy", dest, error))?;
+                File::create(&dest).map_err(|error| Error::io("create", &dest, error))?;
+            io::copy(&mut input, &mut output).map_err(|error| Error::io("copy", &dest, error))?;
             output
                 .set_permissions(entry.metadata.permissions())
-                .map_err(|error| Error::io("chmod", dest, error))?;
+                .map_err(|error| Error::io("chmod", &dest, error))?;
             false
         }
         HeldKind::Folder | HeldKind::Other => {
@@ -349,12 +404,12 @@ fn copy_entry(
             )));
         }
     };
-    lchown(dest, Some(owner.uid), Some(owner.gid))
-        .map_err(|source| Error::io("chown", dest, source))?;
+    lchown(&dest, Some(owner.uid), Some(owner.gid))
+        .map_err(|source| Error::io("chown", &dest, source))?;
     if !is_link {
-        apply_chmod(dest, options.mode)?;
+        apply_chmod(&dest, options.mode)?;
     }
-    set_mtime(dest, mtime, !is_link)
+    set_mtime(&dest, mtime, !is_link)
 }
 
 /// The mtime a `COPY` must carry from the entry `metadata` describes onto its destination.

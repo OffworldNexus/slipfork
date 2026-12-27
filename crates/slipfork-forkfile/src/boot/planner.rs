@@ -8,20 +8,20 @@ use crate::ast::*;
 use crate::eval::FeatureSet;
 use crate::gate::each_enabled;
 
-use super::{BootPlan, PrequelTool, SetupNode, clean, stamp_inputs, stamp_of};
+use super::{BootPlan, InputSource, PrequelTool, SetupNode, clean, stamp_inputs, stamp_of};
 
 /// Walks one document under a fixed root and feature set, owning the nodes planned so far and the
 /// identities already seen, so each setup step appears once.
-pub(super) struct Planner<'a> {
-    root: &'a Path,
+pub(super) struct Planner<'a, R: InputSource + ?Sized> {
+    root: &'a R,
     features: &'a FeatureSet,
     nodes: Vec<SetupNode>,
     seen: BTreeSet<(String, PathBuf, String, Vec<PathBuf>)>,
 }
 
-impl<'a> Planner<'a> {
+impl<'a, R: InputSource + ?Sized> Planner<'a, R> {
     /// Plans every enabled `image` of `doc`, in declaration order.
-    pub(super) fn plan(doc: &Forkfile, root: &'a Path, features: &'a FeatureSet) -> BootPlan {
+    pub(super) fn plan(doc: &Forkfile, root: &'a R, features: &'a FeatureSet) -> BootPlan {
         let mut planner = Self {
             root,
             features,
@@ -144,7 +144,11 @@ impl<'a> Planner<'a> {
 /// When no folder up to the root holds one (a fresh project), the workspace is `image_dir` and the
 /// lockfile is the tool's preferred name there: the install writes that file, and every later boot
 /// reads it. Both are root-relative.
-fn workspace_dir(root: &Path, image_dir: &Path, tool: &PrequelTool) -> (PathBuf, PathBuf) {
+fn workspace_dir<R: InputSource + ?Sized>(
+    root: &R,
+    image_dir: &Path,
+    tool: &PrequelTool,
+) -> (PathBuf, PathBuf) {
     tool.find_workspace(root, image_dir).unwrap_or_else(|| {
         (
             image_dir.to_path_buf(),

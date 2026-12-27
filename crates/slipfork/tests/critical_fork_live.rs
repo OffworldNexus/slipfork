@@ -157,11 +157,43 @@ fn assert_one_fork_denominator(frames: &[serde_json::Value], label: &str) {
     );
 }
 
+/// The project's `.forks` folder is parked inside the project (a rename cannot cross the project's
+/// subvolume) and replaced by a link out of the project: `fork` refuses it with a `next:` line, and
+/// nothing is written beyond the link. The folder is moved back afterwards.
+fn refuse_a_linked_forks_folder(lab: &Lab) {
+    let parked = lab.project.join("forks-parked");
+    let target = lab
+        .project
+        .parent()
+        .expect("scratch root")
+        .join("forks-link-target");
+    fs::create_dir_all(&target).expect("the folder the link names");
+    fs::rename(lab.project.join(".forks"), &parked).expect("set the forks folder aside");
+    std::os::unix::fs::symlink(&target, lab.project.join(".forks"))
+        .expect("link the forks folder out");
+    let refused = lab.run(&["fork", "feat-linked"]);
+    assert!(
+        !refused.status.success(),
+        "a linked `.forks` refuses the fork"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("next: remove the link at"), "{stderr}");
+    assert_eq!(
+        fs::read_dir(&target).expect("list the link target").count(),
+        0,
+        "nothing is written beyond the link"
+    );
+    fs::remove_file(lab.project.join(".forks")).expect("drop the link");
+    fs::rename(&parked, lab.project.join(".forks")).expect("restore the forks folder");
+    fs::remove_dir(&target).expect("remove the empty target");
+}
+
 #[test]
 fn fork_and_drop_a_live_world_without_leaving_snapshots() {
     let _guard = LAB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let lab = Lab::new();
     let (fork_project, fork_world) = fork_boot::phase(&lab);
+    refuse_a_linked_forks_folder(&lab);
     mismatch_and_rollback::phase(&lab, &fork_project, &fork_world);
 }
 
