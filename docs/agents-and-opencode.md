@@ -150,6 +150,56 @@ slipfork doctor
     Each session gets its own checkout and URL, and the parent world keeps serving. Fork names are
     branch-shaped, so `slipfork status` reads like a git branch list.
 
+## Sandboxed agents
+
+A session that edits a fork can still reach past it: a shell command can run any program on the host, and an agent can read or write outside its checkout. Sandbox mode narrows each session to its own fork.
+
+Turn it on with `"sandbox": true` in the plugin's options, and use the shipped profile. Copy the profile into the project, then replace its two placeholders:
+
+```bash
+cd /absolute/path/to/your/project
+mkdir -p .opencode
+sed -e 's|__PLUGIN_PACKAGE__|/absolute/path/to/slipfork/packages/opencode-slipfork|' \
+    -e "s|__SLIPFORK_BINARY__|$(command -v slipfork)|" \
+    /absolute/path/to/slipfork/packages/opencode-slipfork/profiles/sandbox.opencode.jsonc \
+    > .opencode/opencode.jsonc
+```
+
+The profile holds the plugin entry and the permission rules. OpenCode applies the last matching rule, so keep the order.
+
+In a sandboxed session, the five tools below work on the session's own fork. None takes a project, fork, world or path.
+
+| Tool | Does |
+| :--- | :--- |
+| `slipfork_exec` | Runs one command in the fork's world: tests, installs, scripts |
+| `slipfork_logs` | Shows the last lines of one service's log |
+| `slipfork_status` | Shows the fork's world name, URL and path |
+| `slipfork_up` | Boots or reconciles the fork's world |
+| `slipfork_restart` | Restarts one service, or all of them |
+
+`read`, `glob`, `grep`, `edit` and `write` stay for files in the checkout. Every other tool and MCP server is removed from the session.
+
+`shell` runs one plain git command on the host: `git status`, `git diff`, `git log`, `git add`, `git commit -m`, `git switch -c` or `git push origin <branch>`. It also runs `gh pr create`, `gh pr view` and `gh pr checks`.
+
+```mermaid
+flowchart LR
+    S[Sandboxed session] --> T[slipfork_* tools]
+    T --> W[Fork world]
+    S --> SH[shell]
+    SH --> G[Host git and gh]
+```
+
+The plugin checks each request itself, whatever the profile says. It refuses a tool, a git option or a `gh` form outside the list, and each refusal names the call to make instead. It checks resolved paths itself.
+
+!!! warning "Limits"
+
+    - `git push` runs on the host with your credentials. Use a token scoped to this repository, and protect the main branch.
+    - The world has internet access.
+    - A process in a service can still write into the checkout, including `.git` and `.opencode`. The plugin does not stop that yet ([#371](https://github.com/OffworldNexus/slipfork/issues/371)).
+    - `gh pr create`, `gh pr view` and `gh pr checks` run with the host's GitHub login. They have not been tried against GitHub yet.
+    - Changes to `.opencode/` and the OpenCode config are not held for an owner's review yet, so review them before you merge ([#417](https://github.com/OffworldNexus/slipfork/issues/417)).
+    - The agent is told to restart a service after a change. Nothing enforces the restart.
+
 ## Where next
 
 * [Under the hood](under-the-hood.md) — why a fork is a snapshot and not a copy.
