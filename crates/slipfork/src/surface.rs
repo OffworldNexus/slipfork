@@ -52,6 +52,11 @@ pub const VERBS: &[VerbSpec] = &[
         flags: &["-F", "--features", "--no-default-features", "--json"],
     },
     VerbSpec {
+        name: "owners",
+        summary: "Say whether this fork may change each path; exit 1 when one is refused.",
+        flags: &["--json"],
+    },
+    VerbSpec {
         name: "drop",
         summary: "Stop a fork and delete its snapshots.",
         flags: &["-f", "--force", "--json"],

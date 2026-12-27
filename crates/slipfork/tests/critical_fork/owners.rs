@@ -12,6 +12,11 @@ use super::*;
 /// `/CLAUDE.md` is a tracked link to `/AGENTS.md`.
 const CODEOWNERS: &str = "# owners\n/Forkfile @acme/platform\n/src/ @xowap\n/app/db/schema.sql @acme/platform @xowap\n/shared.txt @xowap @acme/platform\n/.opencode/ @acme/platform\n/docs/* @acme/platform\n/AGENTS.md @acme/platform\n/CLAUDE.md @acme/platform\n";
 
+/// The fixture's Forkfile: the plain one, plus a `before-start when changed(marker.txt)` setup step that
+/// writes the owned `shared.txt` only while `marker.txt` says `setup-lock`. It reruns whenever the marker
+/// changes, so a boot fails on the lock exactly when a test asks, and never on the root's first boot.
+const OWNERS_FORKFILE: &str = "# forkfile: 0.1\nimage app from python:3.13-slim {\n  service web {\n    before-start when changed(marker.txt) {\n      sh -c \"if grep -q setup-lock /project/marker.txt; then echo x >> /project/shared.txt; fi\"\n    }\n    run: python3 -m http.server 8000\n  }\n}\n";
+
 /// The refusals a locked path answers with, as the shell reports them.
 const LOCKED: [&str; 2] = ["Read-only file system", "Device or resource busy"];
 
@@ -23,6 +28,149 @@ pub(super) fn body() {
     identities(&lab);
     host_switch_gets_the_lock_back(&lab);
     live_replan(&lab);
+    owners_verb(&lab);
+    setup_hook_hint(&lab);
+}
+
+/// `slipfork owners` answers for the host's own writes, which the pod locks never stop: a planted
+/// owned change is refused with every owner named, a file the host makes in a folder that is fully
+/// owned is refused, and a dangling link or a folder holding an owned file is refused too. An unowned
+/// path, a fork that changed nothing, and the root checkout are allowed.
+fn owners_verb(lab: &ForkLab) {
+    let git = require_tool("git");
+    let fork = fork(lab, "feat-verb", &[]);
+    git_in(&fork, &git, &["rev-parse", "--verify", "-q", "alt"]);
+    let clean = lab.run_in(&fork, &["owners"]);
+    assert!(
+        clean.status.success(),
+        "a fork that changed nothing is allowed, although the parent keeps an `alt` branch with an owned change: {}",
+        stderr(&clean)
+    );
+
+    fs::write(fork.join("shared.txt"), "planted\n").expect("the host plants an owned change");
+    let listed = lab.run_in(&fork, &["owners", "shared.txt"]);
+    assert_eq!(
+        listed.status.code(),
+        Some(1),
+        "a planted owned change must be refused: {}",
+        stderr(&listed)
+    );
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&listed.stdout),
+        stderr(&listed)
+    );
+    assert!(
+        shown.contains("shared.txt"),
+        "the refusal names the path: {shown}"
+    );
+    assert!(
+        stderr(&listed).contains("@xowap or @acme/platform"),
+        "the refusal names every owner: {}",
+        stderr(&listed)
+    );
+
+    let json = lab.run_in(&fork, &["owners", "--json", "shared.txt"]);
+    assert_eq!(json.status.code(), Some(1), "the JSON refusal exits 1");
+    let reply: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("the refusal is one JSON object on stdout");
+    assert_eq!(
+        reply["error"]["code"], "owned-path",
+        "the refusal names its code: {reply}"
+    );
+
+    let marker = lab.run_in(&fork, &["owners", "--json", "marker.txt"]);
+    assert!(
+        marker.status.success(),
+        "an unowned path is allowed in JSON: {}",
+        stderr(&marker)
+    );
+    let reply: serde_json::Value =
+        serde_json::from_slice(&marker.stdout).expect("the answer is one JSON object on stdout");
+    assert_eq!(
+        reply["fork"], "feat-verb",
+        "the answer names the fork: {reply}"
+    );
+    assert_eq!(
+        reply["identities"],
+        serde_json::json!([]),
+        "a fork with no identity holds none: {reply}"
+    );
+    assert_eq!(
+        reply["paths"],
+        serde_json::json!([{"path": "marker.txt", "owners": [], "writable": true}]),
+        "the answer lists the path with its owners and writability: {reply}"
+    );
+
+    fs::create_dir_all(fork.join("docs")).expect("the host adds a folder that is fully owned");
+    fs::write(fork.join("docs/new.md"), "new\n").expect("the host adds a file in it");
+    let created = lab.run_in(&fork, &["owners", "docs/new.md"]);
+    assert_eq!(
+        created.status.code(),
+        Some(1),
+        "a file in a fully owned folder is refused: {}",
+        stderr(&created)
+    );
+    assert!(
+        stderr(&created).contains("@acme/platform"),
+        "the owner of /docs/* is named: {}",
+        stderr(&created)
+    );
+    let folder = lab.run_in(&fork, &["owners", "docs"]);
+    assert_eq!(
+        folder.status.code(),
+        Some(1),
+        "a folder holding a file the fork cannot change is refused: {}",
+        stderr(&folder)
+    );
+
+    std::os::unix::fs::symlink("nowhere", fork.join("dangling"))
+        .expect("the host plants a dangling link");
+    let dangling = lab.run_in(&fork, &["owners", "dangling"]);
+    assert_eq!(
+        dangling.status.code(),
+        Some(1),
+        "a dangling link is refused, since what it points to is unknown: {}",
+        stderr(&dangling)
+    );
+
+    let whole = lab.run_in(&fork, &["owners", "."]);
+    assert_eq!(
+        whole.status.code(),
+        Some(1),
+        "the whole checkout holds owned files, so it is refused: {}",
+        stderr(&whole)
+    );
+
+    let child = lab.run_in(&fork, &["fork", "feat-child", "--json"]);
+    assert!(
+        !child.status.success(),
+        "a fork of a fork with a planted owned change is refused"
+    );
+    let refusal = format!(
+        "{}{}",
+        String::from_utf8_lossy(&child.stdout),
+        stderr(&child)
+    );
+    assert!(
+        refusal.contains("owned-path"),
+        "the fork refusal names its code: {refusal}"
+    );
+
+    let all = lab.run_in(&fork, &["owners"]);
+    assert_eq!(
+        all.status.code(),
+        Some(1),
+        "checking everything the fork changed refuses it: {}",
+        stderr(&all)
+    );
+
+    let root = lab.run(&["owners"]);
+    assert!(
+        root.status.success(),
+        "outside a fork every path is allowed: {}",
+        stderr(&root)
+    );
 }
 
 fn owners_lab() -> ForkLab {
@@ -30,7 +178,7 @@ fn owners_lab() -> ForkLab {
         "owners",
         "owners-fork",
         &[
-            ("Forkfile", PLAIN_FORKFILE, None),
+            ("Forkfile", OWNERS_FORKFILE, None),
             (".github/CODEOWNERS", CODEOWNERS, None),
             ("src/a.py", "print('a')\n", None),
             ("app/db/schema.sql", "create table t();\n", None),
@@ -49,7 +197,8 @@ fn owners_lab() -> ForkLab {
 }
 
 /// A fork with no identity: every owned path is read-only, and the lock covers each way of writing,
-/// replacing, deleting and creating in it.
+/// replacing, deleting and creating in it. A failing `exec` names the owner, and a change the fork
+/// committed on a branch it does not have checked out is still refused by `owners`.
 fn no_identity(lab: &ForkLab) {
     let fork = fork(lab, "feat-none", &[]);
     let refused = [
@@ -89,7 +238,7 @@ fn no_identity(lab: &ForkLab) {
     );
     assert_eq!(
         fs::read_to_string(fork.join("Forkfile")).expect("read the fork Forkfile"),
-        PLAIN_FORKFILE,
+        OWNERS_FORKFILE,
         "refused writes must leave the owned Forkfile unchanged"
     );
     assert_eq!(
@@ -97,6 +246,8 @@ fn no_identity(lab: &ForkLab) {
         Path::new("AGENTS.md"),
         "refused writes must leave the owned link pointing where it did"
     );
+    exec_hint(lab, &fork);
+    side_branch_is_refused(lab, &fork);
 }
 
 /// Identities unlock exactly what their rules name, and nothing else; a path with two owners opens
@@ -105,7 +256,7 @@ fn identities(lab: &ForkLab) {
     let user = fork(lab, "feat-xowap", &["--as", "@xowap"]);
     assert_eq!(
         fs::read_to_string(user.join("Forkfile")).expect("read the fork Forkfile"),
-        PLAIN_FORKFILE,
+        OWNERS_FORKFILE,
         "a new fork starts with the Forkfile it was copied from"
     );
     for script in [
@@ -155,7 +306,7 @@ fn host_switch_gets_the_lock_back(lab: &ForkLab) {
     git_in(&lab.project, &git, &["switch", "-c", "alt"]);
     fs::write(
         lab.project.join("Forkfile"),
-        format!("{PLAIN_FORKFILE}# alt\n"),
+        format!("{OWNERS_FORKFILE}# alt\n"),
     )
     .expect("edit the alternate Forkfile");
     git_in(&lab.project, &git, &["commit", "-q", "-am", "alt"]);
@@ -187,7 +338,7 @@ fn host_switch_gets_the_lock_back(lab: &ForkLab) {
     assert_locked(lab, &fork, "echo x >> /project/Forkfile");
     assert_eq!(
         fs::read_to_string(fork.join("Forkfile")).expect("read the switched Forkfile"),
-        format!("{PLAIN_FORKFILE}# alt\n"),
+        format!("{OWNERS_FORKFILE}# alt\n"),
         "refused writes must leave the switched Forkfile as git wrote it"
     );
     let ran = lab.root.join("planted-ran");
@@ -232,7 +383,97 @@ fn live_replan(lab: &ForkLab) {
     assert_locked(lab, &fork, "touch /project/docs/new.md");
 }
 
-/// Forks the lab's checkout as `name`, with the identities `flags` gives, and returns its folder.
+/// A failed `exec` that prints a locked file's error names the owner and the identity the fork lacks,
+/// on stderr. Under `--json` that hint is not printed.
+fn exec_hint(lab: &ForkLab, fork: &Path) {
+    let output = attempt(lab, fork, "echo x >> /project/shared.txt");
+    assert!(
+        !output.status.success(),
+        "a write to a locked file must fail"
+    );
+    let message = stderr(&output);
+    assert!(
+        message.contains(
+            "shared.txt belongs to @xowap or @acme/platform, and this fork does not have that identity"
+        ),
+        "the failed exec names the owner: {message}"
+    );
+    assert!(
+        message.contains("--as @xowap"),
+        "the failed exec names the remedy: {message}"
+    );
+    let quiet = lab.run_in(
+        fork,
+        &[
+            "exec",
+            "--json",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "echo x >> /project/shared.txt",
+        ],
+    );
+    assert!(
+        !quiet.status.success(),
+        "the locked write still fails under --json"
+    );
+    assert!(
+        !stderr(&quiet).contains("belongs to"),
+        "exec --json prints no owner hint: {}",
+        stderr(&quiet)
+    );
+}
+
+/// A change this fork committed on a branch it does not have checked out is still the fork's, so
+/// `slipfork owners` refuses it and names the path.
+fn side_branch_is_refused(lab: &ForkLab, fork: &Path) {
+    let git = require_tool("git");
+    git_in(fork, &git, &["checkout", "-q", "-b", "side"]);
+    fs::write(fork.join("shared.txt"), "side\n").expect("the side branch edits an owned file");
+    git_in(fork, &git, &["commit", "-q", "-am", "side"]);
+    git_in(fork, &git, &["checkout", "-q", "-"]);
+    let refused = lab.run_in(fork, &["owners"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "a committed owned change on another branch is refused: {}",
+        stderr(&refused)
+    );
+    assert!(
+        stderr(&refused).contains("shared.txt"),
+        "the refusal names the committed path: {}",
+        stderr(&refused)
+    );
+}
+
+/// A `before-start` hook that writes a locked file fails the boot. The failed row names the owner the
+/// fork lacks, and its `next:` line gives the remedy.
+fn setup_hook_hint(lab: &ForkLab) {
+    let fork = lab.project.join(".forks").join("feat-none");
+    fs::write(fork.join("marker.txt"), "setup-lock\n").expect("the host marks the boot");
+    let restarted = lab.run_in(&fork, &["restart"]);
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&restarted.stdout),
+        stderr(&restarted)
+    );
+    assert!(
+        !restarted.status.success(),
+        "a hook that writes a locked file must fail the restart: {shown}"
+    );
+    assert!(
+        shown.contains(
+            "shared.txt belongs to @xowap or @acme/platform, and this fork does not have that identity"
+        ),
+        "the failed hook names the owner: {shown}"
+    );
+    assert!(
+        shown.contains("next: stop here;") && shown.contains("--as @xowap"),
+        "the failed hook gives the remedy: {shown}"
+    );
+}
+
 fn fork(lab: &ForkLab, name: &str, flags: &[&str]) -> PathBuf {
     let mut args = vec!["fork", name];
     args.extend_from_slice(flags);

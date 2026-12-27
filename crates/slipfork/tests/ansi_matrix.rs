@@ -101,6 +101,7 @@ fn json_probe(verb: &str) -> Option<Vec<&'static str>> {
         "down" => vec!["down", "--json"],
         "restart" => vec!["restart", "--json"],
         "fork" => vec!["fork", "--json"],
+        "owners" => vec!["owners", "--json"],
         "drop" => vec!["drop", "feat-auth", "--json"],
         "gc" => vec!["gc", "--dry-run", "--json"],
         "logs" => vec!["logs", "--json"],

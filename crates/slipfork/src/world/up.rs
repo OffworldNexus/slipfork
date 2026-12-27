@@ -141,6 +141,7 @@ impl Session {
             &format!("Booting {}", resolved.world.as_str()),
             args.verbose,
         );
+        tui.set_locks(self.lock_check());
         let outcome = client.call_streaming(
             "up",
             json!({
@@ -360,6 +361,7 @@ impl Session {
             &format!("Restarting {}", resolved.world.as_str()),
             args.verbose,
         );
+        tui.set_locks(self.lock_check());
         let outcome = client.call_streaming(
             "restart",
             json!({

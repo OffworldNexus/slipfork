@@ -181,10 +181,10 @@ pub(super) fn lock_notices(plan: &LockPlan) -> Vec<Notice> {
                 Notice::info(format!("{count} paths are read-only in this fork ({path})"))
             }
             PlanNotice::MissingFiles { count } => Notice::info(format!(
-                "{count} owned files do not exist yet: not locked, they stay writable"
+                "{count} owned files do not exist yet: checked by slipfork owners, not locked"
             )),
             PlanNotice::TooMany { pattern, matched } => Notice::warn(format!(
-                "{pattern} matches {matched} files, past the {MAX_SINGLE_LOCKS} a fork can lock one by one in total: not locked, they stay writable"
+                "{pattern} matches {matched} files, past the {MAX_SINGLE_LOCKS} a fork can lock one by one in total: checked by slipfork owners"
             )),
         })
         .collect()
@@ -260,10 +260,10 @@ mod tests {
                     "14 paths are read-only in this fork (.github/CODEOWNERS)".to_owned()
                 ),
                 Notice::info(
-                    "3 owned files do not exist yet: not locked, they stay writable".to_owned()
+                    "3 owned files do not exist yet: checked by slipfork owners, not locked".to_owned()
                 ),
                 Notice::warn(
-                    "*.ts matches 4312 files, past the 1000 a fork can lock one by one in total: not locked, they stay writable"
+                    "*.ts matches 4312 files, past the 1000 a fork can lock one by one in total: checked by slipfork owners"
                         .to_owned()
                 ),
             ]

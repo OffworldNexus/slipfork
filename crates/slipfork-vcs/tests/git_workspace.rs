@@ -9,6 +9,10 @@ use std::process::Command;
 
 use slipfork_vcs::{Dirty, GitWorkspace, OnlyHolder, VcsError, VcsWorkspace};
 
+/// The owner check's real-git cases, folded into this binary to stay under the test-binary budget.
+#[path = "git_workspace/owned_changes.rs"]
+mod owned_changes;
+
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
         .arg("-C")

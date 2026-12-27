@@ -163,13 +163,22 @@ impl Session {
         let stdin = std::io::stdin();
         let input_fd = stdin.as_raw_fd();
         let mut input = stdin.lock();
+        let mut locked: Vec<String> = Vec::new();
         let outcome = client.call_duplex(method, params, &mut input, input_fd, &mut |event| {
+            if let Some(line) = event["line"].as_str()
+                && slipfork_vcs::mentions_lock(line)
+            {
+                locked.push(line.to_owned());
+            }
             renderer.event(event)
         });
         match outcome {
             Ok(value) => {
                 let code = value.get("exit").and_then(Value::as_i64).unwrap_or(0);
                 renderer.finish(code);
+                if code != 0 {
+                    self.print_lock_hint(&locked, json);
+                }
                 exit_status(code)
             }
             Err(_) if INTERRUPTED.load(Ordering::SeqCst) => {
