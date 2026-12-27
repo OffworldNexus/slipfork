@@ -13,7 +13,7 @@ use std::io::{self, Read};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use slipfork_world::kill_tree;
 use slipfork_world::pod_log::CHUNK;
 
 use crate::pod::{WorldShared, reap_zombies};
-use crate::shared::wait_child;
+use crate::shared::{take_exit, wait_child};
 use crate::{Fault, REMEDY_CRUN, REMEDY_PROTOCOL, REMEDY_RUNTIME};
 
 use super::lines::{TempProcessSpec, refuse, refuse_fault, reply};
@@ -191,7 +191,7 @@ fn supervise(
         for raw in buffered.feed(&[], CHUNK) {
             apply_resize(&raw, request_id, master);
         }
-        if let Some(code) = exit_code(shared, child_pid, child) {
+        if let Some(code) = take_exit(shared, child_pid, child) {
             return Ok(Some(code));
         }
         match poll(stream.as_raw_fd(), TICK_MS) {
@@ -250,23 +250,6 @@ fn apply_resize(raw: &[u8], request_id: &str, master: RawFd) {
     };
     if id == request_id {
         let _ = set_size(master, cols, rows);
-    }
-}
-
-/// The child's exit code once it is done, recovering statuses reaped by the main loop.
-fn exit_code(shared: &WorldShared, child_pid: i32, child: &mut Child) -> Option<i32> {
-    if let Some(code) = shared.take_status(child_pid) {
-        return Some(code);
-    }
-    match child.try_wait() {
-        Ok(Some(status)) => Some(
-            status
-                .code()
-                .or_else(|| status.signal().map(|sig| 128 + sig))
-                .unwrap_or(128),
-        ),
-        Ok(None) => None,
-        Err(_) => shared.take_status(child_pid),
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -152,33 +152,117 @@ pub(super) fn write_piece(
     )
 }
 
-/// Reads one child stream to its end and sends bounded pieces, so no frame outgrows [`CHUNK`].
+/// Pumps one child stream as bounded pieces until the command ends, then drains it into nothing.
 ///
 /// Reads raw bytes, never `lines()`: a non-UTF-8 byte cannot end the read early, and a line of any
 /// length arrives as `more` pieces instead of one oversized frame.
+///
+/// While the command runs, the reader polls its pipe so it notices `ended`. Once `ended` is set it
+/// takes the bytes buffered in the pipe at that moment, which holds everything the command wrote,
+/// and stops: a background process that keeps writing cannot extend this, since a pipe holds at
+/// most its capacity. Then the sender drops, and the stream is drained until its end, so that
+/// background process never meets a closed pipe.
 pub(super) fn pump_pieces(
-    mut source: impl Read,
+    mut source: impl Read + AsFd,
     kind: Stream,
-    sender: &mpsc::Sender<(Stream, Piece)>,
+    sender: mpsc::Sender<(Stream, Piece)>,
+    ended: &AtomicBool,
 ) {
+    let mut sender = Some(sender);
     let mut lines = FrameLines::new();
     let mut chunk = vec![0_u8; CHUNK];
+    let mut at_eof = false;
+    while !ended.load(Ordering::Relaxed) {
+        if !readable(source.as_fd(), IDLE) {
+            continue;
+        }
+        match source.read(&mut chunk) {
+            Ok(0) => {
+                at_eof = true;
+                break;
+            }
+            Ok(read) => send_pieces(&mut sender, &mut lines, kind, &chunk[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => {
+                at_eof = true;
+                break;
+            }
+        }
+    }
+    if !at_eof {
+        // Exactly the bytes buffered now: `read` returns at once, and no later write is taken.
+        let mut remaining = buffered_bytes(source.as_fd());
+        while remaining > 0 {
+            let want = remaining.min(CHUNK);
+            match source.read(&mut chunk[..want]) {
+                Ok(0) => break,
+                Ok(read) => {
+                    remaining -= read;
+                    send_pieces(&mut sender, &mut lines, kind, &chunk[..read]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+    if let Some(tx) = sender.as_ref()
+        && let Some(piece) = lines.finish_pieces()
+    {
+        let _ = tx.send((kind, piece));
+    }
+    // Dropping the sender tells the exec loop this stream is done; the drain keeps the pipe open.
+    drop(sender);
     loop {
         match source.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => {
-                for piece in lines.feed_pieces(&chunk[..read], CHUNK) {
-                    if sender.send((kind, piece)).is_err() {
-                        return;
-                    }
-                }
-            }
+            Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
     }
-    if let Some(piece) = lines.finish_pieces() {
-        let _ = sender.send((kind, piece));
+}
+
+/// Feeds `bytes` through the line framer and sends each piece. A receiver that has gone drops the
+/// sender, so the reader carries on only as a sink.
+fn send_pieces(
+    sender: &mut Option<mpsc::Sender<(Stream, Piece)>>,
+    lines: &mut FrameLines,
+    kind: Stream,
+    bytes: &[u8],
+) {
+    let gone = match sender.as_ref() {
+        Some(tx) => lines
+            .feed_pieces(bytes, CHUNK)
+            .into_iter()
+            .any(|piece| tx.send((kind, piece)).is_err()),
+        None => false,
+    };
+    if gone {
+        *sender = None;
+    }
+}
+
+/// Whether `fd` has data or a hang-up within `timeout`; a timeout reads `false`.
+fn readable(fd: BorrowedFd<'_>, timeout: Duration) -> bool {
+    let mut pollfd = libc::pollfd {
+        fd: fd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: one valid `pollfd` lives across the call; the kernel writes only its `revents`.
+    unsafe { libc::poll(&mut pollfd, 1, millis) > 0 }
+}
+
+/// Bytes already waiting in `fd`, read without blocking (`FIONREAD`); zero if the kernel refuses.
+fn buffered_bytes(fd: BorrowedFd<'_>) -> usize {
+    let mut count: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `c_int` through the valid pointer.
+    let ret = unsafe { libc::ioctl(fd.as_raw_fd(), libc::FIONREAD, &mut count) };
+    if ret < 0 {
+        0
+    } else {
+        usize::try_from(count).unwrap_or(0)
     }
 }
 

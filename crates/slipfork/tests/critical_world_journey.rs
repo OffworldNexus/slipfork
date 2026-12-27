@@ -379,6 +379,45 @@ impl Journey {
             .spawn_explained(SLIPFORK_HINT)
     }
 
+    /// Runs one `slipfork exec` client with its output in files under the run root, waiting at most
+    /// `limit`: a client that never returns is killed, so a regression fails instead of hanging.
+    /// Returns its exit code (`None` when killed) and its stdout and stderr.
+    fn exec_bounded(
+        &self,
+        project: &Path,
+        args: &[&str],
+        name: &str,
+        limit: Duration,
+    ) -> (Option<i32>, String, String) {
+        let stdout_path = self.run.join(format!("{name}.stdout"));
+        let stderr_path = self.run.join(format!("{name}.stderr"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+            .args(args)
+            .current_dir(project)
+            .env("NO_COLOR", "1")
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("XDG_STATE_HOME", self.run.join("state"))
+            .env("XDG_DATA_HOME", &self.data_home)
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout_path).expect("create the exec stdout capture"))
+            .stderr(File::create(&stderr_path).expect("create the exec stderr capture"))
+            .spawn_explained(SLIPFORK_HINT);
+        let deadline = Instant::now() + limit;
+        let code = loop {
+            if let Some(status) = child.try_wait().expect("poll the `slipfork exec` client") {
+                break status.code();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+        (code, read(&stdout_path), read(&stderr_path))
+    }
+
     /// Runs one verb with a piped stdin, as a script would.
     fn slipfork_input(&self, project: &Path, args: &[&str], input: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
@@ -1964,6 +2003,142 @@ fn world_up_restart_down_journey() {
         stdout(&coded).contains("out-7"),
         "the command's output must arrive: {}",
         stdout(&coded)
+    );
+
+    // A background process that outlives the command must not hold `exec` open: the command's
+    // result comes back at once, and the process keeps running after it writes past that point.
+    let late = "(sleep 8; echo late; exec sleep 4814) & echo ok";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", late],
+        "late",
+        Duration::from_secs(20),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a command that ends must exit 0 while a background process holds its output: {err:?}"
+    );
+    assert_eq!(out, "ok\n", "the command's own output must arrive intact");
+    assert!(
+        wait_until_every(
+            || !exact_argv_pids("sleep", "4814").is_empty(),
+            Duration::from_secs(30),
+            Duration::from_millis(100),
+        ),
+        "the background process must survive writing after exec returned"
+    );
+    for pid in exact_argv_pids("sleep", "4814") {
+        // SAFETY: `kill(2)` only signals the given pid, a `sleep` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("sleep", "4814").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("sleep", "4814")
+    );
+
+    // Everything the command wrote before it ended arrives whole while a background process holds
+    // both pipes; the background process is the test's to end.
+    // The last lines of a captured stream, for a failure message.
+    let tail = |text: &str| {
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    };
+    let bulk = "sleep 4815 & seq 1 200000; seq 1 200000 >&2; exit 0";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", bulk],
+        "bulk",
+        Duration::from_secs(60),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a command with large output must exit 0 while a background process holds its pipes; stderr tail:\n{}",
+        tail(&err)
+    );
+    assert_eq!(
+        out.lines().count(),
+        200_000,
+        "every stdout line must arrive"
+    );
+    assert_eq!(
+        out.lines().last(),
+        Some("200000"),
+        "stdout must end on the command's last line"
+    );
+    assert_eq!(
+        err.lines().count(),
+        200_000,
+        "every stderr line must arrive"
+    );
+    assert_eq!(
+        err.lines().last(),
+        Some("200000"),
+        "stderr must end on the command's last line"
+    );
+    assert!(
+        wait_until_every(
+            || !exact_argv_pids("sleep", "4815").is_empty(),
+            Duration::from_secs(10),
+            Duration::from_millis(100),
+        ),
+        "the background process must still run after exec returned"
+    );
+    for pid in exact_argv_pids("sleep", "4815") {
+        // SAFETY: `kill(2)` only signals the given pid, a `sleep` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("sleep", "4815").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("sleep", "4815")
+    );
+
+    // A background process that writes forever must not keep `exec` from returning.
+    let forever = "yes 4816 & echo ok";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", forever],
+        "forever",
+        Duration::from_secs(20),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a background process that writes forever must not hold exec open: {err:?}"
+    );
+    assert!(
+        out.lines().any(|line| line == "ok"),
+        "the command's own output must arrive"
+    );
+    for pid in exact_argv_pids("yes", "4816") {
+        // SAFETY: `kill(2)` only signals the given pid, a `yes` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("yes", "4816").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("yes", "4816")
     );
 
     // The same cancel on a real kernel PTY: the client is killed while its command runs.
