@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CliSandboxRunner } from "../src/sandbox-runner.ts";
-import { SlipforkSandbox } from "../src/sandbox.ts";
+import { CliToolRunner } from "../src/tool-runner.ts";
+import { SlipforkTools } from "../src/tools.ts";
 
 // Which world a session's call runs in, through the real CLI adapter. The binary is a real script
 // under /var/tmp that prints its working directory and its arguments; nothing here fakes the runner.
@@ -13,7 +13,7 @@ let root = "";
 let binary = "";
 
 beforeAll(() => {
-  base = mkdtempSync("/var/tmp/sandbox-world-");
+  base = mkdtempSync("/var/tmp/slipfork-tools-world-");
   mkdirSync(join(base, "project", ".forks", "f1", "api"), { recursive: true });
   mkdirSync(join(base, "project", "src"), { recursive: true });
   root = realpathSync(join(base, "project"));
@@ -26,25 +26,25 @@ afterAll(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-function sandboxWith(sessions: Record<string, string | undefined>): SlipforkSandbox {
-  const runner = new CliSandboxRunner({ binary, env: {} });
-  return new SlipforkSandbox(root, runner, async (sessionID) => sessions[sessionID], ["api"]);
+function toolsWith(sessions: Record<string, string | undefined>): SlipforkTools {
+  const runner = new CliToolRunner({ binary, env: {} });
+  return new SlipforkTools(root, runner, async (sessionID) => sessions[sessionID], ["api"]);
 }
 
 describe("each session's call runs in the world its directory names", () => {
   test("a session in a fork checkout runs in that checkout", async () => {
-    const out = await sandboxWith({ s: `${root}/.forks/f1/api` }).execute("slipfork_up", {}, { sessionID: "s" });
+    const out = await toolsWith({ s: `${root}/.forks/f1/api` }).execute("slipfork_up", {}, { sessionID: "s" });
     expect(out.startsWith("exit 0\n")).toBe(true);
     expect(out).toContain(`cwd=${root}/.forks/f1/api\n`);
   });
 
   test("a session in the project folder runs in the project world", async () => {
-    const out = await sandboxWith({ s: root }).execute("slipfork_up", {}, { sessionID: "s" });
+    const out = await toolsWith({ s: root }).execute("slipfork_up", {}, { sessionID: "s" });
     expect(out).toContain(`cwd=${root}\n`);
   });
 
   test("exec passes its command through to the CLI from the fork checkout", async () => {
-    const out = await sandboxWith({ s: `${root}/.forks/f1` }).execute(
+    const out = await toolsWith({ s: `${root}/.forks/f1` }).execute(
       "slipfork_exec",
       { command: "echo hi" },
       { sessionID: "s" },
@@ -53,16 +53,16 @@ describe("each session's call runs in the world its directory names", () => {
     expect(out).toContain("sh -c echo hi");
   });
 
-  test("a session in a folder that is neither a fork nor the project gets the next call, and nothing runs", async () => {
-    const out = await sandboxWith({ s: `${root}/src` }).execute("slipfork_up", {}, { sessionID: "s" });
-    expect(out).toContain("next: there is no tool call for that");
+  test("a folder that is neither a fork nor the project gets the one step to take, and nothing runs", async () => {
+    const out = await toolsWith({ s: `${root}/src` }).execute("slipfork_up", {}, { sessionID: "s" });
+    expect(out).toContain("next: start a session in the project folder or in its fork");
     expect(out).not.toContain("cwd=");
   });
 
-  test("an unknown session gets the next call, and nothing runs", async () => {
-    const out = await sandboxWith({}).execute("slipfork_status", {}, { sessionID: "nobody" });
-    expect(out).toMatch(/runs only in a Slipfork fork checkout/);
-    expect(out).toContain("next: ");
+  test("an unknown session gets the one step to take, and nothing runs", async () => {
+    const out = await toolsWith({}).execute("slipfork_status", {}, { sessionID: "nobody" });
+    expect(out).toMatch(/runs only in the project folder or a Slipfork fork/);
+    expect(out).toContain("next: start a session");
     expect(out).not.toContain("exit ");
   });
 });

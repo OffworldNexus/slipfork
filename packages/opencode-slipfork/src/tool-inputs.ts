@@ -1,9 +1,9 @@
 /**
- * The five `slipfork_*` tools a sandboxed session gets, their inputs, and the check that refuses any
- * input that names a project, fork, world or path. A refusal names the one call to make instead.
+ * The five `slipfork_*` tools: their names, their inputs, and the check that refuses any input
+ * that names a project, fork, world or path. A refusal names the one call to make instead.
  *
  * The tools take no project, fork or world input: the session's working directory picks the fork
- * (`sandbox.ts`), so a foreign name has nothing to bind to.
+ * (`tools.ts`), so a foreign name has nothing to bind to.
  */
 import {
   buildExecArgs,
@@ -13,8 +13,8 @@ import {
   buildUpArgs,
 } from "./cli.ts";
 
-/** The five sandbox tools, in the order the plugin registers them. */
-export const SANDBOX_TOOL_NAMES = [
+/** The five tools, in the order the plugin registers them. */
+export const SLIPFORK_TOOL_NAMES = [
   "slipfork_exec",
   "slipfork_logs",
   "slipfork_status",
@@ -22,34 +22,13 @@ export const SANDBOX_TOOL_NAMES = [
   "slipfork_restart",
 ] as const;
 
-export type SandboxToolName = (typeof SANDBOX_TOOL_NAMES)[number];
-
-/** Every tool a sandboxed session keeps: the file tools, the shell and the five sandbox tools. */
-export const SANDBOX_KEPT_TOOLS: ReadonlySet<string> = new Set([
-  "read",
-  "glob",
-  "grep",
-  "edit",
-  "write",
-  "shell",
-  ...SANDBOX_TOOL_NAMES,
-]);
-
-/** The tools a sandboxed session loses: every tool outside the sandbox's list. */
-export function toolsToRemove(toolIds: readonly string[]): string[] {
-  return toolIds.filter((id) => !SANDBOX_KEPT_TOOLS.has(id));
-}
-
-/** The MCP servers a sandboxed session loses: all of them. */
-export function mcpServersToRemove(names: readonly string[]): string[] {
-  return [...names];
-}
+export type SlipforkToolName = (typeof SLIPFORK_TOOL_NAMES)[number];
 
 type Json = Record<string, unknown>;
 
-/** One sandbox tool as the plugin registers it. */
-export interface SandboxDefinition {
-  readonly name: SandboxToolName;
+/** One tool as the plugin registers it. */
+export interface ToolDefinition {
+  readonly name: SlipforkToolName;
   readonly description: string;
   readonly input: Json;
 }
@@ -69,16 +48,6 @@ export interface Refused {
 }
 
 export type Checked = Accepted | Refused;
-
-/** The line the context hook adds to a sandboxed session, with the Forkfile's service ids. */
-export function sandboxContextLine(services: readonly string[]): string {
-  const ids = services.length > 0 ? ` Service ids: ${services.join(", ")}.` : "";
-  return `Your shell runs exactly one plain git command; everything else runs in the world through slipfork_exec.${ids} After you change code, the Forkfile or a dependency a service loads, call slipfork_restart with its service id, or it keeps serving the old code. None of these tools takes a project, fork or world name.`;
-}
-
-/** The shell tool's description: one plain git command, nothing else. */
-export const SHELL_DESCRIPTION =
-  'Runs exactly one plain git command in the project: git status, git diff, git log, git add -- <paths>, git commit -m "<message>", git switch -c <branch>, or git push origin <branch>. Use slipfork_exec for anything else, such as tests, installs and scripts.';
 
 /** The service ids a Forkfile declares, in file order. */
 export function forkfileServiceIds(text: string): string[] {
@@ -101,11 +70,12 @@ const SERVICE_SCHEMA = {
   description: "The service id from the Forkfile, such as api.",
 };
 
-export const SANDBOX_DEFINITIONS: readonly SandboxDefinition[] = [
+/** The five tools' definitions; `service` takes any valid id until `toolDefinitions` narrows it. */
+export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "slipfork_exec",
     description:
-      "Run one shell command inside this fork's world (in the service container, from its project folder) and return the exit code and bounded output. The shell only runs git and gh, so use this for tests, installs and scripts.",
+      "Run one shell command in this fork's world, or in the named service, from its project folder, and return the exit code and bounded output. Use it for tests, installs and scripts.",
     input: {
       type: "object",
       properties: {
@@ -136,7 +106,7 @@ export const SANDBOX_DEFINITIONS: readonly SandboxDefinition[] = [
   },
   {
     name: "slipfork_status",
-    description: "Show this fork's world name and URL. Takes no arguments.",
+    description: "Show this fork's world name, URL and path. Takes no arguments.",
     input: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -156,8 +126,23 @@ export const SANDBOX_DEFINITIONS: readonly SandboxDefinition[] = [
   },
 ];
 
+/** The definitions with each `service` input limited to the Forkfile's ids, when there are any. */
+export function toolDefinitions(services: readonly string[]): readonly ToolDefinition[] {
+  if (services.length === 0) return TOOL_DEFINITIONS;
+  const service = {
+    type: "string",
+    enum: [...services],
+    description: `The service id from the Forkfile: ${services.join(", ")}.`,
+  };
+  return TOOL_DEFINITIONS.map((definition) => {
+    const properties = definition.input.properties as Record<string, unknown> | undefined;
+    if (properties === undefined || !("service" in properties)) return definition;
+    return { ...definition, input: { ...definition.input, properties: { ...properties, service } } };
+  });
+}
+
 /** The one call each tool takes; a refusal repeats it so the agent can retry at once. */
-const USAGE: Record<SandboxToolName, string> = {
+const USAGE: Record<SlipforkToolName, string> = {
   slipfork_exec: 'slipfork_exec with {"command": "<shell command>"}',
   slipfork_logs: 'slipfork_logs with {"service": "<service id>"}',
   slipfork_status: "slipfork_status with {}",
@@ -177,7 +162,7 @@ const FORBIDDEN_KEYS: readonly string[] = [
   "url",
 ];
 
-const ALLOWED: Record<SandboxToolName, readonly string[]> = {
+const ALLOWED: Record<SlipforkToolName, readonly string[]> = {
   slipfork_exec: ["command", "service"],
   slipfork_logs: ["service", "tail"],
   slipfork_status: [],
@@ -185,7 +170,7 @@ const ALLOWED: Record<SandboxToolName, readonly string[]> = {
   slipfork_restart: ["service"],
 };
 
-function refuse(name: SandboxToolName, reason: string): Refused {
+function refuse(name: SlipforkToolName, reason: string): Refused {
   return { ok: false, message: `${name} ${reason}. next: call ${USAGE[name]}` };
 }
 
@@ -194,7 +179,7 @@ function isRefused(value: unknown): value is Refused {
 }
 
 function serviceOf(
-  name: SandboxToolName,
+  name: SlipforkToolName,
   input: Json,
   services: readonly string[],
 ): string | undefined | Refused {
@@ -208,23 +193,8 @@ function serviceOf(
   return value;
 }
 
-/** The definitions with each `service` input limited to the Forkfile's ids, when there are any. */
-export function sandboxDefinitions(services: readonly string[]): readonly SandboxDefinition[] {
-  if (services.length === 0) return SANDBOX_DEFINITIONS;
-  const service = {
-    type: "string",
-    enum: [...services],
-    description: `The service id from the Forkfile: ${services.join(", ")}.`,
-  };
-  return SANDBOX_DEFINITIONS.map((definition) => {
-    const properties = definition.input.properties as Record<string, unknown> | undefined;
-    if (properties === undefined || !("service" in properties)) return definition;
-    return { ...definition, input: { ...definition.input, properties: { ...properties, service } } };
-  });
-}
-
 /** Validate one tool call's input and build the CLI argv; a refusal names the call to make. */
-export function checkInput(name: SandboxToolName, raw: unknown, services: readonly string[] = []): Checked {
+export function checkInput(name: SlipforkToolName, raw: unknown, services: readonly string[] = []): Checked {
   const input: Json =
     typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Json) : {};
   for (const key of Object.keys(input)) {

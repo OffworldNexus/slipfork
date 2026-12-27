@@ -31,7 +31,9 @@ REPO = Path(__file__).resolve().parents[2]
 PLUGIN_PACKAGE = Path(
     os.environ.get("SLIPFORK_TRIAL_PLUGIN", REPO / "packages/opencode-slipfork")
 )
-PROFILE = PLUGIN_PACKAGE / "profiles/sandbox.opencode.jsonc"
+# Optional: a user-written OpenCode config (absolute path). Unset, the trial uses OpenCode's defaults
+# with the plugin entry alone. The config must name the plugin itself.
+CONFIG = os.environ.get("SLIPFORK_TRIAL_CONFIG", "")
 WRAPPER = REPO / "tools/trial/slipfork_trial.py"
 # The `slipfork` binary the plugin runs: the VM wrapper unless the environment names another binary.
 BINARY = os.environ.get("SLIPFORK_TRIAL_BINARY", str(WRAPPER))
@@ -39,13 +41,15 @@ SERVER = os.environ.get("SLIPFORK_TRIAL_SERVER", "")
 RUN_LOCK = TRIAL_ROOT / "host-run.lock"
 
 
-def render_profile(project: Path) -> None:
-    text = PROFILE.read_text(encoding="utf-8")
-    text = text.replace("__PLUGIN_PACKAGE__", str(PLUGIN_PACKAGE)).replace(
-        "__SLIPFORK_BINARY__", str(BINARY)
-    )
+def render_config(project: Path) -> None:
+    """Write <project>/.opencode/opencode.jsonc: the user's config if one is named, else the plugin entry alone."""
     target = project / ".opencode" / "opencode.jsonc"
     target.parent.mkdir(exist_ok=True)
+    if CONFIG:
+        text = Path(CONFIG).read_text(encoding="utf-8")
+    else:
+        entry = {"package": str(PLUGIN_PACKAGE), "options": {"binary": str(BINARY)}}
+        text = json.dumps({"plugins": [entry]}, indent=2) + "\n"
     target.write_text(text, encoding="utf-8")
 
 
@@ -127,7 +131,7 @@ def main(argv: list[str]) -> int:
     except BlockingIOError:
         print("refused: another host run holds the run lock", file=sys.stderr)
         return 3
-    render_profile(project)
+    render_config(project)
     out_dir = TRIAL_ROOT / "runs" / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [
