@@ -155,17 +155,21 @@ impl OciPuller {
     /// Resolves `reference` once and returns its manifest digest plus OCI config facts.
     ///
     /// The digest is remembered in `images/refs.json`, so a later warm [`RefResolver`] resolves it
-    /// with no registry request. The config document is cached beside the digest.
+    /// with no registry request. The config document is cached beside the digest. Each transient
+    /// retry wait is reported on `log`, so a plan-time resolve shows it too.
     ///
     /// [`RefResolver`]: crate::plan::RefResolver
-    pub fn resolve_image(&self, reference: &ImageReference) -> Result<(String, ImageFacts)> {
+    pub fn resolve_image(
+        &self,
+        reference: &ImageReference,
+        log: &mut StepLog<'_>,
+    ) -> Result<(String, ImageFacts)> {
         let mut session = self.client.session(reference);
-        let resolved = session.manifest(self.architecture)?;
+        let resolved = session.manifest_logged(self.architecture, log)?;
         let digest = resolved.digest.clone();
         self.layout.remember_ref(&reference.to_string(), &digest);
         self.layout.ensure()?;
-        let mut log = StepLog::discard();
-        let facts = self.image_facts(&mut session, &resolved, &mut log)?;
+        let facts = self.image_facts(&mut session, &resolved, log)?;
         Ok((digest, facts))
     }
 
@@ -192,13 +196,13 @@ impl OciPuller {
     ) -> Result<PulledImage> {
         let pinned = reference.with_digest(expected_digest)?;
         let mut session = self.client.session(&pinned);
-        let resolved = match session.manifest(self.architecture) {
+        let resolved = match session.manifest_logged(self.architecture, log) {
             Ok(resolved) => resolved,
             // Tag-only lab registries 404 on `manifests/sha256:…`; retry the tag but still require
             // the planned digest, so a tag that moved stays a hard `MovedTag` error.
             Err(Error::Http { status: 404, .. }) => {
                 session = self.client.session(reference);
-                session.manifest(self.architecture)?
+                session.manifest_logged(self.architecture, log)?
             }
             Err(error) => return Err(error),
         };
@@ -267,7 +271,7 @@ impl OciPuller {
             return Ok(image);
         }
         let mut session = self.client.session(reference);
-        let resolved = session.manifest(self.architecture)?;
+        let resolved = session.manifest_logged(self.architecture, log)?;
         let digest = resolved.digest.clone();
         self.layout.remember_ref(&key, &digest);
         note(
@@ -350,7 +354,7 @@ impl OciPuller {
             return parse_config(&bytes, &path);
         }
         let descriptor = &resolved.manifest.config;
-        let mut source = DigestReader::new(session.blob(&descriptor.digest)?);
+        let mut source = DigestReader::new(session.blob_logged(&descriptor.digest, log)?);
         let mut bytes = Vec::new();
         source
             .read_to_end(&mut bytes)
@@ -393,7 +397,7 @@ impl OciPuller {
                 log,
                 format!("layer {}/{total} {} streaming", index + 1, layer.digest),
             );
-            let mut source = DigestReader::new(session.blob(&layer.digest)?);
+            let mut source = DigestReader::new(session.blob_logged(&layer.digest, log)?);
             unpacker.apply(&mut source, media_type)?;
             // A tar reader may stop before the compressed trailer; hash the rest too.
             io::copy(&mut source, &mut io::sink())

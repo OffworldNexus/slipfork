@@ -215,7 +215,8 @@ impl NativeImageBuilder {
             self.cache == Cache::Cold,
         );
         let planned =
-            match BuildPlanner::new(request, walked, &context, &resolver, self.architecture).plan()
+            match BuildPlanner::new(request, walked, &context, &resolver, self.architecture)
+                .plan(log)
             {
                 Ok(planned) => planned,
                 Err(error) => {

@@ -10,6 +10,7 @@ use crate::error::Result;
 use crate::layout::ImageLayout;
 use crate::puller::OciPuller;
 use crate::reference::ImageReference;
+use crate::step_log::StepLog;
 
 /// A pinned reference: its manifest digest plus the OCI config a stage inherits.
 #[derive(Debug, Clone)]
@@ -42,8 +43,9 @@ impl<'a> RefResolver<'a> {
         }
     }
 
-    /// Resolves `reference`; warm resolves the remembered digest with no network.
-    pub fn resolve(&self, reference: &ImageReference) -> Result<Resolved> {
+    /// Resolves `reference`; warm resolves the remembered digest with no network. A registry
+    /// request that retries a transient failure reports each wait on `log`.
+    pub fn resolve(&self, reference: &ImageReference, log: &mut StepLog<'_>) -> Result<Resolved> {
         let key = reference.to_string();
         if !self.cold
             && let Some(digest) = self.layout.cached_ref(&key)
@@ -51,7 +53,7 @@ impl<'a> RefResolver<'a> {
         {
             return Ok(Resolved { digest, facts });
         }
-        let (digest, facts) = self.puller.resolve_image(reference)?;
+        let (digest, facts) = self.puller.resolve_image(reference, log)?;
         self.layout.remember_ref(&key, &digest);
         Ok(Resolved { digest, facts })
     }
@@ -68,6 +70,7 @@ mod tests {
     use crate::puller::OciPuller;
     use crate::reference::ImageReference;
     use crate::registry::RegistryScheme;
+    use crate::step_log::StepLog;
     use crate::{Architecture, RegistryCredentials};
 
     fn puller(root: &std::path::Path) -> (OciPuller, ImageLayout) {
@@ -109,14 +112,14 @@ mod tests {
 
         let warm = RefResolver::new(&puller, root.join("images"), false);
         let resolved = warm
-            .resolve(&reference)
+            .resolve(&reference, &mut StepLog::discard())
             .expect("a warm reference never contacts the registry");
         assert_eq!(resolved.digest, digest);
         assert_eq!(resolved.facts.env, ["A=B".to_owned()]);
 
         let cold = RefResolver::new(&puller, root.join("images"), true);
         assert!(
-            cold.resolve(&reference).is_err(),
+            cold.resolve(&reference, &mut StepLog::discard()).is_err(),
             "`Cache::Cold` must re-resolve and fail against an unreachable registry"
         );
         let _ = std::fs::remove_dir_all(&root);

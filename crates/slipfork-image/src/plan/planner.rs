@@ -215,7 +215,7 @@ impl<'a> BuildPlanner<'a> {
     }
 
     /// Turns every walked stage into a graph, key, and materializer task.
-    pub(crate) fn plan(&self) -> Result<PlannedBuild> {
+    pub(crate) fn plan(&self, log: &mut StepLog<'_>) -> Result<PlannedBuild> {
         let arch = self.architecture.oci();
         let platform = format!("linux/{arch}");
         let total: usize = self
@@ -245,7 +245,7 @@ impl<'a> BuildPlanner<'a> {
                 built: &built,
             };
             let (config, current, base_digest, from_row) = self
-                .begin_stage(start, &mut all_nodes, &mut tasks)
+                .begin_stage(start, &mut all_nodes, &mut tasks, log)
                 .map_err(|error| crate::builder::at_from(error, place.line, &from_args))?;
             let mut folder = StageFolder::new(
                 StageScope {
@@ -337,6 +337,7 @@ impl<'a> BuildPlanner<'a> {
         start: StageStart<'_>,
         nodes: &mut BTreeMap<NodeKey, Node>,
         tasks: &mut BTreeMap<NodeKey, StepTask>,
+        log: &mut StepLog<'_>,
     ) -> Result<(ImageConfig, NodeKey, Option<String>, Option<PlannedRow>)> {
         let StageStart {
             stage,
@@ -376,7 +377,7 @@ impl<'a> BuildPlanner<'a> {
             }
             StageBase::Image(reference) => {
                 let parsed = ImageReference::parse(reference)?;
-                let resolved = self.resolver.resolve(&parsed)?;
+                let resolved = self.resolver.resolve(&parsed, log)?;
                 let key = NodeKey::base(arch, &resolved.digest, platform);
                 nodes.entry(key).or_insert_with(|| Node {
                     key,

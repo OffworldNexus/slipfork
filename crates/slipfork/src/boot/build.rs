@@ -7,6 +7,7 @@
 //! `NO_COLOR`), so both shapes tell the same story and `--json` never reaches here at all.
 
 mod image;
+mod keys;
 mod rows;
 mod tally;
 
@@ -19,6 +20,7 @@ use slipfork_world::snapshot::TailPhase;
 use crate::ui::report::FailureFacts;
 use crate::ui::report::Palette;
 
+use self::keys::keys_for;
 use self::rows::tail_row;
 use self::tally::ImageSteps;
 use super::phase::tail_phase;
@@ -294,6 +296,17 @@ impl Narrative {
                     indent: 2,
                 }];
             }
+            // A plan-time engine line (the `FROM` resolve and its retry waits). The daemon pins
+            // `image` on every frame but `index` only from the image's first step on
+            // (`daemon/reconcile/progress.rs` `pin()`, `world/runtime/frames.rs` `log_frame`), so an
+            // `image` without `index` has no row to join yet. Every other unmatched line stays dropped.
+            if event["image"].is_string() && event["index"].is_null() {
+                return vec![Action::Output {
+                    stream: stream.to_owned(),
+                    text: text.into_owned(),
+                    indent: 2,
+                }];
+            }
             return Vec::new();
         };
         let mut actions = Vec::new();
@@ -447,30 +460,6 @@ impl Narrative {
         self.headed.insert(sentinel);
         Some(row)
     }
-}
-
-fn keys_for(event: &Value) -> Vec<LiveKey> {
-    let mut keys = Vec::new();
-    if let (Some(image), Some(index)) = (event["image"].as_str(), event["index"].as_u64()) {
-        keys.push(LiveKey::Step {
-            image: image.to_owned(),
-            index: usize_of(Some(index)),
-        });
-    }
-    if let Some(name) = event["name"].as_str() {
-        if let Some(kind) = event["kind"].as_str() {
-            keys.push(LiveKey::Boot {
-                kind: kind.to_owned(),
-                name: name.to_owned(),
-            });
-        } else if let Some((kind, _)) = event["label"].as_str().and_then(|l| l.split_once(' ')) {
-            keys.push(LiveKey::Boot {
-                kind: kind.to_owned(),
-                name: name.to_owned(),
-            });
-        }
-    }
-    keys
 }
 
 /// `[step/total]` for a boot step frame, when both are known.
