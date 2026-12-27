@@ -146,6 +146,16 @@ impl Daemon {
                 .map(|input| scope.spawn(move || super::super::frames::pump_input(reader, input)));
             let result = (|| -> Result<Value, Failure> {
                 loop {
+                    // A silent command writes nothing, so no failed write ever reports a client that
+                    // was killed or interrupted: poll the connection itself, as the PTY relay does.
+                    // Returning drops `client`, which closes the world stream, and the world kills
+                    // the command's process group.
+                    if super::super::frames::peer_closed(writer) {
+                        return Err(Failure::new(
+                            "client-gone",
+                            "the client closed during `exec`",
+                        ));
+                    }
                     match client.poll() {
                         Ok(Some(StreamFrame::Output(event))) => {
                             let mut row = json!({
@@ -223,8 +233,8 @@ impl Daemon {
                 let mut lines = FrameLines::new();
                 loop {
                     if super::super::frames::peer_closed(writer) {
-                        // Dropping `socket` below hangs up on the world; its supervisor sees HUP
-                        // and reaps the whole pod process group.
+                        // Returning drops `socket`, which hangs up on the world; its supervisor
+                        // kills the command's process group.
                         return Err(Failure::new(
                             "client-gone",
                             "the client closed during the PTY relay",

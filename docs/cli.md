@@ -375,7 +375,7 @@ slipfork shell [TARGET]
 slipfork exec [-i|--no-interactive] [TARGET] -- <CMD>...
 ```
 
-`TARGET` is optional for `exec` and `shell`. Without it, the folder you run them in picks the image; the [exec rule](#run-things-inside) says which.
+`TARGET` is optional for `exec` and `shell`. Without it, the folder you run them in picks the image; the [exec rule](#run-things-inside) says which. If the `exec` client is killed or interrupted before its command ends, the command and every process still descended from it are killed in the world within a few seconds (one that detached before the cancel may survive), and the service and the world keep running.
 
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY

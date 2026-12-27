@@ -40,7 +40,7 @@ flowchart LR
 
 `service` is an enum of the Forkfile's ids. No input names a project, fork or world; a slipfork tool refuses `project`, `fork`, `world`, `directory`, `cwd`, `path`, `worktree` and `url`, and names the call to make.
 
-`slipfork exec` passes every byte of a command's output and its exit code, and it is already shipped. `slipfork_exec` keeps the first and last 16,384 characters of each stream and says how many characters it left out; a command is limited to 4,000 characters. Cancelling the call stops the `slipfork` client, and `exec` then kills that command's process group in the world (planned, #366); a command that ends normally keeps what it started.
+`slipfork exec` passes every byte of a command's output and its exit code, and it is already shipped. `slipfork_exec` keeps the first and last 16,384 characters of each stream and says how many characters it left out; a command is limited to 4,000 characters. Cancelling the call stops the `slipfork` client, and `exec` then kills the command and the processes under it, for pipe and terminal exec (#366, passed the live world journey). A process that had already detached from the command may survive. A command that ends normally keeps what it started.
 
 ## 3. The permission profile
 

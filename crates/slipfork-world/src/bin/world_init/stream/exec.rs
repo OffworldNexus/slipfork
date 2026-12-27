@@ -135,7 +135,7 @@ pub(crate) fn serve_exec(
         }
     }
     if (!deliver || client_gone.load(Ordering::Relaxed) || shared.stopped()) && child_pid != 0 {
-        slipfork_world::kill_group(child_pid);
+        slipfork_world::kill_tree(child_pid);
     }
     let code = wait_child(&mut child, &shared, child_pid);
     drop(spec_file);

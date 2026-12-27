@@ -11,6 +11,7 @@
 //! PID-namespace PID 1 (`slipfork-world-init`) exiting also guarantees every pod inside that
 //! namespace has been `SIGKILL`ed and reaped by the kernel.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -32,6 +33,122 @@ pub fn kill_group(pid: i32) {
             libc::kill(pid, libc::SIGKILL);
         }
     }
+}
+
+/// Kills `root` and every process still descended from it, plus each process group led by one of
+/// them.
+///
+/// `crun exec` may move its command into a session and group of its own, so killing `root`'s group
+/// alone leaves the command running (#366). The tree is collected before anything is signalled,
+/// while its members still name their parents. A group is signalled only when its leader, the
+/// process whose pid is the group id, is itself in that tree: a group led from outside may hold
+/// unrelated work, so its other members are signalled one by one. Every signal first re-reads the
+/// target's start time and skips a pid that was recycled since the snapshot. A process that
+/// detached before this call may survive. The caller's own group is never signalled.
+pub fn kill_tree(root: i32) {
+    if root <= 0 {
+        return;
+    }
+    let table = process_table();
+    if !table.contains_key(&root) {
+        return;
+    }
+    let mut members = vec![root];
+    let mut next = 0;
+    while next < members.len() {
+        let parent = members[next];
+        next += 1;
+        for (pid, entry) in &table {
+            if entry.ppid == parent && !members.contains(pid) {
+                members.push(*pid);
+            }
+        }
+    }
+    // SAFETY: `getpgrp(2)` reads the caller's own process group and never touches memory.
+    let own_group = unsafe { libc::getpgrp() };
+    let mut groups: Vec<i32> = members
+        .iter()
+        .filter_map(|pid| table.get(pid).map(|entry| entry.pgid))
+        .filter(|group| {
+            *group > 0
+                && *group != own_group
+                && members.contains(group)
+                && table.get(group).is_some_and(|leader| leader.pgid == *group)
+        })
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    for group in groups {
+        if start_time_is(group, &table) {
+            // SAFETY: `kill(2)` only signals the process group named by the negative pid.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+    }
+    for pid in members {
+        if start_time_is(pid, &table) {
+            // SAFETY: `kill(2)` only signals the given pid.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// One live process from `/proc/<pid>/stat`: its parent, its group and its start time in clock
+/// ticks since boot, which tells a recycled pid apart from the process it named.
+struct ProcEntry {
+    ppid: i32,
+    pgid: i32,
+    started: u64,
+}
+
+/// Reads one process's parent, group and start time; `None` when it is gone or unreadable.
+fn read_entry(pid: i32) -> Option<ProcEntry> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    // After the `)`, the fields start at `state` (field 3 of proc(5)), so `starttime` (field 22)
+    // is the 20th one: skip the 16 after `pgid`.
+    let mut fields = rest.split_whitespace();
+    let _state = fields.next()?;
+    let ppid = fields.next()?.parse().ok()?;
+    let pgid = fields.next()?.parse().ok()?;
+    let started = fields.nth(16)?.parse().ok()?;
+    Some(ProcEntry {
+        ppid,
+        pgid,
+        started,
+    })
+}
+
+/// Whether `pid` is still the process `table` recorded: it must exist now with the same start time.
+fn start_time_is(pid: i32, table: &BTreeMap<i32, ProcEntry>) -> bool {
+    match (table.get(&pid), read_entry(pid)) {
+        (Some(before), Some(now)) => before.started == now.started,
+        _ => false,
+    }
+}
+
+/// Every process in `/proc` with its parent and process group; unreadable entries are skipped.
+fn process_table() -> BTreeMap<i32, ProcEntry> {
+    let mut table = BTreeMap::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return table;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        if let Some(process) = read_entry(pid) {
+            table.insert(pid, process);
+        }
+    }
+    table
 }
 
 /// Kills `supervisor_pid`'s group plus any escaped world groups (`unshare`, `slipfork-world-init`,
@@ -150,7 +267,103 @@ mod tests {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use super::{cmdline_has_pods, parse_stat_state_and_session, reap_world_tree};
+    use super::{cmdline_has_pods, kill_tree, parse_stat_state_and_session, reap_world_tree};
+
+    /// Whether some live process runs exactly `sleep <marker>`.
+    fn sleeping(marker: &str) -> bool {
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            fs::read(entry.path().join("cmdline")).is_ok_and(|raw| {
+                let argv: Vec<&[u8]> = raw
+                    .split(|byte| *byte == 0)
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                argv == [b"sleep".as_slice(), marker.as_bytes()]
+            })
+        })
+    }
+
+    /// `crun exec` moves its command into a session of its own, so the root's group is not the
+    /// command's group. `kill_tree` must take the whole tree, and never the test's own group.
+    #[test]
+    fn kill_tree_takes_a_command_that_moved_into_its_own_session() {
+        let mut root = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sh -c 'setsid sleep 61234 & setsid sleep 61235 & wait' & wait",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the command tree");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !(sleeping("61234") && sleeping("61235")) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the command's sleeps never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        kill_tree(root.id() as i32);
+        let _ = root.wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sleeping("61234") || sleeping("61235") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "kill_tree left the command's sleeps running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// `kill_tree` signals a group only when its leader is in the tree. Here the tree joined a group
+    /// led by an unrelated sleep, so that group must survive the sweep while the tree's sleeps die.
+    #[test]
+    fn kill_tree_leaves_a_group_whose_leader_is_outside_the_tree() {
+        let mut outside = Command::new("sleep")
+            .arg("61236")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the group leader outside the tree");
+        let mut root = Command::new("/bin/sh")
+            .args(["-c", "sleep 61237 & sleep 61238 & wait"])
+            .process_group(outside.id() as i32)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the command tree in the outside group");
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !(sleeping("61236") && sleeping("61237") && sleeping("61238")) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the sleeps never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        kill_tree(root.id() as i32);
+        let _ = root.wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sleeping("61237") || sleeping("61238") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "kill_tree left the tree's sleeps running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            sleeping("61236"),
+            "kill_tree must not signal a group whose leader is outside the tree"
+        );
+        let _ = outside.kill();
+        let _ = outside.wait();
+    }
 
     #[test]
     fn stat_and_cmdline_matchers_handle_comm_parens_and_exact_pods_argv() {
