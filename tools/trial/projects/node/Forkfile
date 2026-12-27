@@ -1,0 +1,11 @@
+# forkfile: 0.1
+
+# an image built from the Dockerfile at the project root; the web app is its only service
+image web . {
+    service web {
+        port 3000
+        route /
+
+        run: node server.js --port $port
+    }
+}

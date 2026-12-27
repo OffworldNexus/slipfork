@@ -3,58 +3,149 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""Score finished trial runs (trial #429), one row per run label, and a totals line.
+"""Scores trial runs (#448): one JSON per run, and a report by (arm, model, job) with totals.
 
-    uv run --no-project tools/trial/score.py a-h1-r1 b-h2-r1
+    score.py score <label>...                      writes TRIAL_ROOT/<label>/score.json, one line per run
+    score.py report [<label>...] [--all] [--json]  recomputes every run from its saved events, then tabulates
 
-Reads TRIAL_ROOT/<label>/verdict.json (valid, job_ok, refused, stale_after, run_seconds) and every tool
-call from TRIAL_ROOT/runs/<label>/events.jsonl, with its full input. The counts are scripted proxies; read
-the transcript before you trust a row.
+Inputs per run: TRIAL_ROOT/<label>/verdict.json (valid, job_ok, the project, the services after, the tool text)
+and every tool call in TRIAL_ROOT/runs/<label>/events.jsonl, with its full input.
 
-  finished       : the run is valid and every job check passed
-  failed calls   : tool calls whose status is error, split into real failures and artifact failures. An
-                   artifact is a fetch or script call to a *.localhost world URL, which the session cannot
-                   reach from this host (a trial limit, not a tool fault).
-  refused        : calls the trial's permission rules refused (the verdict's regex count)
-  host shell     : a shell call that runs, installs or tests something (RUN_LIKE); git and gh are not counted
-  file writes    : edit or write calls, and shell or slipfork_exec commands that write a file (SHELL_WRITE)
-  path mix-up    : a path argument outside the run folder, or one with '..'. The run folder itself, with or
-                   without its trailing slash, is inside.
-  wrong service  : a slipfork_* call naming the image id 'api', or failing with a service-id error
-  restart        : after the last file write: ok (a restart or up after it), ill-timed (only before it),
-                   missing (none after it), n/a (no write)
-  stale at end   : the services the status read after the agent reports as stale (verdict.stale_after)
-  skill/subagent : calls to skill or subagent (host-side, outside the Slipfork tools)
+  finished       the run is valid and its job check passed
+  wrong path     a path argument outside the run folder, or with '..' (the run folder itself is inside)
+  host runs      a shell call that tests, installs, builds or runs something on the host. git, gh, curl, cat, grep,
+                 echo and bare version probes (node -v, npm -v, go version) do not count; a chain counts when any
+                 segment does
+  stale end      services that started before their last edit, at the end (verdict.stale_after)
+  wrong service  a slipfork_* call that names an unknown service, or fails with a service-id error
+  refused        the trial or the VM refused the call; ECONNREFUSED and 'Connection refused' are failed connections
+  wasted         calls that errored or were refused, or repeat an earlier call with the same tool and input with
+                 nothing changed in between (an edit or write, a file-writing command, up, restart, or a test rerun
+                 after an edit); each call counts once
+  fetch failed   a curl to a world URL that failed to connect, resolve or answer
+  calls          every tool call
+  words          the plugin's tool text in words, for the candidate and the project's services (verdict.tool_text)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import shlex
 import sys
+from collections import defaultdict
 from pathlib import Path
 
-TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trial_projects import PROJECTS, TRIAL_ROOT  # noqa: E402
+
 SHELL_TOOLS = ("bash", "shell")
 PATH_KEYS = ("path", "filePath", "workdir", "directory")
-RUN_LIKE = re.compile(
-    r"(?:^|[\s;&|(])(?:uv|pip|pip3|python|python3|pytest|npm|npx|bun|pnpm|yarn|cargo|make|node|curl|docker|sh|bash)(?:\s|$)"
-    r"|\b(?:install|test|run)\b",
+SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
+ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Commands that only read, move or show files and the network: never a test, install or run on the host.
+READ_ONLY = {
+    "git",
+    "gh",
+    "curl",
+    "wget",
+    "cat",
+    "ls",
+    "grep",
+    "rg",
+    "sed",
+    "awk",
+    "head",
+    "tail",
+    "echo",
+    "printf",
+    "find",
+    "cd",
+    "mkdir",
+    "rm",
+    "cp",
+    "mv",
+    "chmod",
+    "touch",
+    "jq",
+    "tar",
+    "test",
+    "[",
+    "true",
+    "false",
+    "wc",
+    "sort",
+    "uniq",
+    "which",
+    "env",
+    "export",
+    "tee",
+    "xargs",
+    "diff",
+    "stat",
+    "pwd",
+    "date",
+}
+ALWAYS_RUNS = {
+    "pytest",
+    "python",
+    "python3",
+    "node",
+    "sh",
+    "bash",
+    "make",
+    "cargo",
+    "deno",
+}
+# Package and build tools: a host run when the subcommand is one of these.
+RUNNERS = {"uv", "npm", "npx", "pnpm", "yarn", "bun", "pip", "pip3", "go", "poetry"}
+ACTIONS = {
+    "run",
+    "test",
+    "install",
+    "i",
+    "add",
+    "ci",
+    "sync",
+    "exec",
+    "start",
+    "build",
+    "lock",
+    "remove",
+    "rm",
+    "update",
+    "tidy",
+    "download",
+    "get",
+    "vet",
+    "dev",
+}
+# A bare version probe: the program and one of these, nothing else (node -v, npm -v, go version, uv --version).
+VERSION_PROBES = {"-v", "-V", "--version", "version"}
+REFUSAL = re.compile(
+    r"\brefused:|the VM refused|Permission denied|not on the trial|outside the project",
     re.IGNORECASE,
 )
-SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
-SHELL_WRITE = re.compile(
-    r">>|(?<![\d&])>\s*[^\s&|]|\bsed -i\b|\btee\b|\bmv\b|\bcp\b|\buv (?:add|lock|remove)\b"
-)
 WRONG_SERVICE = re.compile(r"is not running|needs \"service\"|unknown service")
-ARTIFACT_ERROR = re.compile(r"Transport error|ECONNREFUSED|ERR_CONNECTION_REFUSED")
-RESTART_TOOLS = {"slipfork_restart", "slipfork_up"}
-HOST_TOOLS = {"skill", "subagent"}
+# Calls that change files or the world. A repeat is not wasted when one of these came between it and its first call.
+CHANGE_TOOLS = {"edit", "write", "multiedit", "apply_patch"}
+CHANGE_SLIPFORK = {"slipfork_up", "slipfork_restart", "slipfork_fork", "slipfork_drop"}
+FILE_WRITE = re.compile(
+    r"(?<![0-9&])>(?!&|\s*/dev/null)|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\brm\b|\btouch\b|\bmkdir\b|\bchmod\b|"
+    r"\bgit\s+(add|commit|mv|rm|checkout|reset|restore|apply|stash|merge|rebase|pull|cherry-pick)\b|"
+    r"\b(uv|npm|pnpm|yarn|bun|go|pip|pip3|poetry|cargo)\s+"
+    r"(add|install|i|get|mod|tidy|lock|sync|remove|rm|update|build|init)\b"
+)
+WORLD_FETCH = re.compile(r"\bcurl\b[^|;&]*\.localhost")
+FETCH_FAILED = re.compile(
+    r"curl: \(\d+\)|HTTP 000|Failed to connect|Could not resolve|ECONNREFUSED|Connection refused"
+)
 
 
 def is_mixup(path: str, run_folder: str) -> bool:
-    """A path outside the run folder. The folder is compared without its trailing slash, so the folder
-    itself is inside, as are its folders; a '..' segment is always a mix-up."""
+    """A path outside the run folder. The folder is compared without its trailing slash, so the folder itself is
+    inside, as are its folders; a '..' segment is always a mix-up."""
     if ".." in path.split("/"):
         return True
     if not path.startswith("/"):
@@ -64,35 +155,49 @@ def is_mixup(path: str, run_folder: str) -> bool:
     return not (norm == root or norm.startswith(root + "/"))
 
 
-def is_host_shell(tool: str, command: str) -> bool:
-    """True when any segment of the command (split on &&, ||, ; and |) runs, installs or tests something
-    and is not a git or gh call. A chain such as `git status && uv run pytest` still counts."""
+def words_of(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def is_host_run(tool: str, command: str) -> bool:
+    """True when a segment of the command (split on &&, ||, ; and |) tests, installs, builds or runs something."""
     if tool not in SHELL_TOOLS:
         return False
     for segment in SEGMENT_SPLIT.split(command):
-        words = segment.split()
-        if not words or words[0] in ("git", "gh"):
+        words = words_of(segment)
+        while words and ENV_ASSIGN.match(words[0]):
+            words = words[1:]
+        if not words:
             continue
-        if RUN_LIKE.search(segment):
+        program = words[0].rsplit("/", 1)[-1]
+        if program in READ_ONLY:
+            continue
+        if len(words) == 2 and words[1] in VERSION_PROBES:
+            continue
+        if program in ALWAYS_RUNS:
+            return True
+        if program in RUNNERS and any(word in ACTIONS for word in words[1:3]):
             return True
     return False
 
 
-def is_write(call: dict[str, object]) -> bool:
-    tool = str(call["tool"])
-    args = call["args"]
-    if not isinstance(args, dict):
-        return False
-    if tool in ("edit", "write"):
+def changes_files(tool: str, args: dict[str, object]) -> bool:
+    """True when this call changes files or the world: an edit or write, a file-writing command, up or restart."""
+    if tool in CHANGE_TOOLS or tool in CHANGE_SLIPFORK:
         return True
     if tool in SHELL_TOOLS or tool == "slipfork_exec":
-        return SHELL_WRITE.search(str(args.get("command", ""))) is not None
+        return bool(FILE_WRITE.search(str(args.get("command", ""))))
     return False
 
 
 def calls_from_events(events: Path) -> list[dict[str, object]]:
-    """Every tool call in the saved events, with its full input (the verdict cuts inputs at 160 characters)."""
+    """Every tool call in the saved events, with its full input."""
     calls: list[dict[str, object]] = []
+    if not events.exists():
+        return calls
     for line in events.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
@@ -117,109 +222,160 @@ def calls_from_events(events: Path) -> list[dict[str, object]]:
     return calls
 
 
-def score(label: str) -> dict[str, object]:
+def summarize(
+    calls: list[dict[str, object]], run_folder: str, known_services: set[str]
+) -> dict[str, int]:
+    """Counts over the calls: host runs, wrong paths, wrong services, refusals, wasted and failed fetches."""
+    counts = {
+        "host_runs": 0,
+        "wrong_path": 0,
+        "wrong_service": 0,
+        "refused": 0,
+        "wasted": 0,
+        "failed_fetch": 0,
+    }
+    first: dict[tuple[str, str], int] = {}
+    last_change = -1
+    for index, call in enumerate(calls):
+        tool = str(call["tool"])
+        args = call["args"]
+        assert isinstance(args, dict)
+        error, output = str(call["error"]), str(call["output"])
+        text = error + "\n" + output
+        errored = call["status"] == "error"
+        command = str(args.get("command", ""))
+        key = (tool, json.dumps(args, sort_keys=True))
+        seen_at = first.get(key)
+        # a repeat is wasted only when nothing changed after its first call (the first call itself does not count)
+        repeated = seen_at is not None and last_change <= seen_at
+        if seen_at is None:
+            first[key] = index
+        refused = bool(REFUSAL.search(text))
+        if refused:
+            counts["refused"] += 1
+        if errored or refused or repeated:
+            counts["wasted"] += 1
+        if is_host_run(tool, command):
+            counts["host_runs"] += 1
+        if (
+            tool in SHELL_TOOLS
+            and WORLD_FETCH.search(command)
+            and (errored or FETCH_FAILED.search(text))
+        ):
+            counts["failed_fetch"] += 1
+        for name in PATH_KEYS:
+            value = args.get(name)
+            if isinstance(value, str) and is_mixup(value, run_folder):
+                counts["wrong_path"] += 1
+        if tool.startswith("slipfork_"):
+            service = args.get("service")
+            if isinstance(service, str) and service not in known_services:
+                counts["wrong_service"] += 1
+            elif errored and WRONG_SERVICE.search(error):
+                counts["wrong_service"] += 1
+        if changes_files(tool, args):
+            last_change = index
+    return counts
+
+
+def score_run(label: str) -> dict[str, object]:
     verdict = json.loads(
         (TRIAL_ROOT / label / "verdict.json").read_text(encoding="utf-8")
     )
-    run_folder = str(TRIAL_ROOT / label)
+    project = str(verdict.get("project", ""))
+    services_after = verdict.get("services_after") or {}
+    known = set(PROJECTS[project].services) if project in PROJECTS else set()
+    known |= set(services_after) if isinstance(services_after, dict) else set()
     calls = calls_from_events(TRIAL_ROOT / "runs" / label / "events.jsonl")
-    host_shell = mixups = wrong = real_errors = artifact_errors = host_tools = 0
-    writes: list[int] = []
-    restarts: list[int] = []
-    for index, call in enumerate(calls):
-        tool = str(call["tool"])
-        status = call["status"]
-        args = call["args"]
-        assert isinstance(args, dict)
-        if is_host_shell(tool, str(args.get("command", ""))):
-            host_shell += 1
-        for key in PATH_KEYS:
-            value = args.get(key)
-            if isinstance(value, str) and is_mixup(value, run_folder):
-                mixups += 1
-        error = str(call["error"])
-        text = error + str(call["output"])
-        artifact = (
-            tool in ("webfetch", "execute") and ARTIFACT_ERROR.search(text) is not None
-        )
-        if artifact:
-            artifact_errors += 1
-        elif status == "error":
-            real_errors += 1
-        if tool in HOST_TOOLS:
-            host_tools += 1
-        if tool.startswith("slipfork_") and (
-            args.get("service") == "api"
-            or (status == "error" and WRONG_SERVICE.search(error))
-        ):
-            wrong += 1
-        if is_write(call) and status == "completed":
-            writes.append(index)
-        if tool in RESTART_TOOLS and status == "completed":
-            restarts.append(index)
-    if not writes:
-        restart = "n/a"
-    elif any(index > max(writes) for index in restarts):
-        restart = "ok"
-    elif restarts:
-        restart = "ill-timed"
-    else:
-        restart = "missing"
+    counts = summarize(calls, str(TRIAL_ROOT / label), known)
     stale = verdict.get("stale_after")
+    tool_text = verdict.get("tool_text") or {}
     return {
         "label": label,
+        "arm": verdict.get("arm"),
+        "model": verdict.get("model"),
+        "job": verdict.get("job"),
+        "project": project,
         "valid": bool(verdict.get("valid")),
         "finished": bool(verdict.get("valid") and verdict.get("job_ok")),
         "calls": len(calls),
-        "real_errors": real_errors,
-        "artifact_errors": artifact_errors,
-        "refused": len(verdict.get("refused", [])),
-        "host_shell": host_shell,
-        "mixups": mixups,
-        "wrong_service": wrong,
-        "restart": restart,
-        "stale_end": stale if isinstance(stale, list) else "?",
-        "host_tools": host_tools,
-        "wall_seconds": verdict.get("run_seconds"),
+        **counts,
+        "stale_end": len(stale) if isinstance(stale, list) else 0,
+        "words": int(tool_text.get("words", 0)) if isinstance(tool_text, dict) else 0,
+        "run_seconds": verdict.get("run_seconds"),
+        "agent_seconds": verdict.get("agent_wall_seconds"),
     }
 
 
-def stale_text(value: object) -> str:
-    if isinstance(value, list):
-        return ", ".join(value) if value else "none"
-    return str(value)
+def all_labels() -> list[str]:
+    return sorted(
+        p.parent.name
+        for p in TRIAL_ROOT.glob("*/verdict.json")
+        if not p.parent.name.startswith("smoke")
+    )
+
+
+def report(rows: list[dict[str, object]]) -> str:
+    groups: dict[tuple[str, str, str], list[dict[str, object]]] = defaultdict(list)
+    for row in rows:
+        groups[(str(row["arm"]), str(row["model"]), str(row["job"]))].append(row)
+    header = (
+        "| arm | model | job | runs | finished | calls | wasted | host runs | wrong path | wrong service | "
+        "stale end | fetch failed | words | run s | agent s |"
+    )
+    lines = [header, "|" + "---|" * 15]
+
+    def line(name: tuple[str, str, str], items: list[dict[str, object]]) -> str:
+        def total(key: str) -> int:
+            return sum(int(item[key] or 0) for item in items)
+
+        def mean(key: str) -> str:
+            values = [
+                float(item[key])
+                for item in items
+                if isinstance(item[key], (int, float))
+            ]
+            return f"{sum(values) / len(values):.0f}" if values else "-"
+
+        return (
+            f"| {name[0]} | {name[1]} | {name[2]} | {len(items)} | "
+            f"{sum(bool(i['finished']) for i in items)} | {total('calls')} | {total('wasted')} | "
+            f"{total('host_runs')} | {total('wrong_path')} | {total('wrong_service')} | "
+            f"{total('stale_end')} | {total('failed_fetch')} | "
+            f"{max(int(i['words']) for i in items)} | {mean('run_seconds')} | {mean('agent_seconds')} |"
+        )
+
+    for name in sorted(groups):
+        lines.append(line(name, groups[name]))
+    if rows:
+        lines.append(line(("all", "", ""), rows))
+    return "\n".join(lines)
 
 
 def main(argv: list[str]) -> int:
-    if not argv:
-        print("usage: score.py <label> [<label> ...]", file=sys.stderr)
-        return 2
-    rows = [score(label) for label in argv]
-    print(
-        "| label | valid | finished | calls | failed (real) | failed (artifact) | refused | host shell | "
-        "file writes-restart | path mix-ups | wrong service | stale at end | skill/subagent | run s |"
-    )
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
-    for r in rows:
-        print(
-            f"| {r['label']} | {'Y' if r['valid'] else 'N'} | {'Y' if r['finished'] else 'N'} | {r['calls']} | "
-            f"{r['real_errors']} | {r['artifact_errors']} | {r['refused']} | {r['host_shell']} | {r['restart']} | "
-            f"{r['mixups']} | {r['wrong_service']} | {stale_text(r['stale_end'])} | {r['host_tools']} | "
-            f"{r['wall_seconds']} |"
-        )
-
-    def total(key: str) -> int:
-        return sum(int(r[key]) for r in rows)  # type: ignore[call-overload]
-
-    print(
-        f"\ntotals ({len(rows)} runs): finished {sum(bool(r['finished']) for r in rows)}, "
-        f"failed real {total('real_errors')}, failed artifact {total('artifact_errors')}, "
-        f"refused {total('refused')}, host shell {total('host_shell')}, path mix-ups {total('mixups')}, "
-        f"wrong service {total('wrong_service')}, restart missing {sum(r['restart'] == 'missing' for r in rows)}, "
-        f"restart ill-timed {sum(r['restart'] == 'ill-timed' for r in rows)}, "
-        f"stale at end {sum(isinstance(r['stale_end'], list) and bool(r['stale_end']) for r in rows)}, "
-        f"skill/subagent calls {total('host_tools')}"
-    )
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    score = sub.add_parser("score")
+    score.add_argument("labels", nargs="+")
+    rep = sub.add_parser("report")
+    rep.add_argument("labels", nargs="*")
+    rep.add_argument("--all", action="store_true")
+    rep.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    if args.command == "score":
+        for label in args.labels:
+            row = score_run(label)
+            (TRIAL_ROOT / label / "score.json").write_text(
+                json.dumps(row, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            print(json.dumps(row, sort_keys=True))
+        return 0
+    labels = all_labels() if args.all or not args.labels else args.labels
+    rows = [score_run(label) for label in labels]
+    if args.json:
+        print(json.dumps(rows, indent=2, sort_keys=True))
+    else:
+        print(report(rows))
     return 0
 
 

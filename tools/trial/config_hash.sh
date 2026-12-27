@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Trial #361 phase C: one hash over the configuration a run depends on: the plugin sources (which hold
-# the context line and the tool descriptions), the user's trial config (SLIPFORK_TRIAL_CONFIG, if set), and the job prompts.
-# A run is only counted on the hash it ran under. Prints the 12-character hash.
+# Trial (#448): one hash over what a batch depends on: the plugin's sources (the tool text), the trial config the
+# run uses, the job sets, the project registry and the fixtures, and the phase runner. Prints 12 characters.
 set -eu
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO"
@@ -9,5 +8,6 @@ cd "$REPO"
   cat packages/opencode-slipfork/src/*.ts
   if [ -n "${SLIPFORK_TRIAL_CONFIG:-}" ]; then cat "$SLIPFORK_TRIAL_CONFIG"; else echo "opencode defaults + plugin entry"; fi
   cat packages/opencode-slipfork/package.json
-  uv run --no-project python -c 'import json, sys; sys.path.insert(0, "tools/trial"); import run_job; print(json.dumps([[j.number, j.prompt] for j in run_job.JOBS]))'
+  cat tools/trial/job_model.py tools/trial/jobs_tune.py tools/trial/jobs_held.py tools/trial/trial_projects.py tools/trial/run_job.py
+  find tools/trial/projects -type f -print0 | sort -z | xargs -0 cat
 } | sha256sum | cut -c1-12

@@ -9,9 +9,12 @@
         --label <name> --prompt-file <file>
 
 The run is `opencode --server $SLIPFORK_TRIAL_SERVER run --archived --format json -m <model> <prompt>`,
-started from the project folder. One run at a time: a flock on TRIAL_ROOT/host-run.lock. Before the
-run the trial profile is rendered into <project>/.opencode/opencode.jsonc. Output goes to
-TRIAL_ROOT/runs/<label>/: events.jsonl (raw), stderr.txt and summary.json. No --auto, ever.
+started from the project folder. One run at a time: a flock on TRIAL_ROOT/host-run.lock (refuses when held), and a
+blocking flock on TRIAL_ROOT/run.lock taken around the opencode subprocess only, so leads queue for it. The wait for
+run.lock is not run time: the 420 s limit starts after it. A run over the limit has its whole process group killed,
+and exits 124 (EXIT_TIMED_OUT), which run_job turns into an invalid verdict. Before the run the trial profile is
+rendered into <project>/.opencode/opencode.jsonc. Output goes to TRIAL_ROOT/runs/<label>/: events.jsonl (raw),
+stderr.txt and summary.json. No --auto, ever.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -43,6 +47,10 @@ WRAPPER = REPO / "tools/trial/slipfork_trial.py"
 BINARY = os.environ.get("SLIPFORK_TRIAL_BINARY", str(WRAPPER))
 SERVER = os.environ.get("SLIPFORK_TRIAL_SERVER", "")
 RUN_LOCK = TRIAL_ROOT / "host-run.lock"
+# One agent run at a time across leads: blocking, held around the opencode subprocess only.
+SHARED_RUN_LOCK = TRIAL_ROOT / "run.lock"
+AGENT_TIMEOUT_SECONDS = 420
+EXIT_TIMED_OUT = 124
 
 
 def plugin_copy() -> Path:
@@ -125,6 +133,26 @@ def summarize(events_path: Path) -> dict[str, object]:
     }
 
 
+def run_with_limit(
+    command: list[str], cwd: Path, out_dir: Path, limit: float
+) -> tuple[int, bool]:
+    """Runs the command in its own process group; past `limit` seconds the whole group is killed.
+    Returns (exit code, timed out): 124 and True when it was killed."""
+    with (
+        (out_dir / "events.jsonl").open("wb") as events,
+        (out_dir / "stderr.txt").open("wb") as stderr,
+    ):
+        proc = subprocess.Popen(
+            command, cwd=cwd, stdout=events, stderr=stderr, start_new_session=True
+        )
+        try:
+            return proc.wait(timeout=limit), False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return EXIT_TIMED_OUT, True
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--project", required=True)
@@ -183,20 +211,25 @@ def main(argv: list[str]) -> int:
         *([f"--worktree={args.worktree}"] if args.worktree else []),
         prompt,
     ]
-    started = time.monotonic()
-    with (
-        (out_dir / "events.jsonl").open("wb") as events,
-        (out_dir / "stderr.txt").open("wb") as stderr,
-    ):
-        rc = subprocess.run(
-            command, cwd=project, stdout=events, stderr=stderr, check=False
-        ).returncode
+    # One agent run at a time across leads: wait (blocking) for the shared lock; the wait is not run time.
+    shared_fd = os.open(SHARED_RUN_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    waited_from = time.monotonic()
+    try:
+        fcntl.flock(shared_fd, fcntl.LOCK_EX)
+        lock_wait = round(time.monotonic() - waited_from, 1)
+        started = time.monotonic()
+        rc, timed_out = run_with_limit(command, project, out_dir, AGENT_TIMEOUT_SECONDS)
+    finally:
+        fcntl.flock(shared_fd, fcntl.LOCK_UN)
+        os.close(shared_fd)
     wall = round(time.monotonic() - started, 1)
     summary: dict[str, object] = {
         "label": args.label,
         "model": args.model,
         "project": str(project),
         "exit_code": rc,
+        "timed_out": timed_out,
+        "lock_wait_seconds": lock_wait,
         "wall_seconds": wall,
         **summarize(out_dir / "events.jsonl"),
     }

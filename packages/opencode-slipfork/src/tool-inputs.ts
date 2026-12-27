@@ -93,7 +93,7 @@ function serviceSchema(services: readonly string[]): Json {
     return {
       type: "string",
       pattern: SERVICE_ID,
-      description: "The service id from the Forkfile, such as api.",
+      description: "The service id from the Forkfile.",
     };
   }
   return {
