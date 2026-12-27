@@ -263,6 +263,8 @@ fn pod_identity_maps_the_image_user_and_a_live_root_pod_writes_host_owned_files(
         resolv_conf: None,
         uid,
         gid,
+        checkout: None,
+        locks: Default::default(),
     };
 
     // (a) An image identity of container root: real Btrfs subvolume rootfs, real bundle.
