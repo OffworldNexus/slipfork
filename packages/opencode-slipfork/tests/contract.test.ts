@@ -13,7 +13,7 @@ import {
   parseStatusWorlds,
   resolveBinary,
 } from "../src/cli.ts";
-import { forkDirectory, forkFromCheckout } from "../src/coordinator.ts";
+import { forkDirectory, forkFromCheckout, projectRootOf } from "../src/coordinator.ts";
 
 function scratch(prefix: string): string {
   return mkdtempSync(join("/var/tmp", `${prefix}-`));
@@ -74,6 +74,21 @@ describe("slipfork CLI documents", () => {
     const flat = flattenForkRows(rows);
     expect(flat.map((row) => row.world)).toEqual(["demo", "feat-auth--demo"]);
     expect(flat[1]?.fork).toBe("feat-auth");
+  });
+});
+
+describe("the project root a session reports", () => {
+  test("the main folder and a fork folder give the same project, at every fork level", () => {
+    expect(projectRootOf("/p/notes")).toBe("/p/notes");
+    expect(projectRootOf("/p/notes/")).toBe("/p/notes");
+    expect(projectRootOf("/p/notes/.forks/feat")).toBe("/p/notes");
+    expect(projectRootOf("/p/notes/.forks/feat/")).toBe("/p/notes");
+    expect(projectRootOf("/p/notes/.forks/a/.forks/b")).toBe("/p/notes");
+  });
+
+  test("a folder that is not a fork checkout is its own project", () => {
+    expect(projectRootOf("/p/notes/.forks")).toBe("/p/notes/.forks");
+    expect(projectRootOf("/p/notes/src/.forks-old")).toBe("/p/notes/src/.forks-old");
   });
 });
 

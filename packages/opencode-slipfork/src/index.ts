@@ -10,14 +10,15 @@ import { join } from "node:path";
 
 import { Plugin } from "@opencode/plugin/effect";
 import * as Tool from "@opencode/schema/tool";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 
 import { CliSlipforkGateway, resolveBinary } from "./cli.ts";
-import { SlipforkWorktreeCoordinator } from "./coordinator.ts";
+import { SlipforkWorktreeCoordinator, projectRootOf } from "./coordinator.ts";
 import { readOptions } from "./options.ts";
 import { forkfileServiceIds, toolDefinitions, type SlipforkToolName } from "./tool-inputs.ts";
 import { CliToolRunner } from "./tool-runner.ts";
 import { SlipforkTools } from "./tools.ts";
+import { gitWorktreesSince } from "./worktrees.ts";
 
 const PLUGIN_ID = "slipfork";
 
@@ -79,7 +80,9 @@ export default Plugin.define({
         return;
       }
 
-      const projectRoot = ctx.location.project.canonical;
+      // Inside a fork OpenCode reports the fork folder as the project; the project is the folder above it.
+      const canonical = ctx.location.project.canonical;
+      const projectRoot = projectRootOf(canonical);
       const env = childEnv();
       const coordinator = new SlipforkWorktreeCoordinator(
         projectRoot,
@@ -125,19 +128,30 @@ export default Plugin.define({
       // The five tools. The session's working directory picks its fork; each tool checks its own inputs.
       type SessionIDOf = Parameters<typeof ctx.session.get>[0]["sessionID"];
       // The plugin API brands session ids; the tools pass back the id OpenCode gave them.
-      const directoryOf = (sessionID: string) =>
+      const sessionOf = (sessionID: string) =>
         Effect.runPromise(
           Effect.catch(
             ctx.session.get({ sessionID: sessionID as SessionIDOf }),
             () => Effect.succeed(undefined),
-          ).pipe(Effect.map((info) => info?.location.directory)),
+          ).pipe(
+            Effect.map((info) =>
+              info === undefined
+                ? undefined
+                : {
+                    directory: info.location.directory,
+                    createdAt: DateTime.toEpochMillis(info.time.created),
+                  },
+            ),
+          ),
         );
-      const serviceIds = readServiceIds(projectRoot);
+      // The services come from the Forkfile of the folder OpenCode gave, which is the fork's own copy.
+      const serviceIds = readServiceIds(canonical);
       const tools = new SlipforkTools(
         projectRoot,
         new CliToolRunner({ binary, env }),
-        directoryOf,
+        sessionOf,
         serviceIds,
+        (since) => gitWorktreesSince(projectRoot, since),
       );
       const execute = (
         name: SlipforkToolName,

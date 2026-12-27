@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { CliToolRunner } from "../src/tool-runner.ts";
 import { SlipforkTools } from "../src/tools.ts";
+import { gitWorktreesSince } from "../src/worktrees.ts";
 import { type Lab, binary, lab, pluginEnv, scratch, teardownLabs } from "./lab.ts";
 
 // `exec` from a session's folder through the real CLI adapter. The first block runs the real
@@ -38,8 +39,9 @@ describe("exec from the project root, against the real binary with no running wo
     new SlipforkTools(
       project.project,
       new CliToolRunner({ binary: binary(), env: pluginEnv(project) }),
-      async () => project.project,
+      async () => ({ directory: project.project, createdAt: 0 }),
       services,
+      (since) => gitWorktreesSince(project.project, since),
     );
 
   test("one service: the call names it, the CLI's no-world refusal is kept, and no folder is claimed", async () => {
@@ -114,8 +116,12 @@ echo "argv=$*"
     new SlipforkTools(
       root,
       new CliToolRunner({ binary: binaryPath, env: {} }),
-      async (sessionID) => sessions[sessionID],
+      async (sessionID) => {
+        const directory = sessions[sessionID];
+        return directory === undefined ? undefined : { directory, createdAt: 0 };
+      },
       ["api", "worker"],
+      (since) => gitWorktreesSince(root, since),
     );
 
   test("exec without a service, from a service's folder, runs nothing and answers the filled call", async () => {

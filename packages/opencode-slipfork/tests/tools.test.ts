@@ -9,7 +9,9 @@ import type { WorldRow } from "../src/coordinator.ts";
 import { type Fleet, type Situation, renderRun } from "../src/render.ts";
 import { type Accepted, type SlipforkToolName, checkInput } from "../src/tool-inputs.ts";
 import { CliToolRunner } from "../src/tool-runner.ts";
-import { SlipforkTools } from "../src/tools.ts";
+import type { MainWorld } from "../src/main-world.ts";
+import { SlipforkTools, readFleet } from "../src/tools.ts";
+import { gitWorktreesSince } from "../src/worktrees.ts";
 
 // Real CLI text in this file is copied from the built `slipfork` binary (no world, no btrfs) or from
 // the owner lines `crates/slipfork-vcs/src/owners/{fork,lock}.rs` print. Nothing here is mocked: the
@@ -66,9 +68,11 @@ function worldWith(services: Record<string, unknown>[]): WorldRow {
       worlds: [
         {
           world: "demo--feat",
-          project: "/var/tmp/demo",
+          project: ROOT,
           path: ROOT,
           url: "http://feat--demo.localhost",
+          fork: "feat",
+          lineage: ["demo"],
           services,
           forks: [],
         },
@@ -90,6 +94,8 @@ function situation(
     fleet?: Fleet;
     cwd?: string;
     who?: string;
+    checkoutRoot?: string;
+    mainWorld?: MainWorld;
   } = {},
 ): Situation {
   const services = options.services ?? ["api"];
@@ -100,7 +106,8 @@ function situation(
     name,
     who: options.who ?? "this session's world (fork feat)",
     cwd: options.cwd ?? ROOT,
-    checkoutRoot: ROOT,
+    checkoutRoot: options.checkoutRoot ?? ROOT,
+    mainWorld: options.mainWorld,
     services,
     checked: accepted(name, options.input ?? {}, services),
     run,
@@ -130,7 +137,13 @@ describe("a foreign name is refused, and the CLI never runs", () => {
   });
 
   const tools = (): SlipforkTools =>
-    new SlipforkTools(base, new CliToolRunner({ binary, env: {} }), async () => base, ["web"]);
+    new SlipforkTools(
+      base,
+      new CliToolRunner({ binary, env: {} }),
+      async () => ({ directory: base, createdAt: 0 }),
+      ["web"],
+      (since) => gitWorktreesSince(base, since),
+    );
   const cases: readonly [SlipforkToolName, Record<string, unknown>, string, string][] = [
     ["slipfork_exec", { command: "pytest", world: "other" }, "world", 'slipfork_exec with {"command":"pytest"}'],
     ["slipfork_logs", { service: "web", world: "other" }, "world", "slipfork_logs with {}"],
@@ -491,6 +504,191 @@ describe("the world rows: only services, decoded by the real reader", () => {
       { kind: "postgres", id: "db", running: true, folder: null, workdir: null, url: null, changed_since_start: null, config_changed_since_up: null },
     ]);
     expect(world.services.map((svc) => svc.id)).toEqual(["api"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The main world's view. Status documents below have the real shape `status --json` prints from the
+// project folder or from any fork: the main row's path is the project, and each fork row's project and
+// path are its own checkout under `<project>/.forks/`. The real reader decodes them.
+// ---------------------------------------------------------------------------------------------
+
+const MAIN = "/var/tmp/demo";
+
+function statusOf(forks: readonly string[]): string {
+  return JSON.stringify({
+    worlds: [
+      {
+        world: "demo",
+        project: MAIN,
+        path: MAIN,
+        url: "http://demo.localhost",
+        lineage: [],
+        services: [service()],
+        forks: forks.map((fork) => ({
+          world: `${fork}--demo`,
+          project: `${MAIN}/.forks/${fork}`,
+          path: `${MAIN}/.forks/${fork}`,
+          url: `http://${fork}--demo.localhost`,
+          fork,
+          lineage: ["demo"],
+          forks: [],
+          services: [],
+        })),
+      },
+    ],
+  });
+}
+
+/** The fleet a status read of the project's world gives, from the real reader. */
+function mainFleet(forks: readonly string[]): Fleet {
+  return readFleet(runOf(0, statusOf(forks)), MAIN, MAIN);
+}
+
+/** One call from the project folder, rendered with the fleet and the worktrees it names. */
+function inMain(
+  name: SlipforkToolName,
+  run: CapturedRun,
+  options: { input?: Record<string, unknown>; fleet: Fleet; worktrees?: string[] },
+): string {
+  return renderRun(
+    situation(name, run, {
+      input: options.input,
+      fleet: options.fleet,
+      cwd: MAIN,
+      checkoutRoot: MAIN,
+      who: "this session's world (the project's main world)",
+      mainWorld: { root: MAIN, worktrees: options.worktrees ?? [] },
+    }),
+  );
+}
+
+const forkLine = (fork: string): string =>
+  `note: this call ran in the project's main world. Fork ${fork} has its own world: to work there, first move this session with tools.opencode.session.move({"directory":"${MAIN}/.forks/${fork}"})`;
+const worktreeLine = (path: string): string =>
+  `note: ${path} is a git worktree with no Slipfork world: this call ran on the main checkout, not on those files. tools.opencode.worktree_create makes a worktree with a world`;
+
+describe("the status rows: each names its own checkout", () => {
+  test("from the project folder the main row is the one at the project, and the forks are under .forks/", () => {
+    const fleet = mainFleet(["feat", "f2"]);
+    expect(fleet.kind === "read" && fleet.world?.world).toBe("demo");
+    expect(fleet.kind === "read" && fleet.forks).toEqual([
+      { fork: "feat", path: `${MAIN}/.forks/feat` },
+      { fork: "f2", path: `${MAIN}/.forks/f2` },
+    ]);
+  });
+
+  test("from a fork the same document gives that fork's own row, and the same forks", () => {
+    const fleet = readFleet(runOf(0, statusOf(["feat", "f2"])), MAIN, `${MAIN}/.forks/feat`);
+    expect(fleet.kind === "read" && fleet.world?.world).toBe("feat--demo");
+    expect(fleet.kind === "read" && fleet.forks).toEqual([
+      { fork: "feat", path: `${MAIN}/.forks/feat` },
+      { fork: "f2", path: `${MAIN}/.forks/f2` },
+    ]);
+  });
+});
+
+describe("the main world names the forks and worktrees the call does not run", () => {
+  test("exec from the project folder names each fork, before the facts line", () => {
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: "pytest" },
+      fleet: mainFleet(["feat", "f2"]),
+    });
+    expect(out).toContain(forkLine("feat"));
+    expect(out).toContain(forkLine("f2"));
+    expect(out.indexOf(forkLine("feat"))).toBeLessThan(out.indexOf("exit 0"));
+  });
+
+  test("status from the project folder names the forks too", () => {
+    const run = runOf(0, statusOf(["feat"]));
+    const out = renderRun(
+      situation("slipfork_status", run, {
+        fleet: readFleet(run, MAIN, MAIN),
+        cwd: MAIN,
+        checkoutRoot: MAIN,
+        who: "this session's world (the project's main world)",
+        mainWorld: { root: MAIN, worktrees: [] },
+      }),
+    );
+    expect(out).toContain(forkLine("feat"));
+    expect(out).toContain("world demo");
+  });
+
+  test("more than three forks: two named, then the count of the rest", () => {
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: "pytest" },
+      fleet: mainFleet(["a", "b", "c", "d"]),
+    });
+    expect(out.split("\n").filter((line) => line.includes("has its own world: to work there"))).toHaveLength(2);
+    expect(out).toContain("note: 2 more forks have their own world; `slipfork status` lists them");
+  });
+
+  test("a command that names a fork the status lists: the move call, not repeated, no rewrite", () => {
+    const out = inMain("slipfork_exec", runOf(1, "", "No such file\n"), {
+      input: { command: `cat ${MAIN}/.forks/feat/api/app.py` },
+      fleet: mainFleet(["feat", "f2"]),
+    });
+    expect(out).toContain("note: fork feat has its own world and this command ran in the project's main world");
+    expect(out).not.toContain(forkLine("feat"));
+    expect(out).toContain(forkLine("f2"));
+    expect(out).not.toContain("not visible to any service");
+    expect(out).not.toContain("host paths do not exist");
+    expect(out.endsWith(`next: call tools.opencode.session.move with {"directory":"${MAIN}/.forks/feat"}`)).toBe(true);
+  });
+
+  test("a command that names a fork the status does not list: no claim, no call, no rewrite", () => {
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: `cat ${MAIN}/.forks/zz/app.py` },
+      fleet: mainFleet(["feat"]),
+    });
+    expect(out).not.toContain("note: fork zz");
+    expect(out).not.toContain("zz has its own world");
+    expect(out).not.toContain("not visible to any service");
+    expect(out).not.toContain("next: call");
+  });
+
+  test("a call that ran with no world: no fork lines and no worktree lines", () => {
+    const out = inMain("slipfork_exec", runOf(1, "", NO_WORLD_STDERR), {
+      input: { command: "pytest" },
+      fleet: { kind: "skipped" },
+      worktrees: [`${MAIN}/.worktrees/feat`],
+    });
+    expect(out).not.toContain("has its own world");
+    expect(out).not.toContain("is a git worktree with no Slipfork world");
+    expect(out.endsWith("exit 1\nnext: call slipfork_up with {}")).toBe(true);
+  });
+
+  test("worktrees with no world are named, and an unknown status read keeps them", () => {
+    const path = `${MAIN}/.worktrees/feat`;
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: "pytest" },
+      fleet: { kind: "unknown" },
+      worktrees: [path],
+    });
+    expect(out).toContain("service state unknown");
+    expect(out).toContain(worktreeLine(path));
+  });
+
+  test("more than three worktrees: two lines, then the count of the rest", () => {
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: "pytest" },
+      fleet: mainFleet([]),
+      worktrees: ["/w/a", "/w/b", "/w/c", "/w/d"],
+    });
+    expect(out.split("\n").filter((line) => line.includes("is a git worktree with no Slipfork world"))).toHaveLength(2);
+    expect(out).toContain("note: 2 more git worktrees have no Slipfork world; `git worktree list` lists them");
+  });
+
+  test("a command that names a no-world worktree: no rewrite and no call", () => {
+    const path = `${MAIN}/.worktrees/feat`;
+    const out = inMain("slipfork_exec", runOf(0, "ok\n"), {
+      input: { command: `cat ${path}/README.md` },
+      fleet: mainFleet([]),
+      worktrees: [path],
+    });
+    expect(out).toContain(worktreeLine(path));
+    expect(out).not.toContain("not visible to any service");
+    expect(out).not.toContain("next: call");
   });
 });
 

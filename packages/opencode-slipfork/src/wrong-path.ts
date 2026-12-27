@@ -7,6 +7,7 @@ import { posix } from "node:path";
 
 import type { CapturedRun } from "./capture.ts";
 import type { ServiceRow } from "./coordinator.ts";
+import type { ForkSighting } from "./main-world.ts";
 
 /** What a wrong path adds: notes, and the one call that fixes it when there is one. */
 export interface Hint {
@@ -54,6 +55,42 @@ export function workdirNotes(text: string, live: readonly ServiceRow[]): string[
 /** A `base` followed by `/` or the end of a word: the host path of a folder of the checkout. */
 function hasHostPath(text: string, base: string): boolean {
   return new RegExp(`${escapeRegExp(base)}(?:/|(?=[\\s'"();&|]|$))`).test(text);
+}
+
+/** The fork folder names a command names: `<root>/.forks/<name>`, or a relative `.forks/<name>`. */
+export function namedForks(command: string, root: string): string[] {
+  const pattern = new RegExp(
+    `(?:${escapeRegExp(root)}/|(?<![\\w/.-]))\\.forks/([A-Za-z0-9][\\w.-]*)`,
+    "g",
+  );
+  const names: string[] = [];
+  for (const match of command.matchAll(pattern)) {
+    const name = match[1];
+    if (name !== undefined && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * A command from the project's main world that names a fork the status read lists. The fork has its
+ * own world, so the command never ran there: the note says so and the one call moves the session to
+ * that fork's folder. A fork folder the status does not list gets no claim and no call.
+ */
+export function forkFolderHint(named: readonly string[], known: readonly ForkSighting[]): Hint | undefined {
+  for (const name of named) {
+    const fork = known.find((candidate) => candidate.fork === name);
+    if (fork === undefined) continue;
+    return {
+      notes: [`note: fork ${name} has its own world and this command ran in the project's main world`],
+      call: `tools.opencode.session.move with ${JSON.stringify({ directory: fork.path })}`,
+    };
+  }
+  return undefined;
+}
+
+/** `true` when the command names one of these checkouts, such as a git worktree with no world. */
+export function namesCheckout(command: string, paths: readonly string[]): boolean {
+  return paths.some((path) => hasHostPath(command, path));
 }
 
 /**

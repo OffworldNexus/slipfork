@@ -168,4 +168,18 @@ describe("fork resolution, service ids and descriptions", () => {
       expect(definition?.input).toEqual({ type: "object", properties: {}, additionalProperties: false });
     }
   });
+
+  test("exec says to make a worktree with OpenCode's tool, whatever the service count", () => {
+    const sentence =
+      "To work in a worktree of your own, make it with OpenCode's worktree_create tool, not with `git worktree add` (that one has no Slipfork world), then move this session into the directory it returns before you edit or run anything. In execute these are tools.opencode.worktree_create and tools.opencode.session.move.";
+    for (const services of [[], ["api"], ["web", "worker"]]) {
+      const exec = toolDefinitions(services).find((d) => d.name === "slipfork_exec")?.description ?? "";
+      expect(exec.endsWith(` ${sentence}`)).toBe(true);
+    }
+  });
+
+  test("status says that making a worktree does not move the session", () => {
+    const status = toolDefinitions([]).find((d) => d.name === "slipfork_status")?.description ?? "";
+    expect(status.endsWith(" Making a worktree does not move the session into it.")).toBe(true);
+  });
 });

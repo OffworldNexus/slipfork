@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 
 import plugin from "../src/index.ts";
 import { type ShellCreateBefore, forkDirectory } from "../src/coordinator.ts";
@@ -79,7 +79,11 @@ function harness(project: string): Harness {
         }),
     },
     session: {
-      get: () => Effect.succeed({ location: { directory: harness.sessionDirectory } }),
+      get: () =>
+        Effect.succeed({
+          location: { directory: harness.sessionDirectory },
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
       hook: (name: string, callback: never) =>
         Effect.sync(() => {
           harness.sessionHooks.push(name);
