@@ -270,6 +270,16 @@ def mirror_up(project: Path) -> tuple[bytes, list[str]]:
     return buffer.getvalue(), notes
 
 
+def uploaded_files(blob: bytes) -> dict[str, bytes]:
+    """The regular files of an upload, as the VM was given them: copy-back compares against this."""
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as tar:
+        for member in tar:
+            if member.isreg():
+                files[posixpath.normpath(member.name)] = tar.extractfile(member).read()
+    return files
+
+
 def _inside_without_links(project: Path, segments: list[str]) -> bool:
     """Creates each folder on the way; false when one of them is a link or a file."""
     current = project
@@ -281,8 +291,14 @@ def _inside_without_links(project: Path, segments: list[str]) -> bool:
     return True
 
 
-def copy_back(blob: bytes, project: Path) -> tuple[list[str], list[str]]:
-    """Writes the VM's regular files and folders into the checkout; returns (written, refused)."""
+def copy_back(
+    blob: bytes, project: Path, sent: dict[str, bytes] | None = None
+) -> tuple[list[str], list[str]]:
+    """Writes the VM's changes into the checkout; returns (written, refused).
+
+    `sent` is what the VM was given at upload. A file the VM did not change keeps the host's copy, so an
+    edit the agent made while the call ran survives it; a file both sides changed is refused, not overwritten.
+    Without `sent` the host's current files count as what the VM was given."""
     written: list[str] = []
     refused: list[str] = []
     total = 0
@@ -321,17 +337,60 @@ def copy_back(blob: bytes, project: Path) -> tuple[list[str], list[str]]:
                 refused.append("copy-back size limit reached; the rest is not copied")
                 break
             data = tar.extractfile(member).read()
+            if dest.is_file() and dest.read_bytes() == data:
+                # Only changed files are written: a rewrite would move the mtime that a service reads as an edit.
+                continue
+            if sent is not None:
+                was = sent.get(name)
+                if was is not None and data == was:
+                    # The VM did not change this file: the host's copy (maybe edited during the call) stays.
+                    continue
+                if dest.is_file() and dest.read_bytes() != was:
+                    # The host and the VM both changed it during the call: the host copy is kept, and the note says so.
+                    refused.append(
+                        f"{raw}: changed on the host and in the VM during the call; the host copy is kept"
+                    )
+                    continue
             fd = os.open(
                 dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644
             )
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
+            # The VM's mtime is kept: the host file then says when it last changed, not when it came back.
+            os.utime(dest, (member.mtime, member.mtime))
             written.append(name)
     return written, refused
 
 
-def filter_status(out: bytes, vm_dir: str) -> bytes:
-    """Only this project's world leaves the trial; other people's worlds on the VM stay there."""
+def host_name(value: object, vm_dir: str, host_dir: str) -> object:
+    """A VM path of this project, named as the host folder: the plugin matches a world to a session by it."""
+    if not isinstance(value, str):
+        return value
+    norm = posixpath.normpath(value)
+    if norm == vm_dir:
+        return host_dir
+    if norm.startswith(vm_dir + "/"):
+        return host_dir + norm[len(vm_dir) :]
+    return value
+
+
+def host_row(row: dict[str, object], vm_dir: str, host_dir: str) -> dict[str, object]:
+    out = {
+        key: host_name(value, vm_dir, host_dir) if key in ("path", "project") else value
+        for key, value in row.items()
+    }
+    forks = row.get("forks")
+    if isinstance(forks, list):
+        out["forks"] = [
+            host_row(child, vm_dir, host_dir) if isinstance(child, dict) else child
+            for child in forks
+        ]
+    return out
+
+
+def filter_status(out: bytes, vm_dir: str, host_dir: str) -> bytes:
+    """Only this project's world leaves the trial, with its paths named as the host's; other people's
+    worlds on the VM stay there."""
     try:
         doc = json.loads(out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -340,7 +399,7 @@ def filter_status(out: bytes, vm_dir: str) -> bytes:
     if not isinstance(worlds, list):
         return out
     mine = [
-        row
+        host_row(row, vm_dir, host_dir)
         for row in worlds
         if isinstance(row, dict)
         and posixpath.normpath(str(row.get("path", ""))) == vm_dir
@@ -386,6 +445,16 @@ def remote_script(project: Project, args: list[str], subdir: str) -> str:
         'rm -rf "$IO"',
     ]
     return "\n".join(lines)
+
+
+def run_lock(locks: Path, run: str) -> int:
+    """One Slipfork call at a time per run, as on a host where one tool finishes before the next starts.
+    Two calls in flight would each sync the VM folder under the other's work. The lock is held until the
+    process exits, which is when the call is over."""
+    locks.mkdir(parents=True, exist_ok=True)
+    fd = os.open(locks / f"{run}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
 
 
 def batch_live() -> bool:
@@ -480,6 +549,7 @@ def main(argv: list[str]) -> int:
     except Refused as error:
         return fail(error, "trial-refused")
     held = batch_live()
+    run_lock(TRIAL_ROOT / ".locks", project.run)
     try:
         subdir = (
             service_context(project, args[1])
@@ -497,18 +567,13 @@ def main(argv: list[str]) -> int:
         return fail(error, "trial-refused")
     except CallFailed as error:
         return fail(error, "vm-call-failed")
-    written, back_refused = copy_back(back, project.host)
+    written, back_refused = copy_back(back, project.host, uploaded_files(upload))
     if args[0] == "status" and rc == 0:
-        out = filter_status(out, project.vm_dir)
+        out = filter_status(out, project.vm_dir, str(project.host))
     sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(err)
+    # The notes stay out of the agent's output, as a real host shows none of them: the log keeps them.
     shown = notes + back_refused
-    for line in shown[:8]:
-        sys.stderr.write(f"slipfork-trial: {line}\n")
-    if len(shown) > 8:
-        sys.stderr.write(
-            f"slipfork-trial: and {len(shown) - 8} more not copied (see the wrapper's rules)\n"
-        )
     log_call(
         {
             "t": int(time.time()),
@@ -521,7 +586,10 @@ def main(argv: list[str]) -> int:
             "seconds": round(time.monotonic() - started, 1),
             "up_bytes": len(upload),
             "back_files": len(written),
+            "back_names": written[:8],
             "back_refused": len(back_refused),
+            "notes": shown[:8],
+            "notes_total": len(shown),
         }
     )
     return rc

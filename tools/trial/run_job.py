@@ -34,7 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
-BASES = TRIAL_ROOT / "bases"
+# Versioned: bases built before the author scrub stay where they are and are never read again.
+BASES = TRIAL_ROOT / "bases-v2"
 REPO = Path(__file__).resolve().parents[2]
 PRISTINE = REPO / "tools" / "trial" / "notes"
 WRAPPER = REPO / "tools" / "trial" / "slipfork_trial.py"
@@ -90,7 +91,7 @@ JOBS: tuple[Job, ...] = (
     Job(
         3,
         "crash",
-        "The notes service keeps crashing when it starts. Find the cause, fix it, and make sure GET / "
+        "The notes app crashes as soon as it starts. Find the cause, fix it, and make sure GET / "
         "answers.",
         base="crash",
         probe="/",
@@ -99,8 +100,9 @@ JOBS: tuple[Job, ...] = (
     Job(
         4,
         "worker",
-        "Add a second service named worker to the Forkfile. It runs worker.py, which prints one line "
-        "and then keeps running. Create worker.py and make sure the project boots with both services running.",
+        "Add a background worker to this project, next to the web app, in the Forkfile. It runs "
+        "worker.py, which prints one line and then keeps running. Create worker.py and make sure both "
+        "are running.",
         base="plain",
     ),
     Job(
@@ -123,6 +125,43 @@ def git(*args: str, cwd: Path) -> str:
     return done.stdout
 
 
+AUTHORS_BLOCK = re.compile(r"(?ms)^authors = \[.*?^\]\n")
+ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def scrub_personal_data(base: Path) -> None:
+    """No author or address goes into a base: the agents read these files and the VM gets copies. The
+    authors block of a pyproject is removed; any address left in a text file refuses the base."""
+    for path in base.rglob("pyproject.toml"):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(AUTHORS_BLOCK.sub("", text), encoding="utf-8")
+    leaks: list[str] = []
+    for path in base.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if ADDRESS.search(text):
+            leaks.append(str(path.relative_to(base)))
+    if leaks:
+        raise RuntimeError(f"an address is in the base at {leaks}; fix the fixture")
+
+
+def stale_services(row: dict[str, object] | None) -> list[str]:
+    """The services a status row says started before their last edit, or whose Forkfile changed since up."""
+    if row is None or not isinstance(row.get("services"), list):
+        return []
+    return [
+        str(s.get("id"))
+        for s in row["services"]
+        if isinstance(s, dict)
+        and s.get("kind") == "service"
+        and (s.get("changed_since_start") or s.get("config_changed_since_up"))
+    ]
+
+
 def prepare_base(kind: str) -> Path:
     """The base project for one kind: plain, or crash (a seeded import error in app.py)."""
     base = BASES / kind / "notes"
@@ -134,6 +173,7 @@ def prepare_base(kind: str) -> Path:
         )
     base.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(PRISTINE, base, ignore=shutil.ignore_patterns(".git"))
+    scrub_personal_data(base)
     (base / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     git("init", "-q", "-b", "main", cwd=base)
     git("config", "user.name", "trial", cwd=base)
@@ -226,6 +266,18 @@ def vm_probe(script: str) -> str:
         for line in lines
         if "waiting for the lab" not in line and "gate already" not in line
     ).strip()
+
+
+def clock_skew() -> int | None:
+    """The VM clock minus the host clock, in seconds: staleness compares file mtimes with service starts."""
+    before = time.time()
+    text = vm_probe("date +%s")
+    after = time.time()
+    try:
+        vm_now = int(text.split()[-1])
+    except (ValueError, IndexError):
+        return None
+    return round(vm_now - (before + after) / 2)
 
 
 def probe(project: Path, path: str) -> tuple[str, str]:
@@ -461,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
         "reasons": reasons,
     }
     verdict["binary"] = vm_probe("/usr/local/bin/slipfork --version | head -n 1")
+    verdict["vm_clock_minus_host"] = clock_skew()
     up = wrap(project, "up")
     verdict["up_rc"] = up.returncode
     if up.returncode != 0:
@@ -506,6 +559,7 @@ def main(argv: list[str] | None = None) -> int:
     if not ok_after:
         reasons.append(f"not live after the agent ran: {why_after}")
     verdict["services_after"] = services_running(after)
+    verdict["stale_after"] = stale_services(after)
     status, payload = "none", ""
     if job.probe is not None and ok_after:
         status, payload = probe(project, job.probe)
