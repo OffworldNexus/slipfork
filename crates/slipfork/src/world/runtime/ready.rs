@@ -5,12 +5,11 @@
 //! independent services boot in parallel. A restart awaits its recycled pods through the same
 //! [`Ready`] values, so both paths wait by one rule.
 
-use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use slipfork_world::control::{dial_tcp, list_pods};
+use slipfork_world::control::list_pods;
 use slipfork_world::pod_log::{self, LogKind, LogRange};
 use slipfork_world::{
     BootFailure, BootState, DatabaseBootstrap, ServiceHealth, StepOutcome, Stream, classify_service,
@@ -18,6 +17,7 @@ use slipfork_world::{
 
 use crate::world::supervise::BootSink;
 
+mod listener;
 mod restart;
 
 pub(crate) use restart::RecycledReady;
@@ -292,8 +292,7 @@ fn wait_tcp(
     let mut tail = progress.map(|progress| ServiceTail::new(progress, service));
     let mut next_probe = started;
     loop {
-        if let Ok(stream) = dial_tcp(pods_dir, port) {
-            let _ = stream.shutdown(Shutdown::Both);
+        if listener::port_is_held(pods_dir, port) {
             if let Some(tail) = tail.as_mut() {
                 tail.settle();
             }

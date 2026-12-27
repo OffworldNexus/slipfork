@@ -4,6 +4,7 @@
 //! live worlds' evaluated `Forkfile` tables, and each upstream connection is dialed through the
 //! world's own `control.sock` (`Dial`) so traffic never has to be reachable from the host.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::net::TcpStream;
@@ -21,7 +22,10 @@ pub(super) fn serve(
     fd: OwnedFd,
 ) -> Result<(), Failure> {
     let client = TcpStream::from(fd);
-    serve_connection(client, &registry, |matched| {
+    // The route this exchange dialed last, so a 502 is logged against the world and port it failed for.
+    let routed = RefCell::new(None);
+    let outcome = serve_connection(client, &registry, |matched| {
+        *routed.borrow_mut() = Some((matched.world.clone(), matched.port));
         let pods_dir = pods.get(&matched.world).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -29,6 +33,11 @@ pub(super) fn serve(
             )
         })?;
         slipfork_world::control::dial_tcp(pods_dir, matched.port).map_err(io::Error::other)
+    });
+    outcome.map_err(|error| {
+        if let (Some(cause), Some((world, port))) = (error.upstream_fault(), routed.into_inner()) {
+            eprintln!("slipfork daemon: 502 Bad Gateway for world `{world}` port {port}: {cause}");
+        }
+        Failure::new("ingress-failed", error.to_string())
     })
-    .map_err(|error| Failure::new("ingress-failed", error.to_string()))
 }

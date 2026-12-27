@@ -88,7 +88,7 @@ postgres pg {
 valkey cache
 "#;
 
-const APP_PY: &str = r#"import os, pathlib, time
+const APP_PY: &str = r#"import os, pathlib, socket, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 with pathlib.Path("order.txt").open("a") as order:
@@ -105,7 +105,6 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"bye")
             self.wfile.flush()
-            pathlib.Path("slow.txt").touch()
             os._exit(0)
         body = ("ok " + NONCE).encode()
         self.send_response(200)
@@ -116,9 +115,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-if os.path.exists("slow.txt"):
-    # A restarted service that opens its port seconds after its pod is `running`, like a dev server.
-    time.sleep(3)
+# Vite's startup, on every boot: a throwaway listener binds the port, closes it, and only seconds
+# later listens for real. A readiness probe that trusts its first accept reaches the throwaway.
+throwaway = socket.socket()
+# Node sets SO_REUSEADDR on its listeners, so a restart can rebind past the old server's TIME_WAIT.
+throwaway.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+throwaway.bind(("127.0.0.1", int(os.environ["PORT"])))
+throwaway.listen()
+time.sleep(0.02)
+throwaway.close()
+time.sleep(3)
 print("api ready", flush=True)
 HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
 "#;
@@ -1276,6 +1282,7 @@ fn world_up_restart_down_journey() {
         first_out.contains("✓ Ready -> http://good.localhost"),
         "ready line missing:\n{first_out}"
     );
+    // The first boot's api runs the same Vite-like startup gap as every restart (APP_PY).
     assert_ingress(&journey.runtime, "good");
 
     // A clean, successfully booted world has no failed record: bare `-r` refuses with exactly
@@ -3584,8 +3591,9 @@ fn world_up_restart_down_journey() {
         "the healing `up` must report ready:\n{}",
         stdout(&heal)
     );
+    // The first request after `✓ Ready` lands inside the api's startup gap (APP_PY): it must come
+    // from the real listener, with no retry.
     assert_ingress(&journey.runtime, "good");
-    fs::remove_file(good.join("slow.txt")).expect("remove the slow-start marker");
     let down = journey.slipfork(&good, &["down"]);
     assert!(down.status.success(), "final down: {}", stderr(&down));
 

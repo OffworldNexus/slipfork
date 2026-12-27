@@ -110,6 +110,26 @@ impl ProxyError {
         }
     }
 
+    /// The upstream fault behind a `502`: a failed dial, or a relay the upstream broke. A client that
+    /// hung up mid-relay is not an upstream fault, and a refused request never reached the upstream.
+    #[must_use]
+    pub fn upstream_fault(&self) -> Option<&io::Error> {
+        match self {
+            Self::Dial { source, .. } => Some(source),
+            Self::Relay(source)
+                if !matches!(
+                    source.kind(),
+                    io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Some(source)
+            }
+            _ => None,
+        }
+    }
+
     fn respond(&self, connection: &mut Connection) {
         let (status, reason) = self.status();
         let body = if status >= 500 {
