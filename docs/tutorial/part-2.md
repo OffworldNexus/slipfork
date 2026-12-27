@@ -8,6 +8,7 @@ This tutorial begins where part 1 left off. In this part we add a PostgreSQL dat
 
 Add this block above `image api` in `Forkfile`. A pod is one isolated unit of the world, and here it is the database server:
 
+<!-- journey: insert before `image api {` -->
 ```forkfile title="Forkfile"
 # a PostgreSQL 18 pod named pg
 postgres pg {
@@ -20,6 +21,7 @@ postgres pg {
 
 Add this block below the `pg` block. Slipfork fills in `DATABASE_URL` once the pod is ready, so the API never starts with an empty connection string:
 
+<!-- journey: insert before `image api {` -->
 ```forkfile title="Forkfile"
 # a reusable group of runtime variables
 env common {
@@ -32,6 +34,7 @@ env common {
 
 Add these two lines as the first lines inside `image api`, right after `image api {`. The group then reaches every service of the image:
 
+<!-- journey: insert after `image api {` lines `# attach the env group to this image's services` to `use env common` -->
 ```forkfile title="Forkfile"
 image api {
     # attach the env group to this image's services
@@ -133,12 +136,14 @@ The quotes keep zsh from reading `[binary]` as a glob pattern. Run `uv add` thro
 
 Add the driver import at the top of `api/app.py`, above `from fastapi import FastAPI`:
 
+<!-- journey: insert before `from fastapi import FastAPI` -->
 ```python title="api/app.py"
 import psycopg
 ```
 
 Add this endpoint at the end of `api/app.py`. It reads the connection string from the environment and asks PostgreSQL for its version:
 
+<!-- journey: append -->
 ```python title="api/app.py"
 # /api/db runs a query on PostgreSQL through DATABASE_URL, which Slipfork injects
 @api.get("/api/db")
@@ -207,6 +212,7 @@ The last line names the error: `os` is not defined. The `File "/project/app.py",
 
 `slipfork logs -f` keeps the stream open. It first shows the last 20 lines, then every new line as it arrives. Start it in one terminal:
 
+<!-- journey: follow until `"GET /api/db HTTP/1.1" 500` -->
 ```console
 $ slipfork logs -f web
 ```
@@ -235,6 +241,7 @@ Stop the stream with Ctrl+C.
 
 `slipfork exec` runs one command in the `api` pod. From the `api` folder it picks the `api` image on its own. This command imports the app and calls the endpoint's function directly:
 
+<!-- journey: expect-fail `import app; app.db()` -->
 ```console
 $ cd api
 $ slipfork exec -- uv run python -c 'import app; app.db()'
@@ -258,6 +265,7 @@ NameError: name 'os' is not defined. Did you forget to import 'os'?
 
 Add this line as the first line of `api/app.py`, with a blank line after it, above `import psycopg`:
 
+<!-- journey: insert before `import psycopg` -->
 ```python title="api/app.py"
 import os
 ```

@@ -40,6 +40,7 @@ FROM node:22-slim
 
 Add these two lines after the `FROM` line. `corepack` turns on the pnpm version the project pins, so the pod runs the same pnpm as the project:
 
+<!-- journey: insert after `FROM node:22-slim` -->
 ```dockerfile title="front/Dockerfile"
 # enables pnpm for the image
 RUN corepack enable
@@ -49,6 +50,7 @@ RUN corepack enable
 
 Add these two lines at the end of `front/Dockerfile`. The front's checkout is mounted at this folder inside the world:
 
+<!-- journey: append -->
 ```dockerfile title="front/Dockerfile"
 # the front's checkout is mounted here
 WORKDIR /project
@@ -58,6 +60,7 @@ WORKDIR /project
 
 Add this block below the closing `}` of `image api` in `Forkfile`. The `env` block gives the front `web.private_url`, the API's address inside the world, which is `http://127.0.0.1:8000`. That address never leaves the world:
 
+<!-- journey: append -->
 ```forkfile title="Forkfile"
 image front {
     # the API's address inside the world, read by the front's server at runtime
@@ -71,6 +74,7 @@ image front {
 
 Inside `image front`, before its closing `}`, add this service. It has no route yet, so the domain still answers with the API. `@pnpm` installs the front's Node dependencies once per image, then runs Vite on the declared port:
 
+<!-- journey: insert end-of `image front {` lines `service front {` to `}` -->
 ```forkfile title="Forkfile"
 image front {
     env {
@@ -137,6 +141,7 @@ $ curl -s http://notes.localhost | head -c 60; echo
 
 In `service web`, change the `route /` line to these two lines. `/api` sends that prefix and everything under it to the API, and the prefix is kept:
 
+<!-- journey: replace `route /` lines `# /api and everything under it reach the API, prefix kept` to `route /api` -->
 ```forkfile title="Forkfile"
     service web {
         port 8000
@@ -150,6 +155,7 @@ In `service web`, change the `route /` line to these two lines. `/api` sends tha
 
 Inside `service front`, add these two lines after `port 5173`. The catch-all `/` takes everything else, and the longest match wins, so `/api` still reaches `web`:
 
+<!-- journey: insert after `port 5173` lines `# the catch-all route; the longest match wins, so /api still reaches web` to `route /` -->
 ```forkfile title="Forkfile"
     service front {
         port 5173
@@ -200,6 +206,7 @@ import { defineEnvVars } from '@sveltejs/kit/env';
 
 Add these lines below it, with a blank line between. `defineEnvVars` declares the runtime variables the front reads. SvelteKit exposes only the variables a file declares, through `$app/env/private`:
 
+<!-- journey: append -->
 ```ts title="front/src/env.ts"
 // declares the variables the front reads at runtime; the Forkfile sets API_URL on the front
 export const variables = defineEnvVars({
@@ -220,6 +227,7 @@ import type { PageServerLoad } from './$types';
 
 Add these lines below them. The load runs on the server for every request, so the version is in the first HTML response, and the browser never sees `API_URL`:
 
+<!-- journey: append -->
 ```ts title="front/src/routes/+page.server.ts"
 // runs on the server for every request, so the version is in the first HTML response
 export const load: PageServerLoad = async ({ fetch }) => {
@@ -234,6 +242,9 @@ export const load: PageServerLoad = async ({ fetch }) => {
 
 The scaffold's page has a heading and a paragraph with a link. In `front/src/routes/+page.svelte`, delete the scaffold's `<h1>Welcome to SvelteKit</h1>` line and its `<p>Visit ...</p>` line. Then add this script block at the top of the file:
 
+<!-- journey: delete-prefix `<h1>Welcome to SvelteKit</h1>` -->
+<!-- journey: delete-prefix `<p>Visit` -->
+<!-- journey: prepend -->
 ```svelte title="front/src/routes/+page.svelte"
 <script lang="ts">
   import type { PageProps } from './$types';
@@ -245,6 +256,7 @@ The scaffold's page has a heading and a paragraph with a link. In `front/src/rou
 
 Below the script, add the heading and the paragraph. The page renders the data the load returned, and it has no script that fetches anything:
 
+<!-- journey: insert after `</script>` -->
 ```svelte title="front/src/routes/+page.svelte"
 <h1>Notes</h1>
 <p>{data.version}</p>

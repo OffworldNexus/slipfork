@@ -10,6 +10,7 @@ Development needs a dev server, hot reload and a mounted checkout. Production ba
 
 Replace the contents of `api/Dockerfile` with this file. The shared `base` stage holds what both shapes need, `dev` mounts your checkout, and `prod` is the last stage:
 
+<!-- journey: replace-file -->
 ```dockerfile title="api/Dockerfile"
 # the shared base: the Python image and uv, with no project code
 FROM python:3.14-slim AS base
@@ -40,6 +41,7 @@ A stage is one named step of a Dockerfile. `prod` copies the code in, and `dev` 
 
 A feature is a named switch that the Forkfile reads, and `dev` is built in and on. Replace the contents of `Forkfile` with this file. The `on dev` lines are the only change for the API: they pick the `dev` stage and add `--reload`, which restarts uvicorn when the mounted checkout changes:
 
+<!-- journey: replace-file -->
 ```forkfile title="Forkfile"
 # forkfile: 0.1
 
@@ -127,6 +129,7 @@ Production is a fork with dev off, so the main world stays on dev. The `-F` flag
 
 ### 5. Fork the production shape
 
+<!-- journey: expect-fail `slipfork fork prod-check` -->
 ```console
 $ slipfork fork prod-check -F -dev
 ```

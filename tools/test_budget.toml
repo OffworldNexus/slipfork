@@ -62,8 +62,13 @@ suites = ["slipfork/doctor_btrfs_live"]
 paths = ["crates/slipfork/src/world/**", "crates/slipfork/src/daemon/**", "crates/slipfork-world/src/**", "crates/slipfork-ingress/**", "crates/slipfork-forkfile/src/boot/**"]
 suites = ["slipfork/critical_world_journey"]
 
+# The tutorial pages are proven by the journey that runs them in order, from an empty store.
+[[live]]
+paths = ["docs/tutorial/**"]
+suites = ["slipfork/node_modules_live"]
+
 # CI jobs a pull request may skip. Pushes to develop always run everything.
 [ci]
-live = ["crates/**", "Cargo.toml", "Cargo.lock", "Makefile", "support/**", "scripts/purge-store.sh", ".github/workflows/ci.yml"]
+live = ["crates/**", "docs/tutorial/**", "Cargo.toml", "Cargo.lock", "Makefile", "support/**", "scripts/purge-store.sh", ".github/workflows/ci.yml"]
 live_except = ["crates/slipfork-lsp/**"]
 desktop = ["crates/slipfork-lsp/**", "crates/slipfork-forkfile/**", "Cargo.toml", "Cargo.lock", "Makefile", ".github/workflows/ci.yml"]

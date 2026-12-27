@@ -26,6 +26,8 @@ Done in 963ms using pnpm v12.31.0
 
 In `front/vite.config.ts`, change the adapter import line. The `adapter()` call below it stays the same. In the same file, delete the comment line that starts `// adapter-auto only supports`, because it describes the adapter you just replaced. Keep the two comment lines after it, which apply to any adapter:
 
+<!-- journey: replace `import adapter from '@sveltejs/adapter-auto';` -->
+<!-- journey: delete-prefix `// adapter-auto only supports` -->
 ```ts title="front/vite.config.ts"
 import adapter from '@sveltejs/adapter-node';
 ```
@@ -34,6 +36,7 @@ import adapter from '@sveltejs/adapter-node';
 
 Replace the contents of `front/src/env.ts` with this file. The build runs once without the Forkfile's `API_URL`, so the schema accepts a missing value while building. At runtime the schema still requires it, and the Forkfile sets it:
 
+<!-- journey: replace-file -->
 ```ts title="front/src/env.ts"
 import { defineEnvVars } from '@sveltejs/kit/env';
 import { building } from '$app/env';
@@ -55,6 +58,7 @@ export const variables = defineEnvVars({
 
 Replace the contents of `front/Dockerfile` with this file. Its `base` and `dev` stages match the API's, and `prod` installs the locked dependencies, builds the server and runs it:
 
+<!-- journey: replace-file -->
 ```dockerfile title="front/Dockerfile"
 # the shared base: Node with the pnpm the project pins, no project code
 FROM node:22-slim AS base
@@ -88,6 +92,7 @@ build
 
 Replace the contents of `Forkfile` with this file. The front's `API_URL` now applies to both shapes, and the front picks its stage and command with the `dev` feature. With dev off, the image's own command serves the built front:
 
+<!-- journey: replace-file -->
 ```forkfile title="Forkfile"
 # forkfile: 0.1
 
@@ -232,6 +237,7 @@ $ slipfork ps
 
 Reset the switches, then boot again:
 
+<!-- journey: assert dev-off `notes.localhost` `/` `<h1>Notes</h1>` `/api/db` `PostgreSQL` -->
 ```console
 $ slipfork features reset
 ```

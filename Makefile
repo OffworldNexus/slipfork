@@ -63,8 +63,10 @@ LIVE_SUITES := \
 
 # Suites that expect a `from:` image pull: a warm `.slipfork-store` settles it `cached`, so
 # `live-test` refuses to start warm unless `LIVE_RESET=1` provisions the cold store. The cold
-# suite runs first so CI pulls the cold base image once, before the warm suites.
-LIVE_COLD_SUITES := slipfork/critical_status_live
+# suite runs first so CI pulls the cold base image once, before the warm suites. The tutorial
+# journey (`node_modules_live`) also starts from an empty store, because its pages build the worlds
+# from nothing; `live-test` purges the store right before that binary.
+LIVE_COLD_SUITES := slipfork/critical_status_live slipfork/node_modules_live
 LIVE_RESET ?=
 
 # One `<package>/<test>` per line: `tools/do_vm.py test` and tools/tests/test_live_suites.py read it.

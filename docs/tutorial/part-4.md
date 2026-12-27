@@ -49,6 +49,7 @@ The fork's `up to date` rows show that the dependencies came from the parent, so
 
 In the fork's `.forks/try-it/api/app.py`, find the `return` line at the end of `db`. It reads `return {"version": row[0]}`. Replace that line with these two lines, which add one field to the response:
 
+<!-- journey: replace `return {"version": row[0]}` -->
 ```python title=".forks/try-it/api/app.py"
     # the fork's change: one more field in the response
     return {"version": row[0], "fork": "try-it"}
@@ -128,6 +129,7 @@ $ slipfork ps
 
 Try to drop the fork without a flag:
 
+<!-- journey: expect-fail `slipfork drop try-it` -->
 ```console
 $ slipfork drop try-it
 ```

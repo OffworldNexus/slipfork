@@ -63,6 +63,15 @@ class SelectionTests(unittest.TestCase):
         lines = plan("crates/slipfork/src/ui/ansi.rs").lines("origin/develop")
         self.assertTrue(any("suite --cold-store -- -p slipfork " in x for x in lines))
 
+    def test_a_tutorial_page_selects_the_journey_that_runs_it(self) -> None:
+        got = plan("docs/tutorial/part-3.md")
+        self.assertEqual(got.vm, ["slipfork/node_modules_live"])
+        self.assertEqual((got.crates, got.docs), ([], True))
+        self.assertEqual(
+            test_plan.ci_scope(["docs/tutorial/part-3.md"], BUDGET["ci"]),
+            {"live": True, "desktop": False},
+        )
+
     def test_docs_and_harness_diffs_need_no_cargo_and_no_vm(self) -> None:
         got = plan("docs/index.md", ".opencode/agents/lead.md")
         self.assertEqual(

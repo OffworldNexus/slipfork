@@ -68,6 +68,7 @@ api = FastAPI()
 
 Add this after the `api = FastAPI()` line, with two blank lines in between. `GET /` returns JSON, so the world has an answer to check:
 
+<!-- journey: insert after `api = FastAPI()` -->
 ```python title="api/app.py"
 # GET / returns JSON, so the world has an answer to check
 @api.get("/")
@@ -92,6 +93,7 @@ Slipfork reads this file with its own native engine, which builds the image with
 
 Add these two lines after the `FROM` line. uv installs the dependencies and runs the app inside the world:
 
+<!-- journey: insert after `FROM python:3.14-slim` -->
 ```dockerfile title="api/Dockerfile"
 # uv installs the dependencies and runs the app inside the world
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -101,6 +103,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 Add these two lines at the end of `api/Dockerfile`. Your live checkout is mounted at this folder inside the world:
 
+<!-- journey: append -->
 ```dockerfile title="api/Dockerfile"
 # your live checkout is mounted here
 WORKDIR /project
@@ -127,6 +130,7 @@ image api {
 
 Inside `service web`, add these two lines after `port 8000`. Every path on the world domain reaches this service:
 
+<!-- journey: insert after `port 8000` lines `# every path on the world domain reaches this service` to `route /` -->
 ```forkfile title="Forkfile"
     service web {
         port 8000
@@ -140,6 +144,7 @@ Inside `service web`, add these two lines after `port 8000`. Every path on the w
 
 Inside `service web`, add these two lines after `route /`. `@uv` installs the lockfile once per image, then runs uvicorn from it:
 
+<!-- journey: insert after `route /` lines `# @uv installs the lockfile once per image, then runs uvicorn from it` to `run: @uv run uvicorn app:api --host 0.0.0.0 --port $port` -->
 ```forkfile title="Forkfile"
     service web {
         ...
