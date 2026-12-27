@@ -152,6 +152,16 @@ pub enum Command {
         identities: Vec<String>,
     },
 
+    /// Say whether this fork may change each path; exit 1 when one is refused.
+    ///
+    /// With no PATH it checks everything the fork changed. Outside a fork every path is allowed.
+    /// --json prints {"fork","identities","paths"}.
+    Owners {
+        /// Paths to check, relative to the working directory (default: everything the fork changed).
+        #[arg(value_name = "PATH")]
+        paths: Vec<PathBuf>,
+    },
+
     /// Stop a fork and delete its project and world-data snapshots.
     Drop {
         /// Fork to stop and delete.

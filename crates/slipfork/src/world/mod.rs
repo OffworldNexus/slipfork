@@ -14,6 +14,8 @@ mod host;
 mod init;
 mod inputs;
 pub(crate) mod oneoff;
+pub(crate) mod owned;
+pub(crate) mod owners;
 mod project;
 mod runtime;
 

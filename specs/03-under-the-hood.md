@@ -717,7 +717,7 @@ flowchart LR
   Row -->|"up / restart"| Plan["LockPlan\n(pins + read-only paths)"]
   Plan --> View["world-init: one locked view\nof the checkout"]
   View ==>|"rbind, rslave"| Pods["every pod: /project, WORKDIR, setup, exec"]
-  Row --> Ask["slipfork owners\n(plugin, human)"]
+  Row --> Ask["slipfork owners\n(people and scripts)"]
 ```
 
 **What is fixed at creation.** Migration `m0002` adds to `forks` the `CODEOWNERS` path and text, the identities, and a baseline: the fork's first commit plus the blob id of each owned file that was already modified. The world never sees `state.db`, so editing `CODEOWNERS` in the fork changes nothing for that fork.
@@ -782,14 +782,14 @@ The new mount must be read-only before it is attached (`open_tree`, `mount_setat
 
 | Limit | What still holds |
 | :--- | :--- |
-| A world can create a file that only a wildcard owns, such as a new `x.sql` | `slipfork owners` refuses it before commit and push; the next `up` or `restart` locks it |
-| A folder, or the whole project, that becomes fully owned while the fork runs | Locked as a whole only after `slipfork down`, then `slipfork up`; until then a pod can create a new file in it, and `slipfork owners` refuses that file before commit and push |
-| Files of a wildcard line that does not fit in the 1000 single-file locks stay writable in the world | `slipfork owners` refuses them before commit and push, and the plugin refuses the edit; owning folders avoids the limit |
+| A world can create a file that only a wildcard owns, such as a new `x.sql` | `slipfork owners` refuses it when it is run; the next `up` or `restart` locks it |
+| A folder, or the whole project, that becomes fully owned while the fork runs | Locked as a whole only after `slipfork down`, then `slipfork up`; until then a pod can create a new file in it, and `slipfork owners` refuses that file when it is run |
+| Files of a wildcard line that does not fit in the 1000 single-file locks stay writable in the world | `slipfork owners` refuses them when it is run; owning folders avoids the limit |
 | An owned single file that does not exist cannot be reserved, because Slipfork cannot tell what an empty stand-in would break | Commit an empty file, or own its folder |
-| Between a host git command replacing a locked file and the new lock, a pod can write it (about 30 ms on the lab VM) | The check sees the change |
+| Between a host git command replacing a locked file and the new lock, a pod can write it (about 30 ms on the lab VM) | `slipfork owners` sees the change when it is run |
 | A hook you installed in `.git/hooks` that runs project code (`pre-commit`, `lefthook`) runs the fork's version of that code on the host | Give its configuration file an owner |
-| A nested repository added with `git add` runs its own `core.fsmonitor` at the next host `git status` or `git diff`, a person's included | The check reports it; the plugin runs its git with `diff.ignoreSubmodules=all` and `core.hooksPath=/dev/null` |
-| A world can swap a symlink between the plugin's question and the agent's edit | The check sees a change in the checkout; a target outside it is not seen |
+| A nested repository added with `git add` runs its own `core.fsmonitor` at the next host `git status` or `git diff`, a person's included | `slipfork owners` reports it when it is run |
+| A symlink swapped after `slipfork owners` ran and before the write | The check answers for the moment it ran; a target outside the checkout is not seen |
 | Whoever runs commands on the host is not limited (`--as`, `sed -i`, `git push`), and that includes an agent whose shell is not restricted | GitHub's required code owner review |
 
 | Owner | Holds |

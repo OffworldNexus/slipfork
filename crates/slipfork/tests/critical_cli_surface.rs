@@ -127,6 +127,7 @@ fn help_and_version_are_the_shipped_surface() {
             "down",
             "restart",
             "fork",
+            "owners",
             "drop",
             "gc",
             "logs",
