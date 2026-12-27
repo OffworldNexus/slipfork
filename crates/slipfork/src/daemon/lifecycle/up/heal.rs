@@ -1,30 +1,34 @@
 //! Idle and heal for a head-matched world: one `up to date` row, or restart only down services.
+//!
+//! A restarted service is not healthy because its pod is `running`: a dev server takes seconds to
+//! open its port. Each restarted pod is awaited under `restart`'s readiness rule, the same dial the
+//! ingress makes, before `up` reports `✓ Ready`.
 
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use slipfork_world::control::{PROTOCOL_VERSION, Request};
+use slipfork_world::control::{PROTOCOL_VERSION, Request, request_within};
+use slipfork_world::{StoreLayout, WorldName};
 
 use super::Heal;
 use crate::daemon::Failure;
+use crate::daemon::lifecycle::plan::restart_plan;
 use crate::daemon::lifecycle::ps::LiveFacts;
 use crate::ps::PsService;
 use crate::ui::report::Outcome;
-use slipfork_world::control::request_within;
+use crate::world::{RecycledReady, pod_readiness};
 
 const HEAL_INSPECT: Duration = Duration::from_secs(2);
 const HEAL_RESTART: Duration = Duration::from_secs(30);
-const HEAL_SETTLE: Duration = Duration::from_millis(250);
-const HEAL_POLL: Duration = Duration::from_millis(50);
-const HEAL_VERIFY: Duration = Duration::from_millis(1500);
 
-/// Prints the one Idle row when every service is healthy, or restarts only the down services.
+/// Prints the one Idle row when every service is healthy, or restarts only the down services and
+/// waits until each one answers before it reports ready.
 pub(crate) fn settle(plan: Heal, emit: &mut dyn FnMut(Value)) -> Result<Value, Failure> {
     let started = Instant::now();
     if let Some(warning) = &plan.lock_warning {
         emit(warning.clone());
     }
-    let mut latest = down_rows(&plan, "daemon-up-health", HEAL_INSPECT)?;
+    let latest = down_rows(&plan, "daemon-up-health", HEAL_INSPECT)?;
     if latest.is_empty() {
         let ms = millis(started);
         // Exactly one settled row for an unchanged world: no image row, no spinner frame.
@@ -38,49 +42,75 @@ pub(crate) fn settle(plan: Heal, emit: &mut dyn FnMut(Value)) -> Result<Value, F
     emit(
         json!({"event":"started","step":1,"total":1,"kind":"world","label":label,"outcome":Outcome::Running}),
     );
-    let mut restart_error = None;
-    for row in &latest {
+    let waits = restart_down(&plan, &latest)?;
+    await_answering(waits)?;
+    // A service that went down again while its port was awaited has not healed.
+    if let Some(row) = down_rows(&plan, "daemon-up-recheck", HEAL_INSPECT)?.first() {
+        return Err(unhealthy(&row.id, "it stopped again after its restart"));
+    }
+    let ms = millis(started);
+    emit(
+        json!({"event":"finished","step":1,"total":1,"kind":"world","name":plan.world,"state":"running","label":format!("Recovered {}", plan.world),"detail":"services running","elapsed_ms":ms,"duration_ms":ms}),
+    );
+    Ok(ready(&plan.world, ms))
+}
+
+/// Builds each down service's readiness under `restart`'s rule, then restarts those services.
+///
+/// Every readiness is built before the first pod is recycled, so a plan or readiness error leaves
+/// every pod running. A restart request that fails stops the loop; the pods restarted before it
+/// stay restarted.
+fn restart_down(plan: &Heal, rows: &[PsService]) -> Result<Vec<(String, RecycledReady)>, Failure> {
+    let declared = restart_plan(&plan.project).map_err(|cause| {
+        Failure::new(
+            "world-unhealthy",
+            format!("cannot verify `{}`: {cause}\nnext: slipfork up", plan.world),
+        )
+    })?;
+    let world = WorldName::parse(&plan.world)
+        .map_err(|error| world_failure(&plan.world, &error.to_string()))?;
+    let layout = StoreLayout::at(&plan.store_root);
+    let mut waits = Vec::with_capacity(rows.len());
+    for row in rows {
+        let wait = pod_readiness(&layout, &world, &declared, &plan.pods_dir, &row.id)
+            .map_err(|cause| unhealthy(&row.id, &cause))?;
+        waits.push((row.id.clone(), wait));
+    }
+    for row in rows {
         let request = Request::Restart {
             v: PROTOCOL_VERSION,
             id: format!("daemon-up-restart-{}", row.id),
             service: Some(row.id.clone()),
         };
-        if let Err(error) = request_within(&plan.pods_dir, &request, HEAL_RESTART)
-            .map_err(|error| error.to_string())
-        {
-            restart_error
-                .get_or_insert_with(|| error.lines().next().unwrap_or("restart failed").to_owned());
+        request_within(&plan.pods_dir, &request, HEAL_RESTART)
+            .map_err(|error| unhealthy(&row.id, &error.to_string()))?;
+    }
+    Ok(waits)
+}
+
+/// Waits for every restarted pod at once, then fails on the first, in listing order, that never
+/// answered. The wait's own cause already names the service, so only its `next:` remedy is added.
+fn await_answering(waits: Vec<(String, RecycledReady)>) -> Result<(), Failure> {
+    for (id, _ended, outcome) in RecycledReady::await_all(waits) {
+        if let Err(error) = outcome {
+            let line = error.message.lines().next().unwrap_or_default();
+            return Err(Failure::new(
+                "world-unhealthy",
+                format!("{line}\nnext: slipfork logs {id}"),
+            ));
         }
     }
-    let deadline = Instant::now() + HEAL_VERIFY;
-    let mut last_error = None;
-    let mut healthy_since = None;
-    while Instant::now() < deadline {
-        match down_rows(&plan, "daemon-up-recheck", HEAL_INSPECT) {
-            Ok(rows) if rows.is_empty() => {
-                let since = *healthy_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= HEAL_SETTLE {
-                    let ms = millis(started);
-                    emit(
-                        json!({"event":"finished","step":1,"total":1,"kind":"world","name":plan.world,"state":"running","label":format!("Recovered {}", plan.world),"detail":"services running","elapsed_ms":ms,"duration_ms":ms}),
-                    );
-                    return Ok(ready(&plan.world, ms));
-                }
-            }
-            Ok(rows) => (latest, healthy_since) = (rows, None),
-            Err(error) => (last_error, healthy_since) = (Some(error.message), None),
-        }
-        std::thread::sleep(HEAL_POLL);
-    }
-    let id = &latest.first().expect("heal keeps the initial down row").id;
-    let detail = restart_error
-        .or(last_error)
-        .and_then(|error| error.lines().next().map(|line| format!(": {line}")))
-        .unwrap_or_default();
-    Err(Failure::new(
+    Ok(())
+}
+
+/// The failure for a service that cannot be restarted or readied: its first line of cause and the
+/// service's `next:` remedy.
+fn unhealthy(id: &str, cause: &str) -> Failure {
+    let line = cause.lines().next().unwrap_or_default();
+    Failure::new(
         "world-unhealthy",
-        format!("service `{id}` is not running{detail}\nnext: slipfork logs {id}"),
-    ))
+        format!("service `{id}` is not running: {line}\nnext: slipfork logs {id}"),
+    )
 }
 
 fn ready(world: &str, elapsed_ms: u64) -> Value {
