@@ -212,7 +212,7 @@ The last line names the error: `os` is not defined. The `File "/project/app.py",
 
 `slipfork logs -f` keeps the stream open. It first shows the last 20 lines, then every new line as it arrives. Start it in one terminal:
 
-<!-- journey: follow until `"GET /api/db HTTP/1.1" 500` -->
+<!-- journey: follow until `NameError: name 'os' is not defined` -->
 ```console
 $ slipfork logs -f web
 ```
