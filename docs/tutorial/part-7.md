@@ -4,7 +4,7 @@ This tutorial begins where part 6 left off. In this part we let an OpenCode agen
 
 We put `notes` on GitHub, install the Slipfork plugin, and write the OpenCode config, `AGENTS.md` and `CODEOWNERS`. Then we watch the agent make a change, and merge it ourselves.
 
-This is the command that starts the agent's change. Step 16 explains it:
+This is the command that starts the agent's change. Step 15 explains it:
 
 ```console
 $ opencode run --worktree=health 'Add a GET /api/health endpoint that returns {"ok": true}. Commit the change and push it to origin.'
@@ -131,22 +131,9 @@ The agent needs `git` to commit and push, and `gh` to open the pull request. You
 
 With that narrower list, the agent runs no other git command, and `git status` is refused too.
 
-### 9. Refuse skills and subagents
+### 9. Refuse edits to the rule files
 
-Put a comma after the `gh` rule, then add these two rules:
-
-```jsonc title=".opencode/opencode.jsonc"
-    { "action": "skill", "resource": "*", "effect": "deny" },
-    { "action": "subagent", "resource": "*", "effect": "deny" }
-```
-
-Your own skills and subagents bring their own commands, which this recipe does not expect. A commit skill installed for every project can hand the commit to a subagent, and the shell then refuses its command.
-
-Keep both denied. If you trust a skill and want it, add an allow rule for it after these two.
-
-### 10. Refuse edits to the rule files
-
-Put a comma after the `subagent` rule, then add these four rules last:
+Put a comma after the `gh` rule, then add these four rules last:
 
 ```jsonc title=".opencode/opencode.jsonc"
     { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
@@ -159,7 +146,7 @@ The agent's file tools cannot change the OpenCode config or `AGENTS.md`: these r
 
 You could write `"effect": "ask"` instead of `"deny"`, when you use OpenCode interactively. Then you approve each such change yourself.
 
-### 11. Check the whole file
+### 10. Check the whole file
 
 Your `.opencode/opencode.jsonc` should now read:
 
@@ -171,8 +158,6 @@ Your `.opencode/opencode.jsonc` should now read:
     { "action": "shell", "resource": "*", "effect": "deny" },
     { "action": "shell", "resource": "git *", "effect": "allow" },
     { "action": "shell", "resource": "gh *", "effect": "allow" },
-    { "action": "skill", "resource": "*", "effect": "deny" },
-    { "action": "subagent", "resource": "*", "effect": "deny" },
     { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
     { "action": "edit", "resource": "opencode.json", "effect": "deny" },
     { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
@@ -185,7 +170,7 @@ OpenCode's [permissions reference](https://opencode.ai/docs/permissions) explain
 
 ## Tell the agent how to work
 
-### 12. Write AGENTS.md
+### 11. Write AGENTS.md
 
 OpenCode reads `AGENTS.md` in the project root as the agent's instructions. A small model often puts `cd` or `ls` in front of a git command, and the shell then refuses the whole call.
 
@@ -199,7 +184,7 @@ Create `AGENTS.md` in the project root with this text:
 In the shell, run one `git` or `gh` command per call, with no `cd`, `&&` or pipes: anything else is refused. Read files with your file tools and run the project's commands with `slipfork_exec`.
 ```
 
-### 13. Protect the owners' files
+### 12. Protect the owners' files
 
 Create `.github/CODEOWNERS`, and replace `@you` with your GitHub user name:
 
@@ -223,7 +208,7 @@ $ git push
 
 Part 6 left the world running. If it is not, run `slipfork up` first.
 
-### 14. Ask for a command the rules refuse
+### 13. Ask for a command the rules refuse
 
 ```console
 $ opencode run 'Run `ls -la` in the shell and show me what it prints.'
@@ -235,7 +220,7 @@ $ opencode run 'Run `ls -la` in the shell and show me what it prints.'
 The shell call was denied, so I won't retry it. I'll list the directory with the file-reading tool instead, which gives the entries but not `ls -la`'s permissions, owners, or sizes.
 ```
 
-### 15. Ask the agent to use the world
+### 14. Ask the agent to use the world
 
 ```console
 $ opencode run 'Check that the API works: call the /api/db route from inside the world and tell me what it answers.'
@@ -251,7 +236,7 @@ The API works. I called `/api/db` from inside the `web` service, and it answered
 
 ## Make a change in a fork
 
-### 16. Ask for the feature in a fork
+### 15. Ask for the feature in a fork
 
 Run this in `~/notes`:
 
@@ -279,7 +264,7 @@ When it works, the agent does these steps in order:
     $ opencode run 'Commit the change and push it, one git command at a time.'
     ```
 
-### 17. Open the fork's URL
+### 16. Open the fork's URL
 
 The fork answers at its own URL:
 
@@ -301,7 +286,7 @@ $ curl -s http://notes.localhost/api/health
 {"detail":"Not Found"}
 ```
 
-### 18. Check which files the fork may change
+### 17. Check which files the fork may change
 
 Ask which files the fork may change. Run these on the host, in the fork's folder:
 
@@ -325,7 +310,7 @@ The change to `api/app.py` is allowed, because that file has no owner. The three
 
 ## Open a pull request
 
-### 19. Ask the agent to open it
+### 18. Ask the agent to open it
 
 Still in `.forks/health`, run:
 
@@ -339,7 +324,7 @@ $ opencode run 'Open a pull request for this branch with gh pr create --fill.'
 https://github.com/you/notes/pull/1
 ```
 
-### 20. Merge, then drop the fork
+### 19. Merge, then drop the fork
 
 Read the diff on GitHub, and merge it there. Then pull the merge into `~/notes`, and drop the fork:
 
