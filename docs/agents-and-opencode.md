@@ -1,9 +1,65 @@
 # Agents & OpenCode
 
-Parallel agents editing one checkout collide on files, ports and databases. This plugin gives every
-OpenCode session its own Btrfs fork — code, dependencies and live data — behind its own URL.
+Parallel agents editing one checkout collide on files, ports and databases. This plugin turns a worktree made through OpenCode into a Slipfork fork: its own code, dependencies and live data, behind its own URL.
+
+Checked with OpenCode 2.6.7.
 
 For one recipe that lets an agent work in its own fork and open a pull request, read [part 7 of the tutorial](tutorial/part-7.md).
+
+## The big picture
+
+A session does not get a fork just by starting. A fork exists only when a worktree is made, and then it has its own folder, its own running world and its own copy of the data.
+
+You make forks from the interface: a new worktree, and a session in it.
+
+If the agent makes a worktree on its own, is that a fork too? With `worktree_create`, yes, but its session stays where it was until it moves. With `git worktree add`, no.
+
+```mermaid
+flowchart LR
+  subgraph project["Project folder: acme-shop"]
+    main["Main world<br/>acme-shop.localhost"]
+  end
+  subgraph forks["Forks in .forks/"]
+    billing["Fork billing-api<br/>own checkout, world and data<br/>billing-api--acme-shop.localhost"]
+    search["Fork search<br/>own checkout, world and data<br/>search--acme-shop.localhost"]
+  end
+  s1["Session 1<br/>in project folder"] -->|"tools act on"| main
+  s2["Session 2<br/>in .forks/billing-api"] -->|"tools act on"| billing
+  s3["Session 3<br/>still in project folder"] -->|"tools act on"| main
+  s3 -.->|"made by worktree_create"| search
+```
+
+### Who makes a fork
+
+| Who makes the worktree | What you get | Where the session is |
+| :--- | :--- | :--- |
+| You, in OpenCode | A fork | In the new worktree. Its tools act on the fork |
+| The agent, with `worktree_create` | A fork | Where it was. Its tools act on the old folder's world until it moves (`session.move`) |
+| You, with `slipfork fork <name>` | A fork, listed by `slipfork status` and OpenCode's worktree list | No session. Start one in the fork's folder |
+| Plain `git worktree add` | A checkout only. No fork, no world | Project folder: tool calls run on the main world and name the worktree as having no world. Inside it: every `slipfork_*` tool refuses and names `worktree_create` |
+
+- Scripts get the first row from `opencode run --worktree=<name> '<request>'`.
+- `worktree_create` fails while the project's world is down. Start it first with `slipfork up`.
+- A fork that `worktree_create` makes from inside another fork still starts from the project folder, not from that fork.
+- The plugin adds tools and fork hooks. It configures nothing else in OpenCode.
+
+### What a session acts on
+
+A session acts on the folder it is in. The project folder means the main world. A fork's folder means that fork's world.
+
+Making a worktree never moves a session that is already open. That session stays in its folder, and its tools keep acting on that world, until you move it.
+
+Moving a session to another folder changes which world its `slipfork_*` tools act on. Subagents work in the folder their parent was in when it started them, so they act on the same world.
+
+### Who removes a fork, and when
+
+A fork is removed only when someone asks:
+
+- You remove its worktree in OpenCode.
+- The agent calls `worktree_remove`. OpenCode checks its `edit` permission, which by default allows without asking.
+- You run `slipfork drop <name>`.
+
+Restarting OpenCode, saving its config, updating the plugin or ending a session removes nothing. The plugin remembers nothing, so after a restart `slipfork status` lists the forks that remain. A fork whose commits exist only in it is refused unless forced. See [Fork, work, drop](#fork-work-drop).
 
 ## Install
 
@@ -48,50 +104,6 @@ Right after the server starts, `No plugins found` can appear while the plugin lo
 Boot the parent world once with `slipfork up`. The plugin drives the `slipfork` binary already on
 your `PATH`, so it adds no second CLI and no embedded world logic.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant O as OpenCode session
-  participant P as @offworldnexus/opencode-slipfork
-  participant C as slipfork CLI
-  participant D as per-user daemon
-  O->>P: worktree.transform create
-  P->>C: slipfork fork billing-api --json
-  C->>D: fork request
-  D-->>C: fork, world, project, url
-  C-->>P: JSON document
-  P-->>O: .forks/billing-api and its URL
-  O->>P: shell hook create.before
-  Note over P: adds SLIPFORK_WORLD and SLIPFORK_URL to the command env
-  O->>P: worktree.transform remove
-  P->>C: slipfork drop billing-api (-f only if OpenCode forces)
-  Note over P,C: a refusal is an error that keeps the fork and carries its next: command
-  Note over O,P: restart, config save or plugin update drops nothing
-```
-
-## What each hook does
-
-| Hook | When it runs | Effect |
-| :--- | :--- | :--- |
-| `ctx.worktree.transform` | OpenCode creates, lists or removes a worktree | `slipfork fork <name>`, `slipfork status`, `slipfork drop` |
-| `ctx.shell.hook("create.before")` | Before a shell command starts | Adds `SLIPFORK_WORLD` and `SLIPFORK_URL`; never rewrites the command |
-
-The plugin has no unload hook and no idle hook. Restarting OpenCode, saving its config, updating the
-plugin and going idle never drop a fork. A fork goes only when OpenCode removes its worktree, or when
-you run `slipfork drop <name>`. Opening a fork never removes it, and after a restart the plugin
-remembers nothing: `slipfork status` lists the forks that remain, and OpenCode's worktree list shows
-them too.
-
-## Environment inside a fork
-
-| Name | Value | Use |
-| :--- | :--- | :--- |
-| `SLIPFORK_WORLD` | `billing-api--acme-shop` | Target the fork world in a script or preview |
-| `SLIPFORK_URL` | `http://billing-api--acme-shop.localhost` | Open or curl the fork directly |
-
-The child process inherits only `PATH`, `SYSTEMROOT`, `HOME`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME`.
-When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolute path; [Install](#install) shows the object form.
-
 ## Fork, work, drop
 
 ```console
@@ -125,6 +137,34 @@ deletes the snapshots.
     whose commits exist only in it is refused, so commit work you need to keep, and pass `-f` to
     `slipfork drop` only when you mean to discard it.
 
+## Environment inside a fork
+
+| Name | Value | Use |
+| :--- | :--- | :--- |
+| `SLIPFORK_WORLD` | `billing-api--acme-shop` | Target the fork world in a script or preview |
+| `SLIPFORK_URL` | `http://billing-api--acme-shop.localhost` | Open or curl the fork directly |
+
+The child process inherits only `PATH`, `SYSTEMROOT`, `HOME`, `XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME`.
+When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolute path; [Install](#install) shows the object form.
+
+## Agent tools
+
+The plugin adds five tools. Each one acts on the world of the folder its session is in, and none takes a project, fork, world or path input. With one service, `slipfork_exec`, `slipfork_logs` and `slipfork_restart` take an optional `service` that defaults to it. With several services, `slipfork_exec` and `slipfork_logs` require one.
+
+| Tool | Does |
+| :--- | :--- |
+| `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout; relative paths apply only inside that command, and the file tools see the whole checkout |
+| `slipfork_logs` | Shows the last 100 lines of one service's log |
+| `slipfork_status` | Shows the world, and each service's state, URL and folder |
+| `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change. It also lists each service's state |
+| `slipfork_restart` | Restarts one service, so it loads edited code, or all of them. It also lists each service's state |
+
+Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. A service that started before your last edit is named with the restart call that loads it. The full contract is in the repository's `specs/agent-tools.md`.
+
+!!! note "Who can write a fork's checkout"
+
+    A service in a fork's world cannot write the fork's `.git`, with or without a `CODEOWNERS` file, so run git on the host. Files that `CODEOWNERS` gives an owner are read-only in the fork's world too, unless the fork was made with that owner's `--as` identity; the plugin's forks pass none, so those files stay read-only there. Files with no owner stay writable. Services in the main world write their checkout as before.
+
 ## When the plugin refuses
 
 The plugin surfaces the CLI's own `message` and `next:` line verbatim. A non-Btrfs project points at
@@ -148,28 +188,41 @@ slipfork up <name>
 slipfork doctor
 ```
 
-!!! info "One plugin, many sessions"
+## Internals
 
-    Each session gets its own checkout and URL, and the parent world keeps serving. Fork names are
-    branch-shaped, so `slipfork status` reads like a git branch list.
+This section explains how the plugin plugs into OpenCode. You do not need it to use Slipfork.
 
-## Agent tools
+### Hook sequence
 
-Every session with a fork gets five tools. Each one acts on the session's own fork, and none takes a project, fork, world or path input.
+```mermaid
+sequenceDiagram
+  autonumber
+  participant O as OpenCode session
+  participant P as @offworldnexus/opencode-slipfork
+  participant C as slipfork CLI
+  participant D as per-user daemon
+  O->>P: worktree.transform create
+  P->>C: slipfork fork billing-api --json
+  C->>D: fork request
+  D-->>C: fork, world, project, url
+  C-->>P: JSON document
+  P-->>O: .forks/billing-api and its URL
+  O->>P: shell hook create.before
+  Note over P: adds SLIPFORK_WORLD and SLIPFORK_URL to the command env
+  O->>P: worktree.transform remove
+  P->>C: slipfork drop billing-api (-f only if OpenCode forces)
+  Note over P,C: a refusal is an error that keeps the fork and carries its next: command
+  Note over O,P: restart, config save or plugin update drops nothing
+```
 
-| Tool | Does |
-| :--- | :--- |
-| `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout; relative paths apply only inside that command, and the file tools see the whole checkout |
-| `slipfork_logs` | Shows the last 100 lines of one service's log |
-| `slipfork_status` | Shows the world, and each service's state, URL and folder |
-| `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change |
-| `slipfork_restart` | Restarts one service, so it loads edited code, or all of them |
+### What each hook does
 
-Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. `slipfork_up` and `slipfork_restart` also list each service's state. A service that started before your last edit is named with the restart call that loads it. The full contract is in the repository's `specs/agent-tools.md`.
+| Hook | When it runs | Effect |
+| :--- | :--- | :--- |
+| `ctx.worktree.transform` | OpenCode creates, lists or removes a worktree | `slipfork fork <name>`, `slipfork status`, `slipfork drop` |
+| `ctx.shell.hook("create.before")` | Before a shell command starts | Adds `SLIPFORK_WORLD` and `SLIPFORK_URL`; never rewrites the command |
 
-!!! note "Who can write a fork's checkout"
-
-    A service in a fork's world cannot write the fork's `.git`, with or without a `CODEOWNERS` file, so run git on the host. Files that `CODEOWNERS` gives an owner are read-only in the fork's world too, unless the fork was made with that owner's `--as` identity; the plugin's forks pass none, so those files stay read-only there. Files with no owner stay writable. Services in the main world write their checkout as before.
+The plugin has no unload hook and no idle hook. That is why restarts, config saves, plugin updates and idle time never remove a fork.
 
 ## Where next
 

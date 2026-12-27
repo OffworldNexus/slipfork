@@ -1,28 +1,15 @@
 # Writing your first Slipfork world, part 7
 
-This tutorial begins where part 6 left off. In this part we let an OpenCode agent change the `notes` API in its own fork, and open a pull request for that change.
+In this part, an OpenCode agent changes the `notes` API in its own fork, and you merge the change on GitHub. A worktree made in OpenCode is a fork, with its own checkout, world and data. The session in that worktree works on the fork, and a session in `~/notes` works on the main world. The [big picture](../agents-and-opencode.md#the-big-picture) explains how this works.
 
-We put `notes` on GitHub, install the Slipfork plugin, and write the OpenCode config and `CODEOWNERS`. Then we watch the agent make a change, and merge it ourselves.
-
-This is the command that starts the agent's change. Step 14 explains it:
-
-```console
-$ opencode run --worktree=health 'Add a GET /api/health endpoint that returns {"ok": true}. Commit the change and push it to origin.'
-```
-
-## Why an agent gets a fork
-
-An agent that edits your checkout changes the files you are working on. A fork gives the agent its own checkout, its own world and its own copy of the data. The agent's output is a pull request, and you decide when it merges.
+Checked with OpenCode 2.6.7.
 
 ```mermaid
 flowchart LR
-  A["You ask the agent"] --> B["Fork .forks/health with its own world"]
-  B --> C["The agent edits, commits and pushes"]
-  C --> D["Pull request on GitHub"]
-  D --> E["You merge, then drop the fork"]
+  A["Make a worktree in OpenCode: .forks/health"] --> B["The agent edits, commits and pushes in the fork"]
+  B --> C["Pull request on GitHub"]
+  C --> D["You merge, then remove the fork"]
 ```
-
-This page is one recipe. Slipfork ships no OpenCode profile and enforces nothing inside OpenCode. You write the configuration, and OpenCode applies it.
 
 ## Put notes on GitHub
 
@@ -81,98 +68,43 @@ The plugin drives the `slipfork` binary on your `PATH`, so it adds no second CLI
 
 ## Write the config and owners
 
-### 6. Point OpenCode at the plugin
+### 6. Write the config
 
-Create `.opencode/opencode.jsonc` in `~/notes` with this file. It loads the plugin and nothing else yet:
-
-```jsonc title=".opencode/opencode.jsonc"
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
-}
-```
-
-Replace the path with the absolute path of your clone, such as `/home/you/slipfork/packages/opencode-slipfork`. If `slipfork` is not on your `PATH`, use the object form in the [agents page](../agents-and-opencode.md#install).
-
-Run this in `~/notes` to check that OpenCode loads the plugin:
-
-```console
-$ opencode plugin list
-```
-
-The list shows a row named `slipfork`, and it may show other rows too. Right after the server starts, `No plugins found` can appear. Run the command again.
-
-The plugin adds five tools to every session: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. The [agents page](../agents-and-opencode.md#agent-tools) says what each one does.
-
-### 7. Refuse every shell command first
-
-Put a comma after the plugin line, then add this `permissions` list before the closing brace:
-
-```jsonc title=".opencode/opencode.jsonc"
-  "permissions": [
-    { "action": "shell", "resource": "*", "effect": "deny" }
-  ]
-```
-
-OpenCode reads the rules in order, and the last rule that matches decides. This first rule refuses every shell command, and the rules after it open a few again.
-
-You could write `"effect": "ask"` instead of `"deny"`, when you use OpenCode interactively. Then you approve each shell command yourself.
-
-### 8. Allow git, gh and cd
-
-Put a comma after the rule above, then add these three rules inside the list:
-
-```jsonc title=".opencode/opencode.jsonc"
-    { "action": "shell", "resource": "git *", "effect": "allow" },
-    { "action": "shell", "resource": "gh *", "effect": "allow" },
-    { "action": "shell", "resource": "cd *", "effect": "allow" }
-```
-
-The agent needs `git` to commit and push, and `gh` to open the pull request. An agent may write `cd <folder> && git …` in one call, and the `cd *` rule lets that call through when the rest is allowed.
-
-OpenCode checks each part of a call on its own. The `cd *` rule admits only the `cd`: a call with any other part, such as `ls`, is refused unless that command has its own allow rule.
-
-You could allow only `git add *`, `git commit *` and `git push *` instead of `git *`. With that narrower list, the agent runs no other git command, and `git status` is refused too.
-
-### 9. Refuse edits to the rule files
-
-Put a comma after the `cd` rule, then add these four rules last:
-
-```jsonc title=".opencode/opencode.jsonc"
-    { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.json", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
-    { "action": "edit", "resource": "AGENTS.md", "effect": "deny" }
-```
-
-The agent's file tools cannot change the OpenCode config: these rules refuse edits to `.opencode/`, `opencode.json` and `opencode.jsonc`. The last rule also protects an `AGENTS.md` in your project, if you have one. Every other edit in the project still needs no prompt.
-
-You could write `"effect": "ask"` instead of `"deny"`, when you use OpenCode interactively. Then you approve each such change yourself.
-
-### 10. Check the whole file
-
-Your `.opencode/opencode.jsonc` should now read:
+Create `.opencode/opencode.jsonc` in `~/notes` with this file. Replace the path with the absolute path of your clone, such as `/home/you/slipfork/packages/opencode-slipfork`.
 
 ```jsonc title=".opencode/opencode.jsonc"
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"],
   "permissions": [
-    { "action": "shell", "resource": "*", "effect": "deny" },
-    { "action": "shell", "resource": "git *", "effect": "allow" },
-    { "action": "shell", "resource": "gh *", "effect": "allow" },
-    { "action": "shell", "resource": "cd *", "effect": "allow" },
-    { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.json", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
-    { "action": "edit", "resource": "AGENTS.md", "effect": "deny" }
+    {"action": "shell", "resource": "*", "effect": "ask"},
+    {"action": "edit", "resource": ".opencode/**", "effect": "ask"},
+    {"action": "edit", "resource": "opencode.json*", "effect": "ask"}
   ]
 }
 ```
 
-OpenCode's [permissions reference](https://opencode.ai/docs/permissions) explains every action and how a resource matches.
+The `plugins` line loads the Slipfork plugin. The three rules make OpenCode ask you first:
 
-### 11. Protect the owners' files
+| Rule | What it does |
+| :--- | :--- |
+| `shell` `*` `ask` | Every shell command waits for your answer. |
+| `edit` `.opencode/**` `ask` | An edit to the OpenCode config folder waits for your answer. |
+| `edit` `opencode.json*` `ask` | An edit to `opencode.json` or `opencode.jsonc` waits for your answer. |
+
+Edits to other files need no prompt. If `slipfork` is not on your `PATH`, use the object form in the [agents page](../agents-and-opencode.md#install).
+
+Check that OpenCode loads the plugin. Run this in `~/notes`:
+
+```console
+$ opencode plugin list
+```
+
+The list shows a row named `slipfork`. Right after the server starts, `No plugins found` can appear. Run the command again.
+
+The plugin adds five tools: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. The [agents page](../agents-and-opencode.md#agent-tools) says what each one does.
+
+### 7. Protect the owners' files
 
 Create `.github/CODEOWNERS`, and replace `@you` with your GitHub user name:
 
@@ -191,67 +123,64 @@ $ git commit -m "Let an agent work in a fork"
 $ git push
 ```
 
+## How to answer a prompt
+
+OpenCode stops at each prompt, and it shows the whole command. A command is often several commands joined together, so read every part. Then choose:
+
+* `Allow once` only when every part is a plain read (`ls`, `cat`, `echo`, `git status`, `git diff`, `git log`), or a `git add`, `git commit` or `git push` of your own change. Also choose it for `gh pr create` when you asked for the pull request.
+* `Reject` when any part does something else: it writes a file, runs the project's code or a script, goes to the network, or changes git's configuration.
+* Do not choose `Always allow`. It saves a rule for the project.
+
+`Reject` stops the agent. Type what you want instead. For the project's own commands, type "use slipfork_exec".
+
 ## Check the rules
 
 Part 6 left the world running. If it is not, run `slipfork up` first.
 
-### 12. Ask for a command the rules refuse
+Start the OpenCode interface in `~/notes`:
 
 ```console
-$ opencode run 'Run `ls -la` in the shell and show me what it prints.'
+$ cd ~/notes
+$ opencode
 ```
 
-`ls` is not on the list, so the shell refuses it. The agent does not retry, and it lists the folder with its file reader instead. Its reply:
+Type each request, then press Enter.
 
-```text
-The shell call was denied, so I won't retry it. I'll list the directory with the file-reading tool instead, which gives the entries but not `ls -la`'s permissions, owners, or sizes.
-```
+### 8. Ask for a command that needs a prompt
 
-### 13. Ask the agent to use the world
+Type this request:
 
-```console
-$ opencode run 'Check that the API works: call the /api/db route from inside the world and tell me what it answers.'
-```
+> Run `ls -la` in the shell and show me what it prints.
 
-The agent uses `slipfork_status`, then `slipfork_exec` inside the `web` service, and answers. Its reply, shortened:
+A **Permission required** prompt shows `$ ls -la`. Choose `Reject`. The agent stops.
 
-```text
-The API works. I called `/api/db` from inside the `web` service, and it answered `200 OK` with `application/json`:
+### 9. Ask the agent to use the world
 
-{"version":"PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, ..."}
-```
+Type this request:
+
+> Check that the API works: call the /api/db route from inside the world and tell me what it answers.
+
+The `slipfork_*` tools raise no prompt, so the agent answers without asking you.
 
 ## Make a change in a fork
 
-### 14. Ask for the feature in a fork
+### 10. Create the fork
 
-Run this in `~/notes`:
+In `~/notes`, type `/worktrees` and press Enter. Press Ctrl+A, name the worktree `health`, and press Enter.
 
-```console
-$ opencode run --worktree=health 'Add a GET /api/health endpoint that returns {"ok": true}. Commit the change and push it to origin.'
-```
+A new session opens in the fork. The path at the bottom ends in `.forks/health:health`.
 
-`--worktree=health` makes a fork named `health`. Its checkout is `.forks/health`, on a branch named `health`, and its world is `health--notes`.
+If creating the worktree shows "no world is running in this project", run `slipfork up` in a terminal, then create it again.
 
-The agent does these steps in order. Small models often stop before step 4, as the warning below describes:
+### 11. Ask for the feature
 
-1. It reads the code, then edits `api/app.py`.
-2. It restarts `web` with `slipfork_restart`, so the API loads the change.
-3. It sends a request inside the world with `slipfork_exec`.
-4. It runs `git add api/app.py`, then `git commit`, then `git push origin health`.
+In the new session, type this request:
 
-!!! warning "The agent stopped before it committed?"
+> Add a GET /api/health endpoint that returns {"ok": true}. Commit the change and push it to origin.
 
-    Small models often stop before the commit or push. The agent's first command can chain `ls` or `cat` onto its git commands; the shell refuses the whole call, and the agent stops there.
+In a real run, the agent asked three times, and each prompt was one joined command: reading the files, committing, and pushing. The wording and the number of prompts vary between runs. Answer each one as described in [How to answer a prompt](#how-to-answer-a-prompt).
 
-    Start a new session in the fork, with no `--continue`:
-
-    ```console
-    $ cd .forks/health
-    $ opencode run 'Commit the change and push it, one git command at a time.'
-    ```
-
-### 15. Open the fork's URL
+### 12. Open the fork's URL
 
 The fork answers at its own URL:
 
@@ -273,9 +202,9 @@ $ curl -s http://notes.localhost/api/health
 {"detail":"Not Found"}
 ```
 
-### 16. Check which files the fork may change
+### 13. Check which files the fork may change
 
-Ask which files the fork may change. Run these on the host, in the fork's folder:
+Ask which files the fork may change. Run these in a terminal, in the fork's folder:
 
 ```console
 $ cd .forks/health
@@ -296,45 +225,42 @@ The change to `api/app.py` is allowed, because that file has no owner. The two r
 
 ## Open a pull request
 
-### 17. Ask the agent to open it
+### 14. Ask the agent to open it
 
-Still in `.forks/health`, run:
+In the same session, type this request:
 
-```console
-$ opencode run 'Open a pull request for this branch with gh pr create --fill.'
-```
+> Open a pull request for this branch with gh pr create --fill.
 
-`gh pr create --fill` prints the pull request's URL:
+Choose `Allow once` for the `gh pr create` command. The command prints the pull request's URL, such as:
 
 ```text
 https://github.com/you/notes/pull/1
 ```
 
-### 18. Merge, then drop the fork
+### 15. Merge, then remove the fork
 
-Read the diff on GitHub, and merge it there. Then pull the merge into `~/notes`, and drop the fork:
+Read the diff on GitHub, and merge the pull request there. Then pull the merge into `~/notes`:
 
 ```console
 $ cd ~/notes
 $ git pull
+```
+
+Remove the fork in OpenCode. Type `/worktrees` and press Enter, select `.forks/health`, and press Ctrl+D twice. OpenCode refuses a fork with uncommitted changes, and it shows the reason and a `next:` line. Removing the worktree you are in takes you back to `~/notes`.
+
+`slipfork drop health` in a terminal does the same removal:
+
+```console
 $ slipfork drop health
 ```
 
-```text
-✓ [1/2] stop    health  done  pods stopped  207ms
-✓ [2/2] delete  health  done  project + world data  86ms
-✓ Dropped health (339ms)
-```
-
-The drop needs no `-f`, because the fork's commit is on GitHub. `slipfork drop` keeps a fork whose commits exist nowhere else.
-
-The parent's API reloads on its own, as [part 5](part-5.md) showed. It needs no restart.
+The fork's commit is on GitHub, so neither removal needs force.
 
 ## What this does not protect
 
 !!! warning "Limits you accept"
 
-    * Permission rules match command text and are not a security boundary.
+    * Permission rules match command text, so they are not a security boundary. You are the check on every prompt.
     * The world has internet access.
     * `git push` and `gh` act with your login.
 
