@@ -3,7 +3,7 @@
 All notable, user-visible changes to Slipfork. The format follows Keep a Changelog, and versions
 follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-26
 
 ### Added
 
@@ -29,34 +29,12 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `slipfork ps` and `slipfork status` list each postgres `database` as a child row under its resource,
   the name `slipfork shell` takes. `--json` carries `services[].databases`, and a stopped world or fork
   still shows its postgres rows and databases as `stopped`.
-
-### Fixed
-
-- `slipfork status` prints the `next:` remedy of a `!` Forkfile refusal as an indented row directly
-  under that `!` row, instead of flush-left.
-- `drop` and `gc` mark a fork `deleting` before they destroy its first snapshot, so a crash mid-delete leaves a grey `deleting` row that `up` and `fork` refuse with `next: slipfork drop <fork>` until `drop <fork>` or `gc` finishes it.
-- A missing implicit image folder `./<id>` is now refused with the same `Forkfile:line:col` line and `next:` by every verb that reads the `Forkfile` (`ps`, `logs`, `fork`, `features`, reconcile, checkout), not only the first one you run.
-- A root-context image with `WORKDIR /app` no longer lets a pod read or write the host's `node_modules` through `/project` or a whole-context `COPY` destination.
-- A nested whole-context `COPY` destination inside `WORKDIR` no longer creates a stray `node_modules` directory in the host checkout (#230).
-- A dev world refuses a node install whose lockfile directory is a pnpm, npm, yarn or bun workspace root, with a `next:` remedy, instead of sharing each package's `node_modules` with the host checkout (#229).
-- A `postgres` resource declaring `version 17` (or any other major) now runs that image, and gets its own golden template (`templates/postgres-17`) instead of seeding from one image and adopting the default's `postgres-18` template. Existing default-version templates are kept, not rebuilt.
-- `$env.KEY` is quoted for the inner shell in `sudo -u USER sh -c "…"` and `env -u NAME sh -c "…"` scripts, an escaped `\$env.KEY` stays literal text, and `$env.KEY` inside `env -S` is refused at check time with `Forkfile:line:col` and a `next:` line.
-- An `env` value that reads a service declared only under an inactive `on` branch (for example `API_URL = worker.url` while `dev` is off) fails at `Forkfile:line:col` with a `next:` line, instead of pointing at a port nothing listens on.
-- A `$<declared-symbol>.<prop>` such as `$web.url` in a `run:` or hook command is refused at check time with `Forkfile:line:col` and a `next:` that points to an `env` entry, instead of silently expanding to empty.
-- The live suites reap everything they create under `SLIPFORK_TEST_ROOT` (run directories, Btrfs
-  subvolumes and read-only snapshots, locked directories, tmpfs runtime dirs) on pass, fail and panic,
-  so the lab VM's Btrfs scratch no longer fills up.
-- `drop` removes an empty `.forks/` after the last fork is gone, and leaves it while a fork or any
-  other entry remains.
-- `slipfork ps` inside a fork prints the row as `<fork>--<root>`, the world id, not the bare
-  checkout name.
-- A dev image built from the project root whose Dockerfile sets `WORKDIR /app` installs its
-  `node_modules` into the world, like every other dev image, instead of letting the pod's `pnpm
-  install` rewrite your checkout's `node_modules`.
-- A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
-  `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
-- `slipfork gc` now says why it kept a world on a store that is not Btrfs, is unreadable, or is unmounted: one cause line and one `next:` under the kept row, and `detail` and `next` on that entry in `--json`. `slipfork fork` on a store that is not Btrfs now names the store, not your checkout.
-- `failed-deploy` hooks now run once when a world's boot fails: the original `up` error is still the one reported, and a failing hook adds its own row and `next:` line.
+- Image-identity `crun` pods: the image's `USER` is mapped 1:1 onto the host uid, the Docker
+  capability set is applied, `from`-only builds default to container root, and every step and pod
+  runs under `0022`.
+- `ForkLedger` convergence (`ConvergeExecutor`) rebuilds a drifted fork towards its parent in
+  place, and `ps` reconstructs lineage from the ledger offline.
+- `slipfork doctor` adds a `Process limits` row that warns when you are near a task, process or open-file limit. A spawn that runs out of process slots now prints one friendly `error:` line: it names the cgroup and its numbers when that cgroup is at least 95% full, and otherwise says the per-user process limit was reached, with `next: slipfork doctor`.
 
 ### Changed
 
@@ -87,9 +65,40 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
 - `ps` now names `slipfork gc` beside `slipfork drop` in the `checkout missing` remedy.
 - Refusals that say the project is not on Btrfs (`up`, `fork`, `drop`, and a supervised boot) now give
   `slipfork doctor`'s remedy: `cd` into a Btrfs mount it lists, or mount a workspace image when none is listed.
+- One snapshot graph (`SnapshotStore` + `WorldHeads`) with `Lease` idling, daemon-owned image
+  build/pull, and `up --no-cache` to rebuild every step from `FROM`.
+- Typed `Report` layer (`Report`/`Row`/`Outcome`/`Failure`): append-only boot output, one failure
+  surface with real diagnoses, and `logs --last N` / `-f`.
+- Children emit colour hints that the viewer strips before rendering; progress lines use local
+  clocks; `fmt` normalises blank lines.
+- JS workspaces (pnpm, npm, yarn, bun) run in a dev world instead of being refused: each package keeps its own `node_modules` in the world, and pods never read or write the host's. A glob that matches no package, a package outside the lockfile directory, a nested workspace or a symlinked package still fails with one line and a `next:` remedy (#246).
+- Every out-of-process-slots failure prints the same friendly `error:` line with `next: slipfork doctor`, also for `run-once` setup and hook pods, `exec`, PTY `shell`, one-off `exec` pods and image builds. The raw OS error moves to the `-v` `runtime:` row.
+- `slipfork up` now gives a service 30 s (was 10 s) to open its port, so a cold or loaded machine no longer fails a healthy uvicorn or vite boot; a service that exits is still reported at once, and a service that never binds now fails with `never opened :PORT within 30s (waited N.Ns)` (#290).
+- A world boot that runs out of process slots shows the raw OS error on the `-v` `runtime:` row, like every other out-of-process-slots failure. Without `-v` and under `--json` nothing changes.
 
 ### Fixed
 
+- `slipfork status` prints the `next:` remedy of a `!` Forkfile refusal as an indented row directly
+  under that `!` row, instead of flush-left.
+- `drop` and `gc` mark a fork `deleting` before they destroy its first snapshot, so a crash mid-delete leaves a grey `deleting` row that `up` and `fork` refuse with `next: slipfork drop <fork>` until `drop <fork>` or `gc` finishes it.
+- A missing implicit image folder `./<id>` is now refused with the same `Forkfile:line:col` line and `next:` by every verb that reads the `Forkfile` (`ps`, `logs`, `fork`, `features`, reconcile, checkout), not only the first one you run.
+- A root-context image with `WORKDIR /app` no longer lets a pod read or write the host's `node_modules` through `/project` or a whole-context `COPY` destination.
+- A nested whole-context `COPY` destination inside `WORKDIR` no longer creates a stray `node_modules` directory in the host checkout (#230).
+- A `postgres` resource declaring `version 17` (or any other major) now runs that image, and gets its own golden template (`templates/postgres-17`) instead of seeding from one image and adopting the default's `postgres-18` template. Existing default-version templates are kept, not rebuilt.
+- `$env.KEY` is quoted for the inner shell in `sudo -u USER sh -c "…"` and `env -u NAME sh -c "…"` scripts, an escaped `\$env.KEY` stays literal text, and `$env.KEY` inside `env -S` is refused at check time with `Forkfile:line:col` and a `next:` line.
+- An `env` value that reads a service declared only under an inactive `on` branch (for example `API_URL = worker.url` while `dev` is off) fails at `Forkfile:line:col` with a `next:` line, instead of pointing at a port nothing listens on.
+- A `$<declared-symbol>.<prop>` such as `$web.url` in a `run:` or hook command is refused at check time with `Forkfile:line:col` and a `next:` that points to an `env` entry, instead of silently expanding to empty.
+- `drop` removes an empty `.forks/` after the last fork is gone, and leaves it while a fork or any
+  other entry remains.
+- `slipfork ps` inside a fork prints the row as `<fork>--<root>`, the world id, not the bare
+  checkout name.
+- A dev image built from the project root whose Dockerfile sets `WORKDIR /app` installs its
+  `node_modules` into the world, like every other dev image, instead of letting the pod's `pnpm
+  install` rewrite your checkout's `node_modules`.
+- A dev pod no longer reads or writes your build context's own `.venv` (for example `api/.venv` at
+  `/project/.venv`): where the checkout has one, the world's env is bound there instead, so the host's interpreter stays untouched. A checkout without a `.venv` gets nothing created in it.
+- `slipfork gc` now says why it kept a world on a store that is not Btrfs, is unreadable, or is unmounted: one cause line and one `next:` under the kept row, and `detail` and `next` on that entry in `--json`. `slipfork fork` on a store that is not Btrfs now names the store, not your checkout.
+- `failed-deploy` hooks now run once when a world's boot fails: the original `up` error is still the one reported, and a failing hook adds its own row and `next:` line.
 - On the docs site, the copy button of a `console` block copies only the commands: no `$ ` prompt,
   no command output, and a `\` continuation pastes as one command.
 - `dev` binds a subfolder build context at its `WORKDIR`: `image api ./api` with `WORKDIR /project`
@@ -98,42 +107,25 @@ follow Semantic Versioning while the `# forkfile: 0.1` format is pre-`1.0`.
   no longer fails the first `slipfork up` with `the checkout changed while the world was booting`:
   the world boots to `✓ Ready`, and the next `up` and `fork` re-run no install. Any other edit to an input the
   head covers still fails closed while the world boots.
+- `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
+  nested `sh -c "…"`, with no word-splitting or re-parsing.
+- The language server no longer treats an escaped `\$env.KEY` or a `$env.KEY` inside `env -S` as
+  an environment reference: go-to and hover skip both, and `env -S` shows the compiler's refusal.
+- Build-input digests, `.git` excluded from the build context, unpack mtimes, `arg` symbol
+  resolution, daemon build-stamp skew, and store-fallback `ENOENT` handling.
+- `slipfork` no longer occasionally fails with "the slipfork daemon exited (exit status: 0) before it answered" when a CLI upgrade replaces an idle daemon on a busy machine: the handover now waits until the old daemon has released its runtime lock before starting the new one (#272).
+- A catch-all `route / rewrite <path>` keeps the slash between the destination and the request path: `/api/users` forwards `/v1/api/users`, not `/v1api/users` (#275).
+- A `route` path with a trailing slash (`route /old/`) now covers the requests under it in every route mode, so `/old/users` matches it instead of falling through, and `rewrite /v1` forwards `/v1/users` (#275).
+- `@bun` installs from the lockfile bun writes: `bun.lock`, bun's text lockfile, or `bun.lockb` where bun is set to write the binary one. A `bun.lock` edit now re-installs the pods' `node_modules` on the next `up` (#303).
+- A daemon's convergence no longer deletes the running pods of another daemon that shares the same Btrfs mount: the `<store>/pods` sweep is now scoped to its own worlds, like the runtime pod sweep.
+- A fresh `@bun` project no longer needs a lockfile: the first `up` installs and writes `bun.lock`, like `@pnpm`, `@npm` and `@yarn`. (#314).
+- The OpenCode plugin install in the docs and the plugin README no longer names `@slipfork/opencode` on npm, which is not published. It installs from a Slipfork checkout with `bun install`, and the config uses the `plugins` key that OpenCode V2 reads.
+- `slipfork gc` no longer clears an image node that an `up`, `restart` or `fork` has sealed but not yet leased. While a boot is in flight, `gc` skips the node sweep, names `a boot is in flight` in `nodes_skipped_reason`, and still deletes the gone-checkout worlds; run `slipfork gc` again once the boot ends.
 
 ### Removed
 
 - The `redis <id>` keyword has no alias. A `redis` block fails to compile, and its `next:` line
   says to rename it to `valkey`.
-
-### Fixed
-
-- `$env.KEY` in `run:` and hooks reaches the command as one verbatim shell word, including inside a
-  nested `sh -c "…"`, with no word-splitting or re-parsing.
-- The language server no longer treats an escaped `\$env.KEY` or a `$env.KEY` inside `env -S` as
-  an environment reference: go-to and hover skip both, and `env -S` shows the compiler's refusal.
-
-## [0.2.0] - 2026-11-29
-
-### Added
-
-- Image-identity `crun` pods: the image's `USER` is mapped 1:1 onto the host uid, the Docker
-  capability set is applied, `from`-only builds default to container root, and every step and pod
-  runs under `0022`.
-- `ForkLedger` convergence (`ConvergeExecutor`) rebuilds a drifted fork towards its parent in
-  place, and `ps` reconstructs lineage from the ledger offline.
-
-### Changed
-
-- One snapshot graph (`SnapshotStore` + `WorldHeads`) with `Lease` idling, daemon-owned image
-  build/pull, and `up --no-cache` to rebuild every step from `FROM`.
-- Typed `Report` layer (`Report`/`Row`/`Outcome`/`Failure`): append-only boot output, one failure
-  surface with real diagnoses, and `logs --last N` / `-f`.
-- Children emit colour hints that the viewer strips before rendering; progress lines use local
-  clocks; `fmt` normalises blank lines.
-
-### Fixed
-
-- Build-input digests, `.git` excluded from the build context, unpack mtimes, `arg` symbol
-  resolution, daemon build-stamp skew, and store-fallback `ENOENT` handling.
 
 ## [0.1.1] - 2026-11-24
 
