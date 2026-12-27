@@ -84,7 +84,7 @@ pub use layout::{
     CONTEXT_REMEDY, ContextRefusal, FORKS_DIR, ForkDir, ForkName, HeldEntry, HeldFolder, HeldKind,
     PODS_DIR, PROJECT_EXCLUDES, PROJECT_STATE_DIR, ProjectScope, STORE_DIR, StoreLayout, WorldName,
     checkout_chain, fork_checkout, fork_checkouts, fork_under, fork_world_id, leaves_folder,
-    project_dir, project_root, remove_empty_forks_dir,
+    project_dir, project_root, read_project_forkfile, remove_empty_forks_dir,
 };
 pub use ledger::{
     Access, ChainEntry, ConvergeAction, ConvergeInput, ForkLedger, ForkRequest, ForkRow,

@@ -11,7 +11,7 @@ mod names;
 mod project_files;
 
 pub use context::{CONTEXT_REMEDY, ContextRefusal};
-pub use held::{HeldEntry, HeldFolder, HeldKind, leaves_folder};
+pub use held::{HeldEntry, HeldFolder, HeldKind, leaves_folder, read_project_forkfile};
 pub use project_files::{PROJECT_EXCLUDES, remove_empty_forks_dir};
 
 // The family type is returned by `fork_family` and inferred at every call site.

@@ -3,12 +3,13 @@
 //! Both verbs share one session-injected working directory and one failure renderer; the module
 //! never re-probes the environment or the terminal.
 
-use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
 use slipfork_forkfile::Diagnostics;
+use slipfork_world::HeldFolder;
 
 use crate::ui::report::{DiffRole, Palette};
 use crate::ui::report::{Failure, Report, StreamKind};
@@ -44,7 +45,7 @@ impl Session {
     pub fn fmt(&self, args: &FmtArgs) -> ExitCode {
         let path = self.cwd.join(&args.path);
         let label = args.path.display().to_string();
-        let source = match fs::read_to_string(&path) {
+        let source = match read_held(&path) {
             Ok(source) => source,
             Err(error) => {
                 let message = format!("cannot read {label}: {error}");
@@ -66,7 +67,7 @@ impl Session {
         let changed = !canonical;
         if !args.check
             && changed
-            && let Err(error) = fs::write(&path, &formatted)
+            && let Err(error) = write_held(&path, formatted.as_bytes())
         {
             let message = format!("cannot write {label}: {error}");
             let next = format!("check that {} is writable", path.display());
@@ -145,7 +146,7 @@ impl Session {
     pub fn migrate(&self, args: &MigrateArgs) -> ExitCode {
         let path = self.cwd.join(&args.path);
         let label = args.path.display().to_string();
-        let source = match fs::read_to_string(&path) {
+        let source = match read_held(&path) {
             Ok(source) => source,
             Err(error) => {
                 let message = format!("cannot read {label}: {error}");
@@ -180,7 +181,23 @@ impl Session {
             }
         };
         let output = path.with_file_name("Forkfile");
-        let existed = output.exists();
+        // A link at `Forkfile` is refused, never replaced: the write would drop a link the user placed.
+        let linked = held_file(&output)
+            .and_then(|(folder, name)| folder.entry(Path::new(&name)))
+            .is_ok_and(|entry| entry.metadata.file_type().is_symlink());
+        if args.write && linked {
+            let message = "refusing to replace a linked Forkfile".to_string();
+            let next = format!(
+                "remove the link at {} and run `slipfork migrate --write` again",
+                output.display()
+            );
+            return self.failure(
+                Failure::new("usage", message, next).with_details(json!({ "path": label })),
+            );
+        }
+        let existed = held_file(&output)
+            .and_then(|(folder, name)| folder.entry(Path::new(&name)).map(drop))
+            .is_ok();
         if args.write && existed && !args.force {
             let message = "refusing to overwrite an existing Forkfile".to_string();
             let next = format!("mv Forkfile {}", "Forkfile.old");
@@ -189,7 +206,7 @@ impl Session {
             );
         }
         if args.write {
-            if let Err(error) = fs::write(&output, &forkfile) {
+            if let Err(error) = write_held(&output, forkfile.as_bytes()) {
                 let message = format!("cannot write {}: {error}", output.display());
                 let next = format!("check that {} is writable", output.display());
                 return self.failure(
@@ -223,6 +240,40 @@ impl Session {
         }
         status
     }
+}
+
+/// Holds the folder `path` lies in and the file name it ends in, so every read and write of that
+/// file lands beneath the held folder.
+fn held_file(path: &Path) -> io::Result<(HeldFolder, String)> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file name"))?;
+    let folder = HeldFolder::open(path.parent().unwrap_or(Path::new(".")))?;
+    Ok((folder, name.to_owned()))
+}
+
+/// Reads the regular file `path` as text. A link at its name is refused, never followed.
+fn read_held(path: &Path) -> io::Result<String> {
+    let (folder, name) = held_file(path)?;
+    folder.read_text(Path::new(&name))
+}
+
+/// Replaces the file `path`, keeping its mode when it already is a regular file. A link at its
+/// name is replaced, never written through.
+fn write_held(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (folder, name) = held_file(path)?;
+    let name_path = Path::new(&name);
+    let mode = folder
+        .entry(name_path)
+        .ok()
+        .filter(|entry| entry.metadata.is_file())
+        .map(|entry| entry.metadata.permissions());
+    folder.replace(&name, bytes)?;
+    if let Some(mode) = mode {
+        folder.file(name_path)?.set_permissions(mode)?;
+    }
+    Ok(())
 }
 
 /// Tints diff removals red and additions green; never emits an escape otherwise.

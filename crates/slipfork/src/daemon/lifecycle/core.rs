@@ -1,7 +1,6 @@
 //! The daemon's world map plus the verbs that only mutate it.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -299,7 +298,7 @@ impl Core {
             let World::Live { row, .. } = world else {
                 continue;
             };
-            let Ok(source) = fs::read_to_string(row.checkout_path.join("Forkfile")) else {
+            let Ok(source) = slipfork_world::read_project_forkfile(&row.checkout_path) else {
                 continue;
             };
             let checked = match slipfork_forkfile::compile_in(&source, &row.checkout_path) {

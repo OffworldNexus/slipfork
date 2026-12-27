@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use slipfork_forkfile::{PrequelTool, uv_interpreter_mismatch};
-use slipfork_world::{BootFailure, BootState, BootStep, PodSpec, StepOutcome, Stream};
+use slipfork_world::{BootFailure, BootState, BootStep, HeldFolder, PodSpec, StepOutcome, Stream};
 
 use super::WorldRuntime;
 use super::exit_line;
@@ -173,10 +173,19 @@ impl WorldRuntime {
         let Some(stamp) = &step.stamp else {
             return Ok(());
         };
-        let settled = stamp.settled(&self.project);
+        let held = HeldFolder::open(&self.project).map_err(|cause| {
+            BootFailure::with_remedy(
+                format!(
+                    "cannot read the checkout `{}`: {cause}",
+                    self.project.display()
+                ),
+                "next: make the checkout readable, then run `slipfork up` again",
+            )
+        })?;
+        let settled = stamp.settled(&held);
         // Only a tool install whose lockfile alone moved is excused. Anything else journals nothing,
         // so the boot's head check refuses it.
-        if stamp.node.tool.is_some() && stamp.node.lock_only_moved(&self.project) {
+        if stamp.node.tool.is_some() && stamp.node.lock_only_moved(&held) {
             self.setup_writes
                 .note(stamp.node.head_part_key(), settled.digest.clone())
                 .map_err(|cause| {

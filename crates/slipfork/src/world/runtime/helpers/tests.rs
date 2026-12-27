@@ -300,6 +300,36 @@ fn a_shebang_interpreter_the_image_lacks_is_named_not_left_to_the_kernel() {
         launch.argv[0], "/opt/slipfork/venv/bin/granian",
         "an image that ships the interpreter execs the venv binary"
     );
+
+    // A shim that links out of its own `bin` folder is not read for its shebang: the check never
+    // opens a file beside the link's target.
+    let outer = TempDir::new().expect("outer");
+    let linked = outer.path().join("env");
+    fs::create_dir_all(linked.join("bin")).expect("linked venv bin");
+    fs::write(
+        outer.path().join("outside-tool"),
+        "#!/opt/slipfork/venv/bin/python3\n",
+    )
+    .expect("the linked script");
+    std::os::unix::fs::symlink("../../outside-tool", linked.join("bin/granian"))
+        .expect("the link out of the folder");
+    let outside = LaunchRoots {
+        project: project.path(),
+        dev: None,
+        env: &linked,
+        workdir: "/project",
+        rootfs: rootfs.path(),
+        nodes: &[],
+    };
+    assert!(
+        ServiceLaunch::resolve(
+            &outside,
+            super::DEFAULT_PATH,
+            "@uv run granian --interface wsgi app:app",
+        )
+        .is_ok(),
+        "a shim that links out of its folder is not read for its shebang"
+    );
 }
 
 #[test]

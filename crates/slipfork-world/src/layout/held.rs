@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 /// `openat2` resolve flag: no `/proc`-style magic link may be crossed.
@@ -21,6 +21,11 @@ const RESOLVE_NO_SYMLINKS: u64 = 0x04;
 const RESOLVE_BENEATH: u64 = 0x08;
 /// The rule for every path but an `ADD` source: beneath the folder, and through no link.
 const STRICT: u64 = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS;
+/// `openat2` resolve flag: the folder is `/` for the lookup, so `..` and absolute links stop at it.
+const RESOLVE_IN_ROOT: u64 = 0x10;
+/// The rule for a path inside an image: every link is followed as the image would follow it, and
+/// no lookup leaves the folder.
+const IN_ROOT: u64 = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS;
 
 /// How often an open is retried when a rename elsewhere made the kernel give up on a `..` (`EAGAIN`).
 const RESOLVE_ATTEMPTS: usize = 128;
@@ -322,6 +327,83 @@ impl HeldFolder {
             attempt += 1;
         }
     }
+}
+
+impl HeldFolder {
+    /// The real host path of the folder `rel` names, resolved as this folder would see it as `/`:
+    /// links are followed inside it, and `..` stops at it. With `create`, every missing component is
+    /// made as a folder. The result never names a link.
+    pub fn in_root_dir(&self, rel: &Path, create: bool) -> io::Result<PathBuf> {
+        let mut built = PathBuf::new();
+        for component in rel.components() {
+            if let Component::Normal(name) = component {
+                built.push(name);
+                if create {
+                    self.make_missing(&built)?;
+                }
+            }
+        }
+        canonical(&self.open_in_root(&built)?)
+    }
+
+    /// The real host path of `rel`'s parent folder, with `rel`'s last component joined on unfollowed:
+    /// a link at that name is the entry itself. Missing parents are made when `create`.
+    pub fn in_root_entry(&self, rel: &Path, create: bool) -> io::Result<PathBuf> {
+        let name = rel.file_name().ok_or_else(invalid)?;
+        let parent = self.in_root_dir(rel.parent().unwrap_or(Path::new("")), create)?;
+        Ok(parent.join(name))
+    }
+
+    /// Whether `rel`, followed inside this folder, names a folder.
+    #[must_use]
+    pub fn in_root_is_dir(&self, rel: &Path) -> bool {
+        self.open_in_root(rel)
+            .and_then(|file| file.metadata())
+            .is_ok_and(|metadata| metadata.is_dir())
+    }
+
+    fn open_in_root(&self, rel: &Path) -> io::Result<File> {
+        self.resolve(rel, libc::O_PATH, 0, IN_ROOT)
+    }
+
+    /// Makes `built` a folder when nothing is there yet. Its parent is resolved inside the folder
+    /// first, and `mkdirat` never follows the new name.
+    fn make_missing(&self, built: &Path) -> io::Result<()> {
+        match self.open_in_root(built) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let parent = self.open_in_root(built.parent().unwrap_or(Path::new("")))?;
+                let name = c_string(built.file_name().ok_or_else(invalid)?)?;
+                // SAFETY: `parent` is an open folder inside this folder and `name` is one
+                // NUL-terminated component; `mkdirat` creates it and never follows an existing one.
+                #[allow(unsafe_code)]
+                let made = unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o755) };
+                checked(made)
+            }
+            other => other.map(drop),
+        }
+    }
+}
+
+/// A held folder is where a setup node reads its inputs: only regular files beneath it are read.
+impl slipfork_forkfile::boot::InputSource for HeldFolder {
+    fn read_input(&self, rel: &Path) -> Option<Vec<u8>> {
+        self.read(rel).ok()
+    }
+
+    fn is_file_input(&self, rel: &Path) -> bool {
+        self.file(rel).is_ok()
+    }
+}
+
+/// Reads `<project>/Forkfile` as text through the held project folder. A `Forkfile` that is a link
+/// is refused, so the text always comes from inside the project; every caller reads it here.
+pub fn read_project_forkfile(project: &Path) -> io::Result<String> {
+    HeldFolder::open(project)?.read_text(Path::new("Forkfile"))
+}
+
+/// The real host path a held descriptor names, read from `/proc`.
+fn canonical(file: &File) -> io::Result<PathBuf> {
+    fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
 impl AsRawFd for HeldFolder {
