@@ -204,6 +204,15 @@ jobs:
           name: test-logs-live
           path: ${{ runner.temp }}/slipfork-logs
           if-no-files-found: ignore
+      # The tutorial journey writes every page command and its output to one file, pass or fail, so
+      # the page outputs can be read from a red run too.
+      - name: Upload the tutorial page outputs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tutorial-pages
+          path: ${{ runner.temp }}/slipfork-logs/tutorial-pages.txt
+          if-no-files-found: ignore
       - name: Unmount the loop file
         if: always()
         run: |

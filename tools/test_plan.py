@@ -27,7 +27,10 @@ from pathlib import Path
 BUDGET_FILE = "tools/test_budget.toml"
 HARNESS = (".opencode/**", "AGENTS.md", "TESTING_PLAN.md", "tools/**", ".github/**")
 DOCS = ("docs/**", "specs/**", "README.md", "changelog.d/**", "zensical.toml")
-COLD_SUITE = "slipfork/critical_status_live"
+# Suites that start from an empty image store: `make live-test` purges the store before each one, and
+# `do_vm.py suite --cold-store` does the same on the lab VM. The tutorial journey builds its worlds
+# from nothing, so it needs the same empty start as the cold pull suite.
+COLD_SUITES = frozenset({"slipfork/critical_status_live", "slipfork/node_modules_live"})
 
 
 class PlanError(RuntimeError):
@@ -100,7 +103,7 @@ class Plan:
             ]
         for suite in self.vm:
             package, test = suite.split("/")
-            cold = " --cold-store" if suite == COLD_SUITE else ""
+            cold = " --cold-store" if suite in COLD_SUITES else ""
             out.append(
                 f"tools/do_vm.py suite{cold} -- -p {package} --features {package}/live "
                 f"--test {test} -- --test-threads=1"
@@ -124,16 +127,16 @@ def build_plan(paths: list[str], suites: list[str], budget: dict) -> Plan:
     mapped: list[str] = []
     for path in paths:
         parts = path.split("/")
-        if parts[0] != "crates" or len(parts) < 3:
-            continue
-        if parts[1] not in crates:
-            crates.append(parts[1])
-        if parts[2] == "tests" and len(parts) > 3:
-            stem = parts[3].removesuffix(".rs")
-            for name in (stem, f"{stem}_live"):
-                if f"{parts[1]}/{name}" in suites:
-                    direct.append(f"{parts[1]}/{name}")
-            continue
+        if parts[0] == "crates" and len(parts) >= 3:
+            if parts[1] not in crates:
+                crates.append(parts[1])
+            if parts[2] == "tests" and len(parts) > 3:
+                stem = parts[3].removesuffix(".rs")
+                for name in (stem, f"{stem}_live"):
+                    if f"{parts[1]}/{name}" in suites:
+                        direct.append(f"{parts[1]}/{name}")
+                continue
+        # A page is no crate, but its rule names the journey that runs it (docs/tutorial/**).
         rule = next((r for r in budget["live"] if matches(path, r["paths"])), None)
         if rule:
             mapped.append(rule["suites"])

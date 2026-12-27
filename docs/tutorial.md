@@ -39,12 +39,13 @@ If it isn't installed yet, follow [the install guide](install.md) first.
 
     Anything other than `btrfs` means worlds have nowhere to live. On ext4 or XFS, mount a Btrfs workspace image first; the [workspace recipe](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) on the install page does it.
 
-## The five parts
+## The six parts
 
 * [Part 1 – Boot your first world](tutorial/part-1.md): write a FastAPI service and boot it as a world.
 * [Part 2 – Add a database](tutorial/part-2.md): declare PostgreSQL and query it from the API.
 * [Part 3 – Add the front end](tutorial/part-3.md): put a SvelteKit page on the same domain as the API.
-* [Part 4 – Dev and production](tutorial/part-4.md): build a production shape and switch between the two with features.
-* [Part 5 – Fork the world](tutorial/part-5.md): fork the running world and run two changes side by side.
+* [Part 4 – Fork the world](tutorial/part-4.md): fork the running world and run two changes side by side.
+* [Part 5 – Dev and production](tutorial/part-5.md): build a production stage for the API and switch between the two shapes with features.
+* [Part 6 – The front in production](tutorial/part-6.md): build the front for production and serve it with dev off.
 
 [Start with part 1.](tutorial/part-1.md)
