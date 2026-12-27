@@ -44,7 +44,7 @@ Right after the server starts, `No plugins found` can appear while the plugin lo
 
 ## What the plugin adds
 
-A session does not get a fork when it starts. A worktree made in OpenCode, or by the agent with `worktree_create`, becomes a fork. A session that the agent starts with `worktree_create` stays in its folder until it moves.
+A session does not get a fork when it starts. A worktree made in OpenCode, or by the agent with `worktree_create`, becomes a fork. A session that calls `worktree_create` stays in its own folder until it moves (`session.move`).
 
 ```mermaid
 flowchart LR

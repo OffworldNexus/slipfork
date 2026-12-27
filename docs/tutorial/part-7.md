@@ -125,10 +125,10 @@ $ git push
 
 ## How to answer a prompt
 
-OpenCode stops at each prompt, and it shows the whole command. A command is often several commands joined together, so read every part. Then choose:
+OpenCode stops at each prompt, and it shows the whole command. A command is often several commands joined together, so read every part. A read stops being a read when it redirects into a file with `>` or `>>` (`2>&1` and `2>/dev/null` are fine), passes `--output`, or runs `find` with `-exec`, `-delete`, `-fprint`, `-fprint0` or `-fls`. Then choose:
 
-* `Allow once` only when every part is a plain read (`ls`, `cat`, `echo`, `git status`, `git diff`, `git log`), or a `git add`, `git commit` or `git push` of your own change. Also choose it for `gh pr create` when you asked for the pull request.
-* `Reject` when any part does something else: it writes a file, runs the project's code or a script, goes to the network, or changes git's configuration.
+* `Allow once` when every part only reads, such as `ls`, `cat`, `head`, `echo`, `find`, `git status`, `git diff`, `git log`, `git ls-files`, `git remote -v`, or `cd` into your project; or is a `git add`, `git commit` or `git push` of your own change. Also choose it for `gh pr create` when you asked for the pull request.
+* `Reject` when any part writes a file (other than your `git add` and `git commit`), runs the project's code or a script, reaches the network (other than `git push` and `gh pr create`), or changes git's configuration.
 * Do not choose `Always allow`. It saves a rule for the project.
 
 `Reject` stops the agent. Type what you want instead. For the project's own commands, type "use slipfork_exec".
@@ -248,7 +248,7 @@ $ git pull
 
 Remove the fork in OpenCode. Type `/worktrees` and press Enter, select `.forks/health`, and press Ctrl+D twice. OpenCode refuses a fork with uncommitted changes, and it shows the reason and a `next:` line. Removing the worktree you are in takes you back to `~/notes`.
 
-`slipfork drop health` in a terminal does the same removal:
+Instead of OpenCode, you can remove the fork in a terminal with `slipfork drop health`:
 
 ```console
 $ slipfork drop health
