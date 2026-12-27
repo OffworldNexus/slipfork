@@ -100,7 +100,7 @@ pub use pod::{
 pub use pod_env::COLOUR_HINTS;
 pub use pod_log::{CHUNK, DIVIDER_CLOSE, DIVIDER_OPEN, LogKind, LogLine, LogReader, LogSink};
 pub use port::{Dirtiness, ForkPaths, WorldEngine};
-pub use reap::{kill_group, reap_world_tree};
+pub use reap::{kill_group, kill_tree, reap_world_tree};
 pub use resources::{
     DatabaseBootstrap, DatabaseFault, DatabaseName, ImageFacts, PGDATA, PgSeed, PostgresClone,
     PostgresLauncher, ResourceKind, S3Bucket, S3Credentials, S3Server, SeedSpec, ValkeyLauncher,

@@ -46,3 +46,4 @@ flowchart LR
 | **[05 — The `OSPP v1` Wire Specification](./05-ospp-v1.md)** | Closed 16-frame WebSocket protocol, P-256 pairing (`slipfork auth`), `hpke-p256` in-memory secrets, sealed dump streams, and `snow.yml` migration. |
 | **[06 — Distribution & Documentation](./06-distribution-and-docs.md)** | Native `.deb`/`.rpm`/Arch/Alpine/portable releases, generated completions & manpage, `docs/install.sh`, `@slipfork/opencode`, and honesty-gated Zensical docs. |
 | **[07 — The `slipfork test` Contract](./07-testing-protocol.md)** | Warm copy-on-write test slots forked from sealed `SnapshotStore` nodes, hermetic `ResourceMode::Test` rules, output that survives in `SLIPFORK_OUTPUT_DIR`, and failure replay through `ReportRenderer`. The STP v1 wire and CLI flags stay pending. |
+| **[Sandboxed agents](./sandboxed-agents.md)** | The trial #361 permission profile, the five tools, the five ways out, and the trial's results and limits. |
