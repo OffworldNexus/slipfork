@@ -142,6 +142,8 @@ slipfork gc [--dry-run]
 `NAME` defaults to the checkout's git branch for `fork`. `-f` (`--force`) makes `drop` discard
 uncommitted changes in the fork checkout, and the commits that exist only in it.
 
+`fork` needs the project at a repository root. A project that is a subfolder of another git repository (no `.git` of its own, inside one) cannot be forked: `fork` refuses it before it creates anything, with a `next:` to put the Forkfile at the repository root and fork there.
+
 The `fork` rows report two tiers: `snapshot_ms` for the CoW clone (typically a few hundred
 milliseconds on the reference VM, median about `230ms`, in the same order of magnitude however large
 the project) and `elapsed_ms` for the full 8-component boot (`~6-7s` median on the 4-vCPU dev VM, asserted `< 15.0s`; app start-up dominates, not the clone). A warm fork
@@ -167,7 +169,7 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
       fork made is fork-only.
 
     A fork with no `.git` of its own holds no commit, so `drop` never refuses it for commits. A fork
-    with no `.git` of its own inside another work tree (a subfolder project) has no status of its
+    that an older build made from a subfolder project has no `.git` of its own inside another work tree, so it has no status of its
     own: `drop` refuses it as `fork-state-unverified` until you check it by hand, and `-f` drops it. When
     `git` cannot answer for the fork or its parent, `drop` refuses with `fork-commits-unverified`
     and does not guess.

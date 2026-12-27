@@ -141,6 +141,20 @@ fn copy_from_another_stage_follows_the_same_workdir_rule() {
         fs::read_to_string(rootfs.join("app/vendor/x.txt")).expect("stage dir under /app"),
         "x\n"
     );
+    // A link inside the stage that names a folder outside it is followed inside the stage only.
+    let beyond = lab("stage-beyond");
+    fs::write(beyond.join("marker.txt"), "not in the stage\n").expect("a file beside the stage");
+    std::os::unix::fs::symlink(&beyond, source.join("etc")).expect("an absolute link in the stage");
+    copy_rootfs(
+        &source,
+        &["/etc/marker.txt".to_owned()],
+        "./",
+        Destination::new(&rootfs, &config.workdir),
+        CopyOptions::new(owner, None),
+    )
+    .expect_err("a stage link never reads a file beyond the stage");
+    assert!(!rootfs.join("app/marker.txt").exists());
+    let _ = fs::remove_dir_all(&beyond);
 
     let _ = fs::remove_dir_all(&source);
     let _ = fs::remove_dir_all(&rootfs);
@@ -173,6 +187,67 @@ fn an_absolute_destination_still_roots_at_the_image_root() {
         "an absolute dest ignores WORKDIR"
     );
 
+    // An absolute link inside the image names a path inside the image: the write lands there, and
+    // nothing lands beside the link's target on the host.
+    let beyond = lab("abs-link-target");
+    fs::create_dir_all(rootfs.join(beyond.strip_prefix("/").expect("absolute")))
+        .expect("the link's target inside the image");
+    std::os::unix::fs::symlink(&beyond, rootfs.join("etc/linked")).expect("an absolute link");
+    copy_context(
+        &context,
+        &["app.conf".to_owned()],
+        "/etc/linked/",
+        Destination::new(&rootfs, &config.workdir),
+        CopyOptions::new(owner, None),
+    )
+    .expect("COPY through an absolute link inside the image");
+    assert_eq!(
+        fs::read_to_string(
+            rootfs
+                .join(beyond.strip_prefix("/").expect("absolute"))
+                .join("app.conf")
+        )
+        .expect("the write lands inside the image"),
+        "k=v\n"
+    );
+    assert!(
+        !beyond.join("app.conf").exists(),
+        "a link inside the image never writes beyond it"
+    );
+    // A relative link inside the image keeps working as it always did.
+    fs::create_dir_all(rootfs.join("usr/bin")).expect("the link's target");
+    std::os::unix::fs::symlink("usr/bin", rootfs.join("bin")).expect("a relative link");
+    copy_context(
+        &context,
+        &["app.conf".to_owned()],
+        "/bin/app.conf",
+        Destination::new(&rootfs, &config.workdir),
+        CopyOptions::new(owner, None),
+    )
+    .expect("COPY through a relative link inside the image");
+    assert_eq!(
+        fs::read_to_string(rootfs.join("usr/bin/app.conf")).expect("the relative link's target"),
+        "k=v\n"
+    );
+
+    // A COPY over a link inside the image replaces the link: the file the link named keeps its bytes.
+    fs::write(rootfs.join("etc/keep.txt"), "keep\n").expect("the link's target");
+    std::os::unix::fs::symlink("keep.txt", rootfs.join("etc/file-link")).expect("a file link");
+    copy_context(
+        &context,
+        &["app.conf".to_owned()],
+        "/etc/file-link",
+        Destination::new(&rootfs, &config.workdir),
+        CopyOptions::new(owner, None),
+    )
+    .expect("COPY over a link inside the image");
+    assert_eq!(
+        fs::read_to_string(rootfs.join("etc/keep.txt")).expect("the link's target"),
+        "keep\n",
+        "a COPY replaces a link and never writes through it"
+    );
+
+    let _ = fs::remove_dir_all(&beyond);
     let _ = fs::remove_dir_all(&context_root);
     let _ = fs::remove_dir_all(&rootfs);
 }

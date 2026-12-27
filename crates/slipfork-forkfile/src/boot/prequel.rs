@@ -2,9 +2,9 @@
 //! root, and the direct-bin grammar `specs/03` documents for it. [`direct_bin`] is the only tokenizer
 //! of that grammar, and [`PrequelTool::find_workspace`] the only walk for a workspace's lockfile.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use super::UV_POD_ENV;
+use super::{InputSource, UV_POD_ENV};
 
 /// The direct-binary rewrite one tool documents in `specs/03`: the subcommand that precedes the
 /// installed binary and the project-relative directory that holds its shims.
@@ -147,28 +147,34 @@ impl PrequelTool {
     /// lockfile names in order, so the nearest folder holding one wins. Returns that folder and the
     /// lockfile path, both root-relative, or `None` when no folder up to `root` holds one.
     #[must_use]
-    pub fn find_workspace(&self, root: &Path, image_dir: &Path) -> Option<(PathBuf, PathBuf)> {
-        let mut cursor = root.join(image_dir);
+    pub fn find_workspace<R: InputSource + ?Sized>(
+        &self,
+        root: &R,
+        image_dir: &Path,
+    ) -> Option<(PathBuf, PathBuf)> {
+        // Root-relative throughout: the root is the empty path, and `.` parts are dropped so a root
+        // lockfile is named `uv.lock`, not `./uv.lock`.
+        let mut cursor: PathBuf = image_dir
+            .components()
+            .filter(|part| !matches!(part, Component::CurDir))
+            .collect();
         loop {
             if let Some(name) = self
                 .lockfile_names()
-                .find(|name| cursor.join(name).is_file())
+                .find(|name| root.is_file_input(&cursor.join(name)))
             {
-                return Some((relative(root, &cursor), relative(root, &cursor.join(name))));
+                let directory = if cursor.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    cursor.clone()
+                };
+                return Some((directory, cursor.join(name)));
             }
-            if cursor == root {
+            if cursor.as_os_str().is_empty() {
                 return None;
             }
-            cursor = cursor.parent()?.to_path_buf();
+            cursor = cursor.parent().map(Path::to_path_buf).unwrap_or_default();
         }
-    }
-}
-
-fn relative(root: &Path, path: &Path) -> PathBuf {
-    match path.strip_prefix(root) {
-        Ok(rest) if rest.as_os_str().is_empty() => PathBuf::from("."),
-        Ok(rest) => rest.to_path_buf(),
-        Err(_) => path.to_path_buf(),
     }
 }
 

@@ -127,6 +127,43 @@ fn a_linked_file_must_stay_inside() {
     for none in ["app", "missing", "app/nested/file/below"] {
         assert!(held.linked_file(Path::new(none)).expect(none).is_none());
     }
+    // A setup node whose lockfile is a link out of the project settles exactly as if that lockfile
+    // were absent: the link is never read, so both stamps match.
+    fs::write(root.path().join("beside/uv.lock"), "version = 1\n")
+        .expect("the lockfile beside the project");
+    symlink("../beside/uv.lock", project.join("uv.lock")).expect("link the lockfile out");
+    let doc = slipfork_forkfile::parse(
+        "# forkfile: 0.1\n\nimage app . {\n  service web {\n    run: @uv run app\n  }\n}\n",
+    )
+    .expect("the uv service parses");
+    let node = slipfork_forkfile::boot::boot_plan_with(&doc, &held, &doc.default_features()).nodes
+        [0]
+    .clone();
+    let linked = node.settled(&held).stamp;
+    fs::remove_file(project.join("uv.lock")).expect("drop the link");
+    let absent = node.settled(&held).stamp;
+    assert_eq!(linked, absent, "a linked lockfile is read as absent");
+}
+
+/// The helper every caller reads `Forkfile` through: a plain file reads, and a link out of the
+/// project is refused rather than followed.
+#[test]
+fn a_linked_forkfile_outside_the_project_is_refused() {
+    let (root, _) = lab();
+    let project = root.path().join("project");
+    fs::write(project.join("Forkfile"), "# forkfile: 0.1\n").expect("a project Forkfile");
+    assert!(
+        super::read_project_forkfile(&project).is_ok(),
+        "a plain Forkfile reads"
+    );
+    fs::remove_file(project.join("Forkfile")).expect("drop the plain Forkfile");
+    fs::write(root.path().join("beside/Forkfile"), "# forkfile: 0.1\n")
+        .expect("the Forkfile beside the project");
+    symlink("../beside/Forkfile", project.join("Forkfile")).expect("link the Forkfile out");
+    assert!(
+        super::read_project_forkfile(&project).is_err(),
+        "a linked Forkfile is refused"
+    );
 }
 
 /// `replace` never writes through a link, at the file's name or at its staged name.
