@@ -25,6 +25,9 @@ const HEAL_RESTART: Duration = Duration::from_secs(30);
 /// waits until each one answers before it reports ready.
 pub(crate) fn settle(plan: Heal, emit: &mut dyn FnMut(Value)) -> Result<Value, Failure> {
     let started = Instant::now();
+    if let Some(warning) = &plan.lock_warning {
+        emit(warning.clone());
+    }
     let latest = down_rows(&plan, "daemon-up-health", HEAL_INSPECT)?;
     if latest.is_empty() {
         let ms = millis(started);

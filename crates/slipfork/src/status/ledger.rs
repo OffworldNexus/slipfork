@@ -26,14 +26,19 @@ use crate::ps::{
 pub fn offline(state_dir: &Path) -> Result<PsReply, LedgerError> {
     let ledger = ForkLedger::open_reader(state_dir)?;
     let rows = ledger.list()?;
-    Ok(reply(&rows))
+    let identities: BTreeMap<i64, Vec<String>> = ledger
+        .fork_owners()?
+        .into_iter()
+        .map(|owners| (owners.world_id, owners.identities))
+        .collect();
+    Ok(reply(&rows, &identities))
 }
 
 /// Projection of settled ledger rows: no supervisor can be proven, so nothing is `live`.
 ///
 /// Only a row the ledger settled `broken` renders that way; a stopped world with a vanished
 /// checkout is still just stopped (`specs/03` §7.5), so the user's own `down` actually clears it.
-fn reply(rows: &LedgerRows) -> PsReply {
+fn reply(rows: &LedgerRows, identities: &BTreeMap<i64, Vec<String>>) -> PsReply {
     let fork_names: BTreeMap<i64, String> = rows
         .forks
         .iter()
@@ -58,6 +63,8 @@ fn reply(rows: &LedgerRows) -> PsReply {
             world.state = PsWorldState::Broken;
         }
         world.lineage = lineage(rows, row.id);
+        // Only a fork has an owner record, so a root row carries no identities and prints none.
+        world.identities = identities.get(&row.id).cloned();
         built.insert(row.id, world);
     }
     collapse_duplicate_worlds(rows, &mut built);

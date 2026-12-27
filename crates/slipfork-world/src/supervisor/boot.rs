@@ -57,6 +57,7 @@ pub(super) fn boot(host: WorldHost, world: &WorldName) -> Result<WorldSupervisor
         .arg(pods.path())
         .arg("--crun")
         .arg(&host.tools.crun)
+        .args(checkout_args(&host))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -127,6 +128,22 @@ pub(super) fn boot(host: WorldHost, world: &WorldName) -> Result<WorldSupervisor
         live: Some(live),
         egress: Some(egress),
     })
+}
+
+/// The checkout flags world-init takes: the project it holds open, and the plan file it locks there.
+fn checkout_args(host: &WorldHost) -> Vec<std::ffi::OsString> {
+    let Some(checkout) = &host.checkout else {
+        return Vec::new();
+    };
+    let mut args = vec![
+        std::ffi::OsString::from("--project"),
+        checkout.project.clone().into_os_string(),
+    ];
+    if let Some(file) = &checkout.file {
+        args.push(std::ffi::OsString::from("--locks"));
+        args.push(file.clone().into_os_string());
+    }
+    args
 }
 
 fn await_ready(live: &mut LiveWorld, timeout: Duration) -> Result<(u32, NamespaceIdentity)> {

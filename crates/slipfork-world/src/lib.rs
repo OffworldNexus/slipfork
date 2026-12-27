@@ -70,7 +70,7 @@ pub mod uapi {
         SUBVOL_GETFLAGS, SUBVOL_SETFLAGS, VolArgs, VolArgsV2, request,
     };
 }
-pub use checkout::copy_checkout;
+pub use checkout::{LockPlan, MAX_SINGLE_LOCKS, PlanNotice, VIEW_DIR, copy_checkout, point_hooks};
 pub use control::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Request, S3BucketSpec,
     S3WorldConfig, Stream, configure_s3, decode_init_frame, decode_request, encode, launch_pod,
@@ -112,4 +112,6 @@ pub use snapshot::{
     RECORD_VERSION, ReconcileFailed, Reconciled, SnapshotError, SnapshotResult, SnapshotSlot,
     SnapshotStore, gc_mark_set, normalize_canon,
 };
-pub use supervisor::{PodStatus, WorldHost, WorldSupervisor, WorldTools, pod_statuses};
+pub use supervisor::{
+    CheckoutPlan, PodStatus, WorldHost, WorldSupervisor, WorldTools, pod_statuses,
+};

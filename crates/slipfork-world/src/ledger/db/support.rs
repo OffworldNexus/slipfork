@@ -64,7 +64,7 @@ pub(super) fn flock(lock: &File) -> LedgerResult<()> {
     }
 }
 
-pub(super) fn unique_or_db(error: DbErr) -> LedgerError {
+pub(in crate::ledger) fn unique_or_db(error: DbErr) -> LedgerError {
     if matches!(
         error.sql_err(),
         Some(sea_orm::SqlErr::UniqueConstraintViolation(_))

@@ -28,6 +28,17 @@ pub fn configure_s3(pods_root: &Path, config: S3WorldConfig) -> Result<serde_jso
     call_once(pods_root, &id, &request, Duration::from_secs(10))
 }
 
+/// Applies a fork's lock plan to the checkout view of a running world over `<pods>/control.sock`.
+pub fn apply_locks(pods_root: &Path, plan: &crate::LockPlan) -> Result<serde_json::Value> {
+    let id = "lock";
+    let request = Request::Lock {
+        v: PROTOCOL_VERSION,
+        id: id.to_owned(),
+        plan: plan.clone(),
+    };
+    call_once(pods_root, id, &request, Duration::from_secs(10))
+}
+
 /// Queries the world's tracked pods over `<pods>/control.sock` with no supervisor lock held.
 pub fn list_pods(pods_root: &Path) -> Result<Vec<PodStatus>> {
     let id = "list";

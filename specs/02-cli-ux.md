@@ -275,7 +275,7 @@ Two things are locked without being listed. No identity unlocks `.git` from insi
 | `*` has an owner the fork does not hold | `⚠ owners  the whole project is read-only in this fork: * belongs to @acme/team (.github/CODEOWNERS:1)` |
 | An identity owns nothing | `⚠ owners  --as @xowpa owns nothing in .github/CODEOWNERS` |
 | Owned files that do not exist yet (a missing folder is locked, `03` §7.7) | `• owners  3 owned files do not exist yet: checked by slipfork owners, not locked` |
-| Too many single files (`03` §7.7) | `⚠ owners  *.ts matches 4312 files, too many to lock: checked by slipfork owners` |
+| Too many single files (`03` §7.7) | `⚠ owners  *.ts matches 4312 files, past the 1000 a fork can lock one by one in total: checked by slipfork owners` |
 | Hooks inside the checkout | `• owners  git hooks in .husky/_ are off in this fork` |
 
 !!! warning "`* @team` locks everything"
