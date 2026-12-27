@@ -109,13 +109,18 @@ function objectSchema(properties: Json, required: readonly string[]): Json {
     : { type: "object", properties, required: [...required], additionalProperties: false };
 }
 
+/** The worktree sentence `slipfork_exec` ends with: a worktree of one's own is made by OpenCode's tool. */
+const EXEC_WORKTREE =
+  " To work in a worktree of your own, make it with OpenCode's worktree_create tool, not with `git worktree add` (that one has no Slipfork world), then move this session into the directory it returns before you edit or run anything. In execute these are tools.opencode.worktree_create and tools.opencode.session.move.";
+
 function execDescription(services: readonly string[]): string {
   const base =
     "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. The command runs in the service's folder. Relative paths apply only inside this command; never cd into that folder. Your file tools see the whole checkout, so put the service's folder name in their paths. Host paths do not exist in the world. Not for git: git works on the checkout itself, so commit and push with your shell tool.";
   if (services.length > 1) {
-    return `${base} "service" is required: pass the service whose folder the command runs in.`;
+    return `${base} "service" is required: pass the service whose folder the command runs in.${EXEC_WORKTREE}`;
   }
-  return takesService("slipfork_exec", services) ? `${base} Pass "service" to choose which service runs it.` : base;
+  const choice = takesService("slipfork_exec", services) ? ' Pass "service" to choose which service runs it.' : "";
+  return `${base}${choice}${EXEC_WORKTREE}`;
 }
 
 function logsDescription(services: readonly string[]): string {
@@ -164,7 +169,7 @@ export function toolDefinitions(services: readonly string[] = []): readonly Tool
     {
       name: "slipfork_status",
       description:
-        "Show this session's world: its fork, or the project's main world from the project folder. Lists each service's state, URL and folder, and whether it started before your last edit. Takes no arguments.",
+        "Show this session's world: its fork, or the project's main world from the project folder. Lists each service's state, URL and folder, and whether it started before your last edit. Takes no arguments. Making a worktree does not move the session into it.",
       input: objectSchema({}, []),
     },
     {

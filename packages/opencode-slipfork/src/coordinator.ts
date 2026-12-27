@@ -13,6 +13,9 @@ import { flattenForkRows } from "./cli.ts";
 /** `specs/03` §1: every fork checkout is `<project>/.forks/<fork>`. */
 export const FORKS_DIRECTORY = ".forks";
 
+/** The CLI's line when no world runs in the project; a fork is refused with it. */
+const NO_WORLD_LINE = "no world is running in this project";
+
 /** One fork as `slipfork fork --json` reports it. */
 export interface ForkedWorld {
   readonly fork: string;
@@ -117,6 +120,21 @@ export function forkDirectory(projectRoot: string, fork: string): string {
   return `${joinForks(projectRoot)}/${fork}`;
 }
 
+const FORK_SUFFIX = /\/\.forks\/[^/]+$/;
+
+/**
+ * The project's root for a session's canonical folder. Inside a fork OpenCode reports the fork folder
+ * (`<project>/.forks/<fork>`) as the project, so the root is the folder above every trailing
+ * `.forks/<name>`. From the main folder, or from a fork, the result is the same project folder.
+ */
+export function projectRootOf(canonical: string): string {
+  let root = normalizeDirectory(canonical);
+  for (let match = FORK_SUFFIX.exec(root); match !== null; match = FORK_SUFFIX.exec(root)) {
+    root = normalizeDirectory(root.slice(0, match.index));
+  }
+  return root;
+}
+
 function joinForks(projectRoot: string): string {
   return `${normalizeDirectory(projectRoot)}/${FORKS_DIRECTORY}`;
 }
@@ -124,6 +142,8 @@ function joinForks(projectRoot: string): string {
 export class SlipforkWorktreeCoordinator {
   private readonly bindings = new Map<string, Binding>();
   private readonly dropped = new Set<string>();
+  /** The first time a shell call finds a fork it did not record, the CLI's fork list is read once. */
+  private listedOnce = false;
 
   constructor(
     private readonly projectRoot: string,
@@ -136,11 +156,27 @@ export class SlipforkWorktreeCoordinator {
     directory: string;
     branch?: string;
   }): Promise<{ directory: string }> {
-    const forked = await this.gateway.forkWorld({
-      fork: basename(normalizeDirectory(input.directory)),
-      cwd: normalizeDirectory(input.sourceDirectory),
-    });
+    let forked: ForkedWorld;
+    try {
+      forked = await this.gateway.forkWorld({
+        fork: basename(normalizeDirectory(input.directory)),
+        cwd: normalizeDirectory(input.sourceDirectory),
+      });
+    } catch (error) {
+      throw this.startWorldFirst(error);
+    }
     return { directory: this.adoptFork(forked) };
+  }
+
+  /**
+   * A fork refused because no world runs: the CLI's own line stays, and its `next:` becomes the step
+   * that starts the project's world before the worktree is made again. Any other failure is unchanged.
+   */
+  private startWorldFirst(error: unknown): unknown {
+    if (!(error instanceof Error) || !error.message.includes(NO_WORLD_LINE)) return error;
+    const kept = error.message.split("\n").filter((line) => !line.startsWith("next: "));
+    const remedy = `next: start the project's world (call slipfork_up with {}, or run \`slipfork up\` in ${this.projectRoot}), then create the worktree again`;
+    return new Error([...kept, remedy].join("\n"));
   }
 
   /** Record a fork the CLI just created; the plugin drops it at unload unless a drop is refused. */
@@ -201,9 +237,13 @@ export class SlipforkWorktreeCoordinator {
     if (!isInside(this.projectRoot, cwd)) {
       return { kind: "untouched", reason: "outside-project" };
     }
-    const binding = this.bindingFor(cwd);
+    let binding = this.bindingFor(cwd);
     const fork = binding?.fork ?? forkFromCheckout(this.projectRoot, cwd);
     if (fork === undefined) return { kind: "untouched", reason: "not-a-fork" };
+    if (binding === undefined) {
+      await this.listForksOnce();
+      binding = this.bindingFor(cwd);
+    }
     if (binding === undefined) return { kind: "untouched", reason: "world-unknown" };
     event.env.SLIPFORK_WORLD = binding.world;
     event.env.SLIPFORK_URL = binding.url;
@@ -227,6 +267,21 @@ export class SlipforkWorktreeCoordinator {
       }
     }
     return warnings;
+  }
+
+  /**
+   * A fork this plugin did not create (the plugin loaded in a fork, or a fork made elsewhere) has no
+   * binding yet. The CLI's fork list is read once, the first time that happens; a failed read leaves
+   * the fork unknown, and the hook then warns with the step that starts its world.
+   */
+  private async listForksOnce(): Promise<void> {
+    if (this.listedOnce) return;
+    this.listedOnce = true;
+    try {
+      await this.listForks(this.projectRoot);
+    } catch {
+      // The hook reports the fork as unknown; nothing else depends on the read.
+    }
   }
 
   private bindingFor(directory: string): Binding | undefined {
