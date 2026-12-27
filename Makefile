@@ -73,7 +73,7 @@ LIVE_RESET ?=
 print-live-suites:
 	@printf '%s\n' $(LIVE_SUITES)
 
-.PHONY: fmt clippy test check coverage guard test-tools live-test print-live-suites lsp-assets js-test typecheck packages-check docs-check docs-serve docs-stop install uninstall
+.PHONY: fmt clippy test check coverage guard test-tools live-test print-live-suites lsp-assets js-test typecheck packages-check npm-check docs-check docs-serve docs-stop install uninstall
 
 fmt:
 	$(CARGO) fmt --all
@@ -116,7 +116,11 @@ typecheck:
 	cd packages/opencode-slipfork && test -d node_modules || bun install --silent
 	cd packages/opencode-slipfork && npx tsc --noEmit
 
-packages-check: typecheck js-test
+packages-check: typecheck js-test npm-check
+
+# The npm package's metadata against the workspace version. npm.yml packs and proves the tarball.
+npm-check:
+	$(UV) run --no-project scripts/npm_plugin.py check
 
 guard:
 	$(UV) run --no-project tools/guard.py

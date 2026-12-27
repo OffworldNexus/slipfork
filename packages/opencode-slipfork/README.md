@@ -1,4 +1,4 @@
-# `@slipfork/opencode`
+# `@offworldnexus/opencode-slipfork`
 
 Parallel agents on one checkout collide on files, ports, and databases. This OpenCode V2 plugin gives every session its own Btrfs fork of the running Slipfork world — code, dependencies, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 

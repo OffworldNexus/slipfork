@@ -317,6 +317,7 @@ jobs:
         with:
           node-version: "22"
       - uses: oven-sh/setup-bun@v2
+      - uses: astral-sh/setup-uv@v5
       # `make typecheck` and `make js-test` install the plugin's dependencies and
       # run its suite against `target/debug/slipfork`, never a stand-in.
       - name: make packages-check

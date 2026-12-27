@@ -39,8 +39,8 @@ flowchart LR
    into the branch, re-runs, pushes) and while develop's latest completed CI run is red
    (`MERGE_PR_ALLOW_RED=1` is the conductor's override for a fix PR); after each merge the next PR is
    re-checked, one at a time.
-4. **Releases:** `release/<version>` PRs contain only the version bump (`Cargo.toml`, `Cargo.lock`)
-   and the dated `CHANGELOG.md` that `tools/changelog_release.py` assembles from `changelog.d/`. The owner merges them and creates
+4. **Releases:** `release/<version>` PRs contain only the version bump (`Cargo.toml`, `Cargo.lock`,
+   `packages/opencode-slipfork/package.json`) and the dated `CHANGELOG.md` that `tools/changelog_release.py` assembles from `changelog.d/`. The owner merges them and creates
    the annotated `v<version>` tag; `packages.yml` publishes on the tag. Feature PRs never change the
    version; they add a `changelog.d/<issue>-<slug>.md` fragment and never edit `CHANGELOG.md`.
 5. **Who commits and pushes:** `lead` (its epic branch), `architect`/`strategist`/`curator` (their

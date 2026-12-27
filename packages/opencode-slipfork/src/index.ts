@@ -1,5 +1,5 @@
 /**
- * `@slipfork/opencode` composition root.
+ * `@offworldnexus/opencode-slipfork` composition root.
  *
  * This is the only file in the package that reads `process.env` (the names in `CHILD_ENV_KEYS`) and
  * the project's Forkfile. The plugin adds the fork worktree hooks, the shell environment hook, one

@@ -1,0 +1,167 @@
+name: npm
+
+# The OpenCode plugin, `@offworldnexus/opencode-slipfork`, on npm. The tarball is packed once from
+# the checkout, proven by installing it into OpenCode, and the publish job publishes that same file.
+# Only the publish job holds `id-token: write` (npm trusted publishing); no npm token exists here.
+#
+# Channels come from `scripts/resolve-channel.sh`, the gate `packages.yml` uses too:
+#   push: tags: ['v*']        stable   -> npm tag `latest`, version X.Y.Z
+#   schedule (52 3 * * *)     nightly  -> npm tag `nightly`, version X.Y.Z-nightly.<date>.<run>.g<sha7>
+#   workflow_dispatch         rehearsal by default; `rehearsal: false` publishes this ref
+#   pull_request: develop     pack and prove only, when the plugin or its release can change
+#
+# Until the owner creates the package on npm (#455), a scheduled nightly packs and proves, then
+# publishes nothing and stays green. Every other publish still fails when npm refuses it.
+#
+# https://docs.npmjs.com/trusted-publishers
+
+on:
+  push:
+    tags: ["v*"]
+  schedule:
+    # 03:52 UTC: staggered off packages.yml (03:37).
+    - cron: "52 3 * * *"
+  workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: >-
+          Rehearse only: pack and prove without publishing. Uncheck to publish this ref's plugin.
+        type: boolean
+        default: true
+  pull_request:
+    branches: [develop]
+    paths:
+      - "packages/opencode-slipfork/**"
+      - "scripts/npm_plugin.py"
+      - "scripts/release_stamp.py"
+      - "scripts/resolve-channel.sh"
+      - "Cargo.toml"
+      - "Makefile"
+      - ".github/workflows/npm.yml"
+
+concurrency:
+  group: npm-${{ github.ref }}
+  # A newer push to a PR supersedes the older rehearsal; tag, nightly and manual runs are never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: channel, npm version and whether this run publishes
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      version: ${{ steps.npm.outputs.version }}
+      should_publish: ${{ steps.channel.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - name: Resolve the channel and publish gate
+        id: channel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REHEARSAL: ${{ inputs.rehearsal }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: bash scripts/resolve-channel.sh
+      - name: Compute the npm version
+        id: npm
+        env:
+          CHANNEL: ${{ steps.channel.outputs.channel }}
+          BASE: ${{ steps.channel.outputs.base }}
+          DATE: ${{ steps.channel.outputs.date }}
+          SHA7: ${{ steps.channel.outputs.sha7 }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = nightly ]; then
+            version=$(uv run --no-project scripts/release_stamp.py stamp \
+              --field npm --base "$BASE" --channel nightly \
+              --date "$DATE" --run "$RUN_NUMBER" --sha "$SHA7")
+          else
+            version=$BASE
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "npm: $CHANNEL $version"
+
+  pack:
+    name: pack and prove the tarball (${{ needs.version.outputs.version }})
+    needs: [version]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v5
+      - name: Install OpenCode, the loader that proves the tarball
+        run: npm install -g @opencode/cli@2.6.7
+      - name: Check the package matches the workspace
+        run: uv run --no-project scripts/npm_plugin.py check
+      - name: Pack the tarball from the checkout
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: uv run --no-project scripts/npm_plugin.py pack --version "$VERSION" --out dist/npm
+      - name: Prove OpenCode loads the tarball
+        run: |
+          set -euo pipefail
+          tgz=$(ls dist/npm/*.tgz)
+          uv run --no-project scripts/npm_plugin.py prove "$tgz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-plugin
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish the proven tarball (${{ needs.version.outputs.channel }})
+    needs: [version, pack]
+    if: needs.version.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The npm trusted publisher is bound to this environment; its deployment rules allow only
+    # develop and v* tags, set in repo settings.
+    environment: npm
+    # npm trusted publishing exchanges this job's OIDC token for a short-lived publish credential.
+    # This is the only job with `id-token: write`, and no npm token is stored or read anywhere.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-plugin
+          path: dist/npm
+      - name: Publish the tarball the pack job proved
+        env:
+          CHANNEL: ${{ needs.version.outputs.channel }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          tag=latest
+          if [ "$CHANNEL" = nightly ]; then tag=nightly; fi
+          tgz=$(ls dist/npm/*.tgz)
+          args=(publish "$tgz" --tag "$tag")
+          # Only the schedule may stay green while the package name is absent from npm (#455).
+          if [ "$EVENT_NAME" = schedule ]; then args+=(--scheduled); fi
+          uv run --no-project scripts/npm_plugin.py "${args[@]}"

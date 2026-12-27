@@ -217,9 +217,9 @@ Every published command, flag, and output line is executed by the test plan in [
 
 One home per artifact: build/check helpers live in `scripts/` (`build-bundle`, `build-deb`, `build-rpm`, `build-arch`, `build-apk`, `build-lsp`, `build-standalone`, `check-bundle-layout.sh`, `check-install.sh`, `check-portable-elf.sh`, `release_stamp.py`), the universal installer is `docs/install.sh`, and distro recipes, systemd units plus `packaging/stage-dist.py` live in `packaging/`. `stage-dist.py` validates naming, nightly sort stamps and control headers before emitting the single `offworld-dist` bundle, and `release_stamp.py` derives the stable or nightly version stamp. `packaging/` never carries a second installer implementation, and `scripts/` never hardcodes a dependency floor that `check-portable-elf.sh` did not measure.
 
-## 11. OpenCode Plugin (`@slipfork/opencode`)
+## 11. OpenCode Plugin (`@offworldnexus/opencode-slipfork`)
 
-Parallel agents editing one checkout collide on files, ports, and databases. `@slipfork/opencode` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
+Parallel agents editing one checkout collide on files, ports, and databases. `@offworldnexus/opencode-slipfork` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
 Install from a Slipfork checkout; the package is not on npm. Clone the repository, run `bun install` in the plugin folder, then point the project's config at that absolute path (the checkout must stay put; `git pull` and `bun install` update it).
 
