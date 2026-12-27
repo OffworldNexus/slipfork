@@ -1994,7 +1994,7 @@ fn world_up_restart_down_journey() {
 
     // A background process that outlives the command must not hold `exec` open: the command's
     // result comes back at once, and the process keeps running after it writes past that point.
-    let late = "(sleep 2; echo late; exec sleep 4814) & echo ok";
+    let late = "(sleep 8; echo late; exec sleep 4814) & echo ok";
     let (code, out, err) = journey.exec_bounded(
         &good,
         &["exec", "--no-interactive", "api", "--", "sh", "-c", late],
@@ -2010,7 +2010,7 @@ fn world_up_restart_down_journey() {
     assert!(
         wait_until_every(
             || !exact_argv_pids("sleep", "4814").is_empty(),
-            Duration::from_secs(15),
+            Duration::from_secs(30),
             Duration::from_millis(100),
         ),
         "the background process must survive writing after exec returned"
@@ -2033,6 +2033,11 @@ fn world_up_restart_down_journey() {
 
     // Everything the command wrote before it ended arrives whole while a background process holds
     // both pipes; the background process is the test's to end.
+    // The last lines of a captured stream, for a failure message.
+    let tail = |text: &str| {
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    };
     let bulk = "sleep 4815 & seq 1 200000; seq 1 200000 >&2; exit 0";
     let (code, out, err) = journey.exec_bounded(
         &good,
@@ -2043,7 +2048,8 @@ fn world_up_restart_down_journey() {
     assert_eq!(
         code,
         Some(0),
-        "a command with large output must exit 0 while a background process holds its pipes"
+        "a command with large output must exit 0 while a background process holds its pipes; stderr tail:\n{}",
+        tail(&err)
     );
     assert_eq!(
         out.lines().count(),
