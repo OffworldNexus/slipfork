@@ -256,6 +256,8 @@ Each limit below is a case the locks do not cover.
 | A fork locks at most 1000 files one by one, in total | Wildcard lines count in `CODEOWNERS` order. A line that does not fit in what is left locks none of its single files, and `fork` warns. A folder locked as a whole does not count, so prefer owning folders |
 | An owned symbolic link | The link itself is locked. A write through it follows the rule of the file it leads to |
 | Files inside a submodule | A submodule is locked as a whole when its folder is owned; a line that owns only some of its files locks none of them |
+| A dangling directory link in the middle of a path | `slipfork owners` does not refuse it; a dangling link as the last part of the path is refused |
+| Edits inside a submodule's work tree | `slipfork owners` does not see them. A submodule owned as a whole stays locked in pods |
 | A folder that holds a locked path, and some other folders pods use, is a mount of its own | A hard link or a plain rename across its edge fails with `EXDEV`; `mv` and `cp` still work |
 | A folder, or the whole project, that becomes fully owned while the fork runs | It is locked as a whole only after `slipfork down`, then `slipfork up`. Until then a pod can create a new file in it. `slipfork owners` refuses that file, but only when it is run; no host git command runs the check |
 | A repository nested inside the checkout | The `.git` lock does not cover it; only the fork's own `.git` and each submodule's `.git` file are locked |

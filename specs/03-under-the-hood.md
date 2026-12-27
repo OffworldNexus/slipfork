@@ -790,6 +790,8 @@ The new mount must be read-only before it is attached (`open_tree`, `mount_setat
 | A hook you installed in `.git/hooks` that runs project code (`pre-commit`, `lefthook`) runs the fork's version of that code on the host | Give its configuration file an owner |
 | A nested repository added with `git add` runs its own `core.fsmonitor` at the next host `git status` or `git diff`, a person's included | `slipfork owners` reports it when it is run |
 | A symlink swapped after `slipfork owners` ran and before the write | The check answers for the moment it ran; a target outside the checkout is not seen |
+| A dangling directory link in the middle of a path | `slipfork owners` does not refuse it, because what lies beyond it is unknown; a dangling link as the last part of the path is refused |
+| Edits inside a submodule's work tree | `slipfork owners` does not read them; a submodule owned as a whole is still locked in pods |
 | Whoever runs commands on the host is not limited (`--as`, `sed -i`, `git push`), and that includes an agent whose shell is not restricted | GitHub's required code owner review |
 
 | Owner | Holds |
