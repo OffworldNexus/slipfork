@@ -174,6 +174,31 @@ fn interleaved_streams_print_one_header_per_live_step_ever() {
         "each interleaved key earns exactly one header"
     );
     assert_eq!(outputs, 4, "every line still streams as a gutter");
+
+    // Before any instruction of `api` ran, the daemon's `FROM` resolve line carries `image` and
+    // `name` but no `index` (`log_frame` pins `index` only from the first step on), and no row is open
+    // yet. It must still print under the image's gutter.
+    let mut before_any_step = Narrative::new(false);
+    let plan_line = json!({
+        "event": "log",
+        "step": 1,
+        "total": 2,
+        "label": "build api",
+        "name": "api",
+        "image": "api",
+        "stream": "stderr",
+        "line": "`https://registry-1.docker.io/v2/library/python/manifests/3.13-slim` returned HTTP 502; retrying in 1s (1/3)",
+        "ts_ms": 0,
+    });
+    let shown = before_any_step.log(&plan_line, 80, plain);
+    assert!(
+        matches!(
+            shown.as_slice(),
+            [Action::Output { text, indent: 2, .. }]
+                if text.as_str() == "`https://registry-1.docker.io/v2/library/python/manifests/3.13-slim` returned HTTP 502; retrying in 1s (1/3)"
+        ),
+        "the plan-time wait line prints once under the image gutter"
+    );
 }
 
 #[test]
