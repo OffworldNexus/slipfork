@@ -53,6 +53,7 @@ pub(crate) struct Heal {
     world: String,
     project: PathBuf,
     pods_dir: PathBuf,
+    store_root: PathBuf,
     supervisor_pid: u32,
     started_at_ms: u64,
     fork: Option<String>,
@@ -173,6 +174,7 @@ impl Core {
                 world: row.world_name.clone(),
                 project: row.checkout_path.clone(),
                 pods_dir,
+                store_root: self.store_root(&row.checkout_path),
                 supervisor_pid,
                 started_at_ms: row
                     .started_at_ms

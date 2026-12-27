@@ -13,6 +13,7 @@ pub(in crate::daemon::lifecycle) mod failure;
 mod features;
 mod locks;
 mod owners;
+mod parent;
 mod snapshot;
 mod target;
 
@@ -50,6 +51,7 @@ impl Core {
         self.ensure_chain(&target.project, None)?;
         // `--as` is validated and the parent's rules read before anything is snapshotted.
         let plan = OwnersPlan::read(self.vcs.as_ref(), &target.project, &target.identities)?;
+        parent::refuse_refused_parent(&self.ledger, self.vcs.as_ref(), &target.project)?;
         if !self.worlds.contains_key(&key_of(&target.project)) {
             return Err(Failure::new(
                 "no-world",

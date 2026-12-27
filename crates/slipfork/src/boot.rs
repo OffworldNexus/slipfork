@@ -116,6 +116,11 @@ impl std::fmt::Debug for ColumnSource {
 
 impl BootTui {
     /// A pane with the anchored progress bar (`up`, `restart`, `fork`).
+    /// Hands the boot the fork's owner check, so a failed step that printed a locked file names its owner.
+    pub fn set_locks(&mut self, locks: Option<slipfork_vcs::LockCheck>) {
+        self.narrative.locks = locks;
+    }
+
     #[must_use]
     pub fn boot(mode: UiMode, columns: ColumnSource, title: &str, verbose: bool) -> Self {
         Self::new(mode, columns, title, true, verbose)

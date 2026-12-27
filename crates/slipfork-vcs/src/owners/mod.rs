@@ -4,7 +4,10 @@
 //! line wins, and a line with no owner frees its path. Nothing here reads the environment or the
 //! ledger. The caller chooses the root to read from. The checkout's file list lives in [`listing`].
 
+mod fork;
 mod listing;
+mod lock;
+mod named;
 mod pattern;
 #[cfg(test)]
 mod tests;
@@ -14,7 +17,9 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+pub use fork::{Baseline, OwnedFork, Verdict, phrase, refusal};
 pub use listing::CheckoutListing;
+pub use lock::{LockCheck, mentions_lock};
 pub use pattern::OwnerPattern;
 
 /// Where GitHub looks for `CODEOWNERS`, in the order it takes the first file it finds.

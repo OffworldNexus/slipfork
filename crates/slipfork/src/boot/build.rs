@@ -63,6 +63,10 @@ pub(super) struct Narrative {
     headed: BTreeSet<LiveKey>,
     /// The most recently started or outputting step.
     active: Option<LiveKey>,
+    /// The fork's owner check: a failed step whose output named a locked file names its owner.
+    pub(super) locks: Option<slipfork_vcs::LockCheck>,
+    /// Output lines that name a locked file or a busy resource, since the last failure.
+    locked: Vec<String>,
 }
 
 impl Narrative {
@@ -77,6 +81,8 @@ impl Narrative {
             last_printed: None,
             headed: BTreeSet::new(),
             active: None,
+            locks: None,
+            locked: Vec::new(),
         }
     }
 
@@ -279,6 +285,9 @@ impl Narrative {
         } else {
             crate::ui::strip(stored)
         };
+        if slipfork_vcs::mentions_lock(&text) {
+            self.locked.push(text.to_string());
+        }
         let candidates = keys_for(event);
         let target = event["name"].as_str();
         let matched = self.steps.lock().ok().and_then(|mut steps| {
@@ -382,6 +391,13 @@ impl Narrative {
             actions.push(Action::Print(live.phase.failed_row(palette)));
         }
         let facts = FailureFacts::from_event(event, None);
+        let mut hint: Vec<String> = self
+            .locks
+            .as_ref()
+            .and_then(|check| check.hint(&self.locked))
+            .map(|(message, next)| vec![format!("  {message}"), format!("  next: {next}")])
+            .unwrap_or_default();
+        self.locked.clear();
         for row in facts.boot_lines(
             &verb,
             event["runtime"].as_str(),
@@ -389,8 +405,13 @@ impl Narrative {
             self.verbose,
             palette,
         ) {
+            // The owner's line sits between the verdict and the `next:` remedy, as `02` §5 shows.
+            if !hint.is_empty() && crate::ui::strip(&row).trim_start().starts_with("next:") {
+                actions.extend(hint.drain(..).map(Action::Diagnose));
+            }
             actions.push(Action::Diagnose(row));
         }
+        actions.extend(hint.drain(..).map(Action::Diagnose));
         self.active = None;
         self.last_printed = None;
         // No tally may survive a verdict, so no provisional row can print afterwards, and a

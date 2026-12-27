@@ -12,7 +12,7 @@ use std::thread;
 use slipfork_world::control::{FrameLines, InitFrame, PROTOCOL_VERSION, Piece, Stream};
 
 use crate::pod::{WorldShared, reap_zombies};
-use crate::shared::wait_child;
+use crate::shared::{take_exit, wait_child};
 use crate::{Fault, REMEDY_CRUN, REMEDY_PROTOCOL};
 
 use super::lines::{
@@ -21,6 +21,10 @@ use super::lines::{
 };
 
 /// Runs one command inside a live pod through `crun exec` and streams its stdio.
+///
+/// The reply follows the command's end, not the end of its pipes: a background process the command
+/// started may keep stdout or stderr open, so the readers stop at the command's end (see
+/// [`pump_pieces`]) and nothing waits on them.
 pub(crate) fn serve_exec(
     shared: Arc<WorldShared>,
     request_id: String,
@@ -85,39 +89,44 @@ pub(crate) fn serve_exec(
         .stdin
         .take()
         .map(|stdin| Arc::new(Mutex::new(Some(stdin))));
-    let input_thread = match slot.clone() {
-        Some(slot) => {
-            let input = stream
-                .try_clone()
-                .map_err(|source| Fault::cause("exec input clone", REMEDY_PROTOCOL, source))?;
-            let gone = Arc::clone(&client_gone);
-            Some(thread::spawn(move || {
-                pump_input(input, buffered, slot, gone)
-            }))
-        }
-        None => None,
-    };
+    if let Some(slot) = slot {
+        let input = stream
+            .try_clone()
+            .map_err(|source| Fault::cause("exec input clone", REMEDY_PROTOCOL, source))?;
+        let gone = Arc::clone(&client_gone);
+        // Detached on purpose: a pump blocked writing to a stdin pipe that a background process
+        // holds ends with that process, and `shutdown` below ends it in the normal case.
+        thread::spawn(move || pump_input(input, buffered, slot, gone));
+    }
 
     // Each reader sends bounded pieces, never a whole line: one frame stays far below the client's
-    // 1 MiB cap however long the child's line is.
+    // 1 MiB cap however long the child's line is. Readers are detached; see `pump_pieces`.
     let (sender, receiver) = mpsc::channel::<(Stream, Piece)>();
-    let mut readers = Vec::new();
+    let ended = Arc::new(AtomicBool::new(false));
     if let Some(stdout) = child.stdout.take() {
         let sender = sender.clone();
-        readers.push(thread::spawn(move || {
-            pump_pieces(stdout, Stream::Stdout, &sender);
-        }));
+        let ended = Arc::clone(&ended);
+        thread::spawn(move || pump_pieces(stdout, Stream::Stdout, sender, &ended));
     }
     if let Some(stderr) = child.stderr.take() {
         let sender = sender.clone();
-        readers.push(thread::spawn(move || {
-            pump_pieces(stderr, Stream::Stderr, &sender);
-        }));
+        let ended = Arc::clone(&ended);
+        thread::spawn(move || pump_pieces(stderr, Stream::Stderr, sender, &ended));
     }
     drop(sender);
 
+    // Checked on every iteration: a chatty background process keeps `recv_timeout` busy, so the
+    // command's end cannot wait for a quiet tick. The loop ends when both readers have sent what
+    // they hold, which happens at the command's end even if a background process keeps a pipe open.
     let mut deliver = true;
+    let mut finished = None;
     loop {
+        if finished.is_none() {
+            finished = take_exit(&shared, child_pid, &mut child);
+            if finished.is_some() {
+                ended.store(true, Ordering::Relaxed);
+            }
+        }
         match receiver.recv_timeout(IDLE) {
             Ok((kind, piece)) => {
                 if write_piece(&mut stream, &request_id, &pod, kind, &piece).is_err() {
@@ -134,20 +143,26 @@ pub(crate) fn serve_exec(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    if (!deliver || client_gone.load(Ordering::Relaxed) || shared.stopped()) && child_pid != 0 {
-        slipfork_world::kill_tree(child_pid);
-    }
-    let code = wait_child(&mut child, &shared, child_pid);
+    let code = match finished {
+        Some(code) => code,
+        None => match take_exit(&shared, child_pid, &mut child) {
+            Some(code) => code,
+            None => {
+                // Only a command still running is killed: one that ended keeps what it started.
+                if (!deliver || client_gone.load(Ordering::Relaxed) || shared.stopped())
+                    && child_pid != 0
+                {
+                    slipfork_world::kill_tree(child_pid);
+                }
+                wait_child(&mut child, &shared, child_pid)
+            }
+        },
+    };
+    ended.store(true, Ordering::Relaxed);
     drop(spec_file);
     shared.unregister_exec(child_pid);
-    // Unblock the stdin pump (it blocks on this socket, not on the child) and its readers.
+    // Unblock the stdin pump (it blocks on this socket, not on the child). It is never joined.
     let _ = stream.shutdown(Shutdown::Read);
-    if let Some(handle) = input_thread {
-        let _ = handle.join();
-    }
-    for reader in readers {
-        let _ = reader.join();
-    }
     reap_zombies(&shared);
     if !deliver {
         return Ok(());

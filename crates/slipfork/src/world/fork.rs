@@ -63,6 +63,7 @@ impl Session {
             &format!("Forking {}", args.name.as_deref().unwrap_or("fork")),
             args.verbose,
         );
+        tui.set_locks(self.lock_check());
         let outcome = client.call_streaming("fork", params, &mut |event| {
             emit_stream(args.json, args.verbose, event);
             tui.observe(event);

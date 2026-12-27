@@ -111,6 +111,9 @@ fn dispatch(cli: Cli, session: Session) -> ExitCode {
             verbose,
             identities,
         }),
+        Command::Owners { paths } => {
+            session.owners(&crate::world::owners::OwnersArgs { paths, json })
+        }
         Command::Drop { name, force } => session.drop(&DropArgs { name, force, json }),
         Command::Gc { dry_run } => session.gc(&GcArgs { dry_run, json }),
         Command::Logs {

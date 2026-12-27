@@ -69,7 +69,8 @@ Without a target, `down` stops the project's world and `restart` restarts every 
 - A changed plan, `--no-cache`, a service without its pod bundle, or a `uv` environment missing on disk:
   `up` reboots the world.
 - Otherwise the plan matches. `up` checks each service: when all are healthy it prints `up to date` and
-  leaves the pods running; when some are down, it restarts only those services and verifies them.
+  leaves the pods running; when some are down, it restarts only those and returns once each one answers.
+  A service that exits, or does not open its port within 30 s, fails `up` with `next: slipfork logs <id>`.
 
 The plan is made of:
 
@@ -255,13 +256,44 @@ Each limit below is a case the locks do not cover.
 | A fork locks at most 1000 files one by one, in total | Wildcard lines count in `CODEOWNERS` order. A line that does not fit in what is left locks none of its single files, and `fork` warns. A folder locked as a whole does not count, so prefer owning folders |
 | An owned symbolic link | The link itself is locked. A write through it follows the rule of the file it leads to |
 | Files inside a submodule | A submodule is locked as a whole when its folder is owned; a line that owns only some of its files locks none of them |
+| A dangling directory link in the middle of a path | `slipfork owners` does not refuse it; a dangling link as the last part of the path is refused |
+| Edits inside a submodule's work tree | `slipfork owners` does not see them. A submodule owned as a whole stays locked in pods |
 | A folder that holds a locked path, and some other folders pods use, is a mount of its own | A hard link or a plain rename across its edge fails with `EXDEV`; `mv` and `cp` still work |
-| A folder, or the whole project, that becomes fully owned while the fork runs | It is locked as a whole only after `slipfork down`, then `slipfork up`. Until then a pod can create a new file in it, and that file stays writable |
+| A folder, or the whole project, that becomes fully owned while the fork runs | It is locked as a whole only after `slipfork down`, then `slipfork up`. Until then a pod can create a new file in it. `slipfork owners` refuses that file, but only when it is run; no host git command runs the check |
 | A repository nested inside the checkout | The `.git` lock does not cover it; only the fork's own `.git` and each submodule's `.git` file are locked |
 | A live `up` or `restart` | It adds locks only. `slipfork down`, then `slipfork up` drops one |
 | A fork that an older Slipfork started and that still runs | Nothing in it is locked, and `up` and `restart` warn. `slipfork down`, then `slipfork up` locks it |
 | The host replaces a locked file, for example with `git switch` | The lock is bound again in running pods. For up to about 200 ms before that, a pod can write the new file |
 | Identities are names, not logins | The lock is not access control on the host |
+
+### `slipfork owners`: may this fork change it?
+
+`slipfork owners [PATH]...` answers from the fork's frozen owner record, the rules its locks use. With no `PATH` it checks everything the fork changed: uncommitted and new files, and the commits its `HEAD`, branches and tags hold since the fork's first commit, minus what the parent and the remote-tracking refs reach.
+
+```console
+$ slipfork owners Forkfile src/a.py
+✗ Forkfile  owned by @xowap or @acme/platform  refused
+✓ src/a.py  no owner
+error: this fork may not change Forkfile: it is owned by @xowap or @acme/platform
+  next: stop here; only the person who made this fork can allow it, by running `slipfork fork <new-name> --as @xowap` themselves
+```
+
+It exits `1` when a path is refused and `0` otherwise. Outside a fork every path is allowed. A path is judged where it sits and where a symbolic link leads, and one that ends outside the checkout is refused. A folder is refused when an owned file lies beneath it. A dangling link is refused, since what it points to is unknown. `--json` prints `{"fork","identities","paths":[{"path","owners","writable"}]}`, and a refusal is `{"error":{"code":"owned-path","message","next"}}`.
+
+!!! note "It runs only when called"
+    `slipfork owners` checks what you ask it to. No host `git` command runs it, so a commit you make on the host is not refused by it. Call it before a commit or push if you want the check.
+
+#### A locked file in a failed step
+
+A failed setup, hook or `exec` whose output says `Read-only file system` or `resource busy` for a locked file names the owner the fork lacks. A setup or hook prints those lines under its `✗` row, and an `exec` prints them on stderr:
+
+```text
+✗ setup web failed (exit 240)
+  pnpm-lock.yaml belongs to @acme/platform, and this fork does not have that identity
+  next: stop here; only the person who made this fork can allow it, by running `slipfork fork <new-name> --as @acme/platform` themselves
+```
+
+A path the fork may change gets no line, and a path the output names outside the checkout gets none. The lines are plain text in every mode, and `exec --json` prints no owner hint.
 
 ### `gc`: sweep gone checkouts
 
@@ -861,4 +893,4 @@ A successful `up` then ends with one object, `{world, url, elapsed_ms, nodes: [{
 ## Where next
 
 * [The Forkfile](forkfile.md) — what these commands boot.
-* [Tutorial](tutorial.md) — five parts, from a Python API to a fork.
+* [Tutorial](tutorial.md) — six parts, from a Python API to a production front.
