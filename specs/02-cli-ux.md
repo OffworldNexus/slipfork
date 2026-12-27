@@ -291,7 +291,7 @@ Two things are locked without being listed. No identity unlocks `.git` from insi
 
 #### `slipfork owners`: may this fork change it?
 
-`slipfork owners [PATH]...` answers from the fork's fixed rules, and is the one place that decides. With no `PATH` it checks everything the fork changed: uncommitted files, new files, and the commits only this fork holds.
+`slipfork owners [PATH]...` answers from the fork's fixed rules, and is the one place that decides. With no `PATH` it checks everything the fork changed: uncommitted files, new files, and the commits its `HEAD`, branches and tags hold since its first commit, minus what the parent and the remote-tracking refs reach. A folder is refused when an owned file lies beneath it, and a dangling link is refused.
 
 ```console
 $ slipfork owners Forkfile src/app.py
@@ -305,7 +305,7 @@ It exits `1` when a path is refused and `0` otherwise. A refusal names every own
 
 `--json` prints `{"fork","identities":[…],"paths":[{"path","owners":[…],"writable":bool}]}`, and a refusal is the usual `{"error":{"code":"owned-path","message","next"}}`.
 
-The OpenCode plugin asks `slipfork owners <path>` before each file edit, and `slipfork owners` before each commit and push, and shows the refusal as it is. It never reads `CODEOWNERS`, and it has no way to pass `--as`.
+`slipfork owners` is for people and scripts: nothing runs it on each host `git` command. It reads the fork's frozen record, never `CODEOWNERS`, and it takes no `--as`, because a fork's identities are fixed when it is made.
 
 #### When a setup step hits a locked file
 

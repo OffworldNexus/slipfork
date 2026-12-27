@@ -20,8 +20,8 @@ mod state;
 pub use exclude::GitExclude;
 pub use keep::{ForkOnly, OnlyHolder};
 pub use owners::{
-    CheckoutListing, CodeOwners, Governing, LiteralPath, OwnerPattern, is_identity,
-    normalize_identity,
+    Baseline, CheckoutListing, CodeOwners, Governing, LiteralPath, LockCheck, OwnedFork,
+    OwnerPattern, Verdict, is_identity, mentions_lock, normalize_identity, phrase, refusal,
 };
 pub use state::{ChangedPath, WorkState};
 
@@ -181,8 +181,18 @@ pub trait VcsWorkspace: Send + Sync {
     fn work_root(&self, project: &Path) -> Result<PathBuf, VcsError>;
 
     /// The work-tree state of `project`: its root, its HEAD commit, and every changed path with its
-    /// blob id. A checkout with no `.git` of its own reports no HEAD and no changes.
+    /// blob id. A checkout with no `.git` of its own reports `own_git: false`, no HEAD and no changes.
     fn work_state(&self, project: &Path) -> Result<WorkState, VcsError>;
+
+    /// The paths the commits `HEAD`, branches and tags hold change since `base`, the fork's first
+    /// commit, minus what the remote-tracking refs and each of `ancestors` reach. With no `base` every
+    /// such commit is checked. A checkout with no `.git` of its own is an error for the owner check.
+    fn committed_paths(
+        &self,
+        project: &Path,
+        base: Option<&str>,
+        ancestors: &[PathBuf],
+    ) -> Result<Vec<String>, VcsError>;
 
     /// The files a fork checkout holds for its lock plan (`specs/03` §7.7): the files git tracks or
     /// would add, the ignored files each `literals` pattern names, the submodule `.git` files, and
@@ -239,6 +249,19 @@ impl GitWorkspace {
             .map_err(|error| VcsError::Unavailable {
                 reason: error.to_string(),
             })
+    }
+
+    /// Runs a read-only owner check with fsmonitor and hooks off, so a `.git` a world planted cannot
+    /// run a command. Only the owner check uses it: the other calls keep the user's own hooks.
+    fn run_checked(&self, project: &Path, args: &[&str]) -> Result<Output, VcsError> {
+        let mut full = vec![
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ];
+        full.extend_from_slice(args);
+        self.run(project, &full)
     }
 
     /// The first non-empty line of `git`'s own stderr, or a bare fallback.
@@ -341,6 +364,15 @@ impl VcsWorkspace for GitWorkspace {
 
     fn merge_base(&self, fork: &Path, root: &Path) -> Result<Option<String>, VcsError> {
         self.merge_base(fork, root)
+    }
+
+    fn committed_paths(
+        &self,
+        project: &Path,
+        base: Option<&str>,
+        ancestors: &[PathBuf],
+    ) -> Result<Vec<String>, VcsError> {
+        self.committed_changes(project, base, ancestors)
     }
 
     fn work_state(&self, project: &Path) -> Result<WorkState, VcsError> {

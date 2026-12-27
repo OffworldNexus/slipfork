@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 use slipfork_vcs::CodeOwners;
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
-use slipfork_world::ledger::{BaselineFile, OwnersBaseline, OwnersRecord, WorldRow};
+use slipfork_world::ledger::{OwnersBaseline, OwnersRecord, WorldRow};
 use slipfork_world::{LockPlan, VIEW_DIR, WorldName};
 
 use super::super::core::{Core, ledger_failure};
@@ -125,7 +125,7 @@ impl Core {
     }
 
     /// The record a fork without one is given: the family root's rules, no identity, and a baseline
-    /// of the merge base with the root's HEAD and each owned file already changed in the fork.
+    /// of the merge base with the root's HEAD, with no owned file excused.
     fn adopt_record(&self, row: &WorldRow) -> Result<OwnersRecord, Failure> {
         let rows = self.ledger.list().map_err(ledger_failure)?;
         let root_id = rows
@@ -147,31 +147,20 @@ impl Core {
                 )
             })?;
         let rules = read_rules(self.vcs.as_ref(), &root.checkout_path)?;
-        let state = self
-            .vcs
-            .work_state(&row.checkout_path)
-            .map_err(|error| vcs_failure(&error))?;
         let head = self
             .vcs
             .merge_base(&row.checkout_path, &root.checkout_path)
             .map_err(|error| vcs_failure(&error))?;
-        let files = match &rules {
-            Some(owners) => state
-                .changed
-                .into_iter()
-                .filter(|changed| !owners.owners_of(&changed.path).is_empty())
-                .map(|changed| BaselineFile {
-                    path: changed.path,
-                    blob: changed.blob,
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        // No owned file is excused: a change the fork already holds is reported by `owners`, as spec 03
+        // §7.7 says, rather than taken as the fork's original state.
         Ok(OwnersRecord {
             path: rules.as_ref().map(|owners| owners.path().to_owned()),
             text: rules.as_ref().map(|owners| owners.text().to_owned()),
             identities: Vec::new(),
-            baseline: Some(OwnersBaseline { head, files }),
+            baseline: Some(OwnersBaseline {
+                head,
+                files: Vec::new(),
+            }),
         })
     }
 }
