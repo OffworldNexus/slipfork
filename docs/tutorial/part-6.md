@@ -64,6 +64,9 @@ Replace the contents of `front/Dockerfile` with this file. Its `base` and `dev` 
 FROM node:22-slim AS base
 RUN corepack enable
 
+# installs libatomic.so.1 for the Node version pnpm downloads
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
+
 # dev mounts your live checkout at /project
 FROM base AS dev
 WORKDIR /project
@@ -314,6 +317,9 @@ image front {
 # the shared base: Node with the pnpm the project pins, no project code
 FROM node:22-slim AS base
 RUN corepack enable
+
+# installs libatomic.so.1 for the Node version pnpm downloads
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
 
 # dev mounts your live checkout at /project
 FROM base AS dev
