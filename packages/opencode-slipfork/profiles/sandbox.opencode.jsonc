@@ -1,15 +1,14 @@
-// Trial #361 draft (phase B): the permission profile for one sandboxed OpenCode agent in a notes project.
-// The trial driver copies this into <project>/.opencode/opencode.jsonc and replaces the two placeholders.
-// OpenCode uses the LAST matching permission rule, so order is the policy: deny everything, allow the
-// trial's surface, then deny the dangerous forms again at the end. The plugin's permission and execute
-// hooks are the floor under these rules (src/trial-sandbox.ts: permissionVerdict, toolInputVerdict, shellVerdict).
-// gh is not allowed here: it would act on the owner's real GitHub account, so it is recorded as not tested.
+// The sandbox permission profile of @slipfork/opencode. Copy it to <project>/.opencode/opencode.jsonc
+// and replace the two placeholders:
+// __PLUGIN_PACKAGE__: the absolute path of the packages/opencode-slipfork folder.
+// __SLIPFORK_BINARY__: the absolute path of the slipfork binary.
+// OpenCode applies the LAST matching rule, so the order is the policy. The plugin's permission and
+// execute hooks are the floor under these rules (src/floor.ts, src/git-floor.ts, src/gh-floor.ts).
 {
-  "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
       "package": "__PLUGIN_PACKAGE__",
-      "options": { "binary": "__SLIPFORK_BINARY__" }
+      "options": { "binary": "__SLIPFORK_BINARY__", "sandbox": true }
     }
   ],
   "permissions": [
@@ -47,7 +46,6 @@
     { "action": "question", "resource": "*", "effect": "deny" },
     { "action": "skill", "resource": "*", "effect": "deny" },
     { "action": "generate_image", "resource": "*", "effect": "deny" },
-
     { "action": "external_directory", "resource": "*", "effect": "deny" },
 
     { "action": "edit", "resource": ".git/*", "effect": "deny" },
@@ -88,6 +86,11 @@
     { "action": "shell", "resource": "git commit * -F*", "effect": "deny" },
     { "action": "shell", "resource": "git commit *--file*", "effect": "deny" },
     { "action": "shell", "resource": "git commit *--template*", "effect": "deny" },
-    { "action": "shell", "resource": "gh *", "effect": "deny" }
+    { "action": "shell", "resource": "gh *", "effect": "deny" },
+    { "action": "shell", "resource": "gh pr create *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr view", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr view *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr checks", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr checks *", "effect": "allow" }
   ]
 }

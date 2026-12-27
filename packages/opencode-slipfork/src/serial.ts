@@ -1,9 +1,9 @@
 /**
- * Per-session serial queue for the trial's shell calls (trial #361, phase C).
+ * Per-session serial queue for shell calls.
  *
  * A call waits for the previous shell call of the same session to finish, so a `git commit` and the
- * `git push` the model sends beside it never race. The call finishes in `execute.after`. A call that
- * never reports back (no after hook) delays the next one by at most `waitMs`, never forever.
+ * `git push` sent beside it never race. The call finishes in `execute.after`. A call that never
+ * reports back (no after hook) delays the next one by at most `waitMs`, never forever.
  */
 export class SerialGate {
   private readonly tails = new Map<string, Promise<void>>();

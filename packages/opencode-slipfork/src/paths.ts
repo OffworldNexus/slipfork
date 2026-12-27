@@ -1,10 +1,10 @@
 /**
- * Where a path resolves (trial #361).
+ * Where a path resolves on disk.
  *
- * The trial's floor judges the place a path resolves to on disk, not the name the agent typed: a
- * name that resolves inside the project is allowed, and anything else is not. A new file counts
- * where its nearest existing parent resolves. A name that cannot be resolved (broken, or looping)
- * is refused. This module reads the disk and nothing else.
+ * The sandbox checks resolved paths itself: a name counts where it resolves, so a name that
+ * resolves outside the project is outside, and a name that cannot be resolved (broken or looping)
+ * is refused. A new file counts where its nearest existing parent resolves. This module reads the
+ * disk and nothing else.
  */
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -16,6 +16,10 @@ export type Placed =
   | { readonly kind: "unresolved" };
 
 type Walked = { readonly real: string } | { readonly unresolved: true };
+
+/** Protected names, checked after resolution: the repository, OpenCode's config and .gitattributes. */
+export const PROTECTED_EDIT =
+  /(^|\/)(\.git|\.opencode)(\/|$)|(^|\/)opencode\.jsonc?$|(^|\/)\.gitattributes$/;
 
 /** True when the name exists in the file system, even if what it points to does not. */
 function existsAsName(path: string): boolean {
@@ -50,7 +54,7 @@ function resolvedRoot(projectRoot: string): string {
   return "unresolved" in root ? resolve(projectRoot) : root.real;
 }
 
-/** Where `resource` (as the agent wrote it: relative to the project, or absolute) resolves. */
+/** Where `resource` (relative to the project, or absolute, as the agent wrote it) resolves. */
 export function placeInProject(projectRoot: string, resource: string): Placed {
   const walked = walk(resolve(projectRoot, resource));
   if ("unresolved" in walked) return { kind: "unresolved" };

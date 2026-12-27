@@ -29,10 +29,12 @@ from pathlib import Path
 TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
 REPO = Path(__file__).resolve().parents[2]
 PLUGIN_PACKAGE = Path(
-    os.environ.get("SLIPFORK_TRIAL_PLUGIN", REPO / "tools/trial/plugin")
+    os.environ.get("SLIPFORK_TRIAL_PLUGIN", REPO / "packages/opencode-slipfork")
 )
-PROFILE = PLUGIN_PACKAGE / "profiles/trial-361.opencode.jsonc"
+PROFILE = PLUGIN_PACKAGE / "profiles/sandbox.opencode.jsonc"
 WRAPPER = REPO / "tools/trial/slipfork_trial.py"
+# The `slipfork` binary the plugin runs: the VM wrapper unless the environment names another binary.
+BINARY = os.environ.get("SLIPFORK_TRIAL_BINARY", str(WRAPPER))
 SERVER = os.environ.get("SLIPFORK_TRIAL_SERVER", "")
 RUN_LOCK = TRIAL_ROOT / "host-run.lock"
 
@@ -40,7 +42,7 @@ RUN_LOCK = TRIAL_ROOT / "host-run.lock"
 def render_profile(project: Path) -> None:
     text = PROFILE.read_text(encoding="utf-8")
     text = text.replace("__PLUGIN_PACKAGE__", str(PLUGIN_PACKAGE)).replace(
-        "__SLIPFORK_BINARY__", str(WRAPPER)
+        "__SLIPFORK_BINARY__", str(BINARY)
     )
     target = project / ".opencode" / "opencode.jsonc"
     target.parent.mkdir(exist_ok=True)

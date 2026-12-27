@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { join } from "node:path";
 
 import { CliSandboxRunner } from "../src/sandbox-runner.ts";
-import { SlipforkSandbox } from "../src/trial-sandbox.ts";
+import { SlipforkSandbox } from "../src/sandbox.ts";
 
 // Which world a session's call runs in, through the real CLI adapter. The binary is a real script
 // under /var/tmp that prints its working directory and its arguments; nothing here fakes the runner.

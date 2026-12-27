@@ -1,14 +1,13 @@
 /**
- * The CLI adapter for the sandbox tools: spawn `slipfork` from the fork checkout, keep its output
- * bounded, and reap its process group before returning, including after a cancel.
+ * The CLI adapter for the sandbox tools: spawn `slipfork` in the session's fork checkout, keep its
+ * output bounded, and stop its process group before returning, including after a cancel.
  *
- * Cancellation stops the CLI only. Whether the world's own processes survive a killed CLI is the
- * measured question in `.opencode/state/trial-361/probes.md` (probe 6), not something this adapter
- * can promise.
+ * Cancellation stops the CLI. Whether the world's own processes survive a stopped CLI is not
+ * promised by this adapter.
  */
 import { spawn } from "node:child_process";
 
-import { BoundedCapture, type CapturedRun, type SandboxRunner } from "./trial-sandbox.ts";
+import { type CapturedRun, type SandboxRunner, BoundedCapture } from "./sandbox.ts";
 
 export interface CliSandboxRunnerOptions {
   /** The executable `src/index.ts` resolved from `options.binary` or `PATH`. */
@@ -51,7 +50,7 @@ export class CliSandboxRunner implements SandboxRunner {
       });
       child.on("close", (code, signal) => {
         input.signal?.removeEventListener("abort", cancel);
-        // Reap anything the CLI left behind in its own process group.
+        // Stop anything the CLI left behind in its own process group.
         signalGroup(child.pid, "SIGKILL");
         if (cancelled) {
           reject(new Error("the command was stopped before it finished"));

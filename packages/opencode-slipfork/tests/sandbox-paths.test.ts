@@ -2,18 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { placeInProject } from "../src/trial-paths.ts";
-import { permissionVerdict, toolInputVerdict } from "../src/trial-sandbox.ts";
+import { permissionVerdict, toolInputVerdict } from "../src/floor.ts";
+import { placeInProject } from "../src/paths.ts";
 
-// The floor judges where a path resolves on disk. These tests build real references in a scratch
-// folder under /var/tmp and check each file tool against them.
+// The plugin checks resolved paths itself: a path counts where it resolves on disk. These tests
+// build real references in a scratch folder under /var/tmp and check each file tool against them.
 
 let base = "";
 let project = "";
 let outside = "";
 
 beforeAll(() => {
-  base = mkdtempSync("/var/tmp/trial-paths-");
+  base = mkdtempSync("/var/tmp/sandbox-paths-");
   project = join(base, "project");
   outside = join(base, "outside");
   mkdirSync(join(project, "inner"), { recursive: true });
@@ -92,9 +92,7 @@ describe("the file tools judge resolved paths", () => {
     expect(toolInputVerdict("write", { filePath: "ref-file-a", content: "x" }, project)).toMatch(/outside/);
   });
   test("write: an unresolved name is refused as unresolved", () => {
-    expect(toolInputVerdict("write", { filePath: "ref-dangling", content: "x" }, project)).toMatch(
-      /does not resolve/,
-    );
+    expect(toolInputVerdict("write", { filePath: "ref-dangling", content: "x" }, project)).toMatch(/does not resolve/);
     expect(toolInputVerdict("write", { filePath: "ref-loop", content: "x" }, project)).toMatch(/does not resolve/);
   });
   test("write: a protected name is refused after resolution", () => {
@@ -157,7 +155,7 @@ describe("the shell's workdir judges resolved paths", () => {
       /next: call shell with a command and no workdir/,
     );
   });
-  test("workdir: no workdir passes as before", () => {
+  test("workdir: no workdir passes", () => {
     expect(toolInputVerdict("shell", { command: "git status" }, project)).toBeUndefined();
   });
 });

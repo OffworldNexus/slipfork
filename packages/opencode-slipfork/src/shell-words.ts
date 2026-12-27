@@ -1,15 +1,15 @@
 /**
- * The words one shell command gives git (trial #361).
+ * The words one shell command gives its program.
  *
  * Quotes are removed the way the shell removes them, and every check then runs on those words. A
- * command the floor cannot read faithfully is refused here: unbalanced quotes, a backslash outside
+ * command the sandbox cannot read faithfully is refused here: unbalanced quotes, a backslash outside
  * quotes, a `$` or a backtick anywhere but inside single quotes, and any character that chains,
  * redirects or groups commands outside quotes. Inside double quotes a backslash escapes only `"`,
  * `\`, `$` and a backtick, as the shell does. A word records the first unquoted character the
  * shell would expand (`~`, a glob or a brace), if any.
  */
 export interface ShellWord {
-  /** The word as git receives it: quotes removed. */
+  /** The word as the program receives it: quotes removed. */
   readonly text: string;
   /** The first unquoted character the shell would expand (`~`, a glob or a brace), if any. */
   readonly unquotedHazard: string | undefined;
@@ -50,7 +50,7 @@ export function splitShellWords(command: string): SplitShell {
         continue;
       }
       if (ch === "$" || ch === "`") return { refused: `${ch} inside double quotes is refused` };
-      if (ch === "\\" && ESCAPABLE_IN_DOUBLE_QUOTES.includes(next) && next !== "") {
+      if (ch === "\\" && next !== "" && ESCAPABLE_IN_DOUBLE_QUOTES.includes(next)) {
         text += next;
         i++;
         continue;
