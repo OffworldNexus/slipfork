@@ -22,7 +22,7 @@ There is no second path for the checkout inside the world. An install through a 
 
 | Tool | Input | Does |
 | :--- | :--- | :--- |
-| `slipfork_exec` | `command` (at most 4,000 characters), `service` | Runs one command with `sh -c` in the service's folder |
+| `slipfork_exec` | `command` (at most 4,000 characters), `service` | Runs one command with `sh -c` in the service's folder. Not for git: git works on the checkout itself, so commit and push with the agent's shell tool |
 | `slipfork_logs` | `service` | Shows the last 100 lines of one service's log |
 | `slipfork_status` | none | Shows the session's world: its URL, its host path, and each service's state and folder |
 | `slipfork_up` | none | Boots or reconciles the world from its Forkfile, which applies a Forkfile or Dockerfile change |
@@ -77,6 +77,7 @@ Every stale line names its call, even when a wrong-path hint or a CLI `next:` ta
 
 - **A `cd` into the service's own folder.** When the command begins with `cd <target> && …` and the shell reports that the `cd` failed, the note says the command already starts there. If the target resolves to the service's own folder, the next call is the same command without the `cd`. Any other target is a note only: no call is offered.
 - **A host path in the command.** The world has no host paths. The note names the service whose folder holds the path, and the next call repeats the command with the path made relative to that folder (inside the command only; the file tools keep the whole checkout) (and with `service` when there are several). When no service folder holds the path, the note says the file is not visible to any service, and the next call is `slipfork_status with {}`.
+- **A git command with no git in the service.** When an exec of `git …` (after any leading `cd` into the service's folder) fails with exit 127 and `git: not found`, the note says git is not in the world and works on the checkout itself. The one `next:` names the agent's shell tool with the same git command, without the leading `cd`. When the rest is not a clean git command, the call names the shell tool alone.
 - **A WORKDIR path in the output.** A traceback that shows `/project/app.py` is the checkout's `api/` folder. The note says which checkout folder it is. The output is not rewritten.
 
 The analysis lives in `wrong-path.ts`, so the rules are in one place.

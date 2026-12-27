@@ -17,6 +17,9 @@
     { "action": "shell", "resource": "*", "effect": "deny" },
     // ...then a few git and gh commands are let through.
     { "action": "shell", "resource": "git *", "effect": "allow" },
-    { "action": "shell", "resource": "gh *", "effect": "allow" }
+    { "action": "shell", "resource": "gh *", "effect": "allow" },
+    // your own skills and subagents bring their own commands; this recipe keeps the agent to the steps above
+    { "action": "skill", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "*", "effect": "deny" }
   ]
 }

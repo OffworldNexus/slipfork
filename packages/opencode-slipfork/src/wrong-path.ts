@@ -101,6 +101,30 @@ export function hostPathHint(
   };
 }
 
+/** dash says `sh: 1: git: not found`; bash says `git: command not found`. */
+const GIT_MISSING = /\bgit: (?:not found|command not found)/;
+/** The status a shell gives a command it cannot find. */
+const NOT_FOUND_STATUS = 127;
+
+/**
+ * A git command that failed because the service has no git (exit 127). Git is never in the world: it
+ * works on the checkout itself, through the agent's shell tool. The call repeats the git part of the
+ * command there, with any leading `cd` the world needs dropped; when that part is not a clean git
+ * command, the call names the shell tool alone.
+ */
+export function gitHint(command: string, run: CapturedRun): Hint | undefined {
+  if (run.exitCode !== NOT_FOUND_STATUS || !GIT_MISSING.test(run.stderr.text)) return undefined;
+  let rest = command.trim();
+  for (let prefix = CD_PREFIX.exec(rest); prefix !== null; prefix = CD_PREFIX.exec(rest)) {
+    rest = (prefix[2] ?? "").trim();
+  }
+  const clean = /^git(\s|$)/.test(rest);
+  return {
+    notes: ["note: git is not in the world; git works on the checkout itself, so run it with your shell tool"],
+    call: clean ? `your shell tool with ${JSON.stringify({ command: rest })}` : "your shell tool",
+  };
+}
+
 /**
  * A `cd <target> && …` that failed. The same command without the cd is offered only when the target
  * resolves to the service's own folder; any other target is a note, and nothing is offered.

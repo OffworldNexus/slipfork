@@ -13,7 +13,7 @@
 import { type CapturedRun, isNextLine } from "./capture.ts";
 import type { ServiceRow, WorldRow } from "./coordinator.ts";
 import { type Accepted, LOG_LINES, type SlipforkToolName, takesService } from "./tool-inputs.ts";
-import { cdHint, folderLabel, hostPathHint, workdirNotes } from "./wrong-path.ts";
+import { cdHint, folderLabel, gitHint, hostPathHint, workdirNotes } from "./wrong-path.ts";
 
 /** The call a session with no running world is told to make. */
 const NO_WORLD_CALL = "slipfork_up with {}";
@@ -103,6 +103,7 @@ function renderExec(s: Situation): string {
   const command = checked.command ?? "";
   const host = hostPathHint(command, s.checkoutRoot, live, takes);
   const cd = cdHint(command, run, takes, checked.service ?? svc?.id, svc);
+  const git = gitHint(command, run);
   const stale = staleOf(live, s.services);
   return finish(
     {
@@ -111,12 +112,13 @@ function renderExec(s: Situation): string {
         ...unknownNote(s),
         ...ownerCountNote(run),
         ...workdirNotes(combined(run), live),
+        ...(git?.notes ?? []),
         ...(host?.notes ?? []),
         ...(cd?.notes ?? []),
       ],
       stale: stale.lines,
       facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
-      call: noWorld ? NO_WORLD_CALL : (host?.call ?? cd?.call ?? stale.call),
+      call: noWorld ? NO_WORLD_CALL : (git?.call ?? host?.call ?? cd?.call ?? stale.call),
     },
     run,
     noWorld,

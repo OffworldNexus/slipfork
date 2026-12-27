@@ -111,7 +111,7 @@ function objectSchema(properties: Json, required: readonly string[]): Json {
 
 function execDescription(services: readonly string[]): string {
   const base =
-    "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. The command runs in the service's folder. Relative paths apply only inside this command; never cd into that folder. Your file tools see the whole checkout, so put the service's folder name in their paths. Host paths do not exist in the world.";
+    "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. The command runs in the service's folder. Relative paths apply only inside this command; never cd into that folder. Your file tools see the whole checkout, so put the service's folder name in their paths. Host paths do not exist in the world. Not for git: git works on the checkout itself, so commit and push with your shell tool.";
   if (services.length > 1) {
     return `${base} "service" is required: pass the service whose folder the command runs in.`;
   }

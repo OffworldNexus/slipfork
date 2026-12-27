@@ -153,6 +153,7 @@ describe("fork resolution, service ids and descriptions", () => {
     expect(exec).toContain("never cd into that folder");
     expect(exec).toContain("Your file tools see the whole checkout, so put the service's folder name in their paths");
     expect(exec).toContain("Host paths do not exist in the world");
+    expect(exec).toContain("Not for git: git works on the checkout itself, so commit and push with your shell tool.");
   });
 
   test("the restart description says to call it before the work is done, and that up applies a Forkfile change", () => {

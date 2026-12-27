@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseStatusWorlds } from "../src/cli.ts";
@@ -426,6 +426,61 @@ describe("logs keeps stderr and names the folder it ran in, like exec", () => {
         "exit 0 · service api · running · ran in api/ of your checkout",
       ].join("\n"),
     );
+  });
+});
+
+describe("git is not in the world: one line, and the shell tool with the same git command", () => {
+  let empty = "";
+
+  beforeAll(() => {
+    // A folder with an `api` folder in it, and a PATH that holds no git: the service's failure.
+    empty = mkdtempSync("/var/tmp/slipfork-no-git-");
+    mkdirSync(join(empty, "api"));
+  });
+  afterAll(() => {
+    rmSync(empty, { recursive: true, force: true });
+  });
+
+  /** A real `/bin/sh` run from `cwd` with no git on its PATH: the output a service's shell gives. */
+  function realSh(command: string, cwd: string = join(empty, "api")): CapturedRun {
+    const real = spawnSync("/bin/sh", ["-c", command], { cwd, encoding: "utf8", env: { PATH: empty } });
+    return runOf(real.status ?? 1, String(real.stdout), String(real.stderr));
+  }
+
+  function execOut(command: string, run: CapturedRun): string {
+    return renderRun(
+      situation("slipfork_exec", run, { input: { command }, world: worldWith([service()]) }),
+    );
+  }
+
+  test("cd into the service, then git: the one line, and the shell tool with git's part, without the cd", () => {
+    const run = realSh("cd api && git status", empty);
+    expect(run.exitCode).toBe(127);
+    expect(run.stderr.text).toContain("git: not found");
+    const out = execOut("cd api && git status", run);
+    expect(out).toContain(
+      "note: git is not in the world; git works on the checkout itself, so run it with your shell tool",
+    );
+    expect(out.endsWith('exit 127 · service api · running · ran in api/ of your checkout\nnext: call your shell tool with {"command":"git status"}')).toBe(true);
+  });
+
+  test("git with no cd: the shell tool with the same command", () => {
+    const out = execOut("git status", realSh("git status"));
+    expect(out).toContain("git: not found");
+    expect(out.endsWith('next: call your shell tool with {"command":"git status"}')).toBe(true);
+  });
+
+  test("git after another command is not a clean git command: the shell tool alone", () => {
+    const out = execOut("echo hi && git status", realSh("echo hi && git status"));
+    expect(out).toContain("hi\n");
+    expect(out.endsWith("exit 127 · service api · running · ran in api/ of your checkout\nnext: call your shell tool")).toBe(true);
+  });
+
+  test("another command that is not found gets no git note and no shell tool", () => {
+    const out = execOut("pytest -q", realSh("pytest -q"));
+    expect(out).toContain("pytest: not found");
+    expect(out).not.toContain("git is not in the world");
+    expect(out).not.toContain("your shell tool");
   });
 });
 
