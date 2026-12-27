@@ -498,6 +498,9 @@ def remote_script(project: Project, args: list[str], subdir: str) -> str:
     mtime: a running world's file watchers read a rewritten or removed file as a change.
     """
     quote = shlex.quote
+    # the directories the upload never writes into, at any depth: a dependency tree's links (pnpm's node_modules, a
+    # venv's bin/python) are the world's own and are never entered or removed
+    prune = " -o ".join(f"-name {quote(name)}" for name in sorted(FORBIDDEN))
     command = " ".join(quote(arg) for arg in args)
     cwd_vm = project.vm_dir if subdir == "." else f"{project.vm_dir}/{subdir}"
     lines = [
@@ -513,7 +516,9 @@ def remote_script(project: Project, args: list[str], subdir: str) -> str:
         'touch "$MANI"',
         # links a world can plant under the project are removed before any compare or copy: cmp, cp and mkdir as root
         # would follow them. The VM's forks, project state and repository are left alone.
-        'find "$PROJ" \\( -path "$PROJ/.forks" -o -path "$PROJ/.slipfork" -o -path "$PROJ/.git" \\) -prune -o -type l -exec rm -f {} +',
+        'find "$PROJ" \\( -type d \\( '
+        + prune
+        + " \\) -prune \\) -o -type l -exec rm -f {} +",
         # written: only the files that differ from the VM's copy
         # the VM's own state is never written or deleted by an upload: its forks, its project state and its repository
         'while IFS= read -r f; do case "$f" in .forks/*|.slipfork/*|.git/*) continue;; esac; if ! cmp -s "$STAGE/$f" "$PROJ/$f"; then mkdir -p "$(dirname "$PROJ/$f")" && cp -f "$STAGE/$f" "$PROJ/$f"; fi; done < "$NEW"',

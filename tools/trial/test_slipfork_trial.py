@@ -624,11 +624,38 @@ class IncrementalUpload(TrialCase):
         self.assertNotIn("tree.sha", script)
         self.assertNotIn('touch "$PROJ', script)
 
-    def test_the_script_removes_planted_links_before_any_compare_or_copy(self) -> None:
+    def test_the_script_removes_planted_links_but_never_a_dependency_tree_or_fork(
+        self,
+    ) -> None:
+        import os
+        import subprocess
+        import tempfile
+
         script = self.script()
-        line = 'find "$PROJ" \\( -path "$PROJ/.forks" -o -path "$PROJ/.slipfork" -o -path "$PROJ/.git" \\) -prune -o -type l -exec rm -f {} +'
-        self.assertIn(line, script)
-        self.assertLess(script.index(line), script.index("cmp -s"))
+        lines = [line for line in script.split("\n") if line.startswith('find "$PROJ"')]
+        self.assertEqual(len(lines), 1)
+        self.assertLess(script.index(lines[0]), script.index("cmp -s"))
+        tree = Path(tempfile.mkdtemp())
+        for rel in (
+            "src/evil",  # a planted link at a source path: removed
+            "web/node_modules/.pnpm/pkg/bin/tool",  # a dependency tree's link: kept
+            "api/.venv/bin/python",  # a venv's link: kept
+            ".forks/h/keep",  # a fork: kept
+            ".git/hooks/keep",  # the repository: kept
+        ):
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink("/etc/hostname", tree / rel)
+        subprocess.run(
+            ["bash", "-c", f"PROJ={tree}; {lines[0]}"], check=True, capture_output=True
+        )
+        self.assertFalse(os.path.lexists(tree / "src/evil"))
+        for rel in (
+            "web/node_modules/.pnpm/pkg/bin/tool",
+            "api/.venv/bin/python",
+            ".forks/h/keep",
+            ".git/hooks/keep",
+        ):
+            self.assertTrue(os.path.islink(tree / rel), rel)
 
     def test_the_vm_changes_still_come_back_to_the_host(self) -> None:
         self.assertIn('tar -c --exclude="./.forks"', self.script())
