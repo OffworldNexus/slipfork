@@ -44,7 +44,7 @@ Right after the server starts, `No plugins found` can appear while the plugin lo
 
 ## What the plugin adds
 
-A session does not get a fork when it starts. A worktree made in OpenCode, or by the agent with `worktree_create`, becomes a fork.
+A session does not get a fork when it starts. A worktree made in OpenCode, or by the agent with `worktree_create`, becomes a fork. A session that the agent starts with `worktree_create` stays in its folder until it moves.
 
 ```mermaid
 flowchart LR
@@ -58,7 +58,7 @@ flowchart LR
 
 Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. Restarting OpenCode, saving its config or updating the plugin never drops a fork. When OpenCode removes a worktree, the plugin runs `slipfork drop` with OpenCode's own `force` flag and adds none. `slipfork status` lists the forks that remain.
 
-The plugin adds five tools that act on the world of their session's folder: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. None takes a project, fork, world or path input, and with one service no tool takes a `service` input. With several services, `slipfork_exec` and `slipfork_logs` require one. A result names its exit code, and the service, its state, URL and folder when the call knows them. A service that started before your last edit gets the restart call that loads it. The contract is in [`specs/agent-tools.md`](../../specs/agent-tools.md). The plugin adds these tools and the fork hooks above. It configures nothing else in OpenCode.
+The plugin adds five tools that act on the world of their session's folder: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. None takes a project, fork, world or path input. With one service, `slipfork_exec`, `slipfork_logs` and `slipfork_restart` take an optional `service` that defaults to it; with several services, `slipfork_exec` and `slipfork_logs` require one. A result names its exit code, and the service, its state, URL and folder when the call knows them. `slipfork_up` and `slipfork_restart` also list each service's state. A service that started before your last edit gets the restart call that loads it. The contract is in [`specs/agent-tools.md`](../../specs/agent-tools.md). The plugin adds these tools and the fork hooks above. It configures nothing else in OpenCode.
 
 !!! warning "Forks stay until removed"
     Commit work you need to keep. A fork goes only when OpenCode removes its worktree or you run `slipfork drop`, and the plugin passes `-f` only when OpenCode's own removal forces it. A fork whose commits exist only in it is refused and stays on disk. Opening a fork never removes it.

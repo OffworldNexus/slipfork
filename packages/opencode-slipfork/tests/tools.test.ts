@@ -146,10 +146,10 @@ describe("a foreign name is refused, and the CLI never runs", () => {
     );
   const cases: readonly [SlipforkToolName, Record<string, unknown>, string, string][] = [
     ["slipfork_exec", { command: "pytest", world: "other" }, "world", 'slipfork_exec with {"command":"pytest"}'],
-    ["slipfork_logs", { service: "web", world: "other" }, "world", "slipfork_logs with {}"],
+    ["slipfork_logs", { service: "web", world: "other" }, "world", 'slipfork_logs with {"service":"web"}'],
     ["slipfork_status", { world: "other" }, "world", "slipfork_status with {}"],
     ["slipfork_up", { fork: "other" }, "fork", "slipfork_up with {}"],
-    ["slipfork_restart", { service: "web", project: "other" }, "project", "slipfork_restart with {}"],
+    ["slipfork_restart", { service: "web", project: "other" }, "project", 'slipfork_restart with {"service":"web"}'],
   ];
   for (const [name, input, key, call] of cases) {
     test(`${name} with a foreign "${key}"`, async () => {

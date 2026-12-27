@@ -118,7 +118,7 @@ class BaseScrub(TrialCase):
     def test_the_authors_block_is_removed_and_an_address_left_refuses_the_base(
         self,
     ) -> None:
-        import run_job
+        import trial_projects
 
         base = TESTS / "base"
         (base / "api").mkdir(parents=True)
@@ -127,15 +127,17 @@ class BaseScrub(TrialCase):
             "dependencies = []\n",
             encoding="utf-8",
         )
-        run_job.scrub_personal_data(base)
+        trial_projects.scrub(base)
         text = (base / "api" / "pyproject.toml").read_text(encoding="utf-8")
         self.assertNotIn("authors", text)
         self.assertIn("dependencies = []", text)
         (base / "README.md").write_text(
             "contact someone@example.org\n", encoding="utf-8"
         )
-        with self.assertRaises(RuntimeError):
-            run_job.scrub_personal_data(base)
+        self.assertEqual(
+            trial_projects.find_leaks(trial_projects.read_texts(base), []),
+            ["README.md"],
+        )
 
 
 class Resolution(TrialCase):
@@ -455,7 +457,7 @@ class ForkPaths(TrialCase):
     def test_a_parent_script_never_touches_the_vms_forks(self) -> None:
         project = wrapper.resolve_project(str(PROJECT))
         script = wrapper.remote_script(project, ["status", "--json"], ".")
-        self.assertIn('-not -path "$PROJ/.forks/*"', script)
+        self.assertIn(".forks/*|.slipfork/*|.git/*) continue", script)
         self.assertIn('--exclude="./.forks/*"', script)
 
     def test_map_paths_names_vm_paths_as_the_host_folder(self) -> None:
@@ -585,6 +587,78 @@ class LifecycleRefusals(TrialCase):
         self.assertEqual(
             error["message"], "a fork folder named health is already on the host"
         )
+
+
+class CachesSurviveUploads(TrialCase):
+    """The send-back leaves dependency and build caches on the VM (#448)."""
+
+    def test_the_send_back_leaves_the_caches_out(self) -> None:
+        project = wrapper.Project(host=PROJECT, run="cache-test", rest=("node",))
+        script = wrapper.remote_script(project, ["status", "--json"], ".")
+        for name in wrapper.CACHES:
+            with self.subTest(cache=name):
+                self.assertIn(f"--exclude={name}", script)
+
+
+class IncrementalUpload(TrialCase):
+    """An upload writes only the files that differ and deletes only the files the previous upload wrote (#448)."""
+
+    def script(self) -> str:
+        project = wrapper.Project(host=PROJECT, run="inc-test", rest=("node",))
+        return wrapper.remote_script(project, ["status"], ".")
+
+    def test_the_script_compares_before_writing_and_deletes_only_the_manifest(
+        self,
+    ) -> None:
+        script = self.script()
+        self.assertIn("cmp -s", script)
+        self.assertIn('comm -23 - "$NEW"', script)
+        self.assertIn('MANI="$TRIAL/.io/manifest"', script)
+
+    def test_the_script_no_longer_deletes_the_whole_tree_or_touches_mtimes(
+        self,
+    ) -> None:
+        script = self.script()
+        self.assertNotIn("-mindepth 1", script)
+        self.assertNotIn("-delete", script)
+        self.assertNotIn("tree.sha", script)
+        self.assertNotIn('touch "$PROJ', script)
+
+    def test_the_script_removes_planted_links_but_never_a_dependency_tree_or_fork(
+        self,
+    ) -> None:
+        import os
+        import subprocess
+        import tempfile
+
+        script = self.script()
+        lines = [line for line in script.split("\n") if line.startswith('find "$PROJ"')]
+        self.assertEqual(len(lines), 1)
+        self.assertLess(script.index(lines[0]), script.index("cmp -s"))
+        tree = Path(tempfile.mkdtemp())
+        for rel in (
+            "src/evil",  # a planted link at a source path: removed
+            "web/node_modules/.pnpm/pkg/bin/tool",  # a dependency tree's link: kept
+            "api/.venv/bin/python",  # a venv's link: kept
+            ".forks/h/keep",  # a fork: kept
+            ".git/hooks/keep",  # the repository: kept
+        ):
+            (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink("/etc/hostname", tree / rel)
+        subprocess.run(
+            ["bash", "-c", f"PROJ={tree}; {lines[0]}"], check=True, capture_output=True
+        )
+        self.assertFalse(os.path.lexists(tree / "src/evil"))
+        for rel in (
+            "web/node_modules/.pnpm/pkg/bin/tool",
+            "api/.venv/bin/python",
+            ".forks/h/keep",
+            ".git/hooks/keep",
+        ):
+            self.assertTrue(os.path.islink(tree / rel), rel)
+
+    def test_the_vm_changes_still_come_back_to_the_host(self) -> None:
+        self.assertIn('tar -c --exclude="./.forks"', self.script())
 
 
 if __name__ == "__main__":

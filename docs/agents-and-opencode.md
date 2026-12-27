@@ -33,7 +33,7 @@ flowchart LR
 
 | Who makes the worktree | What you get | Where the session is |
 | :--- | :--- | :--- |
-| You, in OpenCode | A fork | You make a new worktree and start a session in it. That session is in the fork, and its tools act on the fork. Making a worktree never moves a session that is already open |
+| You, in OpenCode | A fork | In the new worktree. Its tools act on the fork |
 | The agent, with `worktree_create` | A fork | Where it was. Its tools act on the old folder's world until it moves (`session.move`) |
 | You, with `slipfork fork <name>` | A fork, listed by `slipfork status` and OpenCode's worktree list | No session. Start one in the fork's folder |
 | Plain `git worktree add` | A checkout only. No fork, no world | Project folder: tool calls run on the main world and name the worktree as having no world. Inside it: every `slipfork_*` tool refuses and names `worktree_create` |
@@ -149,15 +149,15 @@ When `slipfork` is not on `PATH`, set the plugin's `binary` option to its absolu
 
 ## Agent tools
 
-The plugin adds five tools. Each one acts on the world of the folder its session is in, and none takes a project, fork, world or path input.
+The plugin adds five tools. Each one acts on the world of the folder its session is in, and none takes a project, fork, world or path input. With one service, `slipfork_exec`, `slipfork_logs` and `slipfork_restart` take an optional `service` that defaults to it. With several services, `slipfork_exec` and `slipfork_logs` require one.
 
 | Tool | Does |
 | :--- | :--- |
 | `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout; relative paths apply only inside that command, and the file tools see the whole checkout |
 | `slipfork_logs` | Shows the last 100 lines of one service's log |
 | `slipfork_status` | Shows the world, and each service's state, URL and folder |
-| `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change |
-| `slipfork_restart` | Restarts one service, so it loads edited code, or all of them |
+| `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change. It also lists each service's state |
+| `slipfork_restart` | Restarts one service, so it loads edited code, or all of them. It also lists each service's state |
 
 Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. A service that started before your last edit is named with the restart call that loads it. The full contract is in the repository's `specs/agent-tools.md`.
 
