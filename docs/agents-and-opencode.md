@@ -52,7 +52,7 @@ your `PATH`, so it adds no second CLI and no embedded world logic.
 sequenceDiagram
   autonumber
   participant O as OpenCode session
-  participant P as @slipfork/opencode
+  participant P as @offworldnexus/opencode-slipfork
   participant C as slipfork CLI
   participant D as per-user daemon
   O->>P: worktree.transform create
