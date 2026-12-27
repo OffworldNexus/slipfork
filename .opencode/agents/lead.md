@@ -208,7 +208,7 @@ When every sub-issue is closed:
 ## Permission denials
 
 A `Permission denied: shell` error is about **one command**, never "the shell". Rerun the parts as
-separate calls to find the denied one and check it against `AGENTS.md` (shell discipline). If a
+separate calls to find the denied one and check it against skill `git-workflow`, item 9. If a
 legitimate command (pushing your own branch, committing, opening your PR) is still denied, do not
 look for another route: finish everything else and report `BLOCKER: denied: <exact command>`; the
 conductor runs that step and files the harness bug.

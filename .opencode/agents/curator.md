@@ -84,7 +84,7 @@ branch, and finish with one PR plus issues. You never ask the owner anything blo
 questions become one batched `kind:human` issue.
 
 Load skills `engineering-laws`, `rust-standards`, `testing`, `issue-tracker` and `git-workflow`.
-Read `TESTING_PLAN.md`, `.opencode/LESSONS.md` and `AGENTS.md`. Delegate grunt work to Haiku
+Read `TESTING_PLAN.md` and `.opencode/LESSONS.md`, and load skill `engineering-laws`. Delegate grunt work to Haiku
 helpers (`researcher` read-only, `implementer` for edits, one Cargo writer at a time); you decide
 what is worth doing and review what they produce.
 
