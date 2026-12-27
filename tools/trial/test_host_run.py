@@ -36,8 +36,8 @@ class TimeLimit(unittest.TestCase):
         )
         self.assertEqual((rc, timed_out), (3, False))
 
-    def test_the_limit_is_420_seconds_and_a_timeout_is_124(self) -> None:
-        self.assertEqual(host_run.AGENT_TIMEOUT_SECONDS, 420)
+    def test_the_limit_is_900_seconds_and_a_timeout_is_124(self) -> None:
+        self.assertEqual(host_run.AGENT_TIMEOUT_SECONDS, 900)
         self.assertEqual(host_run.EXIT_TIMED_OUT, 124)
 
 

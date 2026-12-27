@@ -255,7 +255,7 @@ def execute(spec: Spec, opts: Options) -> str:
         hold(spec.label, ["verify", "--run", spec.label], opts.hold_seconds)
         return "yielded"
     # the agent phase waits for the shared run lock (up to an hour) before its run's own limit starts
-    phase(["agent", "--run", spec.label], timeout=3600 + 420 + 300)
+    phase(["agent", "--run", spec.label], timeout=3600 + 900 + 300)
     hold(spec.label, ["verify", "--run", spec.label], opts.hold_seconds)
     return outcome_of(read_json(run / "verdict.json"))
 

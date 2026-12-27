@@ -11,7 +11,7 @@
 The run is `opencode --server $SLIPFORK_TRIAL_SERVER run --archived --format json -m <model> <prompt>`,
 started from the project folder. One run at a time: a flock on TRIAL_ROOT/host-run.lock (refuses when held), and a
 blocking flock on TRIAL_ROOT/run.lock taken around the opencode subprocess only, so leads queue for it. The wait for
-run.lock is not run time: the 420 s limit starts after it. A run over the limit has its whole process group killed,
+run.lock is not run time: the 900 s limit starts after it. A run over the limit has its whole process group killed,
 and exits 124 (EXIT_TIMED_OUT), which run_job turns into an invalid verdict. Before the run the trial profile is
 rendered into <project>/.opencode/opencode.jsonc. Output goes to TRIAL_ROOT/runs/<label>/: events.jsonl (raw),
 stderr.txt and summary.json. No --auto, ever.
@@ -49,7 +49,7 @@ SERVER = os.environ.get("SLIPFORK_TRIAL_SERVER", "")
 RUN_LOCK = TRIAL_ROOT / "host-run.lock"
 # One agent run at a time across leads: blocking, held around the opencode subprocess only.
 SHARED_RUN_LOCK = TRIAL_ROOT / "run.lock"
-AGENT_TIMEOUT_SECONDS = 420
+AGENT_TIMEOUT_SECONDS = 900
 EXIT_TIMED_OUT = 124
 
 
