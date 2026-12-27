@@ -103,6 +103,7 @@ SCRATCH_PATTERNS: tuple[ScratchPattern, ...] = (
     _run("fork-live", "crates/slipfork/tests/critical_fork/lab.rs"),
     _run("plain-fork", "crates/slipfork/tests/critical_fork/fork_lab.rs"),
     _run("root-context", "crates/slipfork/tests/critical_fork/fork_lab.rs"),
+    _run("owners-fork", "crates/slipfork/tests/critical_fork/owners.rs"),
     _run("registry-live", "crates/slipfork/tests/critical_registry_live.rs"),
     _run("handover", "crates/slipfork/tests/upgrade_handover_live.rs"),
     _run(

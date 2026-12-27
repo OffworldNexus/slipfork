@@ -13,10 +13,17 @@ use std::process::{Command, Output};
 
 mod exclude;
 mod keep;
+mod owners;
 mod private_git;
+mod state;
 
 pub use exclude::GitExclude;
 pub use keep::{ForkOnly, OnlyHolder};
+pub use owners::{
+    CheckoutListing, CodeOwners, Governing, LiteralPath, OwnerPattern, is_identity,
+    normalize_identity,
+};
+pub use state::{ChangedPath, WorkState};
 
 /// Whether a checkout carries uncommitted or untracked work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +176,28 @@ pub trait VcsWorkspace: Send + Sync {
         name: &str,
     ) -> Result<ForkOnly, VcsError>;
 
+    /// The top of `project`'s git work tree, or `project` itself outside a repository. Cheap: it
+    /// reads no status, so it is safe on a parent checkout of any size.
+    fn work_root(&self, project: &Path) -> Result<PathBuf, VcsError>;
+
+    /// The work-tree state of `project`: its root, its HEAD commit, and every changed path with its
+    /// blob id. A checkout with no `.git` of its own reports no HEAD and no changes.
+    fn work_state(&self, project: &Path) -> Result<WorkState, VcsError>;
+
+    /// The files a fork checkout holds for its lock plan (`specs/03` §7.7): the files git tracks or
+    /// would add, the ignored files each `literals` pattern names, the submodule `.git` files, and
+    /// which of `probes` exist. A checkout with no `.git` of its own lists no files.
+    fn checkout_listing(
+        &self,
+        root: &Path,
+        literals: &[LiteralPath],
+        probes: &[String],
+    ) -> Result<CheckoutListing, VcsError>;
+
+    /// The merge base of `fork`'s HEAD and `root`'s HEAD, or `None` when either has no commit or
+    /// they share no history.
+    fn merge_base(&self, fork: &Path, root: &Path) -> Result<Option<String>, VcsError>;
+
     /// The root of the repository `project` is a subfolder of: `project` is inside a work tree but
     /// has no `.git` of its own. `None` for a repository root (a `.git` directory or file, such as a
     /// linked worktree, a submodule or a fork's private `.git`) and for a project outside every
@@ -295,6 +324,27 @@ impl VcsWorkspace for GitWorkspace {
         name: &str,
     ) -> Result<ForkOnly, VcsError> {
         GitWorkspace::fork_only_commits(self, fork, parent, name)
+    }
+
+    fn work_root(&self, project: &Path) -> Result<PathBuf, VcsError> {
+        GitWorkspace::work_root(self, project)
+    }
+
+    fn checkout_listing(
+        &self,
+        root: &Path,
+        literals: &[LiteralPath],
+        probes: &[String],
+    ) -> Result<CheckoutListing, VcsError> {
+        self.checkout_listing(root, literals, probes)
+    }
+
+    fn merge_base(&self, fork: &Path, root: &Path) -> Result<Option<String>, VcsError> {
+        self.merge_base(fork, root)
+    }
+
+    fn work_state(&self, project: &Path) -> Result<WorkState, VcsError> {
+        GitWorkspace::work_state(self, project)
     }
 
     fn repository_root_above(&self, project: &Path) -> Result<Option<PathBuf>, VcsError> {

@@ -26,6 +26,8 @@ use crate::{Fault, REMEDY_POD, REMEDY_RUNTIME};
 pub(crate) use launch::{launch_on_shared, list_on_shared, run_once_on_shared};
 
 pub(crate) struct InitWorld {
+    /// The checkout as the locked view every pod binds; `None` for a world with no checkout.
+    pub(crate) view: Option<crate::view::CheckoutView>,
     shared: Arc<WorldShared>,
     /// The one runtime the native S3 endpoint is served on; never constructed in library code.
     runtime: Handle,
@@ -53,10 +55,47 @@ impl InitWorld {
             .and_then(|()| fs::set_permissions(&crun_root, fs::Permissions::from_mode(0o700)))
             .map_err(|source| Fault::cause("crun state root setup", REMEDY_RUNTIME, source))?;
         Ok(Self {
+            view: None,
             shared: Arc::new(WorldShared::new(crun, crun_root, pods_root)),
             runtime,
             s3: None,
         })
+    }
+
+    /// Applies a fork's lock plan to the checkout view this init holds.
+    pub(crate) fn apply_locks(&mut self, plan: slipfork_world::LockPlan) -> Result<(), Fault> {
+        match self.view.as_mut() {
+            Some(view) => view.replan(plan),
+            None => {
+                return Err(Fault::new(
+                    "the world holds no checkout to lock",
+                    REMEDY_RUNTIME,
+                ));
+            }
+        }
+        self.settle_locks()
+    }
+
+    /// Binds what the view misses, on a mount table change or on the tick of the main loop.
+    pub(crate) fn relock(&mut self, mounts_changed: bool) -> Result<(), Fault> {
+        if let Some(view) = self.view.as_mut()
+            && (mounts_changed || view.unbound().is_some())
+        {
+            view.bind()?;
+            self.shared.set_unbound(view.unbound());
+        }
+        Ok(())
+    }
+
+    /// Binds every lock of the plan now, or fails. A launch on the main loop's own thread calls this
+    /// first, because nothing else binds while that thread waits.
+    pub(crate) fn settle_locks(&mut self) -> Result<(), Fault> {
+        let Some(view) = self.view.as_mut() else {
+            return Ok(());
+        };
+        let settled = view.settle();
+        self.shared.set_unbound(view.unbound());
+        settled
     }
 
     pub(crate) fn shared(&self) -> Arc<WorldShared> {
@@ -119,6 +158,7 @@ impl InitWorld {
     }
 
     pub(crate) fn launch(&mut self, pod: &PodSpec) -> Result<i32, Fault> {
+        self.settle_locks()?;
         launch_on_shared(&self.shared, pod)
     }
 
@@ -143,11 +183,12 @@ impl InitWorld {
 
     /// Runs one bundle to completion while forwarding every stdout/stderr line.
     pub(crate) fn run_once_streaming(
-        &self,
+        &mut self,
         pod: &PodSpec,
         timeout_ms: u64,
         on_line: &mut dyn FnMut(slipfork_world::Stream, &str) -> Result<(), Fault>,
     ) -> Result<i32, Fault> {
+        self.settle_locks()?;
         run_once_on_shared(&self.shared, pod, timeout_ms, on_line)
     }
 }

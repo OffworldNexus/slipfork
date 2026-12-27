@@ -47,6 +47,7 @@ impl Session {
             &args.project,
             &args.world,
             &args.heads,
+            args.locks.as_deref(),
             &host,
             args.no_cache,
         ) {
@@ -68,14 +69,35 @@ impl Session {
     }
 }
 
+/// The lock plan the daemon wrote for this fork; a boot with no file locks nothing.
+fn read_lock_plan(path: Option<&Path>) -> Result<slipfork_world::LockPlan, String> {
+    let Some(path) = path else {
+        return Ok(slipfork_world::LockPlan::default());
+    };
+    let bytes = std::fs::read(path).map_err(|error| {
+        format!(
+            "cannot read the lock plan `{}`: {error}\nnext: run `slipfork up` again",
+            path.display()
+        )
+    })?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        format!(
+            "the lock plan `{}` is unreadable: {error}\nnext: run `slipfork up` again",
+            path.display()
+        )
+    })
+}
+
 fn supervisor_main(
     project: &Path,
     world: &str,
     heads_path: &Path,
+    locks: Option<&Path>,
     env: &HostEnv,
     no_cache: bool,
 ) -> Result<(), String> {
     let world = WorldName::parse(world).map_err(|error| error.to_string())?;
+    let lock_plan = read_lock_plan(locks)?;
     let checked = crate::daemon::lease::load_checked(project)?;
     let doc: slipfork_forkfile::ast::Forkfile = *checked.document;
     if !is_btrfs_path(project).unwrap_or(false) {
@@ -127,6 +149,8 @@ fn supervisor_main(
             no_cache,
             env,
             emitter: Arc::clone(&emitter),
+            locks: lock_plan,
+            locks_file: locks,
         })
         .map_err(|failure| {
             record_boot_errno(env, project, &world, failure.os_errno);

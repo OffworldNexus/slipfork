@@ -52,6 +52,8 @@ fn host() -> PodHost {
         // Deliberately distinct from the real egid so a uid↔gid transposition fails; the bundle
         // writer never chowns, so a non-egid value stays EPERM-free.
         gid: unsafe { libc::getegid() } ^ 1,
+        checkout: None,
+        locks: Default::default(),
     }
 }
 
@@ -114,6 +116,10 @@ fn a_pod_bundle_keeps_the_world_network_and_never_leaks_secrets() {
     );
     assert!(namespaces.iter().any(|ns| ns["type"] == "ipc"));
     assert!(namespaces.iter().any(|ns| ns["type"] == "uts"));
+    assert_eq!(
+        json["linux"]["rootfsPropagation"], "rslave",
+        "a lock bound again in the checkout view must reach a running pod"
+    );
     assert_eq!(json["linux"]["uidMappings"][0]["containerID"], host.uid);
     assert_eq!(json["linux"]["gidMappings"][0]["containerID"], host.gid);
     assert_eq!(json["linux"]["uidMappings"][0]["hostID"], host.uid);

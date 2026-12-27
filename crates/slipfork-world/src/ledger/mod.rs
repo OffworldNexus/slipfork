@@ -10,8 +10,11 @@ mod db;
 pub mod entity;
 mod error;
 pub mod migrations;
+mod owners;
 mod patch;
 mod resolve;
+#[cfg(test)]
+mod tests;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -30,6 +33,7 @@ pub use converge::{
 };
 pub use db::{Access, STATE_FILE, StateDb, StatePaths};
 pub use error::{LedgerError, LedgerResult};
+pub use owners::{BaselineFile, ForkOwners, OwnersBaseline, OwnersRecord};
 pub use patch::WorldPatch;
 pub use resolve::{Resolved, resolve_target};
 
@@ -227,12 +231,27 @@ impl ForkLedger {
     /// Validates the family, `<fork>--<root>`, and `control.sock`, then inserts both rows in one
     /// transaction. The checkout is always flat `<root>/.forks/<name>`, never nested.
     ///
+    /// A fork created this way has no owner record; see [`ForkLedger::begin_fork_with_owners`].
+    ///
     /// # Errors
     ///
     /// [`LedgerError::ForeignParent`] for a parent outside the root's family,
     /// [`LedgerError::NameTooLong`] / [`LedgerError::NameCollision`] before any I/O, and
     /// [`LedgerError::NameTaken`] when the name is already held.
     pub fn begin_fork(&self, request: ForkRequest) -> LedgerResult<ForkRow> {
+        self.begin_fork_with_owners(request, OwnersRecord::default())
+    }
+
+    /// [`ForkLedger::begin_fork`] with the fork's owner record, frozen in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// The same refusals as [`ForkLedger::begin_fork`].
+    pub fn begin_fork_with_owners(
+        &self,
+        request: ForkRequest,
+        owners: OwnersRecord,
+    ) -> LedgerResult<ForkRow> {
         let (root, _parent) = self.db.family_rows(request.root_id, request.parent_id)?;
         let root_name = WorldName::parse(&root.world_name)?;
         if request.name.as_str() == root_name.as_str() {
@@ -278,6 +297,7 @@ impl ForkLedger {
                     name: request.name.as_str().to_owned(),
                     branch: request.branch,
                     created_at_ms: request.now_ms,
+                    owners,
                 },
             )
             .map_err(|error| taken(error, world_name.as_str()))?;
@@ -371,6 +391,27 @@ impl ForkLedger {
                 })
                 .collect(),
         })
+    }
+
+    /// Every fork's frozen owner record, ordered by world id; a fork created without one reads
+    /// back an empty identity list and no rules.
+    ///
+    /// # Errors
+    ///
+    /// A stored record that cannot be decoded fails closed with [`LedgerError::Invalid`].
+    pub fn fork_owners(&self) -> LedgerResult<Vec<ForkOwners>> {
+        let (_, forks) = self.db.list_rows()?;
+        forks.into_iter().map(owners::owners_row).collect()
+    }
+
+    /// Freezes `record` on a fork that has no owner record yet: a fork an older build made, or one
+    /// adopted from disk. Returns `false` and changes nothing when the fork already has a record.
+    ///
+    /// # Errors
+    ///
+    /// [`LedgerError::ReadOnly`] on a reader, or a database error.
+    pub fn adopt_owners(&self, world_id: i64, record: &OwnersRecord) -> LedgerResult<bool> {
+        self.db.adopt_fork_owners(world_id, record)
     }
 
     /// Resolves a target; an absent `state.db` yields `Ok(None)`.

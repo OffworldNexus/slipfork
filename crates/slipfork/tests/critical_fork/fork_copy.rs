@@ -72,6 +72,10 @@ pub(super) fn body() {
         "the copy must preserve executable modes"
     );
 
+    // With no `CODEOWNERS`, a fork locks its repository and nothing else.
+    owners::allowed(&lab, &fork_project, "echo ok > /project/marker.txt");
+    owners::assert_locked(&lab, &fork_project, "touch /project/.git/x");
+
     let project_after = fs::metadata(&lab.project).expect("restat the plain checkout");
     assert_eq!(
         (project_after.ino(), project_after.dev()),

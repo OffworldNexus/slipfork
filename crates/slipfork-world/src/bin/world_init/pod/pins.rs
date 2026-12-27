@@ -18,7 +18,6 @@ use crate::Fault;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pin {
     index: usize,
-    project: PathBuf,
     rel: PathBuf,
 }
 
@@ -28,12 +27,11 @@ pub(crate) fn pins_of(binds: &[Bind]) -> Vec<Pin> {
         .iter()
         .enumerate()
         .filter_map(|(index, bind)| match &bind.source {
-            BindSource::Context { project, rel } => Some(Pin {
+            BindSource::Context { rel, .. } => Some(Pin {
                 index,
-                project: project.clone(),
                 rel: rel.clone(),
             }),
-            BindSource::Host(_) | BindSource::Bundle(_) => None,
+            BindSource::Host(_) | BindSource::Checkout | BindSource::Bundle(_) => None,
         })
         .collect()
 }
@@ -43,17 +41,18 @@ pub(crate) struct Held {
     mounts: Vec<PathBuf>,
 }
 
-/// Opens every context folder of `pins` and binds it at `<bundle>/pins/<index>`, private to this
-/// namespace so that taking the pin down never reaches the pod's copy.
-pub(crate) fn hold(bundle: &Path, pins: &[Pin]) -> Result<Held, Fault> {
+/// Opens every context folder of `pins` beneath the checkout view and binds it at
+/// `<bundle>/pins/<index>` with the locks beneath it, as a slave of the view: a lock bound again later
+/// reaches the pod's copy, and taking the pin down reaches neither the view nor the pod.
+pub(crate) fn hold(bundle: &Path, pins: &[Pin], checkout: &Path) -> Result<Held, Fault> {
     let mut held = Held { mounts: Vec::new() };
     for pin in pins {
         let target = bundle.join("pins").join(pin.index.to_string());
         let action = format!("pod context `{}` pin", pin.rel.display());
         fs::create_dir_all(&target)
             .map_err(|source| Fault::cause(action.clone(), CONTEXT_REMEDY, source))?;
-        let folder = HeldFolder::open(&pin.project)
-            .and_then(|project| project.folder(&pin.rel))
+        let folder = HeldFolder::open(checkout)
+            .and_then(|view| view.folder(&pin.rel))
             .map_err(|source| pin_fault(&pin.rel, source))?;
         // Recorded before the bind, so a bind that fails halfway is still taken down.
         held.mounts.push(target.clone());
@@ -89,7 +88,7 @@ fn pin_fault(rel: &Path, source: io::Error) -> Fault {
     Fault::cause(action, CONTEXT_REMEDY, source)
 }
 
-/// Binds the held folder at `target` and marks that mount private.
+/// Binds the held folder and every mount beneath it at `target`, as slaves of the view.
 #[allow(unsafe_code)]
 fn bind_folder(folder: &HeldFolder, target: &Path) -> io::Result<()> {
     let source = c_string(format!("/proc/self/fd/{}", folder.as_raw_fd()).as_bytes())?;
@@ -101,7 +100,7 @@ fn bind_folder(folder: &HeldFolder, target: &Path) -> io::Result<()> {
             source.as_ptr(),
             target_c.as_ptr(),
             std::ptr::null(),
-            libc::MS_BIND,
+            libc::MS_BIND | libc::MS_REC,
             std::ptr::null(),
         )
     };
@@ -109,16 +108,16 @@ fn bind_folder(folder: &HeldFolder, target: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: `target_c` is NUL-terminated and names the mount made above.
-    let private = unsafe {
+    let slave = unsafe {
         libc::mount(
             std::ptr::null(),
             target_c.as_ptr(),
             std::ptr::null(),
-            libc::MS_PRIVATE,
+            libc::MS_SLAVE | libc::MS_REC,
             std::ptr::null(),
         )
     };
-    if private != 0 {
+    if slave != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())

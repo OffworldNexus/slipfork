@@ -139,7 +139,7 @@ pub(crate) fn run_once_on_shared(
             REMEDY_CRUN,
         ));
     }
-    let _held = hold(&bundle, &pins_of(&pod.binds))?;
+    let _held = hold(&bundle, &pins_of(&pod.binds), &shared.locked_checkout()?)?;
     let action = format!("pod `{}` run-once with crun", pod.id);
     let mut child = shared
         .crun_command()
@@ -278,7 +278,7 @@ pub(super) fn crun_run(
     pins: &[Pin],
 ) -> Result<i32, Fault> {
     // The pins hold until `crun` returns: the pod's own mounts already exist by then.
-    let _held = hold(bundle, pins)?;
+    let _held = hold(bundle, pins, &shared.locked_checkout()?)?;
     let action = format!("pod `{id}` launch with crun");
     let pid_file = bundle.join("init.pid");
     let _ = fs::remove_file(&pid_file);

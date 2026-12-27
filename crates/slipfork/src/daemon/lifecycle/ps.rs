@@ -118,6 +118,19 @@ impl Core {
             world.lineage = lineage(&rows, row.id);
             built.insert(row.id, world);
         }
+        // Only a fork has an owner record; its identities come from the ledger, never the disk.
+        let identities: BTreeMap<i64, Vec<String>> = self
+            .ledger
+            .fork_owners()
+            .map_err(ledger_failure)?
+            .into_iter()
+            .map(|owners| (owners.world_id, owners.identities))
+            .collect();
+        for (id, world) in &mut built {
+            if fork_names.contains_key(id) {
+                world.identities = Some(identities.get(id).cloned().unwrap_or_default());
+            }
+        }
         collapse_duplicate_worlds(&rows, &mut built);
         Ok(assemble_reply(&rows, built))
     }
@@ -363,6 +376,7 @@ impl WorldView {
             problem: self.problem.clone(),
             forks: Vec::new(),
             lineage: Vec::new(),
+            identities: None,
         }
     }
 }

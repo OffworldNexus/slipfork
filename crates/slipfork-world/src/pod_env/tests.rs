@@ -13,6 +13,8 @@ fn host(uid: u32, gid: u32) -> PodHost {
         resolv_conf: None,
         uid,
         gid,
+        checkout: None,
+        locks: Default::default(),
     }
 }
 
