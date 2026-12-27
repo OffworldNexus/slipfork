@@ -18,8 +18,13 @@ const SURFACE = {
   fork: "fork",
   drop: "drop",
   status: "status",
+  up: "up",
+  restart: "restart",
+  logs: "logs",
+  exec: "exec",
   json: "--json",
   force: "--force",
+  service: "--service",
 } as const;
 
 /** One typed CLI failure; `message` already carries the CLI's own `next:` remedy. */
@@ -45,6 +50,26 @@ export function buildDropArgs(fork: string, force: boolean): string[] {
 /** `slipfork status --json`: the fleet document every fork row lives in. */
 export function buildStatusArgs(): string[] {
   return [SURFACE.status, SURFACE.json];
+}
+
+/** `slipfork up`: boots the world of the cwd's fork checkout; the cwd picks the world. */
+export function buildUpArgs(): string[] {
+  return [SURFACE.up];
+}
+
+/** `slipfork exec [service] -- <argv>`: the cwd picks the world; the argv runs after `--`. */
+export function buildExecArgs(service: string | undefined, argv: readonly string[]): string[] {
+  return [SURFACE.exec, ...(service === undefined ? [] : [service]), "--", ...argv];
+}
+
+/** `slipfork logs <service>`: one service's merged output, read once (no `-f`). */
+export function buildLogsArgs(service: string): string[] {
+  return [SURFACE.logs, service];
+}
+
+/** `slipfork restart [--service <name>]`: one service, or every service when none is named. */
+export function buildRestartArgs(service: string | undefined): string[] {
+  return [SURFACE.restart, ...(service === undefined ? [] : [SURFACE.service, service])];
 }
 
 /**

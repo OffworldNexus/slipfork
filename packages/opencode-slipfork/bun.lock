@@ -6,6 +6,7 @@
       "name": "@slipfork/opencode",
       "dependencies": {
         "@opencode/plugin": "2.2.6",
+        "@opencode/schema": "2.2.6",
         "effect": "4.1.0",
       },
       "devDependencies": {
