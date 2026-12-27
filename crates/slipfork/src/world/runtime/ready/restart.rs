@@ -2,6 +2,8 @@
 //! uses, but a pod that stops meanwhile fails at once. The service readiness constructor is shared.
 
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Instant;
 
 use slipfork_world::BootFailure;
 
@@ -26,6 +28,39 @@ impl RecycledReady {
     /// Waits until the recycled pod answers under the same rule `up` applies to its boot.
     pub(crate) fn await_ready(self) -> Result<(), BootFailure> {
         self.ready.settle(&self.pods_dir, Watch::Restart, None)
+    }
+
+    /// Waits for every recycled pod at once and returns each pod's outcome in listing order. Each
+    /// outcome carries the instant its own wait ended, so a caller times every pod on its own.
+    pub(crate) fn await_all(
+        waits: Vec<(String, Self)>,
+    ) -> Vec<(String, Instant, Result<(), BootFailure>)> {
+        thread::scope(|scope| {
+            let handles: Vec<_> = waits
+                .into_iter()
+                .map(|(id, wait)| {
+                    let handle = scope.spawn(move || {
+                        let outcome = wait.await_ready();
+                        (Instant::now(), outcome)
+                    });
+                    (id, handle)
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|(id, handle)| {
+                    let (ended, outcome) = handle.join().unwrap_or_else(|_| {
+                        (
+                            Instant::now(),
+                            Err(BootFailure::new(
+                                "a service readiness wait panicked".to_owned(),
+                            )),
+                        )
+                    });
+                    (id, ended, outcome)
+                })
+                .collect()
+        })
     }
 }
 
