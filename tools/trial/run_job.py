@@ -33,11 +33,16 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+import slipfork_trial
+
 TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
 # Versioned: bases built before the author scrub stay where they are and are never read again.
 BASES = TRIAL_ROOT / "bases-v2"
 REPO = Path(__file__).resolve().parents[2]
 PRISTINE = REPO / "tools" / "trial" / "notes"
+# --recipe: the reader's AGENTS.md is committed into the project, and the recipe's config is rendered.
+RECIPE_AGENTS = REPO / "tools" / "trial" / "recipe.AGENTS.md"
+RECIPE_CONFIG = REPO / "tools" / "trial" / "recipe.opencode.jsonc"
 WRAPPER = REPO / "tools" / "trial" / "slipfork_trial.py"
 HOST_RUN = REPO / "tools" / "trial" / "host_run.py"
 DO_VM = REPO / "tools" / "do_vm.py"
@@ -187,7 +192,7 @@ def prepare_base(kind: str) -> Path:
     return base
 
 
-def make_run(label: str, kind: str) -> tuple[Path, Path, Path]:
+def make_run(label: str, kind: str, recipe: bool = False) -> tuple[Path, Path, Path]:
     """A new run folder: the project copy, a bare origin inside the folder, and the base pushed to it."""
     run_dir = TRIAL_ROOT / label
     if run_dir.exists():
@@ -197,6 +202,14 @@ def make_run(label: str, kind: str) -> tuple[Path, Path, Path]:
     # The world is named after its checkout folder, so the folder carries the run's label.
     project = run_dir / f"notes-{label}"
     shutil.copytree(base, project)
+    # Every run's history starts at its own root commit. OpenCode keys a project by its repository's root
+    # commit, so runs that shared one base commit would share one project's worktrees (#362 probe).
+    git("commit", "-q", "--amend", "-m", f"trial base: {kind} for {label}", cwd=project)
+    if recipe:
+        # The harness commits the reader's instructions as the project's AGENTS.md, before origin sees it.
+        shutil.copyfile(RECIPE_AGENTS, project / "AGENTS.md")
+        git("add", "AGENTS.md", cwd=project)
+        git("commit", "-q", "-m", "trial: recipe instructions", cwd=project)
     origin = run_dir / "origin.git"
     git("init", "-q", "--bare", "-b", "main", str(origin), cwd=run_dir)
     git("remote", "add", "origin", str(origin), cwd=project)
@@ -249,8 +262,12 @@ def world_live(row: dict[str, object] | None, need_services: bool) -> tuple[bool
 
 
 def vm_probe(script: str) -> str:
-    """A root command on the VM inside the batch's hold; the gate is not taken again."""
-    env = dict(os.environ, SLIPFORK_VM_GATE_HELD="1")
+    """A root command on the VM: inside the batch's hold when one is live, else it takes the gate for itself."""
+    env = dict(os.environ)
+    if slipfork_trial.batch_live():
+        env["SLIPFORK_VM_GATE_HELD"] = "1"
+    else:
+        env.pop("SLIPFORK_VM_GATE_HELD", None)
     done = subprocess.run(
         [str(DO_VM), "ssh", "--", "bash", "-c", script],
         cwd=REPO,
@@ -473,6 +490,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--job", type=int, choices=range(1, len(JOBS) + 1))
     parser.add_argument("--model")
     parser.add_argument("--label")
+    parser.add_argument(
+        "--recipe",
+        action="store_true",
+        help="commit the recipe's AGENTS.md and render the recipe's opencode config",
+    )
+    parser.add_argument(
+        "--worktree",
+        default="",
+        help="run the agent in a fork with this name (opencode run --worktree=<name>); the fork is dropped after the run",
+    )
     args = parser.parse_args(argv)
     if args.prepare_bases:
         for kind in ("plain", "crash"):
@@ -497,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     job = JOBS[args.job - 1]
     started = time.monotonic()
-    run_dir, project, origin = make_run(args.label, job.base)
+    run_dir, project, origin = make_run(args.label, job.base, args.recipe)
     prompt_file = run_dir / "prompt.txt"
     prompt_file.write_text(job.prompt + "\n", encoding="utf-8")
     vm_dir = f"/var/lib/slipfork/trial-361-{args.label}/{project.name}"
@@ -527,19 +554,27 @@ def main(argv: list[str] | None = None) -> int:
     agent_wall = 0.0
     if ok_before:
         began = time.monotonic()
+        command = [
+            str(HOST_RUN),
+            "--project",
+            str(project),
+            "--model",
+            args.model,
+            "--label",
+            args.label,
+            "--prompt-file",
+            str(prompt_file),
+        ]
+        if args.worktree:
+            command += ["--worktree", args.worktree]
+        env = dict(os.environ)
+        env.pop("SLIPFORK_TRIAL_CONFIG", None)
+        if args.recipe:
+            env["SLIPFORK_TRIAL_CONFIG"] = str(RECIPE_CONFIG)
         host = subprocess.run(
-            [
-                str(HOST_RUN),
-                "--project",
-                str(project),
-                "--model",
-                args.model,
-                "--label",
-                args.label,
-                "--prompt-file",
-                str(prompt_file),
-            ],
+            command,
             cwd=REPO,
+            env=env,
             capture_output=True,
             text=True,
             timeout=1500,
@@ -565,6 +600,15 @@ def main(argv: list[str] | None = None) -> int:
         status, payload = probe(project, job.probe)
     verdict["probe"] = {"path": job.probe, "status": status, "body": payload[:300]}
     checks = verify(job, project, origin, status, payload, after)
+    if args.worktree:
+        fork_folder = project / ".forks" / args.worktree
+        checks.append(
+            check(
+                f"the run worked in the fork folder .forks/{args.worktree}",
+                fork_folder.is_dir(),
+                str(fork_folder),
+            )
+        )
     verdict["checks"] = checks
     verdict.update(tool_metrics(TRIAL_ROOT / "runs" / args.label / "events.jsonl"))
     verdict["agent_exit"] = agent_exit
@@ -575,6 +619,11 @@ def main(argv: list[str] | None = None) -> int:
         "/usr/local/bin/slipfork down; echo down-rc=$?"
     )
     verdict["stop"] = vm_probe(stop)[-160:]
+    if args.worktree:
+        # The fork's world stops with its drop; the host copy goes with it. Forced: the run is over.
+        dropped = wrap(project, "drop", args.worktree, "-f")
+        verdict["fork_drop_rc"] = dropped.returncode
+        verdict["fork_drop_out"] = (dropped.stdout + dropped.stderr)[-200:]
     verdict["run_seconds"] = round(time.monotonic() - started, 1)
     verdict["valid"] = not reasons
     verdict["job_ok"] = bool(verdict["valid"]) and all(bool(c["ok"]) for c in checks)

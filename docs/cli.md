@@ -106,7 +106,7 @@ $ slipfork restart
 ✓ Restarted acme-shop (5 pods)
 ```
 
-`restart` returns once each restarted service answers under the same rule `up` applies to its boot. A service with a port must accept on it, postgres must accept on its socket and answer for its databases, and a portless service passes once its 650 ms crash window ends without it exiting.
+`restart` returns once each restarted service answers under the same rule `up` applies to its boot. A service with a port is ready once a server keeps a connection to it open, so a dev server that briefly binds its port at startup, as Vite does, is waited for until it really listens. Postgres must accept on its socket and answer for its databases, and a portless service passes once its 650 ms crash window ends without it exiting.
 
 A service that exits while it starts, or never answers within 30 s (postgres's socket within 10 s), fails `restart` with one line and `next: slipfork logs <id>`.
 

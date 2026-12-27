@@ -133,6 +133,11 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--label", required=True)
     parser.add_argument("--prompt-file", required=True)
+    parser.add_argument(
+        "--worktree",
+        default="",
+        help="run the agent in a fork with this name: opencode run --worktree=<name>",
+    )
     args = parser.parse_args(argv)
     project = Path(args.project).resolve()
     root = TRIAL_ROOT.resolve()
@@ -175,6 +180,7 @@ def main(argv: list[str]) -> int:
         "json",
         "-m",
         args.model,
+        *([f"--worktree={args.worktree}"] if args.worktree else []),
         prompt,
     ]
     started = time.monotonic()

@@ -58,6 +58,11 @@ flowchart LR
    `<title> (#<task>)`, 2–4 lines of what and why, `Reviewed-by:` naming only reviews that ran on
    that diff. Push as its own call: `git -C <worktree> push -u origin <branch>` (a bare `git push`
    is denied: it targets whatever branch is checked out).
-9. **Never:** push to `develop`, force-push, delete remote branches (except the conductor's `ci/*`
+9. **Shell:** run each `git commit`, `git push`, `gh pr ...` and `merge-pr` as its own call. Write commit,
+   PR and issue text with the file-write tool, never a heredoc: a denied command named in the text
+   gets the whole call refused. Use literal paths in `rm`, `git -C` and `cd`. Remove a worktree with
+   `git worktree remove`, never `rm -rf`. After changing permissions,
+   `uv run --no-project .opencode/bin/check-permissions.py` must pass.
+10. **Never:** push to `develop`, force-push, delete remote branches (except the conductor's `ci/*`
    probes), create tags, run `gh pr merge` directly, or rewrite history (`reset --hard`, `rebase`,
    `commit --amend`, `checkout --`, `clean`, `stash`).
