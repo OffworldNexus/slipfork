@@ -1,8 +1,8 @@
-// Trial #429 example: a recipe a user might write (the tutorial's recipe, #362). An example only; nothing ships it.
+// The recipe of tutorial part 7 (#466): a recipe a user might write. An example only; nothing ships it.
 // The trial fills @PLUGIN@ with this build's plugin copy and @BINARY@ with the trial wrapper.
 {
   "$schema": "https://opencode.ai/config.json",
-  // The plugin entry: the five slipfork_* tools and the fork hooks come from it.
+  // The plugin entry: the slipfork_* tools and the fork hooks come from it.
   "plugins": [
     {
       "package": "@PLUGIN@",
@@ -10,19 +10,12 @@
       "options": { "binary": "@BINARY@" }
     }
   ],
-  // Rules are ordered and the last match wins: the agent edits files, and its shell allows cd and a few git and gh commands. The rules match command text and are not a security boundary.
+  // Rules are ordered and the last match wins; every shell command and every edit of the OpenCode config asks first.
   "permissions": [
-    // Edits to the OpenCode config and AGENTS.md are refused at the end of this list; other edits and reads in the project need no prompt, so no rule is written for them.
-    // Every shell command is refused first...
-    { "action": "shell", "resource": "*", "effect": "deny" },
-    // ...then cd, git and gh commands are let through. cd comes first in the chains the agent writes (cd <project> && git ...).
-    { "action": "shell", "resource": "git *", "effect": "allow" },
-    { "action": "shell", "resource": "gh *", "effect": "allow" },
-    { "action": "shell", "resource": "cd *", "effect": "allow" },
-    // the files that hold the agent's own rules and instructions stay out of its reach
-    { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.json", "effect": "deny" },
-    { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
-    { "action": "edit", "resource": "AGENTS.md", "effect": "deny" }
+    // Every shell command asks.
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    // Edits to the OpenCode config ask too; the answer refuses them.
+    { "action": "edit", "resource": ".opencode/**", "effect": "ask" },
+    { "action": "edit", "resource": "opencode.json*", "effect": "ask" }
   ]
 }
