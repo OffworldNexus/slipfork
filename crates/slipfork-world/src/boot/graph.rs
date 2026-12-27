@@ -57,7 +57,9 @@ pub(super) fn finish(doc: &Forkfile, mut parts: Parts<'_>) -> Result<WorldPlan> 
         resource_steps.push(parts.steps.len() - 1);
     }
 
-    for node in boot_plan_with(doc, parts.root, parts.features).nodes {
+    let held = crate::layout::HeldFolder::open(parts.root)
+        .map_err(|source| Error::io("open", parts.root, source))?;
+    for node in boot_plan_with(doc, &held, parts.features).nodes {
         let image_idx = image_of(&parts.images, &image_steps, &node.image);
         let (phase, subject, line) = match lookup(&parts.hooks, &node) {
             Some((HookPhase::FailedDeploy, owner, image, line)) => {

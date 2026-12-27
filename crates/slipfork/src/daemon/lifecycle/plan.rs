@@ -4,7 +4,6 @@
 //! later can never move a row that is already on screen. Kinds reuse [`kind_name`], the supervisor's
 //! own spelling, so a planned row always matches the `Started`/`Finished` frames that follow.
 
-use std::fs;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -71,7 +70,7 @@ fn world_plan_for(project: &Path, request: Option<&WorldFeatures>) -> Option<Wor
 /// The world plan `project`'s `Forkfile` declares under its features, or one line naming why it
 /// does not load.
 fn load_world_plan(project: &Path, request: Option<&WorldFeatures>) -> Result<WorldPlan, String> {
-    let source = fs::read_to_string(project.join("Forkfile")).map_err(|error| {
+    let source = slipfork_world::read_project_forkfile(project).map_err(|error| {
         format!(
             "cannot read the Forkfile in `{}`: {error}",
             project.display()

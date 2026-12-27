@@ -45,7 +45,17 @@ pub(super) fn spec_head(
     }
     // A checkout's `uv.lock` / `pyproject.toml` are not image inputs, but a host `uv add` must
     // still move the head, so `up` reconciles instead of taking the Idle path.
-    for node in &slipfork_forkfile::boot_plan_with(doc, project, features).nodes {
+    let held = HeldFolder::open(project).map_err(|error| {
+        Failure::new(
+            "checkout-unreadable",
+            format!(
+                "cannot read `{}`: {error}\nnext: make `{}` readable, then run `slipfork up` again",
+                project.display(),
+                project.display()
+            ),
+        )
+    })?;
+    for node in &slipfork_forkfile::boot_plan_with(doc, &held, features).nodes {
         seed.push_str(&format!(
             "setup|{}|{}|{}|{}\n",
             node.image,

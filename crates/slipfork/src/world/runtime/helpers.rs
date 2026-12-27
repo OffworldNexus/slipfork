@@ -1,7 +1,6 @@
 //! Pure path/env/resource helpers for the world boot runtime.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -217,9 +216,7 @@ fn host_backing(roots: &LaunchRoots<'_>, container_path: &str) -> Option<PathBuf
 /// the image.
 fn missing_shebang_interpreter(roots: &LaunchRoots<'_>, shim: &Path) -> Option<String> {
     let mut head = [0u8; 256];
-    let read = File::open(shim)
-        .and_then(|mut file| file.read(&mut head))
-        .ok()?;
+    let read = shim_head(shim, &mut head)?;
     let text = String::from_utf8_lossy(&head[..read]).into_owned();
     let interpreter = text
         .strip_prefix("#!")?
@@ -235,6 +232,14 @@ fn missing_shebang_interpreter(roots: &LaunchRoots<'_>, shim: &Path) -> Option<S
         None => is_file_in_rootfs(roots.rootfs, interpreter),
     };
     (!present).then(|| interpreter.to_owned())
+}
+
+/// Reads the first bytes of the shim `shim` names. Only a link that stays in the shim's own folder
+/// is followed, so the check never opens a file that lies outside it.
+fn shim_head(shim: &Path, head: &mut [u8]) -> Option<usize> {
+    let folder = slipfork_world::HeldFolder::open(shim.parent()?).ok()?;
+    let mut file = folder.linked_file(Path::new(shim.file_name()?)).ok()??;
+    file.read(head).ok()
 }
 
 /// The host directory that holds `direct`'s shims. A `uv` run reads only the image's venv

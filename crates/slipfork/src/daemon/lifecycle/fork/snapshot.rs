@@ -58,8 +58,24 @@ impl Core {
         engine
             .ensure_store()
             .map_err(|error| btrfs_failure(&error))?;
-        if let Some(forks_dir) = StoreLayout::project_fork(&project, &fork).parent() {
-            let _ = std::fs::create_dir_all(forks_dir);
+        // `.forks` is created beneath the held project folder. A link at the name is refused here,
+        // before any checkpoint, snapshot or copy.
+        if let Some(forks_dir) = StoreLayout::project_fork(&project, &fork).parent()
+            && let (Some(holder), Some(name)) = (forks_dir.parent(), forks_dir.file_name())
+        {
+            slipfork_world::HeldFolder::open(holder)
+                .and_then(|held| held.ensure(std::path::Path::new(name)))
+                .map_err(|error| {
+                    Failure::new(
+                        "forks-unusable",
+                        format!(
+                            "cannot use `{}`: {}\nnext: remove the link at {}, then run `slipfork fork` again",
+                            forks_dir.display(),
+                            first_line(&error.to_string()),
+                            forks_dir.display()
+                        ),
+                    )
+                })?;
         }
         // PostgreSQL writes a fresh commit from `shared_buffers`/`wal_buffers` only on checkpoint,
         // so this `< 5ms` direct-TCP `CHECKPOINT` must land before any `SNAP_CREATE_V2`.

@@ -5,10 +5,9 @@
 //! by one pure function; a refusal is one `error:` line plus one `next:` remedy, and it lands
 //! before the ledger is written, the image store is sealed, or a supervisor is spawned.
 
-use std::fs;
 use std::path::Path;
 
-use slipfork_world::is_btrfs_path;
+use slipfork_world::{is_btrfs_path, read_project_forkfile};
 
 use crate::daemon::Failure;
 use crate::doctor::storage_remedy_for;
@@ -32,8 +31,7 @@ impl CheckoutFacts {
             is_dir: project.is_dir(),
             btrfs: is_btrfs_path(project)
                 .map_err(|error| first_line(&error.to_string()).to_owned()),
-            forkfile: fs::read_to_string(project.join("Forkfile"))
-                .map_err(|error| error.to_string()),
+            forkfile: read_project_forkfile(project).map_err(|error| error.to_string()),
         }
     }
 }
@@ -236,6 +234,14 @@ mod tests {
         assert_eq!(failure.code, "checkout-forkfile");
         assert!(message(&failure).contains("is not readable"), "{failure:?}");
         assert_eq!(message(&failure).matches("next:").count(), 1);
+        // A Forkfile that is a link is never read, whatever it points at.
+        fs::write(dir.path().join("Forkfile.src"), FORKFILE).expect("write the source");
+        std::os::unix::fs::symlink(dir.path().join("Forkfile.src"), dir.path().join("Forkfile"))
+            .expect("link the Forkfile");
+        assert!(
+            CheckoutFacts::read(dir.path()).forkfile.is_err(),
+            "a Forkfile that is a link is not read"
+        );
     }
 
     #[test]

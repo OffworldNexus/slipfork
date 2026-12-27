@@ -7,7 +7,6 @@
 //! is not running, or an image id, resolves to a [`OneOffSpec`]: the supervisor starts a fresh pod
 //! for it, and the daemon discards that pod when the command ends.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -352,7 +351,7 @@ fn noun(select: Option<PsKind>) -> &'static str {
 /// The `Forkfile` loaded through the folder-aware compile: `None` when the file is absent or
 /// unreadable (nothing to resolve), and the one-line refusal when it is present but cannot boot.
 pub(super) fn load_document(project: &Path) -> Result<Option<Forkfile>, String> {
-    let Ok(source) = fs::read_to_string(project.join("Forkfile")) else {
+    let Ok(source) = slipfork_world::read_project_forkfile(project) else {
         return Ok(None);
     };
     slipfork_forkfile::compile_in(&source, project)

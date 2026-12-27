@@ -3,7 +3,6 @@
 //! Everything here runs with zero daemon locks held, after the daemon sealed the new heads; a
 //! failed build never reaches this module, so the old world keeps serving.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -110,7 +109,7 @@ pub(super) fn services_bundled(project: &Path, pods_dir: &Path) -> bool {
 
 /// The ids the current `Forkfile` declares; `None` when it does not compile.
 fn declared_ids(project: &Path) -> Option<Vec<String>> {
-    let document = fs::read_to_string(project.join("Forkfile"))
+    let document = slipfork_world::read_project_forkfile(project)
         .ok()
         .and_then(|source| slipfork_forkfile::compile_in(&source, project).ok())?;
     let features = WorldFeatures::load_resolved(project, &document.document).ok()?;
@@ -186,6 +185,14 @@ mod tests {
         assert!(!services_bundled(&project, &pods));
         fs::create_dir(project.join("api")).expect("create ./api");
         assert!(services_bundled(&project, &pods));
+        // A Forkfile that is a link declares nothing, so the same bundle no longer counts.
+        let real = project.join("Forkfile.src");
+        fs::rename(project.join("Forkfile"), &real).expect("move the Forkfile aside");
+        std::os::unix::fs::symlink(&real, project.join("Forkfile")).expect("link the Forkfile");
+        assert!(
+            !services_bundled(&project, &pods),
+            "a linked Forkfile declares nothing"
+        );
     }
 
     fn host(root: &Path) -> HostEnv {
