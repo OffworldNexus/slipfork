@@ -1,10 +1,11 @@
 /**
- * Pure logic for `@slipfork/opencode`: every CLI effect flows through the injected
+ * Pure logic for `@offworldnexus/opencode-slipfork`: every CLI effect flows through the injected
  * {@link SlipforkGateway}, and every path decision is derived from the injected project root.
  *
- * The coordinator owns two rules the CLI cannot know: the plugin drops only forks it created (a
- * session that merely opens an existing checkout never destroys it), and it drops them only at
- * unload or when OpenCode removes the worktree, never on idle and never by forcing.
+ * The coordinator owns one rule the CLI cannot know: a fork goes only when someone asks. OpenCode
+ * removing its worktree drops the fork (passing on OpenCode's own `force`, and no other flag), and so
+ * does `slipfork drop`. Restarting OpenCode, saving its config and updating the plugin never drop a
+ * fork, and a fresh coordinator finds every fork again from the CLI.
  */
 import { basename } from "node:path";
 
@@ -12,6 +13,9 @@ import { flattenForkRows } from "./cli.ts";
 
 /** `specs/03` §1: every fork checkout is `<project>/.forks/<fork>`. */
 export const FORKS_DIRECTORY = ".forks";
+
+/** The CLI's line when no world runs in the project; a fork is refused with it. */
+const NO_WORLD_LINE = "no world is running in this project";
 
 /** One fork as `slipfork fork --json` reports it. */
 export interface ForkedWorld {
@@ -79,14 +83,12 @@ export interface WorktreeEntry {
   readonly type: "root" | "worktree";
 }
 
-/** One fork checkout this plugin opened, with the coordinates the CLI reported. */
+/** One fork checkout the plugin knows, with the coordinates the CLI reported. */
 export interface Binding {
   readonly directory: string;
   readonly fork: string;
   readonly world: string;
   readonly url: string;
-  /** `true` only for a fork this plugin created, never one it merely observed. */
-  readonly owned: boolean;
 }
 
 /** Normalize trailing slashes so configured roots and event `cwd` values compare literally. */
@@ -117,13 +119,29 @@ export function forkDirectory(projectRoot: string, fork: string): string {
   return `${joinForks(projectRoot)}/${fork}`;
 }
 
+const FORK_SUFFIX = /\/\.forks\/[^/]+$/;
+
+/**
+ * The project's root for a session's canonical folder. Inside a fork OpenCode reports the fork folder
+ * (`<project>/.forks/<fork>`) as the project, so the root is the folder above every trailing
+ * `.forks/<name>`. From the main folder, or from a fork, the result is the same project folder.
+ */
+export function projectRootOf(canonical: string): string {
+  let root = normalizeDirectory(canonical);
+  for (let match = FORK_SUFFIX.exec(root); match !== null; match = FORK_SUFFIX.exec(root)) {
+    root = normalizeDirectory(root.slice(0, match.index));
+  }
+  return root;
+}
+
 function joinForks(projectRoot: string): string {
   return `${normalizeDirectory(projectRoot)}/${FORKS_DIRECTORY}`;
 }
 
 export class SlipforkWorktreeCoordinator {
   private readonly bindings = new Map<string, Binding>();
-  private readonly dropped = new Set<string>();
+  /** The first time a shell call finds a fork it did not record, the CLI's fork list is read once. */
+  private listedOnce = false;
 
   constructor(
     private readonly projectRoot: string,
@@ -136,33 +154,50 @@ export class SlipforkWorktreeCoordinator {
     directory: string;
     branch?: string;
   }): Promise<{ directory: string }> {
-    const forked = await this.gateway.forkWorld({
-      fork: basename(normalizeDirectory(input.directory)),
-      cwd: normalizeDirectory(input.sourceDirectory),
-    });
+    let forked: ForkedWorld;
+    try {
+      forked = await this.gateway.forkWorld({
+        fork: basename(normalizeDirectory(input.directory)),
+        cwd: normalizeDirectory(input.sourceDirectory),
+      });
+    } catch (error) {
+      throw this.startWorldFirst(error);
+    }
     return { directory: this.adoptFork(forked) };
   }
 
-  /** Record a fork the CLI just created; the plugin drops it at unload unless a drop is refused. */
+  /**
+   * A fork refused because no world runs: the CLI's own line stays, and its `next:` becomes the step
+   * that starts the project's world before the worktree is made again. Any other failure is unchanged.
+   */
+  private startWorldFirst(error: unknown): unknown {
+    if (!(error instanceof Error) || !error.message.includes(NO_WORLD_LINE)) return error;
+    const kept = error.message.split("\n").filter((line) => !line.startsWith("next: "));
+    const remedy = `next: start the project's world (call slipfork_up with {}, or run \`slipfork up\` in ${this.projectRoot}), then create the worktree again`;
+    return new Error([...kept, remedy].join("\n"));
+  }
+
+  /** Record a fork the CLI just created, so its shell commands find its world. It stays until removed. */
   adoptFork(forked: ForkedWorld): string {
     const directory = normalizeDirectory(forked.project);
-    this.dropped.delete(forked.fork);
     this.bindings.set(directory, {
       directory,
       fork: forked.fork,
       world: forked.world,
       url: forked.url,
-      owned: true,
     });
     return directory;
   }
 
-  /** `remove`: drop the fork behind `input.directory`, forcing only when asked. */
+  /**
+   * `remove`: drop the fork behind `input.directory`. The CLI refuses a fork that holds work only it
+   * keeps, or a dirty checkout, unless `force` is set; the caller passes on only OpenCode's own `force`.
+   */
   async removeFork(input: { directory: string; force: boolean }): Promise<void> {
     const target = normalizeDirectory(input.directory);
     const binding = this.bindingFor(target);
     const fork = binding?.fork ?? forkFromCheckout(this.projectRoot, target) ?? basename(target);
-    await this.dropFork(fork, input.force);
+    await this.gateway.dropWorld({ fork, cwd: this.projectRoot, force: input.force });
     this.bindings.delete(target);
   }
 
@@ -184,7 +219,6 @@ export class SlipforkWorktreeCoordinator {
         fork: row.fork,
         world: row.world,
         url: row.url,
-        owned: this.bindings.get(directory)?.owned ?? false,
       });
     }
     return entries;
@@ -201,9 +235,13 @@ export class SlipforkWorktreeCoordinator {
     if (!isInside(this.projectRoot, cwd)) {
       return { kind: "untouched", reason: "outside-project" };
     }
-    const binding = this.bindingFor(cwd);
+    let binding = this.bindingFor(cwd);
     const fork = binding?.fork ?? forkFromCheckout(this.projectRoot, cwd);
     if (fork === undefined) return { kind: "untouched", reason: "not-a-fork" };
+    if (binding === undefined) {
+      await this.listForksOnce();
+      binding = this.bindingFor(cwd);
+    }
     if (binding === undefined) return { kind: "untouched", reason: "world-unknown" };
     event.env.SLIPFORK_WORLD = binding.world;
     event.env.SLIPFORK_URL = binding.url;
@@ -211,22 +249,18 @@ export class SlipforkWorktreeCoordinator {
   }
 
   /**
-   * Plugin unload: drop every fork this plugin created, never one it only observed.
-   *
-   * The drop never forces. A refusal (commits only the fork holds, a dirty checkout, or a parent
-   * that cannot be asked) keeps the fork on disk, and the warning carries the CLI's `next:` remedy.
+   * A fork this plugin did not create (the plugin loaded in a fork, or a fork made elsewhere) has no
+   * binding yet. The CLI's fork list is read once, the first time that happens; a failed read leaves
+   * the fork unknown, and the hook then warns with the step that starts its world.
    */
-  async releaseAll(): Promise<string[]> {
-    const warnings: string[] = [];
-    for (const binding of this.bindings.values()) {
-      if (!binding.owned) continue;
-      try {
-        await this.dropFork(binding.fork, false);
-      } catch (error) {
-        warnings.push(`kept fork '${binding.fork}': ${(error as Error).message}`);
-      }
+  private async listForksOnce(): Promise<void> {
+    if (this.listedOnce) return;
+    this.listedOnce = true;
+    try {
+      await this.listForks(this.projectRoot);
+    } catch {
+      // The hook reports the fork as unknown; nothing else depends on the read.
     }
-    return warnings;
   }
 
   private bindingFor(directory: string): Binding | undefined {
@@ -237,11 +271,5 @@ export class SlipforkWorktreeCoordinator {
       if (best === undefined || binding.directory.length > best.directory.length) best = binding;
     }
     return best;
-  }
-
-  private async dropFork(fork: string, force: boolean): Promise<void> {
-    if (this.dropped.has(fork)) return;
-    await this.gateway.dropWorld({ fork, cwd: this.projectRoot, force });
-    this.dropped.add(fork);
   }
 }

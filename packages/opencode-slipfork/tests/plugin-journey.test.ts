@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 
 import plugin from "../src/index.ts";
 import { type ShellCreateBefore, forkDirectory } from "../src/coordinator.ts";
@@ -79,7 +79,11 @@ function harness(project: string): Harness {
         }),
     },
     session: {
-      get: () => Effect.succeed({ location: { directory: harness.sessionDirectory } }),
+      get: () =>
+        Effect.succeed({
+          location: { directory: harness.sessionDirectory },
+          time: { created: DateTime.makeUnsafe(0) },
+        }),
       hook: (name: string, callback: never) =>
         Effect.sync(() => {
           harness.sessionHooks.push(name);
@@ -140,8 +144,9 @@ test("composition root: Plugin.define registers every hook and this binary docum
     expect(plugin.id).toBe("slipfork");
     expect(hooks.worktrees).toHaveLength(1);
     expect(hooks.shell).toHaveLength(1);
-    // No session hook: no context line, and no idle hook (OpenCode goes idle after every reply, so
-    // idle could drop a fork). The world a session works in is named by the tools' own results.
+    // No session hook: no context line, no idle hook and no unload hook. A fork goes only when OpenCode
+    // removes its worktree or the user drops it; idle, a restart and a config save never drop one.
+    // The world a session works in is named by the tools' own results.
     expect(hooks.context).toHaveLength(0);
     expect(hooks.sessionHooks).toEqual([]);
     // The five tools are registered whenever the plugin loads, with no option needed.
@@ -193,6 +198,31 @@ test("composition root: Plugin.define registers every hook and this binary docum
     await Effect.runPromise(hooks.shell[0]!(shellEvent));
     expect(shellEvent.env).toEqual({});
 
+  });
+});
+
+test("a service added to the Forkfile after load: exec without service is refused with both ids, and naming the new one passes", async () => {
+  const probe = lab(scratch());
+  writeFileSync(join(probe.project, "Forkfile"), "# forkfile: 0.1\n\nservice web {\n    port 8000\n}\n");
+  const hooks = harness(probe.project);
+
+  await withPluginEnv(probe, async () => {
+    // loaded with one service: the tools are registered now
+    await Effect.runPromise(Effect.scoped(plugin.effect(hooks.ctx)));
+    writeFileSync(
+      join(probe.project, "Forkfile"),
+      "# forkfile: 0.1\n\nservice web {\n    port 8000\n}\n\nservice worker {\n    port 9000\n}\n",
+    );
+
+    // the session's own Forkfile now names two: no default, so the call names one of them
+    const refused = await answer(hooks, "slipfork_exec", { command: "true" }, probe.project);
+    expect(refused).toContain('needs "service" to be one of web, worker');
+    expect(refused).not.toContain("--- stderr ---");
+
+    // the new id passes input checking and reaches the CLI
+    const named = await answer(hooks, "slipfork_exec", { command: "true", service: "worker" }, probe.project);
+    expect(named).not.toContain('needs "service"');
+    expect(named).toContain("no world is running");
   });
 });
 

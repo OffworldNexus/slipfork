@@ -1,6 +1,6 @@
 # Agent tools: five `slipfork_*` tools in each session
 
-The `@slipfork/opencode` plugin gives every OpenCode session five tools. Each one acts on that session's world: its fork, or the project's main world when the session is in the project folder. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
+The `@offworldnexus/opencode-slipfork` plugin gives every OpenCode session five tools. Each one acts on that session's world: its fork, or the project's main world when the session is in the project folder. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
 
 The tools are written for a user-level agent, including a small model. Each result says where the call ran, what state the service is in when the tool knows it, and the one call to make next. The CLI is the source of truth: the plugin reads the CLI's `--json` status and never parses a Dockerfile or a Forkfile itself.
 
@@ -25,13 +25,13 @@ There is no second path for the checkout inside the world. An install through a 
 | `slipfork_exec` | `command` (at most 4,000 characters), `service` | Runs one command with `sh -c` in the service's folder. Not for git: git works on the checkout itself, so commit and push with the agent's shell tool |
 | `slipfork_logs` | `service` | Shows the last 100 lines of one service's log |
 | `slipfork_status` | none | Shows the session's world: its URL, its host path, and each service's state and folder |
-| `slipfork_up` | none | Boots or reconciles the world from its Forkfile, which applies a Forkfile or Dockerfile change |
+| `slipfork_up` | none | Boots or reconciles the world from its Forkfile, which applies a Forkfile or Dockerfile change; its result lists each service's state |
 | `slipfork_restart` | `service` | Restarts one service, so it loads edited code; without `service`, every service restarts |
 
 The `service` input follows the Forkfile:
 
-- **Exactly one service:** no tool has a `service` input. `slipfork_exec` and `slipfork_logs` act on that service, and the plugin always names it to the CLI: the CLI cannot pick a service from the project root (its refusal there lists the ids and runs nothing). A call that passes `service` is refused, and the refusal repeats the call without it.
-- **Several services:** `service` is an enum of the Forkfile's ids. `slipfork_exec` and `slipfork_logs` require it. An exec without it runs nothing and answers with the call that names the service the session's folder is in, or with `slipfork_status with {}` when no service folder holds it. `slipfork_restart` keeps it optional: without it, every service restarts.
+- **Exactly one service:** `service` is optional on `slipfork_exec`, `slipfork_logs` and `slipfork_restart`, and it defaults to that service. The plugin always names the service to the CLI, which cannot pick one from the project root. A different id is refused, and the refusal names the real id.
+- **Several services:** `slipfork_exec` and `slipfork_logs` require `service`; `slipfork_restart` keeps it optional, and without it every service restarts. The schema does not list the ids (the description names them): each call checks its id against the Forkfile as it is at the call, so a service added after the tools loaded is accepted. An exec without `service` runs nothing and answers with the call that names the service the session's folder is in, or with `slipfork_status with {}` when no service folder holds it. A folder name is not a service id, and is refused with the real ids.
 - **No readable Forkfile:** `service` takes any id of the form `[a-z0-9][a-z0-9_-]{0,62}`.
 
 Only the world's services count. Databases, caches and images that the status lists beside them are not services and never appear in a result.
@@ -43,9 +43,9 @@ No tool takes a project, fork, world, directory, working directory, path, worktr
 A result has these parts, top to bottom:
 
 1. **The body:** the CLI's stdout, then `--- stderr ---` and the stderr. For `slipfork_logs` it is the last 100 lines of stdout. The body is bounded: the first and last 16,384 characters of each stream are kept, and the count of characters left out is stated.
-2. **The notes:** one line each for an unknown service state, owner lines the pin cap did not pin, a WORKDIR path in the output, a host path in the command, or a failed `cd` (section 5).
+2. **The notes:** one line each for an unknown service state, owner lines the pin cap did not pin, a WORKDIR path in the output, a host path in the command, a failed `cd` (section 5), or, from the project folder, a fork or a git worktree that is not this world (section 8).
 3. **The stale lines:** one line per running service that started before the last edit, or one line when the Forkfile or a Dockerfile changed since the last `up` (section 4).
-4. **The facts line:** it always starts with `exit <code>`. It names the service, its state, its URL and `ran in <folder>` only when the call knows them. A call knows them when it names a service, when the Forkfile has one service, or when the session's folder is inside a service's folder. `url` appears only when the service has a route. A call the CLI refused before anything ran (its own `error:` line and a `next:` line on stderr) never says `ran in`.
+4. **The facts line:** it always starts with `exit <code>`. It names the service, its state, its URL and `ran in <folder>` only when the call knows them. A call knows them when it names a service, when the Forkfile has one service, or when the session's folder is inside a service's folder. `slipfork_up` and `slipfork_restart` also list each service's state in the facts line. `url` appears only when the service has a route. A call the CLI refused before anything ran (its own `error:` line and a `next:` line on stderr) never says `ran in`.
 5. **At most one `next:` line:** the exact call to make, with its arguments filled in.
 
 The `next:` rule:
@@ -79,6 +79,8 @@ Every stale line names its call, even when a wrong-path hint or a CLI `next:` ta
 - **A host path in the command.** The world has no host paths. The note names the service whose folder holds the path, and the next call repeats the command with the path made relative to that folder (inside the command only; the file tools keep the whole checkout) (and with `service` when there are several). When no service folder holds the path, the note says the file is not visible to any service, and the next call is `slipfork_status with {}`.
 - **A git command with no git in the service.** When an exec of `git …` (after any leading `cd` into the service's folder) fails with exit 127 and `git: not found`, the note says git is not in the world and works on the checkout itself. The one `next:` names the agent's shell tool with the same git command, without the leading `cd`. When the rest is not a clean git command, the call names the shell tool alone.
 - **A WORKDIR path in the output.** A traceback that shows `/project/app.py` is the checkout's `api/` folder. The note says which checkout folder it is. The output is not rewritten.
+- **A fork folder in the command, from the project folder.** The command names `<project>/.forks/<name>`, or a relative `.forks/<name>`. When the status read lists that fork, the note says the fork has its own world, and the one call is `tools.opencode.session.move` with the fork's folder from the status. When the status does not list it, there is no note and no call. Either way the path gets no relative rewrite and no "not visible" hint.
+- **A git worktree with no world in the command.** The command names a worktree that section 8 lists. The path gets no rewrite and no call.
 
 The analysis lives in `wrong-path.ts`, so the rules are in one place.
 
@@ -93,7 +95,7 @@ The `next:` line the CLI prints under such a line is kept with it. Owner lines a
 
 ## 7. Errors
 
-Every error is one line of what happened, then one `next:` call with its arguments filled in: the agent's own command, and a real service id. A refusal for an input the tool does not take repeats the call without that input. An exec with several services and no `service` runs nothing and answers with the call that names one (section 2). A near-miss service id gets the call with the closest id. A service id with no near match gets `slipfork_status with {}`, which lists the ids. The CLI's own `next:` is kept, except the no-world case (section 3).
+Every error is one line of what happened, then one `next:` call with its arguments filled in: the agent's own command, and a real service id. A refusal for an input the tool does not take repeats the call without that input. An exec with several services and no `service` runs nothing and answers with the call that names one (section 2). A near-miss service id gets the call with the closest id. A service id with no near match gets `slipfork_status with {}`, which lists the ids. A folder name is refused the same way, with the real ids. The CLI's own `next:` is kept, except the no-world case (section 3).
 
 ## 8. Sessions without a running world
 
@@ -102,13 +104,27 @@ Every error is one line of what happened, then one `next:` call with its argumen
 | The project folder | The tools act on the project's main world. |
 | A fork checkout | The tools act on that fork's world. |
 | Its world is not running | The CLI's own error is kept, the shell `next:` line is replaced, and the result ends with `exit <code>` and `next: call slipfork_up with {}`. `slipfork_status` reads `this session's world (<which>) is not running. next: call slipfork_up with {}`. |
-| Any other folder, or an unknown session | No command runs. The answer names the one step: start a session in the project folder or in its fork. |
+| A git worktree that is not a fork | No command runs. The answer names the folder, says that a folder made with `git worktree add` has no world, and gives the steps: `tools.opencode.worktree_create` with `{"name":"<new-name>"}`, then `tools.opencode.session.move` with the directory it returns. Files changed in the worktree are not carried over. |
+| Any other folder, or an unknown session | No command runs. For an unknown session the answer names the one step: start a session in the project folder or in its fork. |
 
 A call whose own run reported no world does not read the status a second time.
 
+**The main world's other places.** A call from the project folder runs on the main checkout. Its result then says where other work lives, before the facts line, in at most three lines per kind:
+
+- **Forks with their own world.** One line per fork, naming the fork and the `tools.opencode.session.move` call that works there. Past three forks, the lines name two and count the rest. A fork the command names (section 5) is not repeated here. The lines come from the status read of this call; an unknown read gives none.
+- **Git worktrees with no world.** One line per worktree that `git worktree add` made since the session began, and that is not a fork. A worktree made before the session is not named, so a person's old worktrees add no noise. Past three, the lines name two and count the rest. The lines show when the status read is unknown.
+
+Neither kind shows when the call ran with no world, since the call did not run.
+
+A status row names its own checkout. A fork is a row with a fork name whose folder is under `<project>/.forks/`. The main row is the one whose folder is the project. The plugin never matches rows by their project field, which every row sets to its own checkout.
+
+A subagent works in its parent's folder, so the same rules hold for it.
+
+Making a worktree does not move the session into it, whether it was made with `git worktree add` or with `tools.opencode.worktree_create`.
+
 ## 9. Status
 
-`slipfork_status` lists the session's world: `world <name>`, `url <url>`, `host path <path>, which does not exist in the world`, then one line per service with its state and folder. The host path is labelled because the world has none. Each service line names its URL only when the service has a route.
+`slipfork_status` lists the session's world: `world <name>`, `url <url>`, `host path <path>, which does not exist in the world`, then one line per service with its state and folder. The host path is labelled because the world has none. Each service line names its URL only when the service has a route. From the project folder, it also names the other forks and worktrees (section 8). Making a worktree does not move the session into it.
 
 ## 10. Environment
 
@@ -120,7 +136,15 @@ After a call that reports a world, the plugin reads `status --json` once more, b
 
 ## 12. Forks
 
-When OpenCode creates a worktree, the plugin forks the project with the `slipfork` CLI. At unload it drops the forks it created, and it never forces a drop. When OpenCode removes a worktree, the drop passes on OpenCode's own `force` flag and no other.
+Inside a fork, OpenCode gives the plugin the fork's folder as the session's project. The plugin takes the project as the folder above every trailing `.forks/<name>`, so the project is the same from the main folder and from any fork. Its Forkfile is still the one in the folder OpenCode gave. A shell command in a fork the plugin did not create (it was loaded there, or the fork was made elsewhere) makes the plugin read the CLI's fork list once, to find that fork's world.
+
+When OpenCode creates a worktree, the plugin forks the project with the `slipfork` CLI. `tools.opencode.worktree_create` forks the project folder, not the session's current fork, so a worktree made from a fork is a fork of the project too. When no world runs in the project, the fork is refused, and the error's `next:` names the step that starts it: `slipfork_up` with `{}`, or `slipfork up` in the project root, then create the worktree again.
+
+Nothing drops a fork at unload: restarting OpenCode, saving its config or updating the plugin leaves every fork in place. A fork goes only when OpenCode removes its worktree, or when the user runs `slipfork drop`. When OpenCode removes a worktree, the drop passes on OpenCode's own `force` flag and no other. `slipfork status` lists the forks that remain.
+
+A worktree made with `git worktree add` has no world. The plugin does not block git: it names such a worktree in the results of section 8.
+
+The `slipfork_exec` and `slipfork_status` descriptions say how an agent works in a worktree of its own: make it with `tools.opencode.worktree_create`, then move the session into the directory it returns before it edits or runs anything.
 
 ## 13. Limits
 

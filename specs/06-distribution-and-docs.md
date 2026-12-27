@@ -217,9 +217,9 @@ Every published command, flag, and output line is executed by the test plan in [
 
 One home per artifact: build/check helpers live in `scripts/` (`build-bundle`, `build-deb`, `build-rpm`, `build-arch`, `build-apk`, `build-lsp`, `build-standalone`, `check-bundle-layout.sh`, `check-install.sh`, `check-portable-elf.sh`, `release_stamp.py`), the universal installer is `docs/install.sh`, and distro recipes, systemd units plus `packaging/stage-dist.py` live in `packaging/`. `stage-dist.py` validates naming, nightly sort stamps and control headers before emitting the single `offworld-dist` bundle, and `release_stamp.py` derives the stable or nightly version stamp. `packaging/` never carries a second installer implementation, and `scripts/` never hardcodes a dependency floor that `check-portable-elf.sh` did not measure.
 
-## 11. OpenCode Plugin (`@slipfork/opencode`)
+## 11. OpenCode Plugin (`@offworldnexus/opencode-slipfork`)
 
-Parallel agents editing one checkout collide on files, ports, and databases. `@slipfork/opencode` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
+Parallel agents editing one checkout collide on files, ports, and databases. `@offworldnexus/opencode-slipfork` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
 Install from a Slipfork checkout; the package is not on npm. Clone the repository, run `bun install` in the plugin folder, then point the project's config at that absolute path (the checkout must stay put; `git pull` and `bun install` update it).
 
@@ -246,13 +246,13 @@ flowchart LR
   Checkout --> URL["http://<fork>--<world>.localhost"]
   Session --> Shell["shell create.before"]
   Shell --> Env["SLIPFORK_WORLD + SLIPFORK_URL"]
-  Session --> Unload["plugin unload"]
-  Unload -->|"slipfork drop <fork> (no -f)"| Gone["fork dropped, or kept with a warning"]
+  Session --> Remove["OpenCode removes the worktree"]
+  Remove -->|"slipfork drop <fork> (-f only when OpenCode forces)"| Gone["fork dropped, or refused with a next: command"]
 ```
 
-Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. It also appends one context line naming that URL. When OpenCode unloads the plugin it drops the forks it created with `slipfork drop <fork>`, and a refused drop keeps the fork with a warning. When OpenCode removes a worktree, the plugin passes on OpenCode's own `force` flag and adds none.
+Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. A fork goes only when someone asks: when OpenCode removes its worktree, the plugin runs `slipfork drop <fork>` and passes on OpenCode's own `force` flag and no other, and a refused drop is an error that carries the CLI's `next:`. Restarting OpenCode, saving its config and updating the plugin never drop a fork, and `slipfork status` lists the forks that remain.
 
-!!! warning "Sessions are ephemeral"
-    A fork is snapshotted at create time. Commit work you need to keep: a fork whose commits exist only in it stays on disk after unload, with a warning. The plugin drops only the forks it created and never touches an existing `.forks/<name>` checkout.
+!!! warning "Forks stay until removed"
+    A fork is snapshotted at create time. Commit work you need to keep: `slipfork drop` refuses a fork whose commits exist only in it, so it stays on disk until you pass `-f`. Opening a fork never removes it.
 
 When the CLI refuses — a non-Btrfs project, a dirty checkout — the plugin surfaces the CLI's own `message` + `next:` remedy verbatim. Run `slipfork doctor` when no decoded remedy arrives, and, when `slipfork` is not on `PATH`, set `binary` in the object form of the plugin entry: `{ "package": "<checkout>/packages/opencode-slipfork", "options": { "binary": "<absolute path to slipfork>" } }`.

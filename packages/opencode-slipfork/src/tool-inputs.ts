@@ -3,8 +3,8 @@
  * names a project, fork, world or path. A refusal names the one call to make instead, with the
  * agent's own command or service filled in.
  *
- * The `service` input follows the Forkfile: none with exactly one service (the tools act on it),
- * the Forkfile's ids as an enum with several, and any valid id when no Forkfile can be read.
+ * The `service` input follows the Forkfile as it is at the call: optional with exactly one service (the
+ * default), one of its ids with several, and any valid id when no Forkfile can be read.
  */
 import {
   buildExecArgs,
@@ -82,25 +82,23 @@ const FORBIDDEN_KEYS: readonly string[] = [
   "url",
 ];
 
-/** `true` when the tool has a `service` input for this Forkfile. */
+/** `true` when the tool has a `service` input. */
+function hasService(name: SlipforkToolName): boolean {
+  return name !== "slipfork_status" && name !== "slipfork_up";
+}
+
+/** `true` when a call must say which service it means: the Forkfile has several, or cannot be read. */
 export function takesService(name: SlipforkToolName, services: readonly string[]): boolean {
-  if (name === "slipfork_status" || name === "slipfork_up") return false;
-  return services.length !== 1;
+  return hasService(name) && services.length !== 1;
 }
 
 function serviceSchema(services: readonly string[]): Json {
-  if (services.length === 0) {
-    return {
-      type: "string",
-      pattern: SERVICE_ID,
-      description: "The service id from the Forkfile.",
-    };
-  }
-  return {
-    type: "string",
-    enum: [...services],
-    description: `The service id from the Forkfile: ${services.join(", ")}.`,
-  };
+  // Not an enum: a service may join the Forkfile after the tools load. `checkInput` knows the current ids.
+  const description =
+    services.length === 0
+      ? "A service id from the Forkfile."
+      : `A service id, not a folder: ${services.join(", ")}, or one you add to the Forkfile.`;
+  return { type: "string", pattern: SERVICE_ID, description };
 }
 
 function objectSchema(properties: Json, required: readonly string[]): Json {
@@ -109,33 +107,29 @@ function objectSchema(properties: Json, required: readonly string[]): Json {
     : { type: "object", properties, required: [...required], additionalProperties: false };
 }
 
+/** The worktree sentence `slipfork_exec` ends with: a worktree of one's own is made by OpenCode's tool. */
+const EXEC_WORKTREE =
+  " To work in a worktree of your own, make it with OpenCode's worktree_create tool, not with `git worktree add` (that one has no Slipfork world), then move this session into the directory it returns before you edit or run anything. In execute these are tools.opencode.worktree_create and tools.opencode.session.move.";
+
 function execDescription(services: readonly string[]): string {
   const base =
-    "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. The command runs in the service's folder. Relative paths apply only inside this command; never cd into that folder. Your file tools see the whole checkout, so put the service's folder name in their paths. Host paths do not exist in the world. Not for git: git works on the checkout itself, so commit and push with your shell tool.";
-  if (services.length > 1) {
-    return `${base} "service" is required: pass the service whose folder the command runs in.`;
-  }
-  return takesService("slipfork_exec", services) ? `${base} Pass "service" to choose which service runs it.` : base;
+    "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. Paths are relative to the service's folder: no cd, no host paths. Git needs your shell tool. To check an answer, request the service's url, not from here.";
+  const defaults = services.length === 1 ? ` "service" defaults to ${services[0]}.` : "";
+  return `${base}${defaults}${EXEC_WORKTREE}`;
 }
 
-function logsDescription(services: readonly string[]): string {
-  return takesService("slipfork_logs", services)
-    ? `Show the last ${LOG_LINES} log lines of one service: pass "service".`
-    : `Show the last ${LOG_LINES} log lines of this project's service.`;
+function logsDescription(): string {
+  return `Show a service's last ${LOG_LINES} log lines.`;
 }
 
-function restartDescription(services: readonly string[]): string {
-  const base =
-    "Call slipfork_restart after you edit code, before you say the work is done: until then the running service serves the old code. A Forkfile or Dockerfile change needs slipfork_up, not restart.";
-  return takesService("slipfork_restart", services)
-    ? `${base} Pass "service" to restart one service; without it every service restarts.`
-    : base;
+function restartDescription(): string {
+  return 'Restart after you edit code, before you say the work is done, unless the service reloads on its own. Without "service", all restart.';
 }
 
 /** The five tools' definitions for one Forkfile's services. */
 export function toolDefinitions(services: readonly string[] = []): readonly ToolDefinition[] {
   const serviceProperty = (name: SlipforkToolName): Json =>
-    takesService(name, services) ? { service: serviceSchema(services) } : {};
+    hasService(name) ? { service: serviceSchema(services) } : {};
   return [
     {
       name: "slipfork_exec",
@@ -146,7 +140,7 @@ export function toolDefinitions(services: readonly string[] = []): readonly Tool
             type: "string",
             minLength: 1,
             maxLength: MAX_COMMAND_CHARS,
-            description: "The shell command, run with sh -c.",
+            description: "Run with sh -c.",
           },
           ...serviceProperty("slipfork_exec"),
         },
@@ -155,7 +149,7 @@ export function toolDefinitions(services: readonly string[] = []): readonly Tool
     },
     {
       name: "slipfork_logs",
-      description: logsDescription(services),
+      description: logsDescription(),
       input: objectSchema(
         serviceProperty("slipfork_logs"),
         takesService("slipfork_logs", services) ? ["service"] : [],
@@ -164,26 +158,26 @@ export function toolDefinitions(services: readonly string[] = []): readonly Tool
     {
       name: "slipfork_status",
       description:
-        "Show this session's world: its fork, or the project's main world from the project folder. Lists each service's state, URL and folder, and whether it started before your last edit. Takes no arguments.",
+        "Show this session's world: its fork, or the project's main world from the project folder. Lists its url and each service's state, folder and url. Making a worktree does not move the session into it.",
       input: objectSchema({}, []),
     },
     {
       name: "slipfork_up",
       description:
-        "Boot this project's world from its Forkfile, or apply a Forkfile or Dockerfile change. Takes no arguments.",
+        "Boot the world, or apply a Forkfile or Dockerfile change. Write a new service like those already in the Forkfile.",
       input: objectSchema({}, []),
     },
     {
       name: "slipfork_restart",
-      description: restartDescription(services),
+      description: restartDescription(),
       input: objectSchema(serviceProperty("slipfork_restart"), []),
     },
   ];
 }
 
-/** The inputs each tool accepts for this Forkfile; every other key is refused. */
-function allowedKeys(name: SlipforkToolName, services: readonly string[]): string[] {
-  const service = takesService(name, services) ? ["service"] : [];
+/** The inputs each tool accepts; every other key is refused. */
+function allowedKeys(name: SlipforkToolName): string[] {
+  const service = hasService(name) ? ["service"] : [];
   if (name === "slipfork_exec") return ["command", ...service];
   if (name === "slipfork_status" || name === "slipfork_up") return [];
   return service;
@@ -215,7 +209,7 @@ function fieldsOf(name: SlipforkToolName, input: Json, services: readonly string
         ? input.command
         : "<shell command>";
   }
-  if (takesService(name, services) && validService(input.service, services)) {
+  if (hasService(name) && validService(input.service, services)) {
     fields.service = input.service;
   }
   return fields;
@@ -296,7 +290,7 @@ export function checkInput(
       );
     }
   }
-  const allowed = allowedKeys(name, services);
+  const allowed = allowedKeys(name);
   for (const key of Object.keys(input)) {
     if (!allowed.includes(key)) {
       return refusal(name, `has no "${key}" input`, repeatCall(name, input, services));
@@ -316,13 +310,10 @@ export function checkInput(
           'slipfork_exec with {"command":"<shell command>"}',
         );
       }
+      const given = serviceOf(name, input, services);
+      if (isRefused(given)) return given;
       // One service: the CLI cannot pick it from the project root, so the plugin always names it.
-      const only = services.length === 1 ? services[0] : undefined;
-      if (only !== undefined) {
-        return { ok: true, command, service: only, args: buildExecArgs(only, ["sh", "-c", command]) };
-      }
-      const service = serviceOf(name, input, services);
-      if (isRefused(service)) return service;
+      const service = given ?? (services.length === 1 ? services[0] : undefined);
       if (service === undefined && services.length > 1) {
         return {
           ok: false,

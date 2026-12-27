@@ -1,23 +1,34 @@
 /**
- * `@slipfork/opencode` composition root.
+ * `@offworldnexus/opencode-slipfork` composition root.
  *
  * This is the only file in the package that reads `process.env` (the names in `CHILD_ENV_KEYS`) and
- * the project's Forkfile. The plugin adds the fork worktree hooks, the shell environment hook, one
- * session context line and the five `slipfork_*` tools. It configures nothing else in OpenCode.
+ * the project's Forkfile. The plugin adds the fork worktree hooks, the shell environment hook and the
+ * five `slipfork_*` tools. It configures nothing else in OpenCode.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Plugin } from "@opencode/plugin/effect";
 import * as Tool from "@opencode/schema/tool";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 
 import { CliSlipforkGateway, resolveBinary } from "./cli.ts";
-import { SlipforkWorktreeCoordinator } from "./coordinator.ts";
+import {
+  SlipforkWorktreeCoordinator,
+  forkDirectory,
+  forkFromCheckout,
+  normalizeDirectory,
+  projectRootOf,
+} from "./coordinator.ts";
 import { readOptions } from "./options.ts";
-import { forkfileServiceIds, toolDefinitions, type SlipforkToolName } from "./tool-inputs.ts";
+import {
+  forkfileServiceIds,
+  toolDefinitions,
+  type SlipforkToolName,
+} from "./tool-inputs.ts";
 import { CliToolRunner } from "./tool-runner.ts";
 import { SlipforkTools } from "./tools.ts";
+import { gitWorktreesSince } from "./worktrees.ts";
 
 const PLUGIN_ID = "slipfork";
 
@@ -38,7 +49,7 @@ function childEnv(): Record<string, string | undefined> {
   return env;
 }
 
-/** The Forkfile's service ids, read once at load; none when the project has no readable Forkfile. */
+/** The Forkfile's service ids: at load for the tool texts, then at each call; none when the project has no readable Forkfile. */
 function readServiceIds(projectRoot: string): string[] {
   try {
     return forkfileServiceIds(readFileSync(join(projectRoot, "Forkfile"), "utf8"));
@@ -79,17 +90,16 @@ export default Plugin.define({
         return;
       }
 
-      const projectRoot = ctx.location.project.canonical;
+      // Inside a fork OpenCode reports the fork folder as the project; the project is the folder above it.
+      const canonical = ctx.location.project.canonical;
+      const projectRoot = projectRootOf(canonical);
       const env = childEnv();
       const coordinator = new SlipforkWorktreeCoordinator(
         projectRoot,
         new CliSlipforkGateway({ binary, env }),
       );
 
-      // The only reap: unload drops the forks this plugin created. There is no idle hook, because
-      // OpenCode goes idle after every reply and a dropped fork is never restored.
-      yield* Effect.addFinalizer(() => absorbing(() => coordinator.releaseAll()));
-
+      // No unload or idle hook: a fork goes only when OpenCode removes its worktree or `slipfork drop` runs.
       yield* ctx.worktree.transform((editor) => {
         editor.add({
           id: PLUGIN_ID,
@@ -125,20 +135,47 @@ export default Plugin.define({
       // The five tools. The session's working directory picks its fork; each tool checks its own inputs.
       type SessionIDOf = Parameters<typeof ctx.session.get>[0]["sessionID"];
       // The plugin API brands session ids; the tools pass back the id OpenCode gave them.
-      const directoryOf = (sessionID: string) =>
+      const sessionOf = (sessionID: string) =>
         Effect.runPromise(
           Effect.catch(
             ctx.session.get({ sessionID: sessionID as SessionIDOf }),
             () => Effect.succeed(undefined),
-          ).pipe(Effect.map((info) => info?.location.directory)),
+          ).pipe(
+            Effect.map((info) =>
+              info === undefined
+                ? undefined
+                : {
+                    directory: info.location.directory,
+                    createdAt: DateTime.toEpochMillis(info.time.created),
+                  },
+            ),
+          ),
         );
-      const serviceIds = readServiceIds(projectRoot);
-      const tools = new SlipforkTools(
-        projectRoot,
-        new CliToolRunner({ binary, env }),
-        directoryOf,
-        serviceIds,
-      );
+      // The services come from the Forkfile of the folder OpenCode gave, which is the fork's own copy.
+      const serviceIds = readServiceIds(canonical);
+      const runner = new CliToolRunner({ binary, env });
+      // The ids in the session's own checkout now: the agent may have added a service since load.
+      const run = async (
+        name: SlipforkToolName,
+        input: unknown,
+        context: { readonly sessionID: string; readonly signal?: AbortSignal },
+      ): Promise<string> => {
+        const directory = (await sessionOf(context.sessionID))?.directory;
+        const fork =
+          directory === undefined
+            ? undefined
+            : forkFromCheckout(projectRoot, normalizeDirectory(directory));
+        const current = readServiceIds(
+          fork === undefined ? projectRoot : forkDirectory(normalizeDirectory(projectRoot), fork),
+        );
+        return new SlipforkTools(
+          projectRoot,
+          runner,
+          sessionOf,
+          current,
+          (since) => gitWorktreesSince(projectRoot, since),
+        ).execute(name, input, context);
+      };
       const execute = (
         name: SlipforkToolName,
         input: unknown,
@@ -146,8 +183,7 @@ export default Plugin.define({
       ) =>
         Effect.tryPromise({
           try: (signal) =>
-            tools
-              .execute(name, input, { sessionID: context.sessionID, signal })
+            run(name, input, { sessionID: context.sessionID, signal })
               .then((content) => ({ content })),
           // The tool error channel is the tagged `Tool.Error`; the model sees its message.
           catch: (error) =>

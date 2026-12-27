@@ -12,8 +12,18 @@
  */
 import { type CapturedRun, isNextLine } from "./capture.ts";
 import type { ServiceRow, WorldRow } from "./coordinator.ts";
+import { type ForkSighting, type MainWorld, forkLines, worktreeLines } from "./main-world.ts";
 import { type Accepted, LOG_LINES, type SlipforkToolName, takesService } from "./tool-inputs.ts";
-import { cdHint, folderLabel, gitHint, hostPathHint, workdirNotes } from "./wrong-path.ts";
+import {
+  cdHint,
+  folderLabel,
+  forkFolderHint,
+  gitHint,
+  hostPathHint,
+  namedForks,
+  namesCheckout,
+  workdirNotes,
+} from "./wrong-path.ts";
 
 /** The call a session with no running world is told to make. */
 const NO_WORLD_CALL = "slipfork_up with {}";
@@ -30,8 +40,11 @@ export type Fleet =
   | { readonly kind: "skipped" }
   /** The read failed, timed out, or answered something that is not a status document. */
   | { readonly kind: "unknown" }
-  /** The read answered; `world` is absent when this checkout has no running world. */
-  | { readonly kind: "read"; readonly world?: WorldRow };
+  /**
+   * The read answered; `world` is absent when this checkout has no running world. `forks` are the
+   * project's forks that have their own world, as the same read named them.
+   */
+  | { readonly kind: "read"; readonly world?: WorldRow; readonly forks?: readonly ForkSighting[] };
 
 /** One finished call and what the tool knows about its world. */
 export interface Situation {
@@ -47,6 +60,8 @@ export interface Situation {
   readonly checked: Accepted;
   readonly run: CapturedRun;
   readonly fleet: Fleet;
+  /** Set when the session is in the project folder: the main world's view of forks and worktrees. */
+  readonly mainWorld?: MainWorld;
 }
 
 interface Plan {
@@ -101,7 +116,13 @@ function renderExec(s: Situation): string {
   const takes = takesService("slipfork_exec", s.services);
   const svc = serviceFor(checked.service, live, relativeFolder(s.checkoutRoot, s.cwd));
   const command = checked.command ?? "";
-  const host = hostPathHint(command, s.checkoutRoot, live, takes);
+  // A fork folder or a no-world worktree named from the main world gets no path rewrite: it is elsewhere.
+  const named = s.mainWorld === undefined ? [] : namedForks(command, s.mainWorld.root);
+  const fork = noWorld ? undefined : forkFolderHint(named, knownForks(s));
+  const elsewhere =
+    s.mainWorld !== undefined &&
+    (named.length > 0 || namesCheckout(command, s.mainWorld.worktrees));
+  const host = elsewhere ? undefined : hostPathHint(command, s.checkoutRoot, live, takes);
   const cd = cdHint(command, run, takes, checked.service ?? svc?.id, svc);
   const git = gitHint(command, run);
   const stale = staleOf(live, s.services);
@@ -111,14 +132,16 @@ function renderExec(s: Situation): string {
       notes: [
         ...unknownNote(s),
         ...ownerCountNote(run),
-        ...workdirNotes(combined(run), live),
+        ...mainWorldNotes(s),
+        ...workdirNotes(combined(run), svc === undefined ? live : [svc]),
+        ...(fork?.notes ?? []),
         ...(git?.notes ?? []),
         ...(host?.notes ?? []),
         ...(cd?.notes ?? []),
       ],
       stale: stale.lines,
       facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
-      call: noWorld ? NO_WORLD_CALL : (git?.call ?? host?.call ?? cd?.call ?? stale.call),
+      call: noWorld ? NO_WORLD_CALL : (fork?.call ?? git?.call ?? host?.call ?? cd?.call ?? stale.call),
     },
     run,
     noWorld,
@@ -138,7 +161,12 @@ function renderLogs(s: Situation): string {
   return finish(
     {
       body,
-      notes: [...unknownNote(s), ...ownerCountNote(run), ...workdirNotes(combined(run), live)],
+      notes: [
+        ...unknownNote(s),
+        ...ownerCountNote(run),
+        ...mainWorldNotes(s),
+        ...workdirNotes(combined(run), svc === undefined ? live : [svc]),
+      ],
       stale: stale.lines,
       facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
       call: noWorld ? NO_WORLD_CALL : stale.call,
@@ -165,7 +193,11 @@ function renderStatus(s: Situation): string {
     );
   }
   if (s.fleet.kind !== "read") {
-    return finish({ body: [UNKNOWN_STATE], notes: [], stale: [], facts: "exit 0" }, run, false);
+    return finish(
+      { body: [UNKNOWN_STATE], notes: mainWorldNotes(s), stale: [], facts: "exit 0" },
+      run,
+      false,
+    );
   }
   const world = s.fleet.world;
   if (world === undefined) {
@@ -183,7 +215,13 @@ function renderStatus(s: Situation): string {
   }
   const stale = staleOf(world.services, s.services);
   return finish(
-    { body: lines, notes: [], stale: stale.lines, facts: "exit 0", call: stale.call },
+    {
+      body: lines,
+      notes: mainWorldNotes(s),
+      stale: stale.lines,
+      facts: "exit 0",
+      call: stale.call,
+    },
     run,
     false,
   );
@@ -198,12 +236,12 @@ function renderUp(s: Situation): string {
   const facts =
     world === undefined
       ? `exit ${run.exitCode}`
-      : `exit ${run.exitCode} · world ${world.world} · url ${world.url}`;
+      : `exit ${run.exitCode} · world ${world.world} · url ${world.url}${servicesOf(live)}`;
   const failed = run.exitCode !== 0 && !noWorld;
   return finish(
     {
       body: bodyOf(run, noWorld),
-      notes: [...unknownNote(s), ...ownerCountNote(run)],
+      notes: [...unknownNote(s), ...ownerCountNote(run), ...mainWorldNotes(s)],
       stale: stale.lines,
       facts,
       call: noWorld ? NO_WORLD_CALL : run.exitCode === 0 ? stale.call : undefined,
@@ -221,16 +259,12 @@ function renderRestart(s: Situation): string {
   const noWorld = reportsNoWorld(run);
   const live = liveOf(s);
   const stale = staleOf(live, s.services);
-  const services =
-    live.length === 0
-      ? ""
-      : ` · services ${live.map((svc) => `${svc.id} ${stateOf(svc)}`).join(", ")}`;
   return finish(
     {
       body: bodyOf(run, noWorld),
-      notes: [...unknownNote(s), ...ownerCountNote(run)],
+      notes: [...unknownNote(s), ...ownerCountNote(run), ...mainWorldNotes(s)],
       stale: stale.lines,
-      facts: `exit ${run.exitCode}${services}`,
+      facts: `exit ${run.exitCode}${servicesOf(live)}`,
       call: noWorld ? NO_WORLD_CALL : stale.call,
     },
     run,
@@ -268,6 +302,22 @@ function unknownNote(s: Situation): string[] {
   return s.fleet.kind === "unknown" ? [UNKNOWN_STATE] : [];
 }
 
+/**
+ * The main-world lines. Forks with their own world: the ones this call did not name, and only when
+ * the status was read. Worktrees with no world: whenever the call ran. Neither shows when no world ran.
+ */
+function mainWorldNotes(s: Situation): string[] {
+  if (s.mainWorld === undefined || reportsNoWorld(s.run)) return [];
+  const named = new Set(namedForks(s.checked.command ?? "", s.mainWorld.root));
+  const forks = knownForks(s).filter((fork) => !named.has(fork.fork));
+  return [...forkLines(forks), ...worktreeLines(s.mainWorld.worktrees)];
+}
+
+/** The forks of this project the status read listed; none when the read was unknown or skipped. */
+function knownForks(s: Situation): readonly ForkSighting[] {
+  return s.fleet.kind === "read" ? (s.fleet.forks ?? []) : [];
+}
+
 function combined(run: CapturedRun): string {
   return `${run.stdout.text}\n${run.stderr.text}`;
 }
@@ -303,6 +353,13 @@ function tailLines(text: string): string[] {
 
 function stateOf(svc: ServiceRow): string {
   return svc.running ? "running" : "stopped";
+}
+
+/** ` · services <id> <state>, …`, or nothing when no service is known. */
+function servicesOf(live: readonly ServiceRow[]): string {
+  return live.length === 0
+    ? ""
+    : ` · services ${live.map((svc) => `${svc.id} ${stateOf(svc)}`).join(", ")}`;
 }
 
 function factsOf(code: number, svc: ServiceRow | undefined, ran: string | undefined): string {

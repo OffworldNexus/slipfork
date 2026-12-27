@@ -1,4 +1,4 @@
-# `@slipfork/opencode`
+# `@offworldnexus/opencode-slipfork`
 
 Parallel agents on one checkout collide on files, ports, and databases. This OpenCode V2 plugin gives every session its own Btrfs fork of the running Slipfork world — code, dependencies, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
@@ -52,16 +52,16 @@ flowchart LR
   Session --> Shell["shell create.before"]
   Shell --> Env["SLIPFORK_WORLD + SLIPFORK_URL"]
   Session --> Tools["slipfork_* tools"]
-  Session --> Unload["plugin unload"]
-  Unload -->|"slipfork drop <fork> (no -f)"| Dropped["fork dropped, or kept with a warning"]
+  Session --> Remove["OpenCode removes the worktree"]
+  Remove -->|"slipfork drop <fork> (-f only when OpenCode forces)"| Dropped["fork dropped, or refused with a next: command"]
 ```
 
-Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. When OpenCode unloads the plugin it drops the forks it created; a refused drop keeps the fork and prints the CLI's `next:` command as a warning. When OpenCode removes a worktree, the plugin runs `slipfork drop` with OpenCode's own `force` flag and adds none.
+Inside a fork checkout the plugin exports `SLIPFORK_WORLD` and `SLIPFORK_URL` so your shell commands and previews can target the fork. Restarting OpenCode, saving its config or updating the plugin never drops a fork. When OpenCode removes a worktree, the plugin runs `slipfork drop` with OpenCode's own `force` flag and adds none. `slipfork status` lists the forks that remain.
 
-Each session also gets five tools that act on its own fork: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. None takes a project, fork, world or path input, and with one service no tool takes a `service` input. With several services, `slipfork_exec` and `slipfork_logs` require one. A result names its exit code, and the service, its state, URL and folder when the call knows them. A service that started before your last edit gets the restart call that loads it. The contract is in [`specs/agent-tools.md`](../../specs/agent-tools.md). The plugin adds these tools and the fork hooks above. It configures nothing else in OpenCode.
+Each session also gets five tools that act on its own fork: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. None takes a project, fork, world or path input. With one service, `slipfork_exec`, `slipfork_logs` and `slipfork_restart` take an optional `service` that defaults to it. With several services, `slipfork_exec` and `slipfork_logs` require one. A result names its exit code, and the service, its state, URL and folder when the call knows them. A service that started before your last edit gets the restart call that loads it. The contract is in [`specs/agent-tools.md`](../../specs/agent-tools.md). The plugin adds these tools and the fork hooks above. It configures nothing else in OpenCode.
 
-!!! warning "Forks are ephemeral"
-    Commit work you need to keep. The plugin drops only forks it created, never on idle and never with `-f`. A fork whose commits exist only in it stays on disk after unload, with a warning. It never touches an existing `.forks/<name>` checkout.
+!!! warning "Forks stay until removed"
+    Commit work you need to keep. A fork goes only when OpenCode removes its worktree or you run `slipfork drop`, and the plugin passes `-f` only when OpenCode's own removal forces it. A fork whose commits exist only in it is refused and stays on disk. Opening a fork never removes it.
 
 ## Remedies
 

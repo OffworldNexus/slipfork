@@ -64,17 +64,20 @@ describe("the five tools and their inputs", () => {
     );
   });
 
-  test("with exactly one service, no tool has a service parameter, and logs reads that service", () => {
-    expect(Object.keys(propertiesOf("slipfork_exec", ["api"]))).toEqual(["command"]);
-    expect(Object.keys(propertiesOf("slipfork_logs", ["api"]))).toEqual([]);
-    expect(Object.keys(propertiesOf("slipfork_restart", ["api"]))).toEqual([]);
+  test("with exactly one service, service is optional and defaults to it; another id is refused", () => {
+    expect(Object.keys(propertiesOf("slipfork_exec", ["api"]))).toEqual(["command", "service"]);
+    expect(Object.keys(propertiesOf("slipfork_logs", ["api"]))).toEqual(["service"]);
     expect(checkInput("slipfork_logs", {}, ["api"])).toMatchObject({ ok: true, args: ["logs", "api"], service: "api" });
     expect(checkInput("slipfork_restart", {}, ["api"])).toMatchObject({ ok: true, args: ["restart"] });
+    expect(refused(checkInput("slipfork_logs", { service: "web" }, ["api"]))).toContain(
+      'needs "service" to be one of api',
+    );
   });
 
-  test("with several services, service is an enum of the Forkfile's ids, and exec and logs require it", () => {
-    const exec = propertiesOf("slipfork_exec", ["web", "worker"]).service as { enum?: string[] };
-    expect(exec.enum).toEqual(["web", "worker"]);
+  test("with several services, service names the ids in its text, and exec and logs require it", () => {
+    const exec = propertiesOf("slipfork_exec", ["web", "worker"]).service as { enum?: string[]; description: string };
+    expect(exec.enum).toBeUndefined();
+    expect(exec.description).toContain("web, worker");
     const execDef = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_exec");
     expect(execDef?.input.required).toEqual(["command", "service"]);
     const logs = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_logs");
@@ -107,9 +110,24 @@ describe("the five tools and their inputs", () => {
     );
   });
 
-  test("a service the single-service Forkfile does not take is refused, with the call that drops it", () => {
-    expect(refused(checkInput("slipfork_exec", { command: "x", service: "api" }, ["api"]))).toBe(
-      'slipfork_exec has no "service" input. next: call slipfork_exec with {"command":"x"}',
+  test("a service the single-service Forkfile does not take is refused, with the real id", () => {
+    expect(refused(checkInput("slipfork_exec", { command: "x", service: "web" }, ["api"]))).toContain(
+      'needs "service" to be one of api',
+    );
+  });
+
+  test("a service added to the Forkfile after load is accepted: the schema does not list the ids", () => {
+    const service = propertiesOf("slipfork_exec", ["web"]).service as { enum?: string[] };
+    expect(service.enum).toBeUndefined();
+    expect(checkInput("slipfork_exec", { command: "x", service: "worker" }, ["web", "worker"])).toMatchObject({
+      ok: true,
+      service: "worker",
+    });
+  });
+
+  test("a folder name is refused, and the refusal lists the real service ids", () => {
+    expect(refused(checkInput("slipfork_exec", { command: "x", service: "api/" }, ["web", "worker"]))).toContain(
+      'needs "service" to be one of web, worker',
     );
   });
 
@@ -145,21 +163,23 @@ describe("fork resolution, service ids and descriptions", () => {
     expect(forkfileServiceIds(FORKFILE)).toEqual(["web", "worker"]);
   });
 
-  test("the exec description says what runs here, where it starts, and that host paths do not exist", () => {
+  test("the exec description says what runs here, where paths start, and that the service defaults", () => {
     const exec = toolDefinitions(["api"]).find((d) => d.name === "slipfork_exec")?.description ?? "";
     expect(exec.startsWith("Run every test, install and script of this project here, not in the host shell")).toBe(true);
     expect(exec).toContain("the app runs in the Slipfork world");
-    expect(exec).toContain("Relative paths apply only inside this command");
-    expect(exec).toContain("never cd into that folder");
-    expect(exec).toContain("Your file tools see the whole checkout, so put the service's folder name in their paths");
-    expect(exec).toContain("Host paths do not exist in the world");
-    expect(exec).toContain("Not for git: git works on the checkout itself, so commit and push with your shell tool.");
+    expect(exec).toContain("Paths are relative to the service's folder: no cd, no host paths.");
+    expect(exec).toContain("Git needs your shell tool.");
+    expect(exec).toContain("To check an answer, request the service's url, not from here.");
+    expect(exec).toContain('"service" defaults to api.');
+    // develop's worktree sentence (#457) stays on exec
+    expect(exec).toContain("worktree_create");
   });
 
-  test("the restart description says to call it before the work is done, and that up applies a Forkfile change", () => {
+  test("the restart description says to restart after an edit, unless the service reloads, and that no service restarts all", () => {
     const restart = toolDefinitions([]).find((d) => d.name === "slipfork_restart")?.description ?? "";
-    expect(restart.startsWith("Call slipfork_restart after you edit code, before you say the work is done")).toBe(true);
-    expect(restart).toContain("slipfork_up");
+    expect(restart.startsWith("Restart after you edit code, before you say the work is done")).toBe(true);
+    expect(restart).toContain("unless the service reloads on its own");
+    expect(restart).toContain('Without "service", all restart.');
   });
 
   test("status and up take no arguments", () => {
@@ -167,5 +187,19 @@ describe("fork resolution, service ids and descriptions", () => {
       const definition = toolDefinitions(["web", "worker"]).find((d) => d.name === name);
       expect(definition?.input).toEqual({ type: "object", properties: {}, additionalProperties: false });
     }
+  });
+
+  test("exec says to make a worktree with OpenCode's tool, whatever the service count", () => {
+    const sentence =
+      "To work in a worktree of your own, make it with OpenCode's worktree_create tool, not with `git worktree add` (that one has no Slipfork world), then move this session into the directory it returns before you edit or run anything. In execute these are tools.opencode.worktree_create and tools.opencode.session.move.";
+    for (const services of [[], ["api"], ["web", "worker"]]) {
+      const exec = toolDefinitions(services).find((d) => d.name === "slipfork_exec")?.description ?? "";
+      expect(exec.endsWith(` ${sentence}`)).toBe(true);
+    }
+  });
+
+  test("status says that making a worktree does not move the session", () => {
+    const status = toolDefinitions([]).find((d) => d.name === "slipfork_status")?.description ?? "";
+    expect(status.endsWith(" Making a worktree does not move the session into it.")).toBe(true);
   });
 });

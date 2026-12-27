@@ -10,8 +10,13 @@ import { existsSync, mkdirSync, rmSync, statfsSync, writeFileSync } from "node:f
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 
-import { type ShellCreateBefore, forkDirectory } from "../src/coordinator.ts";
-import { git, lab, refusal, scratch, teardownLabs } from "./lab.ts";
+import { CliSlipforkGateway } from "../src/cli.ts";
+import {
+  type ShellCreateBefore,
+  SlipforkWorktreeCoordinator,
+  forkDirectory,
+} from "../src/coordinator.ts";
+import { binary, git, lab, refusal, scratch, teardownLabs } from "./lab.ts";
 
 afterAll(() => teardownLabs(), 60_000);
 
@@ -37,10 +42,12 @@ test("lab refuses a runtime that already holds a daemon socket", () => {
 // One real-CLI journey: refusal remedies equal the binary's own document, and routing is exact.
 // ---------------------------------------------------------------------------------------------
 
-test("real CLI journey: refusals, listing, shell exports, and unload keeping a refused fork", async () => {
+test("real CLI journey: refusals, listing, shell exports, and a restart that keeps the fork", async () => {
   const probe = lab(scratch());
 
   // The refusal message must equal the CLI's own `message\nnext:` document from this binary.
+  // A Forkfile makes the CLI read the project and then find no world: the refusal is the no-world one.
+  writeFileSync(join(probe.project, "Forkfile"), "# forkfile: 0.1\n");
   const decoded = refusal(["fork", "feat", "--json"], probe.project, probe.env);
   const forkError = await probe.coordinator
     .createFork({
@@ -48,7 +55,13 @@ test("real CLI journey: refusals, listing, shell exports, and unload keeping a r
       directory: join(probe.project, ".forks", "feat"),
     })
     .then(() => undefined, (reason: Error) => reason);
-  expect(forkError?.message).toBe(`slipfork fork 'feat' failed: ${decoded}`);
+  // No world runs in this project, so the CLI refuses the fork with its no-world line. The plugin keeps
+  // that line and replaces its `next:` with the step that starts the world.
+  expect(decoded).toContain("no world is running in this project");
+  const [reason] = decoded.split("\nnext: ");
+  expect(forkError?.message).toBe(
+    `slipfork fork 'feat' failed: ${reason}\nnext: start the project's world (call slipfork_up with {}, or run \`slipfork up\` in ${probe.project}), then create the worktree again`,
+  );
   expect(existsSync(join(probe.project, ".forks"))).toBe(false);
 
   await expect(probe.coordinator.listForks(probe.project)).resolves.toEqual([
@@ -110,13 +123,29 @@ test("real CLI journey: refusals, listing, shell exports, and unload keeping a r
   });
   expect(outside.env).toEqual({});
 
-  // Unload (`releaseAll`) attempts each owned fork once and never forces. This fork has no ledger
-  // row, so the CLI refuses it: the plugin keeps the directory and warns with the CLI's `next:`.
-  const warnings = await probe.coordinator.releaseAll();
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("kept fork 'feat'");
-  expect(warnings[0]).toContain("has commits that exist only in it");
-  expect(warnings[0]).toMatch(/\nnext: git -C /);
+  // A fork this coordinator did not create, with no world running: the CLI's fork list is read once,
+  // the fork stays unknown, and the hook exports nothing.
+  const stranger = { ...event, cwd: join(probe.project, ".forks", "other", "src"), env: {} };
+  expect(await probe.coordinator.routeShell(stranger)).toEqual({
+    kind: "untouched",
+    reason: "world-unknown",
+  });
+  expect(stranger.env).toEqual({});
+
+  // A restart leaves the fork in place: nothing runs at unload, and the checkout is still a git
+  // repository with the commit only it holds. A fresh coordinator, with no memory of the fork, asks the
+  // CLI to drop it by directory. Without `-f` the CLI refuses the commit, so the checkout stays, and the
+  // error keeps the CLI's `next:` command.
+  expect(git(checkout, ["cat-file", "-t", "HEAD"])).toBe("commit");
+  const restarted = new SlipforkWorktreeCoordinator(
+    probe.project,
+    new CliSlipforkGateway({ binary: binary(), env: probe.env }),
+  );
+  const refused = await restarted
+    .removeFork({ directory: checkout, force: false })
+    .then(() => undefined, (failure: Error) => failure);
+  expect(refused?.message).toContain("has commits that exist only in it");
+  expect(refused?.message).toMatch(/\nnext: git -C /);
   expect(existsSync(checkout)).toBe(true);
   expect(git(checkout, ["cat-file", "-t", "HEAD"])).toBe("commit");
 }, 60_000);
@@ -143,17 +172,33 @@ function liveRoot(): string {
 test.skipIf(process.env.SLIPFORK_TEST_ROOT === undefined)(
   "live fork boots its own world and drop reaps it",
   async () => {
-    const { project, coordinator } = lab(liveRoot());
+    const probe = lab(liveRoot());
+    const { project, coordinator } = probe;
     try {
       const created = await coordinator.createFork({
         sourceDirectory: project,
         directory: join(project, ".forks", "feat"),
       });
       expect(created.directory).toBe(forkDirectory(project, "feat"));
-      const listed = await coordinator.listForks(project);
+      // A coordinator with no memory of the fork (a plugin loaded after a restart) finds its world once,
+      // from the CLI's own fork list, exports it to the shell command, lists it, and removes it by directory.
+      const restarted = new SlipforkWorktreeCoordinator(
+        project,
+        new CliSlipforkGateway({ binary: binary(), env: probe.env }),
+      );
+      const event: ShellCreateBefore = {
+        command: "true",
+        cwd: created.directory,
+        timeout: 1_000,
+        shell: "/bin/sh",
+        env: {},
+      };
+      expect(await restarted.routeShell(event)).toMatchObject({ kind: "routed", fork: "feat" });
+      expect(event.env.SLIPFORK_WORLD).toMatch(/^feat--/);
+      const listed = await restarted.listForks(project);
       expect(listed.some((entry) => entry.directory === created.directory)).toBe(true);
-      await coordinator.removeFork({ directory: created.directory, force: true });
-      const after = await coordinator.listForks(project);
+      await restarted.removeFork({ directory: created.directory, force: true });
+      const after = await restarted.listForks(project);
       expect(after.some((entry) => entry.directory === created.directory)).toBe(false);
     } finally {
       await coordinator
