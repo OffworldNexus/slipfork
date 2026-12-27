@@ -4,43 +4,30 @@ Parallel agents on one checkout collide on files, ports, and databases. This Ope
 
 ## Install
 
-Clone Slipfork, install the plugin's dependencies with `bun`, then point OpenCode at the checkout.
-
-```console
-$ git clone https://github.com/OffworldNexus/slipfork
-$ cd slipfork/packages/opencode-slipfork && bun install
-```
+Add the plugin to your project; OpenCode downloads it from npm:
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
-  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
+  "plugins": ["@offworldnexus/opencode-slipfork"]
 }
 ```
 
-Use the absolute path of your clone. The checkout must stay where it is, because the config points at it; `git pull` and `bun install` in that folder update the plugin.
-
-If `slipfork` is not on `PATH`, use the object form and set `binary` to its absolute path:
+If OpenCode cannot find the `slipfork` command, use the object form and set `binary` to its absolute path:
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
   "plugins": [
     {
-      "package": "/absolute/path/to/slipfork/packages/opencode-slipfork",
+      "package": "@offworldnexus/opencode-slipfork",
       "options": { "binary": "/absolute/path/to/slipfork" }
     }
   ]
 }
 ```
 
-Check that OpenCode loads the plugin by running this in your project. It prints a `slipfork` row whose path is your checkout.
-
-```console
-$ opencode plugin list
-```
-
-Right after the server starts, `No plugins found` can appear while the plugin loads; run the command again. Boot the parent world once per project with `slipfork up`.
+`opencode plugin list` in the project shows a row named `slipfork`. Right after the server starts, `No plugins found` can appear while the plugin downloads; run the command again. Start the project's world once with `slipfork up`.
 
 ## What the plugin adds
 

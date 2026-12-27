@@ -221,21 +221,16 @@ One home per artifact: build/check helpers live in `scripts/` (`build-bundle`, `
 
 Parallel agents editing one checkout collide on files, ports, and databases. `@offworldnexus/opencode-slipfork` gives every OpenCode session its own Btrfs fork — code, the world's pod venv (`envs/`), `node_modules`, and live PostgreSQL/S3 state — behind one `http://<fork>--<world>.localhost` URL.
 
-Install from a Slipfork checkout; the package is not on npm. Clone the repository, run `bun install` in the plugin folder, then point the project's config at that absolute path (the checkout must stay put; `git pull` and `bun install` update it).
-
-```console
-$ git clone https://github.com/OffworldNexus/slipfork
-$ cd slipfork/packages/opencode-slipfork && bun install
-```
+The package is published to npm, and a project installs it with one config line; OpenCode downloads it.
 
 ```jsonc
 // .opencode/opencode.jsonc
 {
-  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"]
+  "plugins": ["@offworldnexus/opencode-slipfork"]
 }
 ```
 
-`opencode plugin list` in the project prints `slipfork  local  <checkout path>` once the plugin loads.
+`opencode plugin list` in the project shows a `slipfork` row once the plugin loads.
 
 The plugin shells out to the `slipfork` binary already on your `PATH` (or the `binary` option), so it adds no second CLI and no embedded world logic. Boot the parent world once with `slipfork up`; every fork then appears under it in `slipfork status`.
 
