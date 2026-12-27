@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use slipfork_world::control::{self, FrameLines, InitFrame, PROTOCOL_VERSION, Request};
 use slipfork_world::fdpass::{recv_fd, send_fd};
-use slipfork_world::kill_group;
+use slipfork_world::kill_tree;
 use slipfork_world::pod_log::CHUNK;
 
 use crate::pod::{WorldShared, reap_zombies};
@@ -198,7 +198,7 @@ fn supervise(
             Ok(0) => continue,
             Ok(revents) => {
                 if revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
-                    kill_group(child_pid);
+                    kill_tree(child_pid);
                     let _ = wait_child(child, shared, child_pid);
                     return Ok(None);
                 }
@@ -217,7 +217,7 @@ fn supervise(
         let mut chunk = [0_u8; 4096];
         match stream.read(&mut chunk) {
             Ok(0) => {
-                kill_group(child_pid);
+                kill_tree(child_pid);
                 let _ = wait_child(child, shared, child_pid);
                 return Ok(None);
             }
@@ -232,7 +232,7 @@ fn supervise(
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) => {}
             Err(_) => {
-                kill_group(child_pid);
+                kill_tree(child_pid);
                 let _ = wait_child(child, shared, child_pid);
                 return Ok(None);
             }
@@ -272,7 +272,7 @@ fn exit_code(shared: &WorldShared, child_pid: i32, child: &mut Child) -> Option<
 
 fn abort(shared: &WorldShared, child: &mut Child, child_pid: i32) {
     if child_pid != 0 {
-        kill_group(child_pid);
+        kill_tree(child_pid);
     }
     let _ = wait_child(child, shared, child_pid);
     shared.unregister_exec(child_pid);
@@ -387,7 +387,7 @@ impl ConsoleSocket {
                 ));
             }
             if Instant::now() >= deadline {
-                kill_group(i32::try_from(child.id()).unwrap_or_default());
+                kill_tree(i32::try_from(child.id()).unwrap_or_default());
                 return Err(Fault::timed_out(
                     "crun did not dial the PTY console socket",
                     REMEDY_CRUN,
