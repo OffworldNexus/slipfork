@@ -448,6 +448,8 @@ impl Daemon {
             "elapsed_ms": elapsed_ms(prepared.started),
             "snapshot_ms": prepared.snapshot_ms,
             "preflight_ms": prepared.preflight_ms,
+            "notices": prepared.notices,
+            "identities": prepared.identities,
         })))
     }
 

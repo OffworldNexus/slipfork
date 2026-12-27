@@ -275,7 +275,7 @@ Two things are locked without being listed. No identity unlocks `.git` from insi
 | `*` has an owner the fork does not hold | `⚠ owners  the whole project is read-only in this fork: * belongs to @acme/team (.github/CODEOWNERS:1)` |
 | An identity owns nothing | `⚠ owners  --as @xowpa owns nothing in .github/CODEOWNERS` |
 | Owned files that do not exist yet (a missing folder is locked, `03` §7.7) | `• owners  3 owned files do not exist yet: checked by slipfork owners, not locked` |
-| Too many single files (`03` §7.7) | `⚠ owners  *.ts matches 4312 files, too many to lock: checked by slipfork owners` |
+| Too many single files (`03` §7.7) | `⚠ owners  *.ts matches 4312 files, past the 1000 a fork can lock one by one in total: checked by slipfork owners` |
 | Hooks inside the checkout | `• owners  git hooks in .husky/_ are off in this fork` |
 
 !!! warning "`* @team` locks everything"
@@ -503,7 +503,7 @@ Setup and hook runs keep `#<id>  setup  <target>  <command>  <started>` and sett
 | `slipfork shell [target]` | PTY bash/sh, `psql`, `valkey-cli`; refuses `s3` and unknowns. Omitted `target`: the cwd picks the image (below) |
 | `slipfork exec [target] -- <cmd>` | Ad-hoc command inside `target` (a service or image) with a real PTY on a terminal; exit code forwarded. Omitted `target`: the cwd picks the image (below) |
 
-`slipfork exec` allocates a real kernel PTY whenever stdin and stdout are terminals and `--json` is off; `-i` fails closed without both terminals, and `--no-interactive` keeps a plain pipe. The PTY relay forwards the child's own escapes untouched while Slipfork's own rows obey `NO_COLOR`.
+`slipfork exec` allocates a real kernel PTY whenever stdin and stdout are terminals and `--json` is off; `-i` fails closed without both terminals, and `--no-interactive` keeps a plain pipe. The PTY relay forwards the child's own escapes untouched while Slipfork's own rows obey `NO_COLOR`. A client killed or interrupted before its command ends cancels it: the world kills the command and every process still descended from it within a few seconds (one that detached first may survive), and the service and the world keep running; a command that ends normally leaves its background processes alone.
 
 With no target, `slipfork exec -- <cmd>` picks an image by the cwd, and only build contexts are eligible: the context of `image <id> <dir> { ... }` is `<dir>`, and that of the implicit `image <id> { ... }` (no folder) is `./<id>` (`Image::context_dir()`); both are eligible. A `from` image is never picked, and a context outside the checkout never is. A context matches when it equals the cwd or contains it, compared component-wise on the cwd relative to the project checkout (a cwd under `.forks/<name>/` uses that fork's checkout), so `front` never matches `frontend/` and the longest match wins. A service belongs to the image whose `image` block declares it (`service.image` in the world plan), and a cwd outside any project keeps the existing no-project error.
 

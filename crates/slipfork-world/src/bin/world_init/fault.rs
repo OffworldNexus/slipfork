@@ -18,6 +18,9 @@ pub(crate) const REMEDY_USERNS: &str = "install util-linux and check that unpriv
 /// Remedy for a non-tmpfs runtime directory.
 pub(crate) const REMEDY_RUNTIME: &str =
     "point `$XDG_RUNTIME_DIR` at a writable tmpfs owned by this user (`/run/user/<uid>`)";
+/// Remedy for a lock that cannot be placed on the checkout as it is on disk.
+pub(crate) const REMEDY_LOCKS: &str =
+    "run `slipfork up` again: it plans the locks from the files on disk";
 /// Remedy for an invalid pod description.
 pub(crate) const REMEDY_POD: &str = "use a lowercase pod id and absolute in-container paths";
 

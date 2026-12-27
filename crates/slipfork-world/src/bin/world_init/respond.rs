@@ -139,6 +139,21 @@ pub(crate) fn respond(
                 (failure_frame(id, "s3-configure-failed", &fault), false)
             }
         },
+        Request::Lock { id, plan, .. } => match world.apply_locks(plan) {
+            Ok(()) => (
+                InitFrame::Reply {
+                    v: PROTOCOL_VERSION,
+                    id,
+                    ok: Some(serde_json::json!({ "locked": true })),
+                    error: None,
+                },
+                false,
+            ),
+            Err(fault) => {
+                eprintln!("world init: {fault}");
+                (failure_frame(id, "lock-apply-failed", &fault), false)
+            }
+        },
         Request::List { id, .. } => (
             InitFrame::Reply {
                 v: PROTOCOL_VERSION,

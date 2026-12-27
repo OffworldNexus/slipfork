@@ -8,7 +8,8 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "profiles"
   ],
   "scripts": {
     "test": "bun test",
@@ -16,6 +17,7 @@
   },
   "dependencies": {
     "@opencode/plugin": "2.2.6",
+    "@opencode/schema": "2.2.6",
     "effect": "4.1.0"
   },
   "devDependencies": {

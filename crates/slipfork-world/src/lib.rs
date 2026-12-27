@@ -70,7 +70,7 @@ pub mod uapi {
         SUBVOL_GETFLAGS, SUBVOL_SETFLAGS, VolArgs, VolArgsV2, request,
     };
 }
-pub use checkout::copy_checkout;
+pub use checkout::{LockPlan, MAX_SINGLE_LOCKS, PlanNotice, VIEW_DIR, copy_checkout, point_hooks};
 pub use control::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Request, S3BucketSpec,
     S3WorldConfig, Stream, configure_s3, decode_init_frame, decode_request, encode, launch_pod,
@@ -100,7 +100,7 @@ pub use pod::{
 pub use pod_env::COLOUR_HINTS;
 pub use pod_log::{CHUNK, DIVIDER_CLOSE, DIVIDER_OPEN, LogKind, LogLine, LogReader, LogSink};
 pub use port::{Dirtiness, ForkPaths, WorldEngine};
-pub use reap::{kill_group, reap_world_tree};
+pub use reap::{kill_group, kill_tree, reap_world_tree};
 pub use resources::{
     DatabaseBootstrap, DatabaseFault, DatabaseName, ImageFacts, PGDATA, PgSeed, PostgresClone,
     PostgresLauncher, ResourceKind, S3Bucket, S3Credentials, S3Server, SeedSpec, ValkeyLauncher,
@@ -112,4 +112,6 @@ pub use snapshot::{
     RECORD_VERSION, ReconcileFailed, Reconciled, SnapshotError, SnapshotResult, SnapshotSlot,
     SnapshotStore, gc_mark_set, normalize_canon,
 };
-pub use supervisor::{PodStatus, WorldHost, WorldSupervisor, WorldTools, pod_statuses};
+pub use supervisor::{
+    CheckoutPlan, PodStatus, WorldHost, WorldSupervisor, WorldTools, pod_statuses,
+};

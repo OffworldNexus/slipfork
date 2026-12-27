@@ -12,7 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use slipfork_forkfile::{
-    NODE_CACHE_DIR, NODE_POD_ENV, NodeWorkspace, node_env_name, node_tool_for_command,
+    NODE_CACHE_DIR, NODE_POD_ENV, NodeWorkspace, PNPM_LEGACY_POD_ENV, node_env_name,
+    node_tool_for_command,
 };
 use slipfork_world::{Bind, BindSource, BootStep, PodEnv, StoreLayout, WorldEngine, WorldName};
 
@@ -164,10 +165,26 @@ pub(super) fn node_install_dirs(
     Ok(pairs)
 }
 
-/// The `NODE_POD_ENV` entries a node pod pins, owner-set so no `Forkfile` `env` entry overrides them.
-pub(super) fn node_pod_env() -> Vec<PodEnv> {
+/// The images whose setup runs `pnpm install`.
+pub(super) fn pnpm_images(steps: &[BootStep]) -> Vec<String> {
+    steps
+        .iter()
+        .filter(|step| step.command.as_deref().is_some_and(is_pnpm_install))
+        .filter_map(|step| step.image.clone())
+        .collect()
+}
+
+/// Whether `command` is pnpm's install.
+pub(super) fn is_pnpm_install(command: &str) -> bool {
+    node_tool_for_command(command).is_some_and(|tool| tool.name == "pnpm")
+}
+
+/// The entries a node pod pins, owner-set so no `Forkfile` `env` entry overrides them; `pnpm` adds
+/// the ones only pnpm 10 and older read.
+fn node_pod_env(pnpm: bool) -> Vec<PodEnv> {
     NODE_POD_ENV
         .iter()
+        .chain(PNPM_LEGACY_POD_ENV.iter().filter(|_| pnpm))
         .map(|(key, value)| PodEnv::new(key, value))
         .collect()
 }
@@ -246,7 +263,8 @@ impl WorldRuntime {
     /// Pins the node cache environment on a pod of an image that installs node packages.
     pub(super) fn pin_node_env(&self, env: &mut Vec<PodEnv>, image: Option<&str>) {
         if self.has_node(image) {
-            upsert_env(env, node_pod_env());
+            let pnpm = image.is_some_and(|image| self.pnpm_images.iter().any(|own| own == image));
+            upsert_env(env, node_pod_env(pnpm));
         }
     }
 }

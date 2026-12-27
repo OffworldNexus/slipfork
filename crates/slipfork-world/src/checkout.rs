@@ -9,6 +9,17 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+mod hooks;
+mod lock;
+
+pub use hooks::point_hooks;
+pub use lock::{LockPlan, MAX_SINGLE_LOCKS, PlanNotice};
+
+/// The folder under a world's pod root where world-init mounts the locked checkout view. Every pod
+/// binds this view, never the host checkout. A pod's bundle is `<pods>/<id>` and no pod id starts
+/// with a dot, so the two never meet.
+pub const VIEW_DIR: &str = ".checkout";
+
 use crate::error::{Error, Result};
 use crate::layout::{self, HeldFolder, HeldKind};
 

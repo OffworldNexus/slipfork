@@ -44,6 +44,8 @@ impl InitWorld {
                 None => pids.keys().cloned().collect(),
             }
         };
+        // Checked before the first pod is stopped, so a restart that cannot launch stops nothing.
+        self.settle_locks()?;
         for id in &ids {
             let pid = self
                 .shared

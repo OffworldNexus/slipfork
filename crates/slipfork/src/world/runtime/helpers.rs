@@ -13,18 +13,19 @@ use super::nodes::{NodeMount, overmount_backing, overmount_bin_backing};
 
 const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-pub(super) fn project_bind(project: &Path) -> Bind {
+/// The `/project` bind: the checkout as world-init's locked view, never the host path.
+pub(super) fn project_bind() -> Bind {
     Bind {
-        source: BindSource::Host(project.to_path_buf()),
+        source: BindSource::Checkout,
         destination: "/project".to_owned(),
         read_only: false,
     }
 }
 
 /// The `/project` bind a pod gets: only a `dev` world sees the live checkout.
-pub(super) fn project_binds(features: &FeatureSet, project: &Path) -> Vec<Bind> {
+pub(super) fn project_binds(features: &FeatureSet) -> Vec<Bind> {
     if features.contains("dev") {
-        vec![project_bind(project)]
+        vec![project_bind()]
     } else {
         Vec::new()
     }
@@ -32,14 +33,18 @@ pub(super) fn project_binds(features: &FeatureSet, project: &Path) -> Vec<Bind> 
 
 /// The binds a `dev` pod gets: the checkout at `/project` plus every Dockerfile destination the
 /// stage's live context must overlay (`WORKDIR`, whole-context `COPY` destination). `/` is never
-/// a bind target. A subfolder overlay at `/project` shadows the checkout bind at that same path on
-/// purpose: the overlays come after the checkout bind in the list, so they stack on top of it.
+/// a bind target. A subfolder overlaid at `/project` is that path's whole content, so the checkout
+/// bind is left out and the folder is the only mount at `/project`: a second mount at the same path
+/// would compete with it, and the pod's `/project` must be the folder, never the checkout root.
 pub(super) fn dev_binds(
     features: &FeatureSet,
     project: &Path,
     mount: Option<&DevMount>,
 ) -> Vec<Bind> {
-    let mut binds = project_binds(features, project);
+    let mut binds = match mount {
+        Some(mount) if mount.owns_project() => Vec::new(),
+        _ => project_binds(features),
+    };
     if let Some(mount) = mount {
         for destination in mount.overlays.iter().filter(|dest| dest.as_str() != "/") {
             binds.push(Bind {

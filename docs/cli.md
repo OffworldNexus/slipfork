@@ -134,7 +134,7 @@ A service that exits while it starts, or never answers within 30 s (postgres's s
 | `slipfork gc` | Delete the stopped gone-checkout worlds it can, plus unused image nodes; `--dry-run` lists both and changes nothing. Each world it keeps is listed under `kept` with its reason |
 
 ```text
-slipfork fork [NAME] [-F FEATURES] [--no-default-features]
+slipfork fork [NAME] [--as IDENTITY]... [-F FEATURES] [--no-default-features]
 slipfork drop <NAME> [-f]
 slipfork gc [--dry-run]
 ```
@@ -192,6 +192,76 @@ prints `cached` images and `up to date` setup/hooks and re-runs nothing.
     ```
 
     `-f` discards those commits too, and nothing stores them first.
+
+### Owned files: `fork --as`
+
+A fork can change any file that has no owner in `CODEOWNERS`. An owned file is read-only in the fork, unless you give the fork that owner's identity when you create it.
+
+```text
+# .github/CODEOWNERS
+/.github/     @xowap
+/.opencode/   @xowap
+/Forkfile     @xowap @acme/platform
+```
+
+```console
+$ slipfork fork update-agents --as @xowap,@acme/platform
+```
+
+`--as` takes a comma-separated list, or repeats: `--as @xowap --as @acme/platform` is the same list. Write each identity as `CODEOWNERS` does, as `@user`, `@org/team` or an email. Case does not matter.
+
+- **Any one owner is enough.** With the `Forkfile` above, `--as @xowap` and `--as @acme/platform` each unlock it.
+- **A team is its own label.** `@xowap` does not include `@acme/platform`, and Slipfork never asks GitHub who is in a team.
+- **An identity is a permission, not a login.** Anyone who can run `slipfork fork` on the host can give one, so it tells a reviewer who owns a path; it does not prove who is acting.
+- **It is fixed at creation.** The `CODEOWNERS` rules and identities are frozen when the fork is made. Editing `CODEOWNERS` in the fork changes nothing, and a fork of a fork starts with no identities.
+- **The main world is not affected.** These rules apply only to forks.
+
+`CODEOWNERS` is read the way GitHub reads it: `.github/`, then the root, then `docs/`, first file found. The last matching line wins, and a path no line owns stays writable.
+
+#### What is read-only in a fork
+
+An owned file or folder refuses writes, renames, deletes and new files in the fork's pods. A folder is locked as a whole only when every file in it is owned, and a new file in it would be too; otherwise each owned file in it is locked on its own.
+
+Two things are locked without being listed:
+
+- **`.git`** is always read-only inside the fork's world, so `git commit` there fails. Run git on the host, where it works.
+- **`CODEOWNERS`** is locked unless the fork holds the identity that owns it. When no line owns it, it is locked in every fork.
+
+A folder that `CODEOWNERS` owns but the project does not have yet, such as `.opencode/`, is created empty and then locked.
+
+`fork` warns on stderr when an identity owns nothing in `CODEOWNERS`, when a `CODEOWNERS` line is invalid and skipped, and when a wildcard line does not fit in the 1000 files a fork can lock one by one.
+
+`status` and `ps` show a fork's identities in grey after its lineage, as `as @xowap, @acme/platform`. `status --json` always carries `"identities": []` on a fork, even when the list is empty.
+
+#### Leave `/src/` unowned
+
+!!! warning "`* @team` locks the whole project"
+    A `*` line with an owner makes everything read-only in a fork. Many dev servers write a cache at the project root, so they will not start there. Leave the folders that forks work in on a later line, without an owner:
+
+    ```text
+    *          @acme/team   # everything owned: read-only in a fork
+    /src/                   # no owner on a later line: forks may change it
+    /tests/
+    ```
+
+#### Limits
+
+Each limit below is a case the locks do not cover.
+
+| Limit | What happens |
+| :--- | :--- |
+| Host tools (`git`, editors) run as you | They can write any file you can; the lock stops a pod, not you |
+| An owned file that does not exist yet, or a new file that only a wildcard line owns | A pod can create it. The next `slipfork up` or `slipfork restart` locks it |
+| A fork locks at most 1000 files one by one, in total | Wildcard lines count in `CODEOWNERS` order. A line that does not fit in what is left locks none of its single files, and `fork` warns. A folder locked as a whole does not count, so prefer owning folders |
+| An owned symbolic link | The link itself is locked. A write through it follows the rule of the file it leads to |
+| Files inside a submodule | A submodule is locked as a whole when its folder is owned; a line that owns only some of its files locks none of them |
+| A folder that holds a locked path, and some other folders pods use, is a mount of its own | A hard link or a plain rename across its edge fails with `EXDEV`; `mv` and `cp` still work |
+| A folder, or the whole project, that becomes fully owned while the fork runs | It is locked as a whole only after `slipfork down`, then `slipfork up`. Until then a pod can create a new file in it, and that file stays writable |
+| A repository nested inside the checkout | The `.git` lock does not cover it; only the fork's own `.git` and each submodule's `.git` file are locked |
+| A live `up` or `restart` | It adds locks only. `slipfork down`, then `slipfork up` drops one |
+| A fork that an older Slipfork started and that still runs | Nothing in it is locked, and `up` and `restart` warn. `slipfork down`, then `slipfork up` locks it |
+| The host replaces a locked file, for example with `git switch` | The lock is bound again in running pods. For up to about 200 ms before that, a pod can write the new file |
+| Identities are names, not logins | The lock is not access control on the host |
 
 ### `gc`: sweep gone checkouts
 
@@ -375,7 +445,7 @@ slipfork shell [TARGET]
 slipfork exec [-i|--no-interactive] [TARGET] -- <CMD>...
 ```
 
-`TARGET` is optional for `exec` and `shell`. Without it, the folder you run them in picks the image; the [exec rule](#run-things-inside) says which.
+`TARGET` is optional for `exec` and `shell`. Without it, the folder you run them in picks the image; the [exec rule](#run-things-inside) says which. If the `exec` client is killed or interrupted before its command ends, the command and every process still descended from it are killed in the world within a few seconds (one that detached before the cancel may survive), and the service and the world keep running.
 
 ```console
 $ slipfork exec api -- uv run ipython      # interactive REPL on a real PTY

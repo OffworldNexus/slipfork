@@ -150,6 +150,10 @@ impl Core {
                 "no world is running in this project",
             ));
         };
+        // A file that appeared since the boot is locked before the pods are recycled.
+        if let Some(warning) = self.refresh_live_locks(row, &pods_dir)? {
+            emit(warning);
+        }
         let service = params
             .get("service")
             .and_then(Value::as_str)

@@ -55,7 +55,7 @@ The env's install marker decides whether setup re-runs: `.modules.yaml` for pnpm
 
 A host `pnpm install` is fine, and the next `up` syncs every pod from the lockfile.
 
-Package-manager stores and caches go to `<store>/cache/node`, bound at `/opt/slipfork/cache/node` and pinned by `PNPM_CONFIG_STORE_DIR`, `PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy`, `npm_config_cache`, `YARN_CACHE_FOLDER` and `BUN_INSTALL_CACHE_DIR`, so no pod's `$HOME` holds a store. A non-dev world binds no checkout and gets no overmount.
+Package-manager stores and caches go to `<store>/cache/node`, bound at `/opt/slipfork/cache/node` and pinned by `PNPM_CONFIG_STORE_DIR`, `PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy`, `npm_config_cache`, `YARN_CACHE_FOLDER` and `BUN_INSTALL_CACHE_DIR`, so no pod's `$HOME` holds a store. An image with a `pnpm install` also gets `npm_config_store_dir` and `npm_config_package_import_method`, which are the names pnpm 10 and older read. A non-dev world binds no checkout and gets no overmount.
 
 A project, world, or `PGDATA` clone is one `BTRFS_IOC_SNAP_CREATE_V2` ioctl (`~0.3ms` on local NVMe, single-digit ms on network block storage, asserted `< 250ms`) — after a one-off direct-TCP PostgreSQL `CHECKPOINT` (`~1–3ms`, Simple Query over `Request::Dial { port: 5432 }` on `<pods>/control.sock`) and one `syncfs(2)` that commits its page-cache writes into the Btrfs tree.
 
@@ -736,17 +736,18 @@ flowchart LR
 !!! note "Limits"
     A `COPY` or `ADD` looks a destination up once and then writes at the path that lookup returned, and the copy of a plain checkout and its rename into `.forks` use the same kind of path. No container runs in a step's rootfs while it is being written, but a process that renames a folder in the path during that window is not guarded against.
 
-**The locked view.** `slipfork-world-init` binds the checkout once in its own mount namespace, applies the `LockPlan` there, and every pod binds from that view, never from the host path. Pods hold no `CAP_SYS_ADMIN`, and a nested user namespace gets the locks as `MNT_LOCKED`.
+**The locked view.** `slipfork-world-init` binds the checkout once in its own mount namespace, applies the `LockPlan` there, and every pod binds from that view, never from the host path. Pods hold no `CAP_SYS_ADMIN`, and a nested user namespace gets the locks as `MNT_LOCKED`. The bind takes every mount beneath the checkout along, so a disk you mounted inside it stays visible, and a folder lock covers it.
 
 | Rule of the plan | Why (each one was tried on Btrfs) |
 | :--- | :--- |
 | Bind every parent folder of a locked path onto itself (a *pin*) | Without it, `mv db db2 && mkdir db` leaves the lock on `db2`. A pinned folder answers `EBUSY` to rename, delete and exchange. |
-| Pin every build context a pod binds | Without it, a pod can replace its context with a symlink and the next boot binds the link's target, a host folder, read-write. |
+| Pin every build context a pod binds | Every launch then binds the folder the `Forkfile` names. |
 | Lock a folder as a whole when all its files, and a new file in it, would be locked; otherwise lock its owned files one by one | A free file in a read-only folder can be written in place but not replaced, and most tools replace. |
 | Lock `.git` whole, and each submodule's `.git` | Locking `config` and `hooks` is not enough: a new `.git/commondir` made host `git status` run a planted command, and `git push -u` renames over `config`, which would drop a lock on that file. |
+| Lock a submodule whole when a new file in it would be locked | Git lists no file inside a submodule, so its files cannot be locked one by one. |
 | Reserve a missing folder (`/.opencode/`), a missing `.git`, and the `CODEOWNERS` places GitHub reads before the one in use | Slipfork creates an empty folder and locks it. Git does not list empty folders. |
 | Pass `ro` on a pod bind whose source is itself locked | `crun` clears the flag on the top mount of a bind that does not ask for it, though not on the mounts below. |
-| Open every path with `openat2(RESOLVE_BENEATH \| RESOLVE_NO_SYMLINKS)` | A symlink is never bound, so a world cannot turn a lock into a view of a host folder. |
+| Open every path with `openat2(RESOLVE_BENEATH \| RESOLVE_NO_SYMLINKS)` | No symlink is followed. An owned symlink is bound as itself: a pod can neither remove nor repoint it, and the file it leads to keeps its own rule. A `.git` that is a symlink refuses the boot. |
 
 Wildcards match the files git tracks or would add, so `node_modules` is never walked. A pattern with no wildcard matches its path even when git ignores it. World-owned binds (`envs/`, `node_modules`, `.venv`) stack above the view and stay writable: what a pod writes there never reaches the checkout.
 
@@ -764,7 +765,9 @@ Paths are case-sensitive, `#` starts a comment anywhere on a line, and lines usi
 
 **Locks that come back.** When git on the host replaces a locked file (`git switch`, `git merge`), the kernel drops the lock from every namespace without an error. World-init adds `/proc/self/mountinfo` to its `poll(2)` loop, where a lost mount raises `POLLPRI`, and binds the path again; a path that is missing at that moment is retried on every tick of the loop.
 
-The new mount must be read-only before it is attached (`open_tree`, `mount_setattr`, `move_mount`): mounts propagate to running pods, but a later change of flags does not. `up` and `restart` send a new plan, which adds locks for files that appeared since.
+No pod launches while a lock is missing. A boot, a new plan, a launch and a `restart` wait up to 2 seconds for it, then fail with the path that could not be locked; a refused `restart` stops no pod. The daemon refuses a boot whose plan file is gone.
+
+The new mount must be read-only before it is attached (`open_tree`, `mount_setattr`, `move_mount`): mounts propagate to running pods, but a later change of flags does not. The view is a shared mount and each pod's config asks for `rootfsPropagation: rslave`, because `crun` makes a pod's mounts private otherwise. A pin or lock leaves the view's peer group before it is attached, so nested pins do not copy each other. `up` and `restart` send a new plan, which adds locks for files that appeared since. A world started by a build without the locked view is sent nothing, because its init stops on a request it does not know: both verbs warn that `down`, then `up` places the locks.
 
 **Cost.** On the lab VM, 1000 single-file locks take 37 ms to place plus 18 ms per pod; 5000 take 990 ms plus 926 ms per pod. Slipfork places at most 1000 single-file locks per fork, counted line by line from the top of `CODEOWNERS`. A wildcard line that would pass the limit gets no single-file locks, and `fork` names it.
 
@@ -780,7 +783,8 @@ The new mount must be read-only before it is attached (`open_tree`, `mount_setat
 | Limit | What still holds |
 | :--- | :--- |
 | A world can create a file that only a wildcard owns, such as a new `x.sql` | `slipfork owners` refuses it before commit and push; the next `up` or `restart` locks it |
-| Files of a wildcard over the 1000 limit stay writable in the world | `slipfork owners` refuses them before commit and push, and the plugin refuses the edit; owning folders avoids the limit |
+| A folder, or the whole project, that becomes fully owned while the fork runs | Locked as a whole only after `slipfork down`, then `slipfork up`; until then a pod can create a new file in it, and `slipfork owners` refuses that file before commit and push |
+| Files of a wildcard line that does not fit in the 1000 single-file locks stay writable in the world | `slipfork owners` refuses them before commit and push, and the plugin refuses the edit; owning folders avoids the limit |
 | An owned single file that does not exist cannot be reserved, because Slipfork cannot tell what an empty stand-in would break | Commit an empty file, or own its folder |
 | Between a host git command replacing a locked file and the new lock, a pod can write it (about 30 ms on the lab VM) | The check sees the change |
 | A hook you installed in `.git/hooks` that runs project code (`pre-commit`, `lefthook`) runs the fork's version of that code on the host | Give its configuration file an owner |

@@ -374,6 +374,9 @@ impl Session {
                 if let Some(millis) = event["elapsed_ms"].as_u64() {
                     elapsed_ms = millis;
                 }
+                if event["event"].as_str() == Some("warning") {
+                    emit_stream(json_mode, args.verbose, event);
+                }
                 tui.observe(event);
             },
         );

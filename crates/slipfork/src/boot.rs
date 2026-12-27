@@ -202,10 +202,14 @@ impl BootTui {
                 let actions = self.narrative.note(event, palette);
                 self.apply(actions, palette);
             }
-            "warning" => self.line(&palette.warning_block(
-                event["text"].as_str().unwrap_or_default(),
-                event["dockerignore"].as_str().unwrap_or_default(),
-            )),
+            "warning" => {
+                let text = event["text"].as_str().unwrap_or_default();
+                self.line(&match event["next"].as_str() {
+                    Some(next) => palette.warning_next(text, next),
+                    None => palette
+                        .warning_block(text, event["dockerignore"].as_str().unwrap_or_default()),
+                });
+            }
             "finished" | "up-to-date" => self.finished_node(event, palette),
             "failed" => self.failed_node(event, palette),
             "ready" => self.ready_event(event),

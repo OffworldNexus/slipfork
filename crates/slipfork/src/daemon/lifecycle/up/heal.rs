@@ -21,6 +21,9 @@ const HEAL_VERIFY: Duration = Duration::from_millis(1500);
 /// Prints the one Idle row when every service is healthy, or restarts only the down services.
 pub(crate) fn settle(plan: Heal, emit: &mut dyn FnMut(Value)) -> Result<Value, Failure> {
     let started = Instant::now();
+    if let Some(warning) = &plan.lock_warning {
+        emit(warning.clone());
+    }
     let mut latest = down_rows(&plan, "daemon-up-health", HEAL_INSPECT)?;
     if latest.is_empty() {
         let ms = millis(started);

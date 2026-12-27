@@ -23,7 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use slipfork_forkfile::{BucketPolicy, SecretValue};
 
 pub use call::{RequestError, request, request_within};
-pub use config::{configure_s3, launch_pod, list_pods, run_once};
+pub use config::{apply_locks, configure_s3, launch_pod, list_pods, run_once};
 pub use dial::dial_tcp;
 pub use frames::{
     ControlError, FrameLines, InitFrame, OutputKind, PROTOCOL_VERSION, Piece, Stream,
@@ -211,6 +211,16 @@ pub enum Request {
         /// Listener address plus the world's S3 root and buckets.
         config: S3WorldConfig,
     },
+    /// Applies a fork's lock plan to the checkout view: the units it adds are bound now, and every
+    /// pod binds the view it sees. Nothing is unbound; a restart of the world drops a lock.
+    Lock {
+        /// Protocol version.
+        v: u32,
+        /// Request id echoed back in the reply.
+        id: String,
+        /// The plan the daemon built for this fork now.
+        plan: crate::LockPlan,
+    },
     /// Report every tracked pod and whether its process still exists.
     List {
         /// Protocol version.
@@ -326,6 +336,7 @@ impl Request {
             | Self::Stop { id, .. }
             | Self::Dial { id, .. }
             | Self::ConfigureS3 { id, .. }
+            | Self::Lock { id, .. }
             | Self::List { id, .. }
             | Self::RunOnce { id, .. }
             | Self::Wait { id, .. }
@@ -351,6 +362,7 @@ pub fn decode_request(line: &str) -> Result<Request> {
         | Request::Stop { v, .. }
         | Request::Dial { v, .. }
         | Request::ConfigureS3 { v, .. }
+        | Request::Lock { v, .. }
         | Request::List { v, .. }
         | Request::RunOnce { v, .. }
         | Request::Wait { v, .. }

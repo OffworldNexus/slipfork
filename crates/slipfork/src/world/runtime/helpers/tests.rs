@@ -13,7 +13,7 @@ fn only_a_dev_world_binds_the_live_project() {
     let checked = slipfork_forkfile::compile_unrooted(source).expect("compile the fixture");
     let dev = checked.document.default_features();
     assert!(dev.contains("dev"));
-    let binds = project_binds(&dev, std::path::Path::new("/var/tmp/demo"));
+    let binds = project_binds(&dev);
     assert_eq!(binds.len(), 1);
     assert_eq!(binds[0].destination, "/project");
 
@@ -23,7 +23,7 @@ fn only_a_dev_world_binds_the_live_project() {
         .expect("resolve an empty base");
     assert!(!bare.contains("dev"));
     assert!(
-        project_binds(&bare, std::path::Path::new("/var/tmp/demo")).is_empty(),
+        project_binds(&bare).is_empty(),
         "a non-dev world must not see the live checkout"
     );
 }
@@ -57,6 +57,56 @@ fn a_dev_mount_binds_the_context_at_the_workdir_and_every_copy_destination() {
     };
     let same_binds = super::dev_binds(&dev, project, Some(&same));
     let destinations: Vec<&str> = same_binds
+        .iter()
+        .map(|bind| bind.destination.as_str())
+        .collect();
+    assert_eq!(destinations, ["/project", "/app"]);
+}
+
+/// A subfolder context overlaid at `/project` is the pod's `/project` alone: the checkout bind is not
+/// listed under it, and the folder stays pinned from the locked view, beneath the project root.
+/// A subfolder that overlays elsewhere keeps the checkout bind at `/project`.
+#[test]
+fn a_subfolder_context_at_project_is_the_only_project_bind() {
+    let checked = slipfork_forkfile::compile_unrooted("# forkfile: 0.1\n\nfeatures {\n  dev\n}\n")
+        .expect("compile the fixture");
+    let dev = checked.document.default_features();
+    let project = std::path::Path::new("/var/tmp/demo");
+    let api = super::DevMount {
+        image: "api".to_owned(),
+        workdir: "/project".to_owned(),
+        context: std::path::PathBuf::from("/var/tmp/demo/api"),
+        context_rel: "api".to_owned(),
+        overlays: vec!["/project".to_owned()],
+    };
+    let binds = super::dev_binds(&dev, project, Some(&api));
+    assert_eq!(
+        binds.len(),
+        1,
+        "the checkout root must not share `/project`: {binds:?}"
+    );
+    assert_eq!(binds[0].destination, "/project");
+    assert!(!binds[0].read_only, "a free subfolder stays writable");
+    let BindSource::Context {
+        project: pinned,
+        rel,
+    } = &binds[0].source
+    else {
+        panic!(
+            "the subfolder is pinned beneath the project root: {:?}",
+            binds[0].source
+        );
+    };
+    assert_eq!(pinned.as_path(), project);
+    assert_eq!(rel.as_path(), std::path::Path::new("api"));
+
+    let elsewhere = super::DevMount {
+        workdir: "/app".to_owned(),
+        overlays: vec!["/app".to_owned()],
+        ..api
+    };
+    let elsewhere_binds = super::dev_binds(&dev, project, Some(&elsewhere));
+    let destinations: Vec<&str> = elsewhere_binds
         .iter()
         .map(|bind| bind.destination.as_str())
         .collect();
