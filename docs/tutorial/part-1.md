@@ -1,6 +1,6 @@
 # Writing your first Slipfork world, part 1
 
-This is part 1 of six, and we start from an empty directory.
+This is part 1 of seven, and we start from an empty directory.
 
 In this part we write a FastAPI service and boot it as a world from one Forkfile.
 

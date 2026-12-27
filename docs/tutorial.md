@@ -39,7 +39,7 @@ If it isn't installed yet, follow [the install guide](install.md) first.
 
     Anything other than `btrfs` means worlds have nowhere to live. On ext4 or XFS, mount a Btrfs workspace image first; the [workspace recipe](install.md#only-on-ext4-or-xfs-mount-a-btrfs-workspace-image) on the install page does it.
 
-## The six parts
+## The seven parts
 
 * [Part 1 – Boot your first world](tutorial/part-1.md): write a FastAPI service and boot it as a world.
 * [Part 2 – Add a database](tutorial/part-2.md): declare PostgreSQL and query it from the API.
@@ -47,5 +47,6 @@ If it isn't installed yet, follow [the install guide](install.md) first.
 * [Part 4 – Fork the world](tutorial/part-4.md): fork the running world and run two changes side by side.
 * [Part 5 – Dev and production](tutorial/part-5.md): build a production stage for the API and switch between the two shapes with features.
 * [Part 6 – The front in production](tutorial/part-6.md): build the front for production and serve it with dev off.
+* [Part 7 – Let an agent work in a world](tutorial/part-7.md): configure OpenCode so an agent works in its own fork and opens a pull request.
 
 [Start with part 1.](tutorial/part-1.md)
