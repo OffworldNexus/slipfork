@@ -2,8 +2,8 @@
  * `@offworldnexus/opencode-slipfork` composition root.
  *
  * This is the only file in the package that reads `process.env` (the names in `CHILD_ENV_KEYS`) and
- * the project's Forkfile. The plugin adds the fork worktree hooks, the shell environment hook, one
- * session context line and the five `slipfork_*` tools. It configures nothing else in OpenCode.
+ * the project's Forkfile. The plugin adds the fork worktree hooks, the shell environment hook and the
+ * five `slipfork_*` tools. It configures nothing else in OpenCode.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -89,10 +89,7 @@ export default Plugin.define({
         new CliSlipforkGateway({ binary, env }),
       );
 
-      // The only reap: unload drops the forks this plugin created. There is no idle hook, because
-      // OpenCode goes idle after every reply and a dropped fork is never restored.
-      yield* Effect.addFinalizer(() => absorbing(() => coordinator.releaseAll()));
-
+      // No unload or idle hook: a fork goes only when OpenCode removes its worktree or `slipfork drop` runs.
       yield* ctx.worktree.transform((editor) => {
         editor.add({
           id: PLUGIN_ID,
