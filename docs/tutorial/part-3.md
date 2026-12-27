@@ -6,7 +6,7 @@ This tutorial begins where part 2 left off. In this part we add a SvelteKit fron
 
 ### 1. Scaffold the front
 
-Create the front inside the project folder with the SvelteKit CLI. It needs Node.js 22, which ships `npx`. `--yes` answers npx's own prompt, which asks to download `sv` the first time. The other flags skip every prompt of `sv` and install nothing, because the world installs the dependencies on the first boot:
+Create the front inside the project folder with the SvelteKit CLI. It needs Node.js 22 or later, which ships `npx`. `--yes` answers npx's own prompt, which asks to download `sv` the first time. The other flags skip every prompt of `sv` and install nothing, because the world installs the dependencies on the first boot:
 
 ```console
 $ npx --yes sv create front --template minimal --types ts --no-add-ons --no-install --package-manager pnpm
@@ -36,14 +36,17 @@ Create `front/Dockerfile` with this line. `node:22-slim` is the Node runtime for
 FROM node:22-slim
 ```
 
-### 3. Enable pnpm in the image
+### 3. Enable pnpm and add libatomic
 
-Add these two lines after the `FROM` line. `corepack` turns on the pnpm version the project pins, so the pod runs the same pnpm as the project:
+Add these lines after the `FROM` line. `corepack` turns on the pnpm version the project pins, and `libatomic1` adds the library that Node 26 needs, since `npx sv create` records your Node version in `front/package.json` and pnpm downloads that Node into the world:
 
 <!-- journey: insert after `FROM node:22-slim` -->
 ```dockerfile title="front/Dockerfile"
 # enables pnpm for the image
 RUN corepack enable
+
+# installs libatomic.so.1 for the Node version pnpm downloads
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
 ```
 
 ### 4. Set the front's working folder
@@ -357,6 +360,9 @@ FROM node:22-slim
 
 # enables pnpm for the image
 RUN corepack enable
+
+# installs libatomic.so.1 for the Node version pnpm downloads
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
 
 # the front's checkout is mounted here
 WORKDIR /project
