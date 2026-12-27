@@ -1,7 +1,6 @@
 //! The `restart` verb: pods are recycled under the daemon lock, and their readiness is awaited
 //! after the lock is released, so one slow service never stalls another request.
 
-use std::thread;
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -48,47 +47,23 @@ impl Restarting {
             reply,
             started,
         } = self;
-        let (ids, waits): (Vec<String>, Vec<RecycledReady>) = pods.into_iter().unzip();
-        let waits: Vec<Result<u64, Failure>> = thread::scope(|scope| {
-            let handles: Vec<_> = ids
-                .iter()
-                .zip(waits)
-                .map(|(id, wait)| {
-                    scope.spawn(move || {
-                        wait.await_ready()
-                            .map(|()| elapsed_ms(started))
-                            .map_err(|error| {
-                                Failure::new(
-                                    "restart-failed",
-                                    format!("{}\nnext: slipfork logs {id}", error.message),
-                                )
-                            })
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| {
-                    handle.join().unwrap_or_else(|_| {
-                        Err(Failure::new(
-                            "restart-failed",
-                            "a service readiness wait panicked",
-                        ))
-                    })
-                })
-                .collect()
-        });
-        let mut ready = Vec::with_capacity(waits.len());
-        for wait in waits {
-            ready.push(wait?);
+        let mut ready = Vec::with_capacity(pods.len());
+        for (id, ended, outcome) in RecycledReady::await_all(pods) {
+            outcome.map_err(|error| {
+                Failure::new(
+                    "restart-failed",
+                    format!("{}\nnext: slipfork logs {id}", error.message),
+                )
+            })?;
+            ready.push((id, elapsed_ms(started, ended)));
         }
-        let elapsed = elapsed_ms(started);
+        let elapsed = elapsed_ms(started, Instant::now());
         emit(json!({
             "event": "finished", "step": 1, "total": 1, "kind": "restarting",
             "name": subject, "state": "restarted",
             "elapsed_ms": elapsed, "duration_ms": elapsed,
         }));
-        for (id, ms) in ids.iter().zip(ready) {
+        for (id, ms) in ready {
             emit(json!({
                 "event": "finished", "kind": "service", "name": id,
                 "state": "running", "elapsed_ms": ms, "duration_ms": ms,
@@ -98,9 +73,9 @@ impl Restarting {
     }
 }
 
-/// Milliseconds since `started`, saturating at `u64::MAX`.
-fn elapsed_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+/// Milliseconds from `started` to `ended`, saturating at `u64::MAX`.
+fn elapsed_ms(started: Instant, ended: Instant) -> u64 {
+    u64::try_from(ended.duration_since(started).as_millis()).unwrap_or(u64::MAX)
 }
 
 impl Core {

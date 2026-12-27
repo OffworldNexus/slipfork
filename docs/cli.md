@@ -69,7 +69,8 @@ Without a target, `down` stops the project's world and `restart` restarts every 
 - A changed plan, `--no-cache`, a service without its pod bundle, or a `uv` environment missing on disk:
   `up` reboots the world.
 - Otherwise the plan matches. `up` checks each service: when all are healthy it prints `up to date` and
-  leaves the pods running; when some are down, it restarts only those services and verifies them.
+  leaves the pods running; when some are down, it restarts only those and returns once each one answers.
+  A service that exits, or does not open its port within 30 s, fails `up` with `next: slipfork logs <id>`.
 
 The plan is made of:
 
