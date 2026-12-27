@@ -11,7 +11,7 @@ the last matching rule wins. Each matrix entry is a command a real agent ran (or
 add one whenever a denial surprises an agent. Non-shell actions (`external_directory`, `read`,
 `edit`) are checked too, with `~/` expanded. Not modelled: how opencode splits a command line, so a
 heredoc body that merely names a denied command cannot be proven here; agents write bodies with
-the file-write tool instead (AGENTS.md, Shell Discipline).
+the file-write tool instead (skill git-workflow, item 9).
 """
 
 import json
@@ -633,7 +633,7 @@ for agent, cases in list(CASES.items()):
 total = sum(len(c) for c in CASES.values()) + n_paths
 # Known matcher holes: printed after the count, never counted as pass or fail. The matcher reads the
 # literal command, so a `*` in the command is a wildcard it cannot tell from a name: the allow
-# `rm -rf /var/tmp/?*-target` admits the shell glob the same way (#140). AGENTS.md forbids such globs.
+# `rm -rf /var/tmp/?*-target` admits the shell glob the same way (#140). Skill dispatch, item 2, forbids such globs.
 KNOWN_LIMITS = [
     ("lead", "rm -rf /var/tmp/*-target", "glob over every agent's target dir"),
     ("lead", "rm -rf /var/tmp/*.diff", "glob over every agent's review diff"),
