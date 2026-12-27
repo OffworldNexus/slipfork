@@ -13,7 +13,17 @@ use crate::pod_env::{PodIdentityMapping, merged_env};
 fn locked(source: &BindSource, locks: &LockPlan) -> bool {
     match source {
         BindSource::Checkout => locks.whole(),
-        BindSource::Context { rel, .. } => locks.locks(&plan_key(rel)),
+        BindSource::Context { rel, .. } => {
+            // `LockPlan::locks` answers for what lies beneath a locked folder. A context that is
+            // the locked folder itself is locked too, and crun needs its own `ro` for it.
+            let key = plan_key(rel);
+            locks
+                .folders
+                .iter()
+                .chain(&locks.reserved_folders)
+                .any(|dir| *dir == key)
+                || locks.locks(&key)
+        }
         BindSource::Host(_) | BindSource::Bundle(_) => false,
     }
 }
@@ -156,4 +166,98 @@ pub(super) fn config(
         },
         "annotations": {"slipfork.pod": spec.id}
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use crate::LockPlan;
+    use crate::pod::{Bind, BindSource, PodHost, PodSpec, write_bundle};
+
+    /// The `/project` mount of a pod whose subfolder context `api` is its project, rendered by the
+    /// real bundle writer. Returns the pin the mount must come from, and the mount itself.
+    fn project_mount(locks: LockPlan) -> (PathBuf, Value) {
+        let disk = TempDir::new_in("/var/tmp").expect("disk-backed lab");
+        let rootfs = disk.path().join("rootfs");
+        fs::create_dir_all(rootfs.join("project")).expect("the image's /project");
+        let spec = PodSpec {
+            id: "api".to_owned(),
+            rootfs,
+            workdir: "/project".to_owned(),
+            argv: vec!["true".to_owned()],
+            inherited_env: Vec::new(),
+            env: Vec::new(),
+            binds: vec![Bind {
+                source: BindSource::Context {
+                    project: PathBuf::from("/var/tmp/demo"),
+                    rel: PathBuf::from("api"),
+                },
+                destination: "/project".to_owned(),
+                read_only: false,
+            }],
+            files: Vec::new(),
+            identity: None,
+        };
+        let host = PodHost {
+            crun: "/usr/bin/crun".into(),
+            resolv_conf: None,
+            uid: 1000,
+            gid: 1000,
+            checkout: Some(disk.path().join("view")),
+            locks,
+        };
+        let bundle = write_bundle(&spec, &host, &disk.path().join("bundle"))
+            .expect("render the subfolder pod bundle");
+        let config: Value = serde_json::from_slice(&fs::read(&bundle.config).expect("read config"))
+            .expect("parse config");
+        let mount = config["mounts"]
+            .as_array()
+            .expect("mounts")
+            .iter()
+            .find(|mount| mount["destination"] == "/project")
+            .cloned()
+            .expect("a /project mount");
+        (bundle.dir.join("pins/0"), mount)
+    }
+
+    fn is_read_only(mount: &Value) -> bool {
+        mount["options"]
+            .as_array()
+            .expect("mount options")
+            .iter()
+            .any(|option| option == "ro")
+    }
+
+    /// A subfolder's `/project` comes from its own pin beneath the locked view, never the view root,
+    /// and it stays writable while its folder is free.
+    #[test]
+    fn a_free_subfolder_project_is_its_pin_and_writable() {
+        let (pin, mount) = project_mount(LockPlan::default());
+        assert_eq!(mount["source"], json!(pin), "{mount}");
+        assert!(!is_read_only(&mount), "{mount}");
+    }
+
+    /// A lock on the subfolder makes its `/project` read-only; a lock on another folder does not.
+    #[test]
+    fn a_locked_subfolder_project_is_read_only() {
+        let locked = LockPlan {
+            folders: vec!["api".to_owned()],
+            ..LockPlan::default()
+        };
+        let (pin, mount) = project_mount(locked);
+        assert_eq!(mount["source"], json!(pin), "{mount}");
+        assert!(is_read_only(&mount), "{mount}");
+
+        let other = LockPlan {
+            folders: vec!["front".to_owned()],
+            ..LockPlan::default()
+        };
+        let (_, mount) = project_mount(other);
+        assert!(!is_read_only(&mount), "{mount}");
+    }
 }
