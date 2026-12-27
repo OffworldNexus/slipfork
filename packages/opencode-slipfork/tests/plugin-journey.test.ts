@@ -140,9 +140,10 @@ test("composition root: Plugin.define registers every hook and this binary docum
     expect(plugin.id).toBe("slipfork");
     expect(hooks.worktrees).toHaveLength(1);
     expect(hooks.shell).toHaveLength(1);
-    expect(hooks.context).toHaveLength(1);
-    // No idle hook: OpenCode goes idle after every reply, so idle can never drop a fork.
-    expect(hooks.sessionHooks).toEqual(["context"]);
+    // No session hook: no context line, and no idle hook (OpenCode goes idle after every reply, so
+    // idle could drop a fork). The world a session works in is named by the tools' own results.
+    expect(hooks.context).toHaveLength(0);
+    expect(hooks.sessionHooks).toEqual([]);
     // The five tools are registered whenever the plugin loads, with no option needed.
     expect(hooks.tools.map((tool) => tool.name)).toEqual([
       "slipfork_exec",
@@ -192,9 +193,6 @@ test("composition root: Plugin.define registers every hook and this binary docum
     await Effect.runPromise(hooks.shell[0]!(shellEvent));
     expect(shellEvent.env).toEqual({});
 
-    const contextEvent = { sessionID: "ses_1", system: [] as { type: "text"; text: string }[] };
-    await Effect.runPromise(hooks.context[0]!(contextEvent));
-    expect(contextEvent.system).toEqual([]);
   });
 });
 
@@ -210,35 +208,38 @@ test("the registered tools answer a real CLI with no running world with the one 
     await Effect.runPromise(Effect.scoped(plugin.effect(hooks.ctx)));
     const step = "next: call slipfork_up with {}";
 
-    // The project folder: its main world is not running. The CLI's own line is kept, the step is last.
+    // The project folder: its main world is not running. The CLI's own line is kept, the facts and
+    // the one step come last.
     const exec = await answer(hooks, "slipfork_exec", { command: "true" }, probe.project);
-    expect(exec).toMatch(/^exit 1\n/);
-    expect(exec).toContain("error: no world is running in this project");
-    expect(exec.endsWith(step)).toBe(true);
+    expect(exec).toContain("--- stderr ---\nerror: no world is running in this project\n");
+    expect(exec.endsWith(`exit 1\n${step}`)).toBe(true);
 
     // `restart` checks Btrfs before it looks for a world, so on this scratch mount the CLI answers
     // "not on Btrfs". The no-world line for restart is keyed in `tools.test.ts` with the CLI's text.
     const restart = await answer(hooks, "slipfork_restart", {}, probe.project);
-    expect(restart).toMatch(/^exit 1\n/);
+    expect(restart).toMatch(/exit 1/);
 
     const logs = await answer(hooks, "slipfork_logs", { service: "api" }, probe.project);
-    expect(logs).toMatch(/^exit 1\n/);
+    expect(logs).toContain("exit 1");
     expect(logs).toContain("is not running and has no captured logs");
     expect(logs.endsWith(step)).toBe(true);
 
     expect(await answer(hooks, "slipfork_status", {}, probe.project)).toBe(
-      `this project has no running world. ${step}`,
+      `this session's world (the project's main world) is not running. ${step}`,
     );
 
-    // A fork checkout: status reports the fork with no world, and exec gets the CLI's own refusal.
+    // A fork checkout: status names the fork's world, which is not running, and exec gets the CLI's own refusal.
     expect(await answer(hooks, "slipfork_status", {}, feat)).toBe(
-      `fork feat has no running world. ${step}`,
+      `this session's world (fork feat) is not running. ${step}`,
     );
-    expect(await answer(hooks, "slipfork_exec", { command: "true" }, feat)).toMatch(/^exit 1\n/);
+    expect(await answer(hooks, "slipfork_exec", { command: "true" }, feat)).toContain("exit 1\n");
 
-    // Inputs are still checked by the tool itself, before the CLI runs.
+    // Inputs are still checked by the tool itself, before the CLI runs, and the refusal repeats the
+    // call with the command the agent sent.
     expect(
       await answer(hooks, "slipfork_exec", { command: "true", fork: "other" }, probe.project),
-    ).toContain('slipfork_exec takes no "fork"');
+    ).toBe(
+      'slipfork_exec takes no "fork": it always works on this session\'s own fork. next: call slipfork_exec with {"command":"true"}',
+    );
   });
 });

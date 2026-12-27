@@ -12,8 +12,9 @@ use super::{Bind, BindSource};
 const CHECKOUT_DEST: &str = "/project";
 
 /// The checkout-relative folder the pod's `workdir` shows, or `None` when no checkout is mounted
-/// there. A root checkout answers `.`. The longest destination covering `workdir` wins, so a
-/// subfolder overlay beats the `/project` checkout bind.
+/// there, or the folder is not a plain path beneath the checkout. A root checkout answers `.`. The
+/// longest destination covering `workdir` wins, so a subfolder overlay beats the `/project` checkout
+/// bind.
 #[must_use]
 pub fn checkout_folder(workdir: &str, binds: &[Bind]) -> Option<String> {
     let workdir = normalize(workdir);
@@ -30,7 +31,27 @@ pub fn checkout_folder(workdir: &str, binds: &[Bind]) -> Option<String> {
             Some((destination.len(), base.join(rest)))
         })
         .max_by_key(|(len, _)| *len)?;
-    Some(display(&folder))
+    relative_path_string(&folder)
+}
+
+/// Renders a checkout-relative path with `/` separators; the checkout root is `.`. A `.` segment
+/// names the same folder and is dropped. Any other component that is not a plain name (`..`, a root,
+/// a prefix, a non-UTF-8 name) names no folder in the checkout, so the answer is `None`.
+#[must_use]
+pub fn relative_path_string(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    })
 }
 
 /// The absolute path without trailing slashes; `/` stays `/`.
@@ -54,27 +75,11 @@ fn remainder<'a>(path: &'a str, destination: &str) -> Option<&'a str> {
     path.strip_prefix(destination)?.strip_prefix('/')
 }
 
-/// Renders a relative folder with `/` separators; the checkout root is `.`.
-fn display(folder: &Path) -> String {
-    let parts: Vec<String> = folder
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    if parts.is_empty() {
-        ".".to_owned()
-    } else {
-        parts.join("/")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::checkout_folder;
+    use super::{checkout_folder, relative_path_string};
     use crate::pod::{Bind, BindSource};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn checkout() -> Bind {
         Bind {
@@ -136,5 +141,26 @@ mod tests {
             read_only: false,
         };
         assert_eq!(checkout_folder("/project", &[host]), None);
+    }
+
+    /// One folder helper for every answer: a `.` segment is the same folder, while `..`, an absolute
+    /// root or a folder that escapes the checkout names no folder at all.
+    #[test]
+    fn a_non_normal_component_names_no_folder() {
+        assert_eq!(
+            relative_path_string(Path::new("api/src")).as_deref(),
+            Some("api/src")
+        );
+        assert_eq!(
+            relative_path_string(Path::new("./api")).as_deref(),
+            Some("api")
+        );
+        assert_eq!(relative_path_string(Path::new("")).as_deref(), Some("."));
+        assert_eq!(relative_path_string(Path::new("api/../etc")), None);
+        assert_eq!(relative_path_string(Path::new("/etc")), None);
+        assert_eq!(
+            checkout_folder("/project", &[context("../escape", "/project")]),
+            None
+        );
     }
 }

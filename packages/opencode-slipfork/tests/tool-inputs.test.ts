@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { forkFromCheckout } from "../src/coordinator.ts";
 import {
   SLIPFORK_TOOL_NAMES,
-  TOOL_DEFINITIONS,
   checkInput,
   forkfileServiceIds,
   toolDefinitions,
@@ -22,6 +21,16 @@ image api {
 }
 `;
 
+function refused(result: ReturnType<typeof checkInput>): string {
+  if (result.ok) throw new Error("expected a refusal");
+  return result.message;
+}
+
+function propertiesOf(name: string, services: readonly string[]): Record<string, unknown> {
+  const definition = toolDefinitions(services).find((candidate) => candidate.name === name);
+  return (definition?.input.properties ?? {}) as Record<string, unknown>;
+}
+
 describe("the five tools and their inputs", () => {
   test("the plugin registers exactly the five slipfork_* tools", () => {
     expect([...SLIPFORK_TOOL_NAMES]).toEqual([
@@ -31,54 +40,84 @@ describe("the five tools and their inputs", () => {
       "slipfork_up",
       "slipfork_restart",
     ]);
-    expect(TOOL_DEFINITIONS.map((definition) => definition.name)).toEqual([...SLIPFORK_TOOL_NAMES]);
+    expect(toolDefinitions([]).map((definition) => definition.name)).toEqual([...SLIPFORK_TOOL_NAMES]);
   });
 
   test("no tool takes a project, fork, world, directory, cwd, path, worktree or url input", () => {
-    for (const definition of TOOL_DEFINITIONS) {
-      const properties = Object.keys((definition.input.properties as Record<string, unknown>) ?? {});
-      for (const forbidden of ["project", "fork", "world", "directory", "cwd", "path", "worktree", "url"]) {
-        expect(properties).not.toContain(forbidden);
+    for (const services of [[], ["api"], ["web", "worker"]]) {
+      for (const definition of toolDefinitions(services)) {
+        const properties = Object.keys(definition.input.properties as Record<string, unknown>);
+        for (const forbidden of ["project", "fork", "world", "directory", "cwd", "path", "worktree", "url"]) {
+          expect(properties).not.toContain(forbidden);
+        }
+        expect(definition.input.additionalProperties).toBe(false);
       }
-      expect(definition.input.additionalProperties).toBe(false);
     }
   });
 
-  test("exec builds argv after --, with an optional service and no fork name", () => {
-    expect(checkInput("slipfork_exec", { command: "pytest -q" })).toMatchObject({
+  test("no tool takes a tail input: logs always returns the same 100 lines", () => {
+    for (const definition of toolDefinitions(["web", "worker"])) {
+      expect(Object.keys(definition.input.properties as Record<string, unknown>)).not.toContain("tail");
+    }
+    expect(refused(checkInput("slipfork_logs", { service: "web", tail: 10 }, ["web", "worker"]))).toContain(
+      'has no "tail" input',
+    );
+  });
+
+  test("with exactly one service, no tool has a service parameter, and logs reads that service", () => {
+    expect(Object.keys(propertiesOf("slipfork_exec", ["api"]))).toEqual(["command"]);
+    expect(Object.keys(propertiesOf("slipfork_logs", ["api"]))).toEqual([]);
+    expect(Object.keys(propertiesOf("slipfork_restart", ["api"]))).toEqual([]);
+    expect(checkInput("slipfork_logs", {}, ["api"])).toMatchObject({ ok: true, args: ["logs", "api"], service: "api" });
+    expect(checkInput("slipfork_restart", {}, ["api"])).toMatchObject({ ok: true, args: ["restart"] });
+  });
+
+  test("with several services, service is an enum of the Forkfile's ids, and logs requires it", () => {
+    const exec = propertiesOf("slipfork_exec", ["web", "worker"]).service as { enum?: string[] };
+    expect(exec.enum).toEqual(["web", "worker"]);
+    const logs = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_logs");
+    expect(logs?.input.required).toEqual(["service"]);
+  });
+
+  test("exec builds argv after --, with the command kept as given", () => {
+    expect(checkInput("slipfork_exec", { command: "pytest -q" }, ["api"])).toMatchObject({
       ok: true,
+      command: "pytest -q",
       args: ["exec", "--", "sh", "-c", "pytest -q"],
     });
-    expect(checkInput("slipfork_exec", { command: "x", service: "api" })).toMatchObject({
+    expect(checkInput("slipfork_exec", { command: "x", service: "web" }, ["web", "worker"])).toMatchObject({
       ok: true,
-      args: ["exec", "api", "--", "sh", "-c", "x"],
+      args: ["exec", "web", "--", "sh", "-c", "x"],
     });
   });
 
-  test("a forbidden input is refused with the exact call to make instead", () => {
-    const refusal = checkInput("slipfork_exec", { command: "pytest", fork: "other" });
-    expect(refusal.ok).toBe(false);
-    if (refusal.ok) return;
-    expect(refusal.message).toContain('takes no "fork"');
-    expect(refusal.message).toContain('slipfork_exec with {"command": "<shell command>"}');
+  test("a forbidden input is refused, and the refusal repeats the call with the agent's command", () => {
+    expect(refused(checkInput("slipfork_exec", { command: "pytest -q", fork: "other" }, ["api"]))).toBe(
+      'slipfork_exec takes no "fork": it always works on this session\'s own fork. next: call slipfork_exec with {"command":"pytest -q"}',
+    );
+  });
+
+  test("a service the single-service Forkfile does not take is refused, with the call that drops it", () => {
+    expect(refused(checkInput("slipfork_exec", { command: "x", service: "api" }, ["api"]))).toBe(
+      'slipfork_exec has no "service" input. next: call slipfork_exec with {"command":"x"}',
+    );
+  });
+
+  test("a near-miss service id is refused with the call that names the closest real id", () => {
+    expect(refused(checkInput("slipfork_exec", { command: "pytest", service: "wroker" }, ["web", "worker"]))).toBe(
+      'slipfork_exec needs "service" to be one of web, worker. next: call slipfork_exec with {"command":"pytest","service":"worker"}',
+    );
   });
 
   test("a service id cannot smuggle a CLI flag", () => {
-    expect(checkInput("slipfork_logs", { service: "--json" }).ok).toBe(false);
-    expect(checkInput("slipfork_restart", { service: "-s" }).ok).toBe(false);
+    expect(checkInput("slipfork_logs", { service: "--json" }, ["api", "web"]).ok).toBe(false);
+    expect(checkInput("slipfork_restart", { service: "-s" }, ["api", "web"]).ok).toBe(false);
   });
 
-  test("logs tail is bounded and defaults to 100 lines", () => {
-    expect(checkInput("slipfork_logs", { service: "api", tail: 10_000 }).ok).toBe(false);
-    expect(checkInput("slipfork_logs", { service: "api" })).toMatchObject({ ok: true, tail: 100 });
-  });
-
-  test("a service outside the Forkfile is refused with the ids to use", () => {
-    const checked = checkInput("slipfork_restart", { service: "api" }, ["web", "worker"]);
-    expect(checked.ok).toBe(false);
-    if (checked.ok) return;
-    expect(checked.message).toContain("one of web, worker");
-    expect(checked.message).toContain("next: call");
+  test("a service outside the Forkfile with no near match points at the status call", () => {
+    expect(refused(checkInput("slipfork_restart", { service: "zzzzzz" }, ["web", "worker"]))).toBe(
+      "slipfork_restart needs \"service\" to be one of web, worker. next: call slipfork_status with {}",
+    );
   });
 
   test("a declared service id passes", () => {
@@ -86,26 +125,34 @@ describe("the five tools and their inputs", () => {
   });
 });
 
-describe("fork resolution and service ids", () => {
+describe("fork resolution, service ids and descriptions", () => {
   test("a session inside .forks/<fork> resolves to that fork; the project root does not", () => {
     expect(forkFromCheckout("/p/notes", "/p/notes/.forks/f1/api")).toBe("f1");
     expect(forkFromCheckout("/p/notes", "/p/notes")).toBeUndefined();
   });
 
-  test("service ids come from the Forkfile, in file order, and the enum lists them", () => {
+  test("service ids come from the Forkfile, in file order", () => {
     expect(forkfileServiceIds(FORKFILE)).toEqual(["web", "worker"]);
-    const exec = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_exec");
-    const service = (exec?.input.properties as Record<string, { enum?: string[] }>).service;
-    expect(service?.enum).toEqual(["web", "worker"]);
   });
 
-  test("tools without a service input are unchanged", () => {
-    const status = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_status");
-    expect(status?.input).toEqual({ type: "object", properties: {}, additionalProperties: false });
+  test("the exec description says what runs here, where it starts, and that host paths do not exist", () => {
+    const exec = toolDefinitions(["api"]).find((d) => d.name === "slipfork_exec")?.description ?? "";
+    expect(exec).toContain("not in the host shell");
+    expect(exec).toContain("service's own folder of your checkout");
+    expect(exec).toContain("use relative paths, and never cd into that folder");
+    expect(exec).toContain("Host paths");
   });
 
-  test("the restart description says when to call it", () => {
-    const restart = toolDefinitions([]).find((d) => d.name === "slipfork_restart");
-    expect(restart?.description).toContain("Call it after you change code");
+  test("the restart description says when to call it and that up applies a Forkfile change", () => {
+    const restart = toolDefinitions([]).find((d) => d.name === "slipfork_restart")?.description ?? "";
+    expect(restart).toContain("Call it after you change code");
+    expect(restart).toContain("slipfork_up");
+  });
+
+  test("status and up take no arguments", () => {
+    for (const name of ["slipfork_status", "slipfork_up"]) {
+      const definition = toolDefinitions(["web", "worker"]).find((d) => d.name === name);
+      expect(definition?.input).toEqual({ type: "object", properties: {}, additionalProperties: false });
+    }
   });
 });

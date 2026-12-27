@@ -235,6 +235,8 @@ impl super::Daemon {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
+        // Taken before any `Forkfile` is read, so the marker a changed plan leaves is never too late.
+        let began = crate::daemon::now_ms();
         let project_for_env = super::lifecycle::up::project_path(params)?;
         super::lifecycle::up::require_env_refs(
             &project_for_env,
@@ -272,6 +274,14 @@ impl super::Daemon {
                 session.plan_already_announced();
                 let booted = session.run(self, emit);
                 reboot.settle(booted.is_ok());
+                if booted.is_ok() {
+                    // The restart applied a changed plan, so the `Forkfile` it read is now applied.
+                    let _ = super::lifecycle::up::last_up::record(
+                        &self.core()?.store_root(&project),
+                        &world,
+                        began,
+                    );
+                }
                 let mut reply = booted?;
                 // The boot stream already printed `✓ Ready`; mark the reply so the CLI never
                 // fabricates a `Restarted (0 pods)` line for a full rebuild.

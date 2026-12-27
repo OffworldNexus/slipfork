@@ -2,23 +2,19 @@
 //!
 //! Code files under the service's folder are measured against the pod's own launch time, so a
 //! relaunch clears them. The `Forkfile` and every `Dockerfile` under the folder are measured against
-//! the world's last successful `up`, so an edit that `up` has applied stops showing. A service whose
-//! run command reloads on its own never reports a code change, because its server already picked the
-//! edit up; its config still counts.
+//! the world's last successful `up` (or a `restart` that applied a changed plan), so an edit that
+//! `up` has applied stops showing. A service whose run command reloads on its own never reports a
+//! code change, because its server already picked the edit up; its config still counts.
 //!
-//! A git checkout is scanned with `git ls-files --cached --others --exclude-standard`, so `.gitignore`
-//! decides. Any other folder is walked. Neither reads `.git`, `.forks`, `.slipfork`, dependency
-//! installs or tool caches, so a test run that writes caches never sets the field.
+//! The rules here are pure. The listing and the file stats live in `scan`, which the caller runs only
+//! for a `status --json` request, after the daemon lock is released.
 
-use std::fs;
-use std::io::Read;
-use std::path::{Component, Path};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::path::Path;
 
+use slipfork_vcs::VcsWorkspace;
 use slipfork_world::PodStatus;
 
+use super::scan;
 use crate::ps::PsService;
 
 /// Run commands whose server reloads by itself on a code edit. Each entry is a run of words; a
@@ -32,7 +28,7 @@ const RELOADING_RUNS: &[&[&str]] = &[
     &["cargo", "watch"],
 ];
 
-/// Folders the scan never descends into: VCS and Slipfork state, dependency installs and tool caches.
+/// Folders never counted: VCS and Slipfork state, dependency installs, tool caches and build output.
 const SKIPPED_DIRS: &[&str] = &[
     ".git",
     ".forks",
@@ -47,20 +43,131 @@ const SKIPPED_DIRS: &[&str] = &[
     ".next",
     ".svelte-kit",
     ".turbo",
+    "target",
+    "build",
+    "dist",
+    "out",
 ];
 
 /// The `Forkfile` at the checkout root; it is config for every service.
-const FORKFILE: &str = "Forkfile";
+pub(super) const FORKFILE: &str = "Forkfile";
 /// The Dockerfile name a build context carries; it is config for the services under its folder.
 const DOCKERFILE: &str = "Dockerfile";
 
-/// The two answers one running service reports.
+/// The two answers one running service reports. `None` is either "unchanged" or "unknown".
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Changes {
     /// The newest code file under the folder, changed since the service started.
     pub(super) code: Option<String>,
     /// The newest `Forkfile` or `Dockerfile`, changed since the last successful `up`.
     pub(super) config: Option<String>,
+}
+
+/// One service's freshness question: which folder to measure, and the two times to beat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Question {
+    /// The index of the service in its world's `services`.
+    pub(super) service: usize,
+    /// The checkout-relative folder the service starts in.
+    pub(super) folder: String,
+    /// The pod's launch time, or `None` when its run command reloads by itself.
+    pub(super) code_since: Option<u64>,
+    /// The world's last successful `up`, or `None` when there is none to compare with.
+    pub(super) config_since: Option<u64>,
+}
+
+/// The world-level facts the service rows are measured against, read under the daemon lock.
+pub(super) struct Freshness<'a> {
+    pub(super) world: &'a str,
+    /// When the world's ledger row started, the fallback when no `up` marker exists.
+    pub(super) world_started_ms: u64,
+    /// The world's last successful `up`, from its marker.
+    pub(super) last_up_ms: Option<u64>,
+}
+
+impl Freshness<'_> {
+    /// Fills the pure per-service fields (`url`, `folder`, `workdir`, `started_at_ms`) and returns
+    /// the freshness questions the running services ask of their checkout. Nothing here reads disk.
+    #[must_use]
+    pub(super) fn annotate(&self, services: &mut [PsService], pods: &[PodStatus]) -> Vec<Question> {
+        let up_ms = self
+            .last_up_ms
+            .or((self.world_started_ms > 0).then_some(self.world_started_ms));
+        let mut questions = Vec::new();
+        for (index, service) in services.iter_mut().enumerate() {
+            service.url = service
+                .routes
+                .first()
+                .map(|route| route_url(self.world, &route.prefix));
+            let Some(pod) = pods.iter().find(|pod| pod.id == service.id) else {
+                continue;
+            };
+            service.folder = pod.folder.clone();
+            service.workdir = pod.folder.as_ref().and(pod.workdir.clone());
+            if !service.running {
+                continue;
+            }
+            service.started_at_ms = pod.started_at_ms;
+            let Some(folder) = service.folder.clone() else {
+                continue;
+            };
+            let reloads = reloads_by_itself(service.command.as_deref());
+            let code_since = pod.started_at_ms.filter(|_| !reloads);
+            if code_since.is_none() && up_ms.is_none() {
+                continue;
+            }
+            questions.push(Question {
+                service: index,
+                folder,
+                code_since,
+                config_since: up_ms,
+            });
+        }
+        questions
+    }
+}
+
+/// Answers every question about one checkout from a single listing of it. No question means no
+/// listing at all; an unknown listing answers `null` for each question.
+#[must_use]
+pub(super) fn measure(
+    vcs: &dyn VcsWorkspace,
+    project: &Path,
+    questions: &[Question],
+) -> Vec<Changes> {
+    if questions.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes: Vec<String> = questions
+        .iter()
+        .map(|question| question.folder.clone())
+        .collect();
+    scopes.push(FORKFILE.to_owned());
+    scopes.sort();
+    scopes.dedup();
+    match scan::stat_scope(vcs, project, &scopes) {
+        Some(files) => questions
+            .iter()
+            .map(|question| answer(&files, question))
+            .collect(),
+        None => vec![Changes::default(); questions.len()],
+    }
+}
+
+/// One question's answers from the stat'd files of its checkout.
+fn answer(files: &[(String, u64)], question: &Question) -> Changes {
+    let folder = question.folder.as_str();
+    let scoped = files
+        .iter()
+        .filter(|(path, _)| within(path, folder) || path == FORKFILE)
+        .cloned();
+    let (config, code): (Vec<_>, Vec<_>) = scoped.partition(|(path, _)| is_config(path, folder));
+    Changes {
+        code: question.code_since.and_then(|since| newest(&code, since)),
+        config: question
+            .config_since
+            .and_then(|since| newest(&config, since)),
+    }
 }
 
 /// Whether a run command's server reloads on its own when a code file changes.
@@ -92,21 +199,23 @@ fn same_word(got: &str, want: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('='))
 }
 
-/// Whether a checkout-relative path is config (the `Forkfile`, or a `Dockerfile` under `folder`).
+/// Whether a checkout-relative path is config: the `Forkfile`, or a `Dockerfile` under `folder`.
 #[must_use]
 pub(super) fn is_config(path: &str, folder: &str) -> bool {
     if path == FORKFILE {
         return true;
     }
     Path::new(path).file_name().and_then(|name| name.to_str()) == Some(DOCKERFILE)
-        && under(path, folder)
+        && within(path, folder)
 }
 
-/// Whether a checkout-relative path lies beneath `folder` (`.` is the whole checkout).
-fn under(path: &str, folder: &str) -> bool {
-    folder == "."
+/// Whether a checkout-relative path is `scope` itself or lies beneath it (`.` is the whole checkout).
+#[must_use]
+pub(super) fn within(path: &str, scope: &str) -> bool {
+    scope == "."
+        || path == scope
         || path
-            .strip_prefix(folder)
+            .strip_prefix(scope)
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -118,76 +227,12 @@ pub(super) fn is_skipped(path: &str) -> bool {
 
 /// The file with the newest modification time strictly after `since_ms`; ties go to the smaller path.
 #[must_use]
-pub(super) fn newest(files: &[(String, u64)], since_ms: u64) -> Option<String> {
+fn newest(files: &[(String, u64)], since_ms: u64) -> Option<String> {
     files
         .iter()
         .filter(|(_, mtime)| *mtime > since_ms)
         .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(&left.0)))
         .map(|(path, _)| path.clone())
-}
-
-/// Measures one running service's checkout. `started_ms` is the pod's launch time and `up_ms` the
-/// world's last successful `up`; a `None` on either leaves that answer null.
-#[must_use]
-pub(super) fn measure(
-    project: &Path,
-    folder: &str,
-    command: Option<&str>,
-    started_ms: Option<u64>,
-    up_ms: Option<u64>,
-) -> Changes {
-    let (config, code): (Vec<_>, Vec<_>) = candidates(project, folder)
-        .into_iter()
-        .partition(|(path, _)| is_config(path, folder));
-    let mut changes = Changes::default();
-    if let Some(since) = started_ms
-        && !reloads_by_itself(command)
-    {
-        changes.code = newest(&code, since);
-    }
-    if let Some(since) = up_ms {
-        changes.config = newest(&config, since);
-    }
-    changes
-}
-
-/// Fills the per-service `ps` fields that only the live pods and the `Forkfile` know: the pod's
-/// launch time, its folder and WORKDIR, the route URL, and the two change answers.
-pub(super) fn annotate(
-    services: &mut [PsService],
-    pods: &[PodStatus],
-    project: &Path,
-    world: &str,
-    world_started_ms: u64,
-    last_up_ms: Option<u64>,
-) {
-    for service in services.iter_mut() {
-        service.url = service
-            .routes
-            .first()
-            .map(|route| route_url(world, &route.prefix));
-        let Some(pod) = pods.iter().find(|pod| pod.id == service.id) else {
-            continue;
-        };
-        service.folder = pod.folder.clone();
-        service.workdir = pod.folder.as_ref().and(pod.workdir.clone());
-        if !service.running {
-            continue;
-        }
-        service.started_at_ms = pod.started_at_ms;
-        let up_ms = last_up_ms.or((world_started_ms > 0).then_some(world_started_ms));
-        if let Some(folder) = service.folder.clone() {
-            let changes = measure(
-                project,
-                &folder,
-                service.command.as_deref(),
-                service.started_at_ms,
-                up_ms,
-            );
-            service.changed_since_start = changes.code;
-            service.config_changed_since_up = changes.config;
-        }
-    }
 }
 
 /// The primary world URL, plus the route prefix unless it is the root.
@@ -200,288 +245,112 @@ fn route_url(world: &str, prefix: &str) -> String {
     }
 }
 
-/// Every candidate file as (checkout-relative path, mtime ms): the files under `folder` plus the
-/// `Forkfile`, minus skipped folders. A path that no longer exists is not a candidate.
-fn candidates(project: &Path, folder: &str) -> Vec<(String, u64)> {
-    let listed = if project.join(".git").exists() {
-        git_paths(project, folder)
-    } else {
-        None
-    };
-    let mut paths = listed.unwrap_or_else(|| walk(project, folder));
-    paths.push(FORKFILE.to_owned());
-    paths.retain(|path| !is_skipped(path) && (under(path, folder) || path == FORKFILE));
-    paths.sort();
-    paths.dedup();
-    paths
-        .into_iter()
-        .filter_map(|path| mtime_ms(&project.join(&path)).map(|ms| (path, ms)))
-        .collect()
-}
-
-/// The longest a `git ls-files` may run inside `ps`, which holds the daemon's lock while it scans.
-/// Past it the git child is killed and the folder is walked instead, so one stuck git never stalls
-/// every `status`, `up` and readiness poll behind it.
-const GIT_BUDGET: Duration = Duration::from_secs(2);
-
-/// Tracked and untracked-but-not-ignored paths under `folder`, from git itself. `None` when git
-/// fails or runs past [`GIT_BUDGET`]; the caller then walks the folder.
-fn git_paths(project: &Path, folder: &str) -> Option<Vec<String>> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            folder,
-        ])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdout = child.stdout.take()?;
-    // The reader drains the pipe while git runs, so a long listing never blocks git on a full pipe.
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + GIT_BUDGET;
-    let status = loop {
-        if let Some(status) = child.try_wait().ok()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
-            return None;
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
-    let bytes = reader.join().ok()?;
-    if !status.success() {
-        return None;
-    }
-    Some(
-        bytes
-            .split(|byte| *byte == 0)
-            .filter(|raw| !raw.is_empty())
-            .map(|raw| String::from_utf8_lossy(raw).into_owned())
-            .collect(),
-    )
-}
-
-/// Every regular file and symlink beneath `folder` when the checkout is not a git repository.
-fn walk(project: &Path, folder: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut pending = vec![if folder == "." {
-        project.to_path_buf()
-    } else {
-        project.join(folder)
-    }];
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if kind.is_dir() {
-                let name = entry.file_name();
-                if !SKIPPED_DIRS.contains(&name.to_string_lossy().as_ref()) {
-                    pending.push(path);
-                }
-            } else if (kind.is_file() || kind.is_symlink())
-                && let Ok(rel) = path.strip_prefix(project)
-            {
-                found.push(rel_string(rel));
-            }
-        }
-    }
-    found
-}
-
-/// A relative path with `/` separators.
-fn rel_string(rel: &Path) -> String {
-    rel.components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-/// The modification time in epoch milliseconds of an existing regular file.
-fn mtime_ms(path: &Path) -> Option<u64> {
-    let metadata = fs::metadata(path).ok()?;
-    if !metadata.is_file() {
-        return None;
-    }
-    let since = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    u64::try_from(since.as_millis()).ok()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{is_config, is_skipped, measure, newest, reloads_by_itself};
+    use super::{Changes, Question, is_skipped, measure, reloads_by_itself};
+    use slipfork_vcs::GitWorkspace;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::{Duration, UNIX_EPOCH};
 
-    /// Only a server that reloads on its own is exempt from the code answer; the words may sit
-    /// anywhere in the command, a path prefix does not hide them, and a longer word is not a flag.
-    #[test]
-    fn reloading_runs_are_recognised_by_their_words() {
-        for command in [
-            "uvicorn app:app --host 127.0.0.1 --reload",
-            "uv run uvicorn app:app --reload=true",
-            "npx vite dev --host 0.0.0.0",
-            "node_modules/.bin/vite --port 5173",
-            "next dev -p 3000",
-            "nodemon server.js",
-            "cargo watch -x run",
-            "sh -c 'sleep 3600' --reload",
-            "bun --watch index.ts",
-        ] {
-            assert!(reloads_by_itself(Some(command)), "{command}");
-        }
-        for command in [
-            "python3 -m http.server 8101",
-            "next build",
-            "reloader --port 9",
-            "sleep 3600",
-        ] {
-            assert!(!reloads_by_itself(Some(command)), "{command}");
-        }
-        assert!(!reloads_by_itself(None));
-    }
-
-    /// The `Forkfile` is config for every service; a `Dockerfile` is config only beneath its folder.
-    #[test]
-    fn config_is_the_forkfile_and_dockerfiles_under_the_folder() {
-        assert!(is_config("Forkfile", "api"));
-        assert!(is_config("api/Dockerfile", "api"));
-        assert!(!is_config("Dockerfile", "api"));
-        assert!(is_config("web/Dockerfile", "."));
-        assert!(!is_config("apiX/Dockerfile", "api"));
-        assert!(!is_config("api/app.py", "api"));
-    }
-
-    /// Caches, dependency installs and Slipfork state never count as a change.
-    #[test]
-    fn skipped_folders_never_count() {
-        assert!(is_skipped("api/.venv/lib/site.py"));
-        assert!(is_skipped("front/node_modules/vite/index.js"));
-        assert!(is_skipped("api/.pytest_cache/v/cache"));
-        assert!(is_skipped(".forks/feat/app.py"));
-        assert!(!is_skipped("api/app.py"));
-    }
-
-    /// The newest file strictly after the start wins; equal times go to the smaller path.
-    #[test]
-    fn the_newest_file_after_the_start_wins() {
-        let files = [
-            ("a.py".to_owned(), 5),
-            ("b.py".to_owned(), 9),
-            ("c.py".to_owned(), 9),
-        ];
-        assert_eq!(newest(&files, 4).as_deref(), Some("b.py"));
-        assert_eq!(newest(&files, 5).as_deref(), Some("b.py"));
-        assert_eq!(newest(&files, 9), None);
-        assert_eq!(newest(&[], 0), None);
-    }
-
-    /// Real disk: a plain (non-git) folder reports its code edit, a skipped cache write does not,
-    /// and a reloading command clears the code answer while its `Forkfile` still counts.
-    #[test]
-    fn a_plain_checkout_measures_code_and_config_separately() {
+    /// A checkout with a `Forkfile`, an api folder, a log and a build output. A git checkout is
+    /// `git init`ed with a `.gitignore` that hides the log; a plain folder has none, so it is walked.
+    fn checkout(is_git: bool) -> tempfile::TempDir {
         let dir = tempfile::Builder::new()
             .prefix("ps-changed")
             .tempdir_in("/var/tmp")
             .expect("create a disk temp directory");
-        let project = dir.path();
-        fs::create_dir_all(project.join("api/.pytest_cache")).expect("create the api folder");
-        fs::write(project.join("Forkfile"), "# forkfile: 0.1\n").expect("write the Forkfile");
-        fs::write(project.join("api/app.py"), "print(1)\n").expect("write app.py");
-        fs::write(project.join("api/.pytest_cache/cache"), "x").expect("write a cache");
-        assert_changes(project, Some("python3 -m http.server"), None, None);
+        if is_git {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["init", "-q"])
+                .status()
+                .expect("run git init");
+            assert!(status.success(), "git init must succeed");
+            fs::write(dir.path().join(".gitignore"), "*.log\n").expect("write .gitignore");
+        }
+        file_at(dir.path(), "Forkfile", 2_000_000);
+        file_at(dir.path(), "api/app.py", 1_000_000);
+        file_at(dir.path(), "api/Dockerfile", 3_000_000);
+        file_at(dir.path(), "api/run.log", 5_000_000);
+        file_at(dir.path(), "api/target/out.bin", 6_000_000);
+        dir
+    }
+
+    /// Writes a file and sets its modification time, so the newest file is never a race.
+    fn file_at(root: &Path, rel: &str, mtime_ms: u64) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().expect("a file has a folder")).expect("create the folder");
+        fs::write(&path, "x\n").expect("write the file");
+        let when = UNIX_EPOCH + Duration::from_millis(mtime_ms);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(when))
+            .expect("set the mtime");
+    }
+
+    fn api(code_since: Option<u64>, config_since: Option<u64>) -> Question {
+        Question {
+            service: 0,
+            folder: "api".to_owned(),
+            code_since,
+            config_since,
+        }
+    }
+
+    fn changes(code: Option<&str>, config: Option<&str>) -> Changes {
+        Changes {
+            code: code.map(str::to_owned),
+            config: config.map(str::to_owned),
+        }
+    }
+
+    /// Each service's answers come from one listing of its checkout, and the freshness rules hold:
+    /// a git-ignored log never counts in a git checkout, a build output never counts, a reloading
+    /// server never reports code, config is the newest file since the last `up`, and a checkout
+    /// git cannot list answers null. A plain folder is walked, so it counts the log it cannot hide.
+    #[test]
+    fn freshness_answers_come_from_the_checkout_listing() {
+        let git = GitWorkspace::new(Some(PathBuf::from("git")));
+        let repo = checkout(true);
         assert_eq!(
-            measure(project, "api", None, Some(0), None).code.as_deref(),
-            Some("api/app.py"),
-            "a code file newer than the start is reported"
-        );
-        assert_eq!(
-            measure(project, "api", None, Some(0), Some(0))
-                .config
-                .as_deref(),
-            Some("Forkfile"),
-            "the Forkfile is newer than the last up"
+            measure(
+                &git,
+                repo.path(),
+                &[api(Some(0), Some(0)), api(None, Some(3_500_000))]
+            ),
+            vec![
+                changes(Some("api/app.py"), Some("api/Dockerfile")),
+                changes(None, None),
+            ],
+            "the ignored log and the target output never count; config is newest since the up"
         );
         assert_eq!(
             measure(
-                project,
-                "api",
-                Some("uvicorn app --reload"),
-                Some(0),
-                Some(0)
+                &GitWorkspace::new(None),
+                repo.path(),
+                &[api(Some(0), Some(0))]
             ),
-            super::Changes {
-                code: None,
-                config: Some("Forkfile".to_owned()),
-            },
-            "a reloading server never reports its code"
+            vec![Changes::default()],
+            "a checkout git cannot list is unknown, never walked"
         );
-        let future = u64::MAX / 2;
+        let plain = checkout(false);
         assert_eq!(
-            measure(project, "api", None, Some(future), Some(future)),
-            super::Changes::default(),
-            "nothing is newer than a start in the future"
+            measure(&git, plain.path(), &[api(Some(0), Some(0))]),
+            vec![changes(Some("api/run.log"), Some("api/Dockerfile"))],
+            "a folder with no `.git` is walked: the build output is skipped, the log is not"
         );
-    }
-
-    /// A real git checkout lists its untracked files and drops what `.gitignore` hides, within the
-    /// bounded git call; the ignored log never counts.
-    #[test]
-    fn a_git_checkout_lists_untracked_files_and_honours_gitignore() {
-        let dir = tempfile::Builder::new()
-            .prefix("ps-changed-git")
-            .tempdir_in("/var/tmp")
-            .expect("create a disk temp directory");
-        let project = dir.path();
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(project)
-            .args(["init", "-q"])
-            .status()
-            .expect("run git init");
-        assert!(status.success(), "git init must succeed");
-        fs::create_dir_all(project.join("api")).expect("create the api folder");
-        fs::write(project.join(".gitignore"), "*.log\n").expect("write .gitignore");
-        fs::write(project.join("api/app.py"), "print(1)\n").expect("write app.py");
-        fs::write(project.join("api/run.log"), "noise\n").expect("write the ignored log");
-        let listed = super::git_paths(project, "api").expect("git lists the checkout");
-        assert!(listed.contains(&"api/app.py".to_owned()), "{listed:?}");
-        assert!(!listed.contains(&"api/run.log".to_owned()), "{listed:?}");
-    }
-
-    fn assert_changes(
-        project: &Path,
-        command: Option<&str>,
-        started: Option<u64>,
-        up: Option<u64>,
-    ) {
-        let changes = measure(project, "api", command, started, up);
-        assert_eq!(changes.code, None);
-        assert_eq!(changes.config, None);
+        assert!(
+            measure(&git, plain.path(), &[]).is_empty(),
+            "no question means no listing"
+        );
+        assert!(reloads_by_itself(Some("uvicorn app --reload")));
+        assert!(!reloads_by_itself(Some("python3 -m http.server 8101")));
+        assert!(is_skipped("api/target/out.bin"));
+        assert!(is_skipped("front/node_modules/vite/index.js"));
+        assert!(!is_skipped("api/app.py"));
     }
 }

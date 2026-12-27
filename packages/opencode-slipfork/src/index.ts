@@ -122,24 +122,6 @@ export default Plugin.define({
         }),
       );
 
-      yield* ctx.session.hook("context", (event) =>
-        Effect.gen(function* () {
-          const info = yield* Effect.catch(
-            ctx.session.get({ sessionID: event.sessionID }),
-            (error) => {
-              console.warn(
-                `slipfork: cannot read session ${event.sessionID}; next: reload the OpenCode session; the plugin keeps running`,
-              );
-              void error;
-              return Effect.succeed(undefined);
-            },
-          );
-          if (info === undefined) return;
-          const line = coordinator.describeSession(info.location.directory);
-          if (line !== undefined) event.system.push({ type: "text", text: line });
-        }),
-      );
-
       // The five tools. The session's working directory picks its fork; each tool checks its own inputs.
       type SessionIDOf = Parameters<typeof ctx.session.get>[0]["sessionID"];
       // The plugin API brands session ids; the tools pass back the id OpenCode gave them.

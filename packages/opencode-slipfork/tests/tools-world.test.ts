@@ -34,7 +34,7 @@ function toolsWith(sessions: Record<string, string | undefined>): SlipforkTools 
 describe("each session's call runs in the world its directory names", () => {
   test("a session in a fork checkout runs in that checkout", async () => {
     const out = await toolsWith({ s: `${root}/.forks/f1/api` }).execute("slipfork_up", {}, { sessionID: "s" });
-    expect(out.startsWith("exit 0\n")).toBe(true);
+    expect(out).toContain("exit 0");
     expect(out).toContain(`cwd=${root}/.forks/f1/api\n`);
   });
 
@@ -43,14 +43,17 @@ describe("each session's call runs in the world its directory names", () => {
     expect(out).toContain(`cwd=${root}\n`);
   });
 
-  test("exec passes its command through to the CLI from the fork checkout", async () => {
+  test("exec passes its command through to the CLI from the fork checkout, with the facts last", async () => {
     const out = await toolsWith({ s: `${root}/.forks/f1` }).execute(
       "slipfork_exec",
       { command: "echo hi" },
       { sessionID: "s" },
     );
     expect(out).toContain(`cwd=${root}/.forks/f1\n`);
-    expect(out).toContain("sh -c echo hi");
+    expect(out).toContain("argv=exec -- sh -c echo hi");
+    // The status read after the call answers with no status document, so the state is unknown.
+    expect(out).toContain("service state unknown");
+    expect(out.endsWith("exit 0")).toBe(true);
   });
 
   test("a folder that is neither a fork nor the project gets the one step to take, and nothing runs", async () => {

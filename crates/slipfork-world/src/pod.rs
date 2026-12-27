@@ -7,7 +7,7 @@
 mod folder;
 mod oci;
 
-pub use folder::checkout_folder;
+pub use folder::{checkout_folder, relative_path_string};
 
 use std::fmt;
 use std::fs;

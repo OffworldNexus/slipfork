@@ -110,10 +110,6 @@ test("real CLI journey: refusals, listing, shell exports, and unload keeping a r
   });
   expect(outside.env).toEqual({});
 
-  const sessionLine = probe.coordinator.describeSession(join(checkout, "src"));
-  expect(sessionLine).toContain("http://feat--demo.localhost");
-  expect(sessionLine).toContain("SLIPFORK_WORLD + SLIPFORK_URL");
-
   // Unload (`releaseAll`) attempts each owned fork once and never forces. This fork has no ledger
   // row, so the CLI refuses it: the plugin keeps the directory and warns with the CLI's `next:`.
   const warnings = await probe.coordinator.releaseAll();

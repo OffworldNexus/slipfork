@@ -1,6 +1,8 @@
 # Agent tools: five `slipfork_*` tools in each session
 
-The `@slipfork/opencode` plugin gives every OpenCode session five tools, and each one acts on that session's own fork. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
+The `@slipfork/opencode` plugin gives every OpenCode session five tools. Each one acts on that session's world: its fork, or the project's main world when the session is in the project folder. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
+
+The tools are written for a user-level agent, including a small model. Each result says where the call ran, what state the service is in when the tool knows it, and the one call to make next. The CLI is the source of truth: the plugin reads the CLI's `--json` status and never parses a Dockerfile or a Forkfile itself.
 
 ## 1. Where a call runs
 
@@ -9,48 +11,118 @@ flowchart LR
   S["OpenCode session"] --> T["slipfork_* tool"]
   T -->|"cwd = the session's folder"| C["slipfork CLI"]
   C --> W["the world: Forkfile services"]
+  T -->|"status --json, bounded to 10 s"| C
 ```
 
-The tool reads the session's folder from OpenCode, and the CLI picks the world from that folder. No tool input names a project, fork or world.
+Tests, installs, package managers and scripts of the project run in the world, not in the host shell. A command starts in its service's own folder of the checkout (the image's WORKDIR is mounted there). So a command uses relative paths and does not `cd` into that folder.
+
+There is no second path for the checkout inside the world. An install through a second path (a mount at the host checkout path) records that path in the environment, for example a virtualenv or a shim, and a fork does not have that path, so the copy breaks. The world has one path per service folder: its WORKDIR. The tools answer a host path with the relative path instead.
 
 ## 2. The tools
 
 | Tool | Input | Does |
 | :--- | :--- | :--- |
-| `slipfork_exec` | `command` (at most 4,000 characters), `service` (optional) | Runs one command with `sh -c` in the world, or in one service |
-| `slipfork_logs` | `service`, `tail` (1 to 500, default 100) | Shows the last lines of one service's log |
-| `slipfork_status` | none | Shows the world's name, URL and path |
-| `slipfork_up` | none | Boots or reconciles the world from its Forkfile |
-| `slipfork_restart` | `service` (optional) | Restarts one service, or every service when none is named |
+| `slipfork_exec` | `command` (at most 4,000 characters), `service` | Runs one command with `sh -c` in the service's folder |
+| `slipfork_logs` | `service` | Shows the last 100 lines of one service's log |
+| `slipfork_status` | none | Shows the session's world: its URL, its host path, and each service's state and folder |
+| `slipfork_up` | none | Boots or reconciles the world from its Forkfile, which applies a Forkfile or Dockerfile change |
+| `slipfork_restart` | `service` | Restarts one service, so it loads edited code; without `service`, every service restarts |
 
-`service` takes an id the Forkfile declares when the plugin loads it. Without a readable Forkfile it takes any id of the form `[a-z0-9][a-z0-9_-]{0,62}`.
+The `service` input follows the Forkfile:
 
-## 3. Input checks
+- **Exactly one service:** no tool has a `service` input. The tools act on that service. A call that passes `service` is refused, and the refusal repeats the call without it.
+- **Several services:** `service` is an enum of the Forkfile's ids. `slipfork_logs` requires it.
+- **No readable Forkfile:** `service` takes any id of the form `[a-z0-9][a-z0-9_-]{0,62}`.
 
-Each tool checks its own input before it runs anything.
+Only the world's services count. Databases, caches and images that the status lists beside them are not services and never appear in a result.
 
-- A key the tool does not take is refused. A key that would name a project, fork, world, directory, working directory, path, worktree or URL is refused by name.
-- A refusal is one line plus `next:`, which repeats the call to make.
-- `slipfork_exec` output is bounded. The first and last 16,384 characters of each stream are kept, and the count of characters left out is stated.
+No tool takes a project, fork, world, directory, working directory, path, worktree or URL. Each tool checks its own input before it runs anything. A refusal is one line plus one `next:` call with the agent's own input filled in.
 
-## 4. Sessions without a running world
+## 3. The result
 
-| Session folder | Result |
+A result has these parts, top to bottom:
+
+1. **The body:** the CLI's stdout, then `--- stderr ---` and the stderr. For `slipfork_logs` it is the last 100 lines of stdout. The body is bounded: the first and last 16,384 characters of each stream are kept, and the count of characters left out is stated.
+2. **The notes:** one line each for an unknown service state, owner lines the pin cap did not pin, a WORKDIR path in the output, a host path in the command, or a failed `cd` (section 5).
+3. **The stale lines:** one line per running service that started before the last edit, or one line when the Forkfile or a Dockerfile changed since the last `up` (section 4).
+4. **The facts line:** it always starts with `exit <code>`. It names the service, its state, its URL and `ran in <folder>` only when the call knows them. A call knows them when it names a service, when the Forkfile has one service, or when the session's folder is inside a service's folder. `url` appears only when the service has a route.
+5. **At most one `next:` line:** the exact call to make, with its arguments filled in.
+
+The `next:` rule:
+
+- A tool adds at most one `next:` line.
+- A `next:` line the CLI printed on stderr for a failure stands in for the tool's, and the tool adds none. An owner line's own `next:` (section 6) always stands.
+- Slipfork's own no-world error is not a command's output: its shell `next:` line is replaced by `next: call slipfork_up with {}`.
+- The tool never rewrites a command or its output. It only adds lines.
+
+## 4. Stale services
+
+`slipfork status --json` reports, for each service of the world, two facts (`specs/02` §3):
+
+- `changed_since_start`: the newest code file under the service's folder changed since it started, or `null`. It is always `null` for a service whose run command reloads on its own (`--reload`, `--watch`, `vite`, `next dev`, `nodemon`, `cargo watch`), because that server already picked the edit up.
+- `config_changed_since_up`: the newest `Forkfile` or `Dockerfile` under the service's folder changed since the last successful `up`, or `null`.
+
+The tools do not compute these facts again. They render them:
+
+| Fact | Line | Call the line names |
+| :--- | :--- | :--- |
+| `changed_since_start` on a running service | `<service> started before your last edit (<file>); call slipfork_restart with {}` | `{}` with one service, `{"service":"<id>"}` with several |
+| `config_changed_since_up` | `the Forkfile or a Dockerfile changed since your last up (<file>); call slipfork_up with {}` | `slipfork_up with {}` |
+
+Every stale line names its call, even when a wrong-path hint or a CLI `next:` takes the one `next:` line. The one `next:` line is the first stale call only when nothing else takes it.
+
+`slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart` all carry these lines.
+
+## 5. Wrong paths
+
+- **A `cd` into the service's own folder.** When the command begins with `cd <target> && …` and the shell reports that the `cd` failed, the note says the command already starts there. If the target resolves to the service's own folder, the next call is the same command without the `cd`. Any other target is a note only: no call is offered.
+- **A host path in the command.** The world has no host paths. The note names the service whose folder holds the path, and the next call repeats the command with the path made relative to that folder (and with `service` when there are several). When no service folder holds the path, the note says the file is not visible to any service, and the next call is `slipfork_status with {}`.
+- **A WORKDIR path in the output.** A traceback that shows `/project/app.py` is the checkout's `api/` folder. The note says which checkout folder it is. The output is not rewritten.
+
+The analysis lives in `wrong-path.ts`, so the rules are in one place.
+
+## 6. Owner lines
+
+`slipfork` prints owner lines when a command or a setup step writes an owned path that a fork does not hold (`slipfork owners`, `specs/03` §7.7). Two forms are recognised, because they are the prefixes the CLI prints:
+
+- `this fork may not change <path>: <reason>`, or `this fork may not change <n> paths`;
+- `<path> belongs to <owners>, and this fork does not have that identity`.
+
+The `next:` line the CLI prints under such a line is kept with it. Owner lines and their `next:` lines are pinned while the output streams, so the output bound never drops them. A line the bound kept is not printed twice. When more owner lines arrive than the pin holds (40 lines), the note says how many were not pinned. An owner line's own `next:` is the one `next:` line, so the tool adds none. A stale line still names its restart call.
+
+## 7. Errors
+
+Every error is one line of what happened, then one `next:` call with its arguments filled in: the agent's own command, and a real service id. A refusal for an input the tool does not take repeats the call without that input. A near-miss service id gets the call with the closest id. A service id with no near match gets `slipfork_status with {}`, which lists the ids. The CLI's own `next:` is kept, except the no-world case (section 3).
+
+## 8. Sessions without a running world
+
+| Session | Result |
 | :--- | :--- |
-| The project folder | The tools act on the main world, named `project`. With no running world, each tool gives the same step as a fork. |
-| A fork checkout with a running world | The tools act on that fork's world. |
-| A fork checkout with no running world | Each tool keeps the CLI's own output and adds `next: call slipfork_up with {}`. `slipfork_status` reads `fork <name> has no running world` and gives the same step. |
+| The project folder | The tools act on the project's main world. |
+| A fork checkout | The tools act on that fork's world. |
+| Its world is not running | The CLI's own error is kept, the shell `next:` line is replaced, and the result ends with `exit <code>` and `next: call slipfork_up with {}`. `slipfork_status` reads `this session's world (<which>) is not running. next: call slipfork_up with {}`. |
 | Any other folder, or an unknown session | No command runs. The answer names the one step: start a session in the project folder or in its fork. |
 
-## 5. Context and environment
+A call whose own run reported no world does not read the status a second time.
 
-A session whose folder is a fork checkout gets one context line that names its world and URL. In that checkout the shell hook adds `SLIPFORK_WORLD` and `SLIPFORK_URL` to each shell command. The hook does not change the command.
+## 9. Status
 
-## 6. Forks
+`slipfork_status` lists the session's world: `world <name>`, `url <url>`, `host path <path>, which does not exist in the world`, then one line per service with its state and folder. The host path is labelled because the world has none. Each service line names its URL only when the service has a route.
+
+## 10. Environment
+
+A fork checkout's shell hook adds `SLIPFORK_WORLD` and `SLIPFORK_URL` to each shell command, and never changes the command. The session gets no context line: the tools' results name the world, and status names each service's state. The plugin adds no session hook.
+
+## 11. Second read
+
+After a call that reports a world, the plugin reads `status --json` once more, bounded to ten seconds. A read that fails, times out, or does not decode gives the one line `service state unknown`: no stale line is claimed and the facts name no service. A call that reported no world makes no second read.
+
+## 12. Forks
 
 When OpenCode creates a worktree, the plugin forks the project with the `slipfork` CLI. At unload it drops the forks it created, and it never forces a drop. When OpenCode removes a worktree, the drop passes on OpenCode's own `force` flag and no other.
 
-## 7. Limits
+## 13. Limits
 
 - The tools run the `slipfork` CLI, which applies its own rules. In a fork, a service cannot write `.git`, and files a `CODEOWNERS` owner holds are read-only there (`03` §7.7).
 - Cancelling a call stops the `slipfork` client, and `exec` then stops the command and its processes (#366). A process that had already detached from the command may survive.
+- The stale facts are as current as the last `status --json`. A result reflects the state at its end, read after the call runs.

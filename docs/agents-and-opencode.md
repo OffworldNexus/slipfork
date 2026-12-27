@@ -72,7 +72,6 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | `ctx.worktree.transform` | OpenCode creates, lists or removes a worktree | `slipfork fork <name>`, `slipfork status`, `slipfork drop` |
 | `ctx.shell.hook("create.before")` | Before a shell command starts | Adds `SLIPFORK_WORLD` and `SLIPFORK_URL`; never rewrites the command |
-| `ctx.session.hook("context")` | A session attaches | Appends one line naming its world and URL |
 | Plugin unload (its scope closes) | `slipfork drop` for each fork this plugin created, never with `-f`; a refusal keeps the fork and warns |
 
 The plugin keeps one rule the CLI cannot know: it drops only forks it created. A session that merely
@@ -156,13 +155,13 @@ Every session with a fork gets five tools. Each one acts on the session's own fo
 
 | Tool | Does |
 | :--- | :--- |
-| `slipfork_exec` | Runs one command in one service of the fork's world, such as tests, installs or scripts |
-| `slipfork_logs` | Shows the last lines of one service's log |
-| `slipfork_status` | Shows the fork's world name, URL and path |
-| `slipfork_up` | Boots or reconciles the fork's world |
-| `slipfork_restart` | Restarts one service, or all of them |
+| `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout, so it uses relative paths |
+| `slipfork_logs` | Shows the last 100 lines of one service's log |
+| `slipfork_status` | Shows the world, and each service's state, URL and folder |
+| `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change |
+| `slipfork_restart` | Restarts one service, so it loads edited code, or all of them |
 
-In the project folder the tools act on the main world, and a fork's session acts on that fork's world. When the project or fork has no running world, each tool keeps the CLI's own output and adds `next: call slipfork_up with {}`. Each tool checks its own inputs and names the call to make when it refuses one.
+Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. A service that started before your last edit is named with the restart call that loads it. The full contract is in [`specs/agent-tools.md`](../specs/agent-tools.md).
 
 !!! note "Who can write a fork's checkout"
 
