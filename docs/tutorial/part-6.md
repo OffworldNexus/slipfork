@@ -19,7 +19,7 @@ devDependencies:
 + @sveltejs/adapter-node 6.0.8
 
 ✓ Lockfile passes supply-chain policies
-Done in 963ms using pnpm v12.31.0
+Done in 642ms using pnpm v12.31.0
 ```
 
 ### 2. Switch the adapter
@@ -145,13 +145,13 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  35ms
-✓ [2/7] image     front         cached  18ms
-✓ [3/7] resource  pg            ready  470ms
-✓ [4/7] setup     uv sync       ready  997ms
-✓ [5/7] setup     pnpm install  ready  3.2s
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.1s
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.0s
+✓ [1/7] image     api           cached  6ms
+✓ [2/7] image     front         cached  5ms
+✓ [3/7] resource  pg            ready  148ms
+✓ [4/7] setup     uv sync       ready  305ms
+✓ [5/7] setup     pnpm install  ready  1.6s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  1.1s
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  1.0s
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -179,15 +179,15 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/5] image     api    cached  54ms
-✓ [2/5] image     front  cached 9 · built 2  8.3s
-✓ [3/5] resource  pg     ready  453ms
-✓ [5/5] start     front  ready  582ms
-✓ [4/5] start     web    ready  5.4s
+✓ [1/5] image     api    cached  11ms
+✓ [2/5] image     front  cached 7 · built 4  7.4s
+✓ [3/5] resource  pg     ready  121ms
+✓ [5/5] start     front  ready  152ms
+✓ [4/5] start     web    ready  1.4s
 ✓ Ready -> http://notes.localhost
 ```
 
-The front build is `pnpm install --frozen-lockfile`, `pnpm build`, then `node build`. None of those steps ran with dev on.
+The production front image runs `pnpm install --frozen-lockfile` and `pnpm build` in its `prod` stage, then starts the built server with `node build`.
 
 ### 10. Check the front
 
@@ -253,13 +253,13 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  25ms
-✓ [2/7] image     front         cached  23ms
-✓ [3/7] resource  pg            ready  437ms
-✓ [4/7] setup     uv sync       ready  916ms
-✓ [5/7] setup     pnpm install  ready  3.2s
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.2s
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.3s
+✓ [1/7] image     api           cached  6ms
+✓ [2/7] image     front         cached  5ms
+✓ [3/7] resource  pg            ready  130ms
+✓ [4/7] setup     uv sync       ready  294ms
+✓ [5/7] setup     pnpm install  ready  1.5s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  999ms
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  790ms
 ✓ Ready -> http://notes.localhost
 ```
 

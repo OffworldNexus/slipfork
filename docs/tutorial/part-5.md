@@ -96,13 +96,13 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  22ms
-✓ [2/7] image     front         cached  13ms
-✓ [3/7] resource  pg            ready  475ms
-✓ [4/7] setup     uv sync       ready  918ms
-✓ [5/7] setup     pnpm install  ready  3.2s
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  3.2s
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.3s
+✓ [1/7] image     api           cached  6ms
+✓ [2/7] image     front         cached  3ms
+✓ [3/7] resource  pg            ready  124ms
+✓ [4/7] setup     uv sync       ready  341ms
+✓ [5/7] setup     pnpm install  ready  1.7s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --reload --host 0.0.0.0 --port 8000  1.1s
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  852ms
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -135,16 +135,16 @@ $ slipfork fork prod-check -F -dev
 ```
 
 ```text
-✓ [1/7] fork      snapshot                                 done  project + world data  158ms
-✓ [2/7] git       branch prod-check                        done  checked out  7ms
+✓ [1/7] fork      snapshot                                 done  project + world data  52ms
+✓ [2/7] git       branch prod-check                        done  checked out  2ms
 • [3/7] reuse     rebuilding images (feature set changed)  up to date  <1ms
 → [4/7] image     api                                      running
 ...
 ✓ 10/10 cmd      sh -c uv run --no-sync uvicorn app:api --host 0.0.0.0 --port $PORT  <1ms
 warning: image `api` copies files that usually stay out: .venv, __pycache__
 next: add them to api/.dockerignore
-✓ [4/7] image     api                                      cached 9 · built 1  1.5s
-✓ [5/7] image     front                                    cached  36ms
+✓ [4/7] image     api                                      cached 6 · built 4  764ms
+✓ [5/7] image     front                                    cached  4ms
 → [7/7] start     web                                      running
 ┃ warning: Ignoring existing virtual environment linked to non-existent Python interpreter: `.venv/bin/python` -> ...
 ┃ Removed virtual environment at: .venv
@@ -153,7 +153,7 @@ next: add them to api/.dockerignore
 ┃   cause: No such file or directory (os error 2)
 ✗ [7/7] start     web                                      failed
 ✗ start web failed (exit 2)
-  next: slipfork logs -r 6e104e
+  next: slipfork logs -r 0ae9ad
 ```
 
 The build warns about the host's `.venv` and `__pycache__`. `COPY . .` copied them into the image, and the copied `.venv` replaced the one `uv sync` had just built. Its Python link points at your host, so `uv run` cannot start uvicorn in the image.
@@ -192,14 +192,14 @@ $ slipfork fork prod-check -F -dev
 ```
 
 ```text
-✓ [4/7] image     api                                      cached  56ms
-✓ [5/7] image     front                                    cached  15ms
-✓ [6/7] resource  pg                                       ready  414ms
+✓ [4/7] image     api                                      cached 9 · built 1  26ms
+✓ [5/7] image     front                                    cached  4ms
+✓ [6/7] resource  pg                                       ready  100ms
 → [7/7] start     web                                      running
 ┃ INFO:     Started server process [6]
 ┃ INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-✓ [7/7] start     web                                      ready  5.7s
-✓ prod-check (6.3s) -> http://prod-check--notes.localhost
+✓ [7/7] start     web                                      ready  1.5s
+✓ prod-check (1.7s) -> http://prod-check--notes.localhost
 ```
 
 The image builds without the warning, and `web` starts from the image's own command.
@@ -240,9 +240,9 @@ $ slipfork drop prod-check -f
 ```
 
 ```text
-✓ [1/2] stop    prod-check  done  pods stopped  162ms
-✓ [2/2] delete  prod-check  done  project + world data  46ms
-✓ Dropped prod-check (216ms)
+✓ [1/2] stop    prod-check  done  pods stopped  109ms
+✓ [2/2] delete  prod-check  done  project + world data  24ms
+✓ Dropped prod-check (135ms)
 ```
 
 As in part 4, `-f` discards the fork's uncommitted files. The main world has not left dev:

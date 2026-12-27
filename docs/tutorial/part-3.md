@@ -101,13 +101,13 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  15ms
-✓ [2/7] image     front         cached 1 · built 2  26.6s
-✓ [3/7] resource  pg            ready  433ms
-✓ [4/7] setup     uv sync       ready  1.0s
-✓ [5/7] setup     pnpm install  ready  12.1s
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.3s
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.5s
+✓ [1/7] image     api           cached  23ms
+✓ [2/7] image     front         cached 2 · built 1  23ms
+✓ [3/7] resource  pg            ready  128ms
+✓ [4/7] setup     uv sync       ready  281ms
+✓ [5/7] setup     pnpm install  ready  6.6s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  814ms
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  882ms
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -174,13 +174,13 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/7] image     api           cached  16ms
-✓ [2/7] image     front         cached  13ms
-✓ [3/7] resource  pg            ready  507ms
-✓ [4/7] setup     uv sync       ready  1.1s
-✓ [5/7] setup     pnpm install  ready  3.5s
-✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.3s
-✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  2.4s
+✓ [1/7] image     api           cached  3ms
+✓ [2/7] image     front         cached  2ms
+✓ [3/7] resource  pg            ready  127ms
+✓ [4/7] setup     uv sync       ready  262ms
+✓ [5/7] setup     pnpm install  ready  1.6s
+✓ [6/7] start     web           ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  962ms
+✓ [7/7] start     front         ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  795ms
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -317,11 +317,14 @@ env common {
     DATABASE_URL = app_db.url
 }
 
+# an image named api, built from the Dockerfile in the api folder
 image api {
     # attach the env group to this image's services
     use env common
 
+    # a service is one process; web is its id
     service web {
+        # the public port; the boot command reads it as $port
         port 8000
         # /api and everything under it reach the API, prefix kept
         route /api

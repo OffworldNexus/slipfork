@@ -17,18 +17,18 @@ $ slipfork fork try-it
 ```
 
 ```text
-✓ [1/9] fork      snapshot       done  project + world data  135ms
-✓ [2/9] git       branch try-it  done  checked out  5ms
-✓ [3/9] image     api            cached  13ms
-✓ [4/9] image     front          cached  13ms
+✓ [1/9] fork      snapshot       done  project + world data  63ms
+✓ [2/9] git       branch try-it  done  checked out  3ms
+✓ [3/9] image     api            cached  3ms
+✓ [4/9] image     front          cached  2ms
 • [6/9] setup     uv sync        up to date  <1ms
 • [7/9] setup     pnpm install   up to date  <1ms
-✓ [5/9] resource  pg             ready  404ms
+✓ [5/9] resource  pg             ready  120ms
 → [8/9] start     web            running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
-✓ [8/9] start     web            ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  1.9s
+✓ [8/9] start     web            ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  522ms
 → [9/9] start     front          running  @pnpm exec vite dev --host 0.0.0.0 --port 5173
-✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  3.0s
-✓ try-it (3.5s) -> http://try-it--notes.localhost
+✓ [9/9] start     front          ready  @pnpm exec vite dev --host 0.0.0.0 --port 5173  908ms
+✓ try-it (1.1s) -> http://try-it--notes.localhost
 ```
 
 What happened is this:
@@ -66,8 +66,8 @@ $ slipfork restart try-it
 ```
 
 ```text
-✓ [1/1] restarting  try-it--notes  restarted  2.2s
-✓ [6/7] start     web           running  1.0s
+✓ [1/1] restarting  try-it--notes  restarted  755ms
+✓ [6/7] start     web           running  445ms
 ✓ Restarted try-it--notes (3 pods)
 ```
 
@@ -146,9 +146,9 @@ $ slipfork drop try-it -f
 ```
 
 ```text
-✓ [1/2] stop    try-it  done  pods stopped  171ms
-✓ [2/2] delete  try-it  done  project + world data  78ms
-✓ Dropped try-it (253ms)
+✓ [1/2] stop    try-it  done  pods stopped  110ms
+✓ [2/2] delete  try-it  done  project + world data  43ms
+✓ Dropped try-it (155ms)
 ```
 
 `-f` discards only the fork's uncommitted files, and deletes the fork's own data. The parent's checkout and its data stay as they were.

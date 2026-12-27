@@ -179,17 +179,17 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/3] image  api      cached 1 · built 2  22.9s
+✓ [1/3] image  api      cached 1 · built 2  6.0s
 → [2/3] setup  uv sync  running
   ┃ ...
-✓ [2/3] setup  uv sync  ready  1.8s
+✓ [2/3] setup  uv sync  ready  605ms
 → [3/3] start  web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
   ┃ ...
-✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  4.2s
+✓ [3/3] start  web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  1.2s
 ✓ Ready -> http://notes.localhost
 ```
 
-The first boot is slow, because Slipfork downloads the `python:3.14-slim` base image and installs the packages. The next boots are fast, because the image and the install are cached.
+The first boot does real work. The `api` row says one step came from the cache and two were built, and the `uv sync` row downloads the packages named in `uv.lock`. A boot with nothing changed is fast, because the image and the install are already cached.
 
 What happened is this:
 

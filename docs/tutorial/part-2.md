@@ -56,17 +56,17 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     api      cached  14ms
+✓ [1/4] image     api      cached  3ms
 → [2/4] resource  pg       running  initdb
   │ ...
-→ [3/4] setup     uv sync  running
-  ┃ Resolved 15 packages in 2ms
-  ┃ Checked 15 packages in 0.62ms
-✓ [3/4] setup     uv sync  ready  880ms
   ┃ ...
-✓ [2/4] resource  pg       ready  initdb  959ms
+✓ [2/4] resource  pg       ready  initdb  182ms
+→ [3/4] setup     uv sync  running
+  ┃ Resolved 15 packages in 1ms
+  ┃ Checked 15 packages in 0.28ms
+✓ [3/4] setup     uv sync  ready  219ms
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  2.7s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  653ms
 ✓ Ready -> http://notes.localhost
 ```
 
@@ -117,14 +117,14 @@ $ cd ..
 ```
 
 ```text
-Resolved 18 packages in 377ms
+Resolved 18 packages in 391ms
    Building api @ file:///project
 Downloading psycopg-binary (3.7MiB)
  Downloaded psycopg-binary
       Built api @ file:///project
-Prepared 3 packages in 314ms
-Uninstalled 1 package in 0.98ms
-Installed 3 packages in 34ms
+Prepared 3 packages in 236ms
+Uninstalled 1 package in 0.49ms
+Installed 3 packages in 10ms
  ~ api==0.1.0 (from file:///project)
  + psycopg==3.3.11
  + psycopg-binary==3.3.11
@@ -165,18 +165,18 @@ $ slipfork up
 ```
 
 ```text
-✓ [1/4] image     api      cached  12ms
-✓ [2/4] resource  pg       ready  350ms
+✓ [1/4] image     api      cached  81ms
+✓ [2/4] resource  pg       ready  142ms
 → [3/4] setup     uv sync  running
   ┃ Resolved 18 packages in 1ms
-  ┃ Checked 17 packages in 0.45ms
-✓ [3/4] setup     uv sync  ready  834ms
+  ┃ Checked 17 packages in 0.25ms
+✓ [3/4] setup     uv sync  ready  260ms
 → [4/4] start     web      running  @uv run uvicorn app:api --host 0.0.0.0 --port 8000
-✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  3.4s
+✓ [4/4] start     web      ready  @uv run uvicorn app:api --host 0.0.0.0 --port 8000  899ms
 ✓ Ready -> http://notes.localhost
 ```
 
-The boot succeeds, because the endpoint runs only when a request arrives. The lockfile changed, so `up` restarted the world's pods, `pg` included. `pg` came back on the data in the world's store, so its data stayed where it was.
+The boot succeeds, because the endpoint runs only when a request arrives. The lockfile changed, so `up` ran the `uv sync` step again and started `web` again. `pg` reported ready on the data already in the world's store.
 
 ### 9. Ask the endpoint
 
@@ -302,9 +302,9 @@ $ slipfork restart
 ```
 
 ```text
-✓ [1/1] restarting  notes    restarted  1.1s
-✓ start     pg       running  160ms
-✓ [4/4] start     web      running  1.1s
+✓ [1/1] restarting  notes    restarted  310ms
+✓ start     pg       running  78ms
+✓ [4/4] start     web      running  310ms
 ✓ Restarted notes (2 pods)
 ```
 
@@ -349,12 +349,16 @@ env common {
     DATABASE_URL = app_db.url
 }
 
+# an image named api, built from the Dockerfile in the api folder
 image api {
     # attach the env group to this image's services
     use env common
 
+    # a service is one process; web is its id
     service web {
+        # the public port; the boot command reads it as $port
         port 8000
+        # every path on the world domain reaches this service
         route /
 
         # @uv installs the lockfile once per image, then runs uvicorn from it
@@ -373,6 +377,7 @@ from fastapi import FastAPI
 api = FastAPI()
 
 
+# GET / returns JSON, so the world has an answer to check
 @api.get("/")
 def index():
     return {"app": "notes"}
