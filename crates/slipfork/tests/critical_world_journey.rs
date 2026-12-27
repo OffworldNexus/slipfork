@@ -364,6 +364,21 @@ impl Journey {
         command.output_explained(SLIPFORK_HINT)
     }
 
+    /// Starts one verb with every stdio null, the way a client that a test later kills runs.
+    fn spawn_client(&self, project: &Path, args: &[&str]) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_slipfork"))
+            .args(args)
+            .current_dir(project)
+            .env("NO_COLOR", "1")
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("XDG_STATE_HOME", self.run.join("state"))
+            .env("XDG_DATA_HOME", &self.data_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn_explained(SLIPFORK_HINT)
+    }
+
     /// Runs one verb with a piped stdin, as a script would.
     fn slipfork_input(&self, project: &Path, args: &[&str], input: &str) -> Output {
         let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
@@ -1006,6 +1021,23 @@ fn processes_mentioning(needle: &[u8]) -> Vec<u32> {
         }
     }
     found
+}
+
+/// The live pids whose argv is exactly `program arg`. A `sh -c` wrapper carries the same words but
+/// never this argv, so only the cancel steps' own sleeps match.
+fn exact_argv_pids(program: &str, arg: &str) -> Vec<u32> {
+    processes_mentioning(arg.as_bytes())
+        .into_iter()
+        .filter(|pid| {
+            fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|raw| {
+                let argv: Vec<&[u8]> = raw
+                    .split(|byte| *byte == 0)
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                argv == [program.as_bytes(), arg.as_bytes()]
+            })
+        })
+        .collect()
 }
 
 /// Hands one accepted `:80` descriptor to `ingress.accept` and returns the raw HTTP response.
@@ -1824,6 +1856,154 @@ fn world_up_restart_down_journey() {
         "piped stdin must reach the child: {}",
         stdout(&piped)
     );
+
+    // 1c-bis. Cancel (#366): a client killed mid-command takes its command's processes down in the
+    // world, and only those: the `api` service keeps answering. The command's `sh` may move into a
+    // session of its own, so the check reads each sleep's exact argv. A command that ends on its own
+    // leaves its background process running.
+    let silent = "sleep 4811 & sleep 4812";
+    let mut killed = journey.spawn_client(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", silent],
+    );
+    assert!(
+        wait_until_every(
+            || {
+                !exact_argv_pids("sleep", "4811").is_empty()
+                    && !exact_argv_pids("sleep", "4812").is_empty()
+            },
+            Duration::from_secs(30),
+            Duration::from_millis(100),
+        ),
+        "the silent sleeps never started in the api pod"
+    );
+    killed.kill().expect("kill the `slipfork exec` client");
+    let _ = killed.wait();
+    assert!(
+        wait_until_every(
+            || {
+                exact_argv_pids("sleep", "4811").is_empty()
+                    && exact_argv_pids("sleep", "4812").is_empty()
+            },
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed client's command must leave no process in the world: {:?} {:?}",
+        exact_argv_pids("sleep", "4811"),
+        exact_argv_pids("sleep", "4812")
+    );
+    assert_ingress(&journey.runtime, "good");
+    let after_cancel = journey.slipfork(&good, &["exec", "api", "--", "true"]);
+    assert!(
+        after_cancel.status.success(),
+        "the world must still answer after a cancel: {}",
+        stderr(&after_cancel)
+    );
+
+    let left = "sleep 4813 >/dev/null 2>&1 & echo left-behind";
+    let normal = journey.slipfork(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", left],
+    );
+    assert!(
+        normal.status.success(),
+        "a command that ends normally must exit 0: {}",
+        stderr(&normal)
+    );
+    assert!(
+        stdout(&normal).contains("left-behind"),
+        "the command's own output must arrive: {}",
+        stdout(&normal)
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(
+        !exact_argv_pids("sleep", "4813").is_empty(),
+        "a command that ends normally must leave its background process alive"
+    );
+    // The background process is the test's to end: kill it and assert it is gone.
+    for pid in exact_argv_pids("sleep", "4813") {
+        // SAFETY: `kill(2)` only signals the given pid, a `sleep` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("sleep", "4813").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("sleep", "4813")
+    );
+    assert!(
+        !stdout(&normal).contains('\x1b') && !stderr(&normal).contains('\x1b'),
+        "the normal run must print no escape codes under NO_COLOR: {:?} {:?}",
+        stdout(&normal),
+        stderr(&normal)
+    );
+    let coded = journey.slipfork(
+        &good,
+        &[
+            "exec",
+            "--no-interactive",
+            "api",
+            "--",
+            "sh",
+            "-c",
+            "echo out-7; exit 7",
+        ],
+    );
+    assert_eq!(
+        coded.status.code(),
+        Some(7),
+        "the command's exit code must come back: {}",
+        stderr(&coded)
+    );
+    assert!(
+        stdout(&coded).contains("out-7"),
+        "the command's output must arrive: {}",
+        stdout(&coded)
+    );
+
+    // The same cancel on a real kernel PTY: the client is killed while its command runs.
+    let tty_shell = "sleep 4821 & sleep 4822";
+    let mut tty = journey.pty(
+        &good,
+        &["exec", "api", "--", "sh", "-c", tty_shell],
+        120,
+        40,
+    );
+    assert!(
+        wait_until_every(
+            || {
+                !exact_argv_pids("sleep", "4821").is_empty()
+                    && !exact_argv_pids("sleep", "4822").is_empty()
+            },
+            Duration::from_secs(30),
+            Duration::from_millis(100),
+        ),
+        "the TTY sleeps never started in the api pod"
+    );
+    tty.child
+        .kill()
+        .expect("kill the TTY `slipfork exec` client");
+    let _ = tty.child.wait();
+    assert!(
+        wait_until_every(
+            || {
+                exact_argv_pids("sleep", "4821").is_empty()
+                    && exact_argv_pids("sleep", "4822").is_empty()
+            },
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed TTY client's command must leave no process in the world: {:?} {:?}",
+        exact_argv_pids("sleep", "4821"),
+        exact_argv_pids("sleep", "4822")
+    );
+    assert_ingress(&journey.runtime, "good");
+    drop(tty);
 
     // 1d. Image build output replays from the run catalog: the daemon seals every executed
     // build as one run capture (`<store>/logs/<world>/runs/<run_id>.log`) and `logs <image>`
