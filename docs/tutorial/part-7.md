@@ -233,7 +233,7 @@ $ opencode run --worktree=health 'Add a GET /api/health endpoint that returns {"
 
 `--worktree=health` makes a fork named `health`. Its checkout is `.forks/health`, on a branch named `health`, and its world is `health--notes`.
 
-When it works, the agent does these steps in order:
+The agent does these steps in order. Small models often stop before step 4, as the warning below describes:
 
 1. It reads the code, then edits `api/app.py`.
 2. It restarts `web` with `slipfork_restart`, so the API loads the change.
@@ -242,7 +242,7 @@ When it works, the agent does these steps in order:
 
 !!! warning "The agent stopped before it committed?"
 
-    The agent's first command can chain `ls` or `cat` onto its git commands. The shell refuses the whole call, and a small model may stop there.
+    Small models often stop before the commit or push. The agent's first command can chain `ls` or `cat` onto its git commands; the shell refuses the whole call, and the agent stops there.
 
     Start a new session in the fork, with no `--continue`:
 
