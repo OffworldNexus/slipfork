@@ -291,6 +291,28 @@ pub struct PsService {
     /// Child `database <db>` names of a postgres resource, in declared order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub databases: Vec<String>,
+    /// Milliseconds since the Unix epoch when this service's current pod launch began; `null` on a
+    /// stopped row. A relaunch moves it.
+    #[serde(default)]
+    pub started_at_ms: Option<u64>,
+    /// The checkout-relative folder the service starts in (`.` for the root); `null` when no checkout
+    /// is mounted at its WORKDIR.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The in-world WORKDIR, present exactly when `folder` is.
+    #[serde(default)]
+    pub workdir: Option<String>,
+    /// The primary world URL plus the first route's prefix; `null` without a route.
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The newest code file under `folder` changed since `started_at_ms`, or `null`. Always `null`
+    /// for a service whose run command reloads on its own.
+    #[serde(default)]
+    pub changed_since_start: Option<String>,
+    /// The newest `Forkfile` or `Dockerfile` under `folder` changed since the world's last successful
+    /// `up`, or `null`.
+    #[serde(default)]
+    pub config_changed_since_up: Option<String>,
 }
 
 /// The closed set of `ps` row kinds.

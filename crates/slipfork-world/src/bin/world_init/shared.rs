@@ -27,6 +27,10 @@ pub(crate) struct PodInfo {
     pub launches: usize,
     /// The context binds each launch pins again, so a relaunch from this bundle re-opens them.
     pub pins: Vec<crate::pod::pins::Pin>,
+    /// When the current launch began (epoch ms); a relaunch moves it.
+    pub started_at_ms: u64,
+    /// The checkout-relative folder the workdir shows; `None` when no checkout is mounted there.
+    pub folder: Option<String>,
 }
 
 /// State shared between the init loop and the socket threads it spawns.

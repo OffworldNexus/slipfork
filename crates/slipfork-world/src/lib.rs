@@ -94,6 +94,7 @@ pub use ledger::{
 };
 pub use log_store::{LogStore, RETAIN_RUNS};
 pub use namespaces::{NAMESPACE_KINDS, NamespaceIdentity, NamespaceTable};
+pub use pod::checkout_folder;
 pub use pod::{
     Bind, BindSource, PodBundle, PodEnv, PodFile, PodHost, PodSpec, is_reusable_pod, write_bundle,
 };

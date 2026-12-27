@@ -253,6 +253,12 @@ mod tests {
             image: None,
             command: None,
             databases: Vec::new(),
+            started_at_ms: None,
+            folder: None,
+            workdir: None,
+            url: None,
+            changed_since_start: None,
+            config_changed_since_up: None,
         }
     }
 

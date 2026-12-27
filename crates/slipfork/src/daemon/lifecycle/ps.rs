@@ -14,6 +14,7 @@ use slipfork_world::control::{PROTOCOL_VERSION, Request};
 use slipfork_world::{PodStatus, WorldRow, WorldState};
 
 use super::core::{Core, World, ledger_failure};
+use super::up;
 use crate::daemon::Failure;
 use crate::daemon::rpc::{pid_alive, scan_supervisors, world_answers, world_call};
 use crate::daemon::view;
@@ -100,6 +101,7 @@ impl Core {
                     supervisor_pid: probes.pid,
                     alive: live,
                     booting: probes.booting,
+                    last_up_ms: up::last_up::read(&row.store_root, &row.world_name),
                 },
                 &pods,
             );
@@ -246,6 +248,8 @@ pub(super) struct LiveFacts {
     pub(super) alive: bool,
     /// Spawned but not published yet.
     pub(super) booting: bool,
+    /// The world's last successful `up`, when one was recorded.
+    pub(super) last_up_ms: Option<u64>,
 }
 
 /// One world's evaluated rows plus the live facts the daemon can prove.
@@ -277,6 +281,7 @@ impl WorldView {
             supervisor_pid,
             alive,
             booting,
+            last_up_ms,
         } = live;
         let projection = Projection::evaluate(project, fork, world);
         let problem = projection.problem().map(str::to_owned);
@@ -332,10 +337,24 @@ impl WorldView {
                         image: None,
                         command: None,
                         databases: Vec::new(),
+                        started_at_ms: None,
+                        folder: None,
+                        workdir: None,
+                        url: None,
+                        changed_since_start: None,
+                        config_changed_since_up: None,
                     });
                 }
             }
         }
+        changed::annotate(
+            &mut services,
+            pods,
+            project,
+            world,
+            started_at_ms,
+            last_up_ms,
+        );
         Self {
             project: project.to_path_buf(),
             world: world.to_owned(),
@@ -447,6 +466,8 @@ impl Projection {
     }
 }
 
+mod changed;
+
 #[cfg(test)]
 mod tests;
 
@@ -466,5 +487,11 @@ fn live_service(pod: &PodStatus) -> PsService {
         image: None,
         command: None,
         databases: Vec::new(),
+        started_at_ms: None,
+        folder: None,
+        workdir: None,
+        url: None,
+        changed_since_start: None,
+        config_changed_since_up: None,
     }
 }

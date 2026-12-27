@@ -47,6 +47,12 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
             image: service.image.map(str::to_owned),
             command: service.command.clone(),
             databases: Vec::new(),
+            started_at_ms: None,
+            folder: None,
+            workdir: None,
+            url: None,
+            changed_since_start: None,
+            config_changed_since_up: None,
         })
         .collect();
     for resource in doc.resources_with(features) {
@@ -80,6 +86,12 @@ pub(super) fn services(doc: &Forkfile, features: &FeatureSet) -> Vec<PsService> 
                 .iter()
                 .map(|name| (*name).to_owned())
                 .collect(),
+            started_at_ms: None,
+            folder: None,
+            workdir: None,
+            url: None,
+            changed_since_start: None,
+            config_changed_since_up: None,
         });
     }
     out

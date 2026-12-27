@@ -367,16 +367,17 @@ impl Daemon {
         let envs_ready =
             desired.is_some() && lifecycle::up::setup_envs_ready(&host, &project, &world);
         let action = self.core()?.up_plan(params, desired.as_ref(), envs_ready)?;
-        match action {
+        let result = match action {
             lifecycle::up::UpAction::Idle(plan) => {
-                let reply = lifecycle::up::settle(*plan, emit)?;
-                emit(json!({
-                    "event": "ready",
-                    "url": reply["url"],
-                    "world": reply["world"],
-                    "elapsed_ms": reply["elapsed_ms"],
-                }));
-                Ok(Some(reply))
+                lifecycle::up::settle(*plan, emit).map(|reply| {
+                    emit(json!({
+                        "event": "ready",
+                        "url": reply["url"],
+                        "world": reply["world"],
+                        "elapsed_ms": reply["elapsed_ms"],
+                    }));
+                    Some(reply)
+                })
             }
             lifecycle::up::UpAction::Reconcile => {
                 let (project, world, no_cache) = self.up_target(params)?;
@@ -405,7 +406,12 @@ impl Daemon {
                 session.plan_already_announced();
                 session.run(self, emit).map(Some)
             }
+        };
+        if result.is_ok() {
+            // Best effort: a marker that fails to write leaves `ps` on the ledger's start time.
+            let _ = lifecycle::up::last_up::record(&self.core()?.store_root(&project), &world);
         }
+        result
     }
 
     /// Snapshots the fork, then boots it through the same `up` path and answers its coordinates.
