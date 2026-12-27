@@ -14,7 +14,7 @@ flowchart LR
   T -->|"status --json, bounded to 10 s"| C
 ```
 
-Tests, installs, package managers and scripts of the project run in the world, not in the host shell. A command starts in its service's own folder of the checkout (the image's WORKDIR is mounted there). So a command uses relative paths and does not `cd` into that folder.
+Tests, installs, package managers and scripts of the project run in the world, not in the host shell. A command starts in its service's own folder of the checkout (the image's WORKDIR is mounted there). Relative paths apply only inside that command, and the command does not `cd` into the folder. The agent's file tools see the whole checkout, so their paths carry the folder's name (never the checkout root alone).
 
 There is no second path for the checkout inside the world. An install through a second path (a mount at the host checkout path) records that path in the environment, for example a virtualenv or a shim, and a fork does not have that path, so the copy breaks. The world has one path per service folder: its WORKDIR. The tools answer a host path with the relative path instead.
 
@@ -76,7 +76,7 @@ Every stale line names its call, even when a wrong-path hint or a CLI `next:` ta
 ## 5. Wrong paths
 
 - **A `cd` into the service's own folder.** When the command begins with `cd <target> && …` and the shell reports that the `cd` failed, the note says the command already starts there. If the target resolves to the service's own folder, the next call is the same command without the `cd`. Any other target is a note only: no call is offered.
-- **A host path in the command.** The world has no host paths. The note names the service whose folder holds the path, and the next call repeats the command with the path made relative to that folder (and with `service` when there are several). When no service folder holds the path, the note says the file is not visible to any service, and the next call is `slipfork_status with {}`.
+- **A host path in the command.** The world has no host paths. The note names the service whose folder holds the path, and the next call repeats the command with the path made relative to that folder (inside the command only; the file tools keep the whole checkout) (and with `service` when there are several). When no service folder holds the path, the note says the file is not visible to any service, and the next call is `slipfork_status with {}`.
 - **A WORKDIR path in the output.** A traceback that shows `/project/app.py` is the checkout's `api/` folder. The note says which checkout folder it is. The output is not rewritten.
 
 The analysis lives in `wrong-path.ts`, so the rules are in one place.

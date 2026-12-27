@@ -95,7 +95,7 @@ export function hostPathHint(
   if (takes) fields.service = hit.svc.id;
   return {
     notes: [
-      `note: host paths do not exist in the world; ${hit.svc.id} starts in ${folderLabel(hit.folder)}, so the next call uses paths relative to that folder`,
+      `note: host paths do not exist in the world; ${hit.svc.id} starts in ${folderLabel(hit.folder)}, so the next call's command uses paths relative to that folder; file tools keep the whole checkout`,
     ],
     call: `slipfork_exec with ${JSON.stringify(fields)}`,
   };

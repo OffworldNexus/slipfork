@@ -147,15 +147,17 @@ describe("fork resolution, service ids and descriptions", () => {
 
   test("the exec description says what runs here, where it starts, and that host paths do not exist", () => {
     const exec = toolDefinitions(["api"]).find((d) => d.name === "slipfork_exec")?.description ?? "";
-    expect(exec).toContain("not in the host shell");
-    expect(exec).toContain("service's own folder of your checkout");
-    expect(exec).toContain("use relative paths, and never cd into that folder");
-    expect(exec).toContain("Host paths");
+    expect(exec.startsWith("Run every test, install and script of this project here, not in the host shell")).toBe(true);
+    expect(exec).toContain("the app runs in the Slipfork world");
+    expect(exec).toContain("Relative paths apply only inside this command");
+    expect(exec).toContain("never cd into that folder");
+    expect(exec).toContain("Your file tools see the whole checkout, so put the service's folder name in their paths");
+    expect(exec).toContain("Host paths do not exist in the world");
   });
 
-  test("the restart description says when to call it and that up applies a Forkfile change", () => {
+  test("the restart description says to call it before the work is done, and that up applies a Forkfile change", () => {
     const restart = toolDefinitions([]).find((d) => d.name === "slipfork_restart")?.description ?? "";
-    expect(restart).toContain("Call it after you change code");
+    expect(restart.startsWith("Call slipfork_restart after you edit code, before you say the work is done")).toBe(true);
     expect(restart).toContain("slipfork_up");
   });
 

@@ -155,7 +155,7 @@ Every session with a fork gets five tools. Each one acts on the session's own fo
 
 | Tool | Does |
 | :--- | :--- |
-| `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout, so it uses relative paths |
+| `slipfork_exec` | Runs one command in the fork's service, such as tests, installs or scripts. The command starts in the service's folder of the checkout; relative paths apply only inside that command, and the file tools see the whole checkout |
 | `slipfork_logs` | Shows the last 100 lines of one service's log |
 | `slipfork_status` | Shows the world, and each service's state, URL and folder |
 | `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change |

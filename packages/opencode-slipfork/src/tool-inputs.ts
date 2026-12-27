@@ -111,7 +111,7 @@ function objectSchema(properties: Json, required: readonly string[]): Json {
 
 function execDescription(services: readonly string[]): string {
   const base =
-    "Run one shell command for this project's service and return its output. Tests, installs, package managers and scripts of this project run here, not in the host shell. The command starts in the service's own folder of your checkout: use relative paths, and never cd into that folder. Host paths, such as this machine's checkout path, do not exist in the world.";
+    "Run every test, install and script of this project here, not in the host shell: the app runs in the Slipfork world, and a host run proves nothing about it. The command runs in the service's folder. Relative paths apply only inside this command; never cd into that folder. Your file tools see the whole checkout, so put the service's folder name in their paths. Host paths do not exist in the world.";
   if (services.length > 1) {
     return `${base} "service" is required: pass the service whose folder the command runs in.`;
   }
@@ -126,7 +126,7 @@ function logsDescription(services: readonly string[]): string {
 
 function restartDescription(services: readonly string[]): string {
   const base =
-    "Restart the service so it loads the code you changed. Call it after you change code: until then the running service serves the old code. A Forkfile or Dockerfile change needs slipfork_up, not restart.";
+    "Call slipfork_restart after you edit code, before you say the work is done: until then the running service serves the old code. A Forkfile or Dockerfile change needs slipfork_up, not restart.";
   return takesService("slipfork_restart", services)
     ? `${base} Pass "service" to restart one service; without it every service restarts.`
     : base;
