@@ -2,11 +2,11 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
 
-use crate::Architecture;
 use crate::credentials::RegistryCredentials;
 use crate::reference::ImageReference;
+use crate::{Architecture, BuildEvent, StepLog};
 
-use super::{RegistryClient, RegistryScheme};
+use super::{RegistryClient, RegistryScheme, RegistrySession, ResolvedManifest};
 
 const MANIFEST: &str = r#"{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","size":2},"layers":[]}"#;
 
@@ -260,4 +260,190 @@ fn login_probe_reports_a_challengeless_401_without_retrying() {
         line.starts_with("GET /v2/ HTTP"),
         "only one probe is sent: {line}"
     );
+}
+
+/// Serves the `/v2/` ping as `200`, then one scripted answer per manifest request (a `200` serves
+/// the manifest). The loop count is exact, so the thread exits once the script is spent.
+fn serve_statuses(statuses: &'static [&'static str]) -> (String, thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind the loopback registry");
+    let port = listener
+        .local_addr()
+        .expect("read the loopback address")
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let handle = thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut scripted = statuses.iter();
+        for _ in 0..=statuses.len() {
+            let (mut stream, _) = listener.accept().expect("accept a registry request");
+            let (line, _) = read_request_line(&mut stream);
+            seen.push(line.clone());
+            if line.starts_with("GET /v2/ HTTP") {
+                respond(&mut stream, "200 OK", "", b"");
+                continue;
+            }
+            let status = scripted.next().expect("one scripted status per manifest");
+            if *status == "drop" {
+                // Close without a response: the client reads an empty head and must retry.
+                drop(stream);
+                continue;
+            }
+            if *status == "200 OK" {
+                respond(
+                    &mut stream,
+                    status,
+                    "Content-Type: application/vnd.oci.image.manifest.v1+json\r\n",
+                    MANIFEST.as_bytes(),
+                );
+            } else {
+                respond(&mut stream, status, "", b"");
+            }
+        }
+        seen
+    });
+    (addr, handle)
+}
+
+/// Resolves through the logged path and returns the outcome with every stderr line the log saw.
+fn resolve_with_lines(
+    session: &mut RegistrySession<'_>,
+) -> (crate::Result<ResolvedManifest>, Vec<String>) {
+    let mut lines = Vec::new();
+    let outcome = {
+        let mut sink = |event: BuildEvent<'_>| {
+            if let BuildEvent::Line { text, .. } = event {
+                lines.push(text.to_owned());
+            }
+        };
+        let mut log = StepLog::with_events(&mut sink);
+        session.manifest_logged(Architecture::X86_64, &mut log)
+    };
+    (outcome, lines)
+}
+
+/// A transient `502` is retried once, and the wait is one line in default output, not a `-v` note.
+#[test]
+fn a_transient_502_retries_once_and_reports_the_wait_as_a_line() {
+    let (addr, server) = serve_statuses(&["502 Bad Gateway", "200 OK"]);
+    let reference =
+        ImageReference::parse(&format!("{addr}/owner/app:latest")).expect("parse a reference");
+    let client = RegistryClient::new(RegistryCredentials::default(), "slipfork/test".to_owned())
+        .with_scheme(RegistryScheme::Http);
+    let mut session = client.session(&reference);
+
+    let (outcome, lines) = resolve_with_lines(&mut session);
+    let resolved = outcome.expect("the retried manifest resolves");
+    let seen = server.join().expect("the loopback registry exits");
+
+    assert_eq!(resolved.manifest.layers.len(), 0);
+    assert_eq!(
+        seen.iter()
+            .filter(|line| line.contains("/manifests/latest"))
+            .count(),
+        2,
+        "{seen:?}"
+    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].ends_with("returned HTTP 502; retrying in 1s (1/3)"),
+        "{lines:?}"
+    );
+}
+
+/// A persistent `503` makes exactly four manifest attempts (one try and three retries), then
+/// reports today's `HTTP 503` error with no extra request.
+#[test]
+fn a_persistent_503_stops_after_the_bounded_attempts_with_todays_error() {
+    let (addr, server) = serve_statuses(&[
+        "503 Service Unavailable",
+        "503 Service Unavailable",
+        "503 Service Unavailable",
+        "503 Service Unavailable",
+    ]);
+    let reference =
+        ImageReference::parse(&format!("{addr}/owner/app:latest")).expect("parse a reference");
+    let client = RegistryClient::new(RegistryCredentials::default(), "slipfork/test".to_owned())
+        .with_scheme(RegistryScheme::Http);
+    let mut session = client.session(&reference);
+
+    let (outcome, lines) = resolve_with_lines(&mut session);
+    let error = outcome.expect_err("a persistent 503 fails the pull");
+    let seen = server.join().expect("the loopback registry exits");
+
+    assert!(
+        matches!(error, crate::Error::Http { status: 503, .. }),
+        "{error:?}"
+    );
+    assert!(error.cause().ends_with("returned HTTP 503"), "{error:?}");
+    assert_eq!(
+        seen.iter()
+            .filter(|line| line.contains("/manifests/latest"))
+            .count(),
+        4,
+        "{seen:?}"
+    );
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[0].ends_with("retrying in 1s (1/3)"), "{lines:?}");
+    assert!(lines[1].ends_with("retrying in 2s (2/3)"), "{lines:?}");
+    assert!(lines[2].ends_with("retrying in 4s (3/3)"), "{lines:?}");
+}
+
+/// A `404` is a definitive answer: one request, no retry, no wait line.
+#[test]
+fn a_404_is_requested_once_and_never_retried() {
+    let (addr, server) = serve_statuses(&["404 Not Found"]);
+    let reference =
+        ImageReference::parse(&format!("{addr}/owner/app:latest")).expect("parse a reference");
+    let client = RegistryClient::new(RegistryCredentials::default(), "slipfork/test".to_owned())
+        .with_scheme(RegistryScheme::Http);
+    let mut session = client.session(&reference);
+
+    let (outcome, lines) = resolve_with_lines(&mut session);
+    let error = outcome.expect_err("a 404 fails the pull");
+    let seen = server.join().expect("the loopback registry exits");
+
+    assert!(
+        matches!(error, crate::Error::Http { status: 404, .. }),
+        "{error:?}"
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|line| line.contains("/manifests/latest"))
+            .count(),
+        1,
+        "{seen:?}"
+    );
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+/// A connection the registry closes without answering is a dropped connection: transient, so one
+/// wait line is printed and the retry succeeds. This proves the transport classification, not only
+/// the status one.
+#[test]
+fn a_dropped_connection_retries_and_reports_the_wait_as_a_line() {
+    let (addr, server) = serve_statuses(&["drop", "200 OK"]);
+    let reference =
+        ImageReference::parse(&format!("{addr}/owner/app:latest")).expect("parse a reference");
+    let client = RegistryClient::new(RegistryCredentials::default(), "slipfork/test".to_owned())
+        .with_scheme(RegistryScheme::Http);
+    let mut session = client.session(&reference);
+
+    let (outcome, lines) = resolve_with_lines(&mut session);
+    let resolved = outcome.expect("the retried manifest resolves after the drop");
+    let seen = server.join().expect("the loopback registry exits");
+
+    assert_eq!(resolved.manifest.layers.len(), 0);
+    assert_eq!(
+        seen.iter()
+            .filter(|line| line.contains("/manifests/latest"))
+            .count(),
+        2,
+        "{seen:?}"
+    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("could not reach `http://"),
+        "{lines:?}"
+    );
+    assert!(lines[0].ends_with("; retrying in 1s (1/3)"), "{lines:?}");
 }

@@ -1,10 +1,12 @@
 //! OCI Distribution v2 auth: `WWW-Authenticate` challenges, bearer tokens, and the login probe.
 
+use std::io::Read;
+
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 use crate::error::{Error, Result};
 
-use super::read_body;
+use super::retry::{Failure, io_failure, plain_failure};
 
 /// A cached bearer token plus the exact `service`/`scope` it was minted for.
 #[derive(Debug, Clone)]
@@ -106,32 +108,39 @@ fn encode_query(value: &str) -> String {
 }
 
 /// One token mint: the realm is called with the optional Basic header and its JSON token read.
+/// A transient failure comes back classified, so the session can repeat the whole mint.
 pub(super) fn fetch_token_body(
     agent: &ureq::Agent,
     url: &str,
     user_agent: &str,
     authorization: Option<&str>,
-) -> Result<String> {
+) -> std::result::Result<String, Failure> {
     let mut request = agent.get(url).set("User-Agent", user_agent);
     if let Some(header) = authorization {
         request = request.set("Authorization", header);
     }
-    let response = request.call().map_err(|err| http_error(url, err))?;
-    let body = read_body(response, url)?;
+    let response = request.call().map_err(|err| plain_failure(url, err))?;
+    let mut body = Vec::new();
+    response
+        .into_reader()
+        .read_to_end(&mut body)
+        .map_err(|err| io_failure(url, err))?;
     #[derive(serde::Deserialize)]
     struct TokenBody {
         token: Option<String>,
         access_token: Option<String>,
     }
-    let body: TokenBody = serde_json::from_slice(&body).map_err(|source| Error::Json {
-        url: url.to_owned(),
-        source,
+    let body: TokenBody = serde_json::from_slice(&body).map_err(|source| {
+        Failure::Final(Error::Json {
+            url: url.to_owned(),
+            source,
+        })
     })?;
-    body.token
-        .or(body.access_token)
-        .ok_or_else(|| Error::Token {
+    body.token.or(body.access_token).ok_or_else(|| {
+        Failure::Final(Error::Token {
             realm: url.to_owned(),
         })
+    })
 }
 
 /// Maps a transport or status failure onto the typed registry error set.
@@ -164,7 +173,7 @@ fn login_failure(registry: &str, error: Error) -> Error {
 /// A `200` proves the registry serves anonymous reads; a Bearer challenge mints a token for its
 /// `realm` and `service` with **no** scope (ghcr's placeholder `repository:user/image:pull` is
 /// never requested). A `401` without a usable challenge is terminal: retrying the identical
-/// request with the same header can only produce the same `401`.
+/// request with the same header can only produce the same `401`. The login path never retries.
 pub(super) fn login_probe(
     agent: &ureq::Agent,
     user_agent: &str,
@@ -192,7 +201,7 @@ pub(super) fn login_probe(
                         challenge.scope = None;
                         fetch_token_body(agent, &token_url(&challenge), user_agent, authorization)
                             .map(|_| ())
-                            .map_err(|error| login_failure(registry, error))
+                            .map_err(|failure| login_failure(registry, failure.into_error()))
                     }
                     None => Err(login_failure(
                         registry,

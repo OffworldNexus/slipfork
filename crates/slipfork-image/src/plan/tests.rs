@@ -54,7 +54,7 @@ fn plan(root: &Path, source: &str, args: BuildArgs) -> PlannedBuild {
     );
     let resolver = RefResolver::new(&puller, root.join("images"), false);
     BuildPlanner::new(&request, &stages, &context, &resolver, Architecture::X86_64)
-        .plan()
+        .plan(&mut crate::step_log::StepLog::discard())
         .expect("plan the build")
 }
 

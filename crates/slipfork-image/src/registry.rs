@@ -1,6 +1,6 @@
 //! OCI Distribution v2 registry client: auth challenges, tokens, manifests and blobs.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -11,10 +11,13 @@ use crate::digest;
 use crate::error::{Error, Result};
 use crate::manifest::{Document, ImageManifest};
 use crate::reference::{ImageReference, canonical_host};
+use crate::step_log::StepLog;
 
 mod auth;
+mod retry;
 
-use auth::{Bearer, Challenge, fetch_token_body, http_error, login_probe, may_retry, token_url};
+use auth::{Bearer, Challenge, fetch_token_body, login_probe, may_retry, token_url};
+use retry::Failure;
 
 const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
@@ -172,11 +175,21 @@ pub struct RegistrySession<'a> {
 }
 
 impl RegistrySession<'_> {
-    /// Resolves `reference` to the manifest for the injected architecture.
+    /// Resolves `reference` to the manifest for the injected architecture. The no-reporting entry
+    /// point: a retry wait is not printed, so builds call [`manifest_logged`](Self::manifest_logged).
     pub fn manifest(&mut self, architecture: Architecture) -> Result<ResolvedManifest> {
-        self.probe()?;
+        self.manifest_logged(architecture, &mut StepLog::discard())
+    }
+
+    /// As [`manifest`](Self::manifest), reporting every transient retry wait on `log`.
+    pub fn manifest_logged(
+        &mut self,
+        architecture: Architecture,
+        log: &mut StepLog<'_>,
+    ) -> Result<ResolvedManifest> {
+        self.probe(log)?;
         let url = self.manifest_url(self.reference.reference());
-        let body = self.document(&url)?;
+        let body = self.document(&url, log)?;
         let computed = digest::sha256(&body);
         if let Some(expected) = self.reference.digest() {
             if expected != computed {
@@ -196,26 +209,37 @@ impl RegistrySession<'_> {
                             wanted: format!("linux/{}", architecture.oci()),
                             available: index.available(),
                         })?;
-                self.resolve_child(&selected.digest)
+                self.resolve_child(&selected.digest, log)
             }
         }
     }
 
-    /// Streams one layer blob; the caller verifies the digest as it unpacks.
+    /// Streams one layer blob; the caller verifies the digest as it unpacks. The no-reporting entry
+    /// point: a retry wait is not printed, so builds call [`blob_logged`](Self::blob_logged).
     pub fn blob(&mut self, digest: &str) -> Result<Box<dyn Read + Send + Sync + 'static>> {
-        self.probe()?;
+        self.blob_logged(digest, &mut StepLog::discard())
+    }
+
+    /// As [`blob`](Self::blob), reporting every transient retry wait on `log`. Only the request
+    /// and its response head are retried: a body that drops while it streams is not resumed here.
+    pub fn blob_logged(
+        &mut self,
+        digest: &str,
+        log: &mut StepLog<'_>,
+    ) -> Result<Box<dyn Read + Send + Sync + 'static>> {
+        self.probe(log)?;
         let url = format!(
             "{}/v2/{}/blobs/{digest}",
             self.client.base(self.reference.registry()),
             self.reference.repository()
         );
-        let response = self.get(&url, None)?;
+        let response = self.exchange(&url, None, log, Ok::<_, io::Error>)?;
         Ok(response.into_reader())
     }
 
-    fn resolve_child(&mut self, digest: &str) -> Result<ResolvedManifest> {
+    fn resolve_child(&mut self, digest: &str, log: &mut StepLog<'_>) -> Result<ResolvedManifest> {
         let url = self.manifest_url(digest);
-        let body = self.document(&url)?;
+        let body = self.document(&url, log)?;
         let computed = digest::sha256(&body);
         if computed != digest {
             return Err(mismatch("manifest", digest, &computed));
@@ -235,17 +259,19 @@ impl RegistrySession<'_> {
     /// the requested repository, and its token endpoint answers `403` for it. So the ping is sent
     /// unauthenticated and a `401` means "the endpoint exists and is the registry"; the scoped
     /// manifest challenge mints the pull token on the first real request.
-    fn probe(&mut self) -> Result<()> {
+    fn probe(&mut self, log: &mut StepLog<'_>) -> Result<()> {
         if self.probed {
             return Ok(());
         }
         let url = format!("{}/v2/", self.client.base(self.reference.registry()));
-        match self.send(&url, None) {
+        let outcome = retry::run(log, || {
+            self.send(&url, None)
+                .map_err(|err| retry::exchange_failure(&url, *err))
+        });
+        match outcome {
             Ok(response) => drop(response),
-            Err(err) => match *err {
-                ureq::Error::Status(401, _) => {}
-                err => return Err(self.map_error(&url, err)),
-            },
+            Err(Failure::Challenge(_)) => {}
+            Err(failure) => return Err(failure.into_error()),
         }
         self.probed = true;
         Ok(())
@@ -260,10 +286,13 @@ impl RegistrySession<'_> {
     }
 
     /// Reads a document body and checks `Docker-Content-Digest` when the registry sends one.
-    fn document(&mut self, url: &str) -> Result<Vec<u8>> {
-        let response = self.get(url, Some(MANIFEST_ACCEPT))?;
-        let declared = response.header("Docker-Content-Digest").map(str::to_owned);
-        let body = read_body(response, url)?;
+    fn document(&mut self, url: &str, log: &mut StepLog<'_>) -> Result<Vec<u8>> {
+        let (declared, body) = self.exchange(url, Some(MANIFEST_ACCEPT), log, |response| {
+            let declared = response.header("Docker-Content-Digest").map(str::to_owned);
+            let mut body = Vec::new();
+            response.into_reader().read_to_end(&mut body)?;
+            Ok((declared, body))
+        })?;
         if let Some(expected) = declared {
             let computed = digest::sha256(&body);
             if expected != computed {
@@ -273,39 +302,40 @@ impl RegistrySession<'_> {
         Ok(body)
     }
 
-    /// `GET` with the bearer token, re-minting it once when a `401` names other auth terms.
-    fn get(&mut self, url: &str, accept: Option<&str>) -> Result<ureq::Response> {
-        self.get_once(url, accept, false)
-    }
-
-    fn get_once(
+    /// One authorized `GET`. A transient failure retries the exchange (see [`retry::run`]); `finish`
+    /// reads the body inside that retry, so a body dropped mid-read retries with its request. A
+    /// `401` re-mints the token once, as before: a second `401` with the same terms is terminal.
+    fn exchange<T>(
         &mut self,
         url: &str,
         accept: Option<&str>,
-        retried: bool,
-    ) -> Result<ureq::Response> {
-        match self.send(url, accept) {
-            Ok(response) => Ok(response),
-            Err(err) => match *err {
-                ureq::Error::Status(401, response) => {
-                    let header = response
-                        .header("WWW-Authenticate")
-                        .ok_or_else(|| Error::Challenge {
-                            header: String::new(),
-                        })?
-                        .to_owned();
-                    let challenge = Challenge::parse(&header).ok_or(Error::Challenge { header })?;
+        log: &mut StepLog<'_>,
+        finish: impl Fn(ureq::Response) -> io::Result<T>,
+    ) -> Result<T> {
+        let mut retried = false;
+        loop {
+            let outcome = retry::run(log, || {
+                let response = self
+                    .send(url, accept)
+                    .map_err(|err| retry::exchange_failure(url, *err))?;
+                finish(response).map_err(|err| retry::io_failure(url, err))
+            });
+            match outcome {
+                Ok(value) => return Ok(value),
+                Err(Failure::Challenge(header)) => {
+                    let header = header.unwrap_or_default();
                     // ghcr advertises a placeholder scope on the `/v2/` ping, so the ping is
                     // never authorized; the scoped manifest challenge mints the pull token.
+                    let challenge = Challenge::parse(&header).ok_or(Error::Challenge { header })?;
                     if !may_retry(retried, self.token.as_ref(), &challenge) {
                         return Err(self.unauthorized());
                     }
-                    let value = self.fetch_token(&challenge)?;
+                    let value = self.fetch_token(&challenge, log)?;
                     self.token = Some(Bearer::minted_for(&challenge, value));
-                    self.get_once(url, accept, true)
+                    retried = true;
                 }
-                err => Err(self.map_error(url, err)),
-            },
+                Err(failure) => return Err(failure.into_error()),
+            }
         }
     }
 
@@ -328,28 +358,25 @@ impl RegistrySession<'_> {
         request.call().map_err(Box::new)
     }
 
-    fn fetch_token(&self, challenge: &Challenge) -> Result<String> {
+    fn fetch_token(&self, challenge: &Challenge, log: &mut StepLog<'_>) -> Result<String> {
         let credentials = self.client.credentials_for(self.reference.registry());
         let authorization = credentials.header();
-        fetch_token_body(
-            &self.client.agent,
-            &token_url(challenge),
-            &self.client.user_agent,
-            authorization.as_deref(),
-        )
+        let url = token_url(challenge);
+        retry::run(log, || {
+            fetch_token_body(
+                &self.client.agent,
+                &url,
+                &self.client.user_agent,
+                authorization.as_deref(),
+            )
+        })
+        .map_err(Failure::into_error)
     }
 
     fn unauthorized(&self) -> Error {
         Error::Unauthorized {
             registry: self.reference.registry().to_owned(),
             repository: self.reference.repository().to_owned(),
-        }
-    }
-
-    fn map_error(&self, url: &str, err: ureq::Error) -> Error {
-        match err {
-            ureq::Error::Status(401, _) => self.unauthorized(),
-            err => http_error(url, err),
         }
     }
 }
@@ -369,18 +396,6 @@ fn mismatch(subject: &str, expected: &str, actual: &str) -> Error {
         expected: expected.to_owned(),
         actual: actual.to_owned(),
     }
-}
-
-fn read_body(response: ureq::Response, url: &str) -> Result<Vec<u8>> {
-    let mut body = Vec::new();
-    response
-        .into_reader()
-        .read_to_end(&mut body)
-        .map_err(|source| Error::Transport {
-            url: url.to_owned(),
-            message: source.to_string(),
-        })?;
-    Ok(body)
 }
 
 #[cfg(test)]
