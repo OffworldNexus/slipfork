@@ -108,7 +108,7 @@ function isExecutable(path: string): boolean {
 
 /** `slipfork --json` failures carry `{"error":{"code","message","next"}}`. */
 export function decodeCliFailure(text: string): string | undefined {
-  const payload = parseObject(text);
+  const payload = parseResultObject(text);
   if (payload === undefined) return undefined;
   const error = payload.error;
   if (typeof error !== "object" || error === null) return undefined;
@@ -209,7 +209,23 @@ function readServices(value: unknown): ServiceRow[] {
   return services;
 }
 
-function parseObject(text: string): Record<string, unknown> | undefined {
+/**
+ * One `--json` document. A single object parses whole (`status`). Under `fork --json` the CLI streams
+ * progress events (`{"event":…}`, one per line) and then exactly one result or `{"error":…}`, so the
+ * result is the last line that is not an event.
+ */
+function parseResultObject(text: string): Record<string, unknown> | undefined {
+  const whole = parseJsonObject(text);
+  if (whole !== undefined && !("event" in whole)) return whole;
+  let result: Record<string, unknown> | undefined;
+  for (const line of text.split("\n")) {
+    const value = parseJsonObject(line);
+    if (value !== undefined && !("event" in value)) result = value;
+  }
+  return result;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text.trim());
@@ -222,7 +238,7 @@ function parseObject(text: string): Record<string, unknown> | undefined {
 }
 
 function parseObjectOrThrow(text: string, what: string): Record<string, unknown> {
-  const payload = parseObject(text);
+  const payload = parseResultObject(text);
   if (payload === undefined) {
     throw new SlipforkCliError(`${what} did not print a JSON object`);
   }

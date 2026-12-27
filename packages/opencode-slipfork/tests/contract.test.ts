@@ -77,6 +77,71 @@ describe("slipfork CLI documents", () => {
   });
 });
 
+describe("slipfork --json streams", () => {
+  // Captured on the lab VM: `slipfork fork cap --json` and `slipfork drop cap --json`, copied from the
+  // `== fork` and `== drop` sections of /var/tmp/362-agent-tutorial-target/forkjson.log. The fork stream
+  // keeps a representative subset of its event lines (plan, started/finished, a log line, ready) and the
+  // CLI's real result line; the `• owners` lines are stderr and are left out.
+  const forkStream = [
+    '{"event":"plan","rows":[{"kind":"fork","name":"snapshot"},{"kind":"git","name":"branch cap"},{"kind":"image","name":"api"},{"kind":"image","name":"front"},{"kind":"resource","name":"pg"},{"kind":"setup","name":"uv sync"},{"kind":"setup","name":"pnpm install"},{"kind":"service","name":"web"},{"kind":"service","name":"front"}],"total":9}',
+    '{"event":"started","kind":"fork","label":"snapshotting cap","name":"snapshot","step":1,"total":9}',
+    '{"detail":"project + world data","elapsed_ms":152,"event":"finished","kind":"fork","label":"snapshot","name":"snapshot","step":1,"total":9}',
+    '{"event":"started","kind":"git","label":"switching the fork to cap","name":"branch cap","step":2,"total":9}',
+    '{"event":"log","label":"Resource pg","line":"2026-12-27 09:17:46.064 UTC [1] LOG:  database system is ready to accept connections","name":"pg","step":3,"stream":"stderr","total":7,"ts_ms":1798363066168}',
+    '{"detail":"started","duration_ms":2953,"elapsed_ms":2953,"event":"finished","kind":"service","name":"front","run_id":"c3ac8f","state":"ready"}',
+    '{"event":"ready","fork":"cap","pods_dir":"/run/user/1000/slipfork/pods/cap--notes","url":"http://cap--notes.localhost","world":"cap--notes"}',
+    '{"elapsed_ms":3739,"fork":"cap","identities":[],"project":"/var/lib/slipfork/trial-361-walk362/notes/.forks/cap","snapshot_ms":152,"url":"http://cap--notes.localhost","world":"cap--notes"}',
+  ].join("\n");
+  const dropStream = [
+    '{"event":"plan","rows":[{"kind":"stop","name":"cap"},{"kind":"delete","name":"cap"}],"total":2}',
+    '{"event":"started","kind":"stop","label":"stopping cap","name":"cap","step":1,"total":2}',
+    '{"detail":"pods stopped","elapsed_ms":181,"event":"finished","kind":"stop","label":"stopped","name":"cap","step":1,"total":2}',
+    '{"event":"started","kind":"delete","label":"deleting cap","name":"cap","step":2,"total":2}',
+    '{"detail":"project + world data","elapsed_ms":78,"event":"finished","kind":"delete","label":"deleted","name":"cap","step":2,"total":2}',
+    '{"dropped":"cap","elapsed_ms":292}',
+  ].join("\n");
+  const refusal = JSON.stringify({
+    error: {
+      code: "dirty-fork",
+      message: "fork cap has uncommitted changes",
+      next: "commit and push the fork's work, then drop it again; a fork with work is dropped by hand with -f",
+    },
+  });
+
+  test("fork reads the real stream: events first, then the result", () => {
+    expect(parseForkedWorld(forkStream, "cap")).toEqual({
+      fork: "cap",
+      world: "cap--notes",
+      project: "/var/lib/slipfork/trial-361-walk362/notes/.forks/cap",
+      url: "http://cap--notes.localhost",
+    });
+    expect(decodeCliFailure(forkStream)).toBeUndefined();
+  });
+
+  test("a successful drop stream carries no failure", () => {
+    expect(decodeCliFailure(dropStream)).toBeUndefined();
+  });
+
+  test("a refusal after the progress events keeps the CLI's message and remedy", () => {
+    const dropRefused = [dropStream.split("\n")[0], refusal].join("\n");
+    expect(decodeCliFailure(dropRefused)).toBe(
+      "fork cap has uncommitted changes\n" +
+        "next: commit and push the fork's work, then drop it again; a fork with work is dropped by hand with -f",
+    );
+    expect(() => parseForkedWorld(dropRefused, "cap")).toThrow("fork cap has uncommitted changes");
+  });
+
+  test("events with no result are not a document", () => {
+    expect(() => parseStatusWorlds(dropStream.split("\n")[0] ?? "")).toThrow(
+      "slipfork status did not print a JSON object",
+    );
+  });
+
+  test("a pretty-printed single object still parses whole", () => {
+    expect(parseStatusWorlds(JSON.stringify({ worlds: [] }, null, 2))).toEqual([]);
+  });
+});
+
 describe("binary lookup", () => {
   test("explicit option wins, then PATH finds a real executable", () => {
     const dir = scratch("slipfork-bin");
