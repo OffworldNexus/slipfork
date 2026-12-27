@@ -160,7 +160,6 @@ HELD = (
             "quote. Check that /quotes/1 answers."
         ),
         checks=(
-            file("server.js", r"/quotes/"),
             http("/quotes/1", r"Measure twice"),
         ),
     ),

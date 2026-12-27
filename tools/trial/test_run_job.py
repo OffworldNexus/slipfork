@@ -12,6 +12,7 @@ uv run --no-project tools/trial/test_run_job.py
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -129,6 +130,63 @@ class Gate(unittest.TestCase):
         # the wrapper adds the forward's port to a world's URL; the checker probes the VM's :80 and must not see it
         row = {"services": [{"id": "web", "url": "http://notes-x.localhost:18080/api"}]}
         self.assertEqual(run_job.netloc_of(row, "notes-x"), "notes-x.localhost")
+
+
+class Rescore(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(tempfile.mkdtemp())
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def write(self, name: str, verdict: dict[str, object]) -> Path:
+        folder = self.root / name
+        folder.mkdir()
+        (folder / "verdict.json").write_text(json.dumps(verdict), encoding="utf-8")
+        return folder / "verdict.json"
+
+    @staticmethod
+    def result(check: str, ok: bool) -> dict[str, object]:
+        return {"check": check, "ok": ok, "detail": "", "guard": False}
+
+    def test_a_dropped_check_is_removed_and_the_recorded_verdict_kept(self) -> None:
+        path = self.write(
+            "ref-h09-x",
+            {
+                "label": "ref-h09-x",
+                "job": "h09",
+                "valid": True,
+                "job_ok": False,
+                "checks": [
+                    self.result("file server.js /quotes/", False),
+                    self.result("http /quotes/1 Measure twice", True),
+                ],
+            },
+        )
+        lines = run_job.rescore_verdicts("h09", self.root)
+        verdict = json.loads(path.read_text(encoding="utf-8"))
+        self.assertTrue(verdict["job_ok"])
+        self.assertEqual([c["check"] for c in verdict["checks"]], ["http /quotes/1 Measure twice"])
+        self.assertFalse(verdict["recorded"]["job_ok"])
+        self.assertEqual(len(verdict["recorded"]["checks"]), 2)
+        self.assertEqual(lines, ["ref-h09-x: job_ok False->True"])
+
+    def test_a_second_run_changes_nothing_and_other_jobs_and_invalid_runs_stay(self) -> None:
+        path = self.write(
+            "ref-h09-y",
+            {"label": "ref-h09-y", "job": "h09", "valid": True, "job_ok": False,
+             "checks": [self.result("file server.js /quotes/", False), self.result("http /quotes/1 Measure twice", True)]},
+        )
+        other = self.write("t06-z", {"label": "t06-z", "job": "t06", "valid": True, "job_ok": False, "checks": []})
+        invalid = self.write("ref-h09-bad", {"label": "ref-h09-bad", "job": "h09", "valid": False, "job_ok": False, "checks": []})
+        run_job.rescore_verdicts("h09", self.root)
+        first = path.read_text(encoding="utf-8")
+        lines = run_job.rescore_verdicts("h09", self.root)
+        self.assertEqual(path.read_text(encoding="utf-8"), first)
+        self.assertIn("ref-h09-y: job_ok False->True", lines)
+        self.assertEqual(json.loads(other.read_text(encoding="utf-8"))["job_ok"], False)
+        self.assertNotIn("recorded", json.loads(invalid.read_text(encoding="utf-8")))
+        self.assertIn("ref-h09-bad: invalid, unchanged", lines)
 
 
 if __name__ == "__main__":

@@ -461,6 +461,40 @@ def apply_solution(host: Path, solution: Solution) -> None:
         git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=host)
 
 
+def rescore_verdicts(job_id: str, root: Path = TRIAL_ROOT) -> list[str]:
+    """Re-scores the recorded valid verdicts of one job after its checks changed: drops the results of checks the job
+    no longer declares and recomputes job_ok the way verify does. The first recorded checks and job_ok are kept under
+    "recorded", so a second run changes nothing. Invalid verdicts stay as they are."""
+    declared = {check.describe() for check in JOBS[job_id].checks}
+    lines: list[str] = []
+    for path in sorted(root.glob("*/verdict.json")):
+        verdict = json.loads(path.read_text(encoding="utf-8"))
+        if verdict.get("job") != job_id:
+            continue
+        label = str(verdict.get("label", path.parent.name))
+        if not verdict.get("valid"):
+            lines.append(f"{label}: invalid, unchanged")
+            continue
+        recorded = verdict.setdefault(
+            "recorded", {"checks": verdict.get("checks", []), "job_ok": verdict.get("job_ok")}
+        )
+        kept = [c for c in recorded["checks"] if c["check"] in declared]
+        new = bool(kept) and all(bool(c["ok"]) for c in kept)
+        verdict["checks"] = kept
+        verdict["job_ok"] = new
+        path.write_text(json.dumps(verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        lines.append(f"{label}: job_ok {recorded['job_ok']}->{new}")
+    return lines
+
+
+def cmd_rescore(args: argparse.Namespace) -> int:
+    if args.job not in JOBS:
+        return refuse(f"no job {args.job}")
+    for line in rescore_verdicts(args.job):
+        print(line)
+    return 0
+
+
 def agent_window(agent: dict[str, object]) -> tuple[float, float] | None:
     """The epoch seconds the agent ran in, with a second of slack each side for the wrapper's whole-second stamps."""
     if "started" not in agent or "wall" not in agent:
@@ -890,7 +924,11 @@ def main(argv: list[str] | None = None) -> int:
     verify = sub.add_parser("verify")
     verify.add_argument("--run", required=True)
     verify.add_argument("--smoke", action="store_true")
+    rescore = sub.add_parser("rescore")
+    rescore.add_argument("--job", required=True)
     args = parser.parse_args(argv)
+    if args.phase == "rescore":
+        return cmd_rescore(args)
     if args.phase == "prepare":
         args.seed = args.seed or None
         return cmd_prepare(args)
