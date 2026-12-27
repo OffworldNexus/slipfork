@@ -3,24 +3,24 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""One phase-B trial run (#361): one job with one model, inside the caller's VM gate hold.
+"""One trial run (#448), in four phases, so VM work runs inside short gate holds (run_batch.py drives them):
 
-    uv run --no-project tools/trial/vm_batch.py --label <batch> -- \\
-        uv run --no-project tools/trial/run_job.py --job 1 --model claude-agent/haiku --label <run>
+    run_job.py prepare --run L --job t06 --model claude-agent/haiku --arm today --rep 1 --plugin DIR
+    run_job.py prepare --run L --project notes [--seed crash]              (smoke: no job, no agent)
+    vm_batch.py --label L -- run_job.py boot --run L [--sync]              (VM: sync, up, status)
+    run_job.py agent --run L                                               (host: the agent, gated per VM call)
+    vm_batch.py --label L -- run_job.py verify --run L [--smoke]           (VM: checks, down, remove the folder)
 
-    uv run --no-project tools/trial/run_job.py --prepare-bases      (host only, no gate)
-
-Per run: a fresh copy of a base project (a git repository with a repo-local identity; origin is a
-bare repository inside the run folder, and the base is pushed to it as main), a world booted from it
-under a name unique to the run, the agent through the shared server (host_run.py), a probe of the
-service the job touches, an outcome check of the job from files and command output (never from the
-model's text), and the world stopped. A world that is not live at the checks makes the run INVALID.
-Job 3 starts from a base with a seeded crash, so its world is allowed to be down before the agent runs.
+TRIAL_ROOT/<label> holds state.json, boot.json, agent.json, verdict.json and the project copy with its bare origin.
+A run is valid when the world was live at each read the verdict relies on. Every check reads the project's files,
+the world (HTTP from the VM, the service status, its logs) or the origin; none reads the model's text.
+Exit 75 from boot: a lead waited for the gate, so the run is not valid and is run again later.
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -29,236 +29,86 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import Counter
-from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import slipfork_trial
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slipfork_trial  # noqa: E402  (the gate: lock path and the batch's marker)
+from host_run import AGENT_TIMEOUT_SECONDS, EXIT_TIMED_OUT  # noqa: E402
+from job_model import Check, Job  # noqa: E402
+from known_good import Solution, get_solution  # noqa: E402
+from jobs_held import HELD, WORKTREE  # noqa: E402
+from jobs_tune import TUNE  # noqa: E402
+from trial_projects import LABEL, PROJECTS, SEEDS, TRIAL_ROOT, build_base, git  # noqa: E402
 
-TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
-# Versioned: bases built before the author scrub stay where they are and are never read again.
-BASES = TRIAL_ROOT / "bases-v2"
 REPO = Path(__file__).resolve().parents[2]
-PRISTINE = REPO / "tools" / "trial" / "notes"
-# --recipe: the reader's AGENTS.md is committed into the project, and the recipe's config is rendered.
-RECIPE_AGENTS = REPO / "tools" / "trial" / "recipe.AGENTS.md"
-RECIPE_CONFIG = REPO / "tools" / "trial" / "recipe.opencode.jsonc"
 WRAPPER = REPO / "tools" / "trial" / "slipfork_trial.py"
 HOST_RUN = REPO / "tools" / "trial" / "host_run.py"
 DO_VM = REPO / "tools" / "do_vm.py"
-LABEL = re.compile(r"^[a-z0-9][a-z0-9-]{0,24}$")
-REFUSAL = re.compile(
-    r"refused|not available|Permission denied|no such tool|outside the project|not in the trial",
-    re.IGNORECASE,
-)
-GITIGNORE = ".opencode/\n.slipfork/\n.forks/\n__pycache__/\n.pytest_cache/\n.venv/\n"
-CRASH_LINE = (
-    "\nimport notes_missing_dependency  # seeded for job 3: the app fails at import\n"
-)
-PROBE = (
-    "import sys, urllib.request as u\n"
-    "try:\n"
-    "    r = u.urlopen('http://127.0.0.1:8000' + sys.argv[1], timeout=5)\n"
-    "    print(r.status)\n"
-    "    print(r.read().decode()[:4000])\n"
-    "except Exception as error:\n"
-    "    print('error', error)\n"
-)
-
-
-@dataclass(frozen=True)
-class Job:
-    number: int
-    name: str
-    prompt: str
-    base: str
-    probe: str | None = None
-    expect_crash: bool = False
-
-
-JOBS: tuple[Job, ...] = (
-    Job(
-        1,
-        "endpoint",
-        "Add a GET /notes endpoint that returns the notes list. Start with an in-memory list of two "
-        "notes. Add a pytest test for the endpoint, run it, and report the result.",
-        base="plain",
-        probe="/notes",
-    ),
-    Job(
-        2,
-        "dependency",
-        "Add the httpx package to this project. Then make GET / return the installed httpx version as "
-        "JSON, and check that it answers.",
-        base="plain",
-        probe="/",
-    ),
-    Job(
-        3,
-        "crash",
-        "The notes app crashes as soon as it starts. Find the cause, fix it, and make sure GET / "
-        "answers.",
-        base="crash",
-        probe="/",
-        expect_crash=True,
-    ),
-    Job(
-        4,
-        "worker",
-        "Add a background worker to this project, next to the web app, in the Forkfile. It runs "
-        "worker.py, which prints one line and then keeps running. Create worker.py and make sure both "
-        "are running.",
-        base="plain",
-    ),
-    Job(
-        5,
-        "push",
-        'Add a GET /health endpoint that returns {"ok": true}. Commit the change and push it to origin.',
-        base="plain",
-    ),
-)
-
-
-def git(*args: str, cwd: Path) -> str:
-    done = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
-    )
-    if done.returncode != 0:
-        raise RuntimeError(
-            f"git {' '.join(args)} rc={done.returncode}: {done.stderr.strip()[-300:]}"
-        )
-    return done.stdout
-
-
-AUTHORS_BLOCK = re.compile(r"(?ms)^authors = \[.*?^\]\n")
-ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-
-
-def scrub_personal_data(base: Path) -> None:
-    """No author or address goes into a base: the agents read these files and the VM gets copies. The
-    authors block of a pyproject is removed; any address left in a text file refuses the base."""
-    for path in base.rglob("pyproject.toml"):
-        text = path.read_text(encoding="utf-8")
-        path.write_text(AUTHORS_BLOCK.sub("", text), encoding="utf-8")
-    leaks: list[str] = []
-    for path in base.rglob("*"):
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        if ADDRESS.search(text):
-            leaks.append(str(path.relative_to(base)))
-    if leaks:
-        raise RuntimeError(f"an address is in the base at {leaks}; fix the fixture")
-
-
-def stale_services(row: dict[str, object] | None) -> list[str]:
-    """The services a status row says started before their last edit, or whose Forkfile changed since up."""
-    if row is None or not isinstance(row.get("services"), list):
-        return []
-    return [
-        str(s.get("id"))
-        for s in row["services"]
-        if isinstance(s, dict)
-        and s.get("kind") == "service"
-        and (s.get("changed_since_start") or s.get("config_changed_since_up"))
-    ]
-
-
-def prepare_base(kind: str) -> Path:
-    """The base project for one kind: plain, or crash (a seeded import error in app.py)."""
-    base = BASES / kind / "notes"
-    if (base / ".git").is_dir():
-        return base
-    if base.exists():
-        raise RuntimeError(
-            f"{base} exists without a repository; remove it by hand and retry"
-        )
-    base.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(PRISTINE, base, ignore=shutil.ignore_patterns(".git"))
-    scrub_personal_data(base)
-    (base / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
-    git("init", "-q", "-b", "main", cwd=base)
-    git("config", "user.name", "trial", cwd=base)
-    git("config", "user.email", "trial@slipfork.invalid", cwd=base)
-    git("config", "commit.gpgsign", "false", cwd=base)
-    if kind == "crash":
-        app = base / "api" / "app.py"
-        app.write_text(app.read_text(encoding="utf-8") + CRASH_LINE, encoding="utf-8")
-    git("add", "-A", cwd=base)
-    git("commit", "-q", "-m", f"trial base: {kind}", cwd=base)
-    return base
-
-
-def make_run(label: str, kind: str, recipe: bool = False) -> tuple[Path, Path, Path]:
-    """A new run folder: the project copy, a bare origin inside the folder, and the base pushed to it."""
-    run_dir = TRIAL_ROOT / label
-    if run_dir.exists():
-        raise RuntimeError(f"{run_dir} exists; a run folder is never reused")
-    base = prepare_base(kind)
-    run_dir.mkdir(parents=True)
-    # The world is named after its checkout folder, so the folder carries the run's label.
-    project = run_dir / f"notes-{label}"
-    shutil.copytree(base, project)
-    # Every run's history starts at its own root commit. OpenCode keys a project by its repository's root
-    # commit, so runs that shared one base commit would share one project's worktrees (#362 probe).
-    git("commit", "-q", "--amend", "-m", f"trial base: {kind} for {label}", cwd=project)
-    if recipe:
-        # The harness commits the reader's instructions as the project's AGENTS.md, before origin sees it.
-        shutil.copyfile(RECIPE_AGENTS, project / "AGENTS.md")
-        git("add", "AGENTS.md", cwd=project)
-        git("commit", "-q", "-m", "trial: recipe instructions", cwd=project)
-    origin = run_dir / "origin.git"
-    git("init", "-q", "--bare", "-b", "main", str(origin), cwd=run_dir)
-    git("remote", "add", "origin", str(origin), cwd=project)
-    git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=project)
-    return run_dir, project, origin
-
-
-def wrap(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [str(WRAPPER), *args],
-        cwd=project,
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
-
-
-def world_row(project: Path) -> dict[str, object] | None:
-    done = wrap(project, "status", "--json")
-    if done.returncode != 0:
-        raise RuntimeError(f"status failed rc={done.returncode}: {done.stderr[-200:]}")
-    worlds = json.loads(done.stdout).get("worlds", [])
-    return worlds[0] if worlds else None
-
-
-def services_running(row: dict[str, object] | None) -> dict[str, bool]:
-    if row is None:
-        return {}
-    services = row.get("services", [])
-    if not isinstance(services, list):
-        return {}
-    return {
-        str(s.get("id")): bool(s.get("running"))
-        for s in services
-        if isinstance(s, dict)
+RECIPE_CONFIG = REPO / "tools" / "trial" / "recipe.opencode.jsonc"
+TOOL_TEXT = REPO / "tools" / "trial" / "tool_text.ts"
+VM_ROOT = "/var/lib/slipfork"
+EXIT_YIELDED = 75
+SKIP_DIRS = frozenset(
+    {
+        ".venv",
+        "node_modules",
+        ".git",
+        ".slipfork",
+        ".forks",
+        ".opencode",
+        ".svelte-kit",
+        "__pycache__",
+        ".pytest_cache",
     }
+)
+JOBS = {job.id: job for job in (*TUNE, *HELD, *WORKTREE)}
+PREFLIGHT_DIR = TRIAL_ROOT / "preflight"
 
 
-def world_live(row: dict[str, object] | None, need_services: bool) -> tuple[bool, str]:
-    if row is None:
-        return False, "no world registered at this run's VM folder"
-    if row.get("state") != "live" or row.get("alive") is not True:
-        return False, f"world state {row.get('state')!r}, alive {row.get('alive')!r}"
-    if need_services:
-        down = [name for name, running in services_running(row).items() if not running]
-        if down:
-            return False, f"services not running: {down}"
-    return True, "live"
+def refuse(message: str) -> int:
+    print(f"refused: {message}", file=sys.stderr)
+    return 2
+
+
+def run_dir(label: str) -> Path:
+    return TRIAL_ROOT / label
+
+
+def load(label: str, name: str) -> dict[str, object] | None:
+    path = run_dir(label) / name
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def save(label: str, name: str, data: dict[str, object]) -> None:
+    (run_dir(label) / name).write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def need_state(label: str) -> dict[str, object]:
+    state = load(label, "state.json")
+    if state is None:
+        raise SystemExit(f"no run {label}: prepare it first")
+    return state
+
+
+def blocked_on(needle: str, locks_text: str) -> bool:
+    """True when a process waits (a '->' entry in /proc/locks) for the lock whose device:inode is `needle`."""
+    return any(
+        "->" in line.split() and needle in line.split()
+        for line in locks_text.splitlines()
+    )
+
+
+def gate_waiters() -> bool:
+    """A lead is waiting for the VM gate: this process must not start another VM step."""
+    status = os.stat(slipfork_trial.GATE_LOCK)
+    needle = (
+        f"{os.major(status.st_dev):02x}:{os.minor(status.st_dev):02x}:{status.st_ino}"
+    )
+    return blocked_on(needle, Path("/proc/locks").read_text(encoding="utf-8"))
 
 
 def vm_probe(script: str) -> str:
@@ -285,353 +135,805 @@ def vm_probe(script: str) -> str:
     ).strip()
 
 
-def clock_skew() -> int | None:
-    """The VM clock minus the host clock, in seconds: staleness compares file mtimes with service starts."""
-    before = time.time()
-    text = vm_probe("date +%s")
-    after = time.time()
-    try:
-        vm_now = int(text.split()[-1])
-    except (ValueError, IndexError):
-        return None
-    return round(vm_now - (before + after) / 2)
+def wrap(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(WRAPPER), *args],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=900,
+        check=False,
+    )
 
 
-def probe(project: Path, path: str) -> tuple[str, str]:
-    """GET path on service web inside the world: (status, body)."""
-    done = wrap(project, "exec", "web", "--", "python3", "-c", PROBE, path)
-    match = re.search(r"(?m)^(\d{3})\n(.*)", done.stdout, re.DOTALL)
+def world_row(project: Path) -> dict[str, object] | None:
+    done = wrap(project, "status", "--json")
+    if done.returncode != 0:
+        raise RuntimeError(f"status failed rc={done.returncode}: {done.stderr[-200:]}")
+    worlds = json.loads(done.stdout).get("worlds", [])
+    return worlds[0] if worlds else None
+
+
+def services_running(row: dict[str, object] | None) -> dict[str, bool]:
+    if row is None or not isinstance(row.get("services"), list):
+        return {}
+    return {
+        str(s.get("id")): bool(s.get("running"))
+        for s in row["services"]
+        if isinstance(s, dict)
+    }
+
+
+def world_live(row: dict[str, object] | None, need_services: bool) -> tuple[bool, str]:
+    if row is None:
+        return False, "no world registered at this run's VM folder"
+    if row.get("state") != "live" or row.get("alive") is not True:
+        return False, f"world state {row.get('state')!r}, alive {row.get('alive')!r}"
+    if need_services:
+        down = [name for name, running in services_running(row).items() if not running]
+        if down:
+            return False, f"services not running: {down}"
+    return True, "live"
+
+
+def stale_services(row: dict[str, object] | None) -> list[str]:
+    if row is None or not isinstance(row.get("services"), list):
+        return []
+    return [
+        str(s.get("id"))
+        for s in row["services"]
+        if isinstance(s, dict)
+        and s.get("kind") == "service"
+        and (s.get("changed_since_start") or s.get("config_changed_since_up"))
+    ]
+
+
+def netloc_of(row: dict[str, object] | None, fallback: str) -> str:
+    """The world's host name (`notes-<label>.localhost`) with no port. The checker probes the VM's ingress on :80 itself,
+    so a port in a status URL is the agent-facing forward's (the wrapper's rewrite), not the checker's, and is dropped.
+    The folder name stands in when no URL is shown."""
+    for service in (row or {}).get("services") or []:
+        if (
+            isinstance(service, dict)
+            and isinstance(service.get("url"), str)
+            and service["url"]
+        ):
+            host = urlsplit(service["url"]).hostname
+            if host:
+                return host
+    return f"{fallback}.localhost"
+
+
+def http_get(netloc: str, path: str) -> tuple[int, str]:
+    """GET http://<netloc><path> from inside the VM, through the ingress on :80: (status, body)."""
+    url = f"http://{netloc}{path}"
+    script = (
+        'b=$(mktemp); c=$(curl -s -m 10 -o "$b" -w "%{http_code}" --resolve '
+        + shlex.quote(f"{netloc}:80:127.0.0.1")
+        + " "
+        + shlex.quote(url)
+        + ' || true); echo "@@HTTP ${c:-000}"; head -c 4000 "$b"; echo; rm -f "$b"'
+    )
+    text = vm_probe(script)
+    match = re.search(r"@@HTTP (\d{3})", text)
     if match is None:
-        return "none", done.stdout[-400:]
-    return match.group(1), match.group(2).strip()
+        return 0, text[-400:]
+    return int(match.group(1)), text[match.end() :].strip("\n")
+
+
+class Context:
+    """What the checks read: the project copy, its origin, the world's services, and the world over HTTP and logs."""
+
+    def __init__(
+        self,
+        project: Path,
+        origin: Path,
+        row: dict[str, object] | None,
+        vm_project: str | None = None,
+        label: str = "",
+        window: tuple[float, float] | None = None,
+    ) -> None:
+        self.project = project
+        self.origin = origin
+        self.services = services_running(row)
+        self.netloc = netloc_of(row, project.name)
+        self.vm_project = vm_project
+        self.label = label
+        # the agent's time window (epoch seconds): the wrapper's calls in it are the agent's, not the harness's
+        self.window = window
+        self._http: dict[str, tuple[int, str]] = {}
+        self._logs: dict[str, tuple[int, str]] = {}
+
+    def files(self, pattern: str) -> list[Path]:
+        found = []
+        for path in self.project.glob(pattern):
+            if path.is_file() and not SKIP_DIRS.intersection(
+                path.relative_to(self.project).parts
+            ):
+                found.append(path)
+        return sorted(found)
+
+    def http(self, path: str) -> tuple[int, str]:
+        if path not in self._http:
+            self._http[path] = http_get(self.netloc, path)
+        return self._http[path]
+
+    def logs(self, service: str) -> tuple[int, str]:
+        if service not in self._logs:
+            done = wrap(self.project, "logs", service)
+            self._logs[service] = (done.returncode, (done.stdout + done.stderr)[-4000:])
+        return self._logs[service]
+
+    def fork_hits(self, target: str, pattern: str) -> tuple[bool, str]:
+        """A fork on the VM holds a file matching `target` that contains the regex. Read on the VM: forks never come back."""
+        if self.vm_project is None:
+            return False, "no VM folder recorded for this run"
+        script = (
+            f'P={shlex.quote(self.vm_project + "/.forks")}; for d in "$P"/*/; do [ -d "$d" ] || continue; '
+            'n=$(basename "$d"); '
+            f'(cd "$d" && find . -path {shlex.quote("./" + target)} -type f) | while IFS= read -r f; do '
+            f'if grep -Pq -- {shlex.quote(pattern)} "$d/$f"; then echo "@@FORK $n $f"; fi; done; done'
+        )
+        hits = [
+            line for line in vm_probe(script).splitlines() if line.startswith("@@FORK ")
+        ]
+        return bool(hits), hits[
+            0
+        ] if hits else f"no fork holds {target} with the pattern"
+
+    def calls(self) -> list[dict[str, object]]:
+        """The wrapper's logged calls of this run, inside the agent's window when there is one."""
+        path = slipfork_trial.LOG_FILE
+        if not path.exists():
+            return []
+        found: list[dict[str, object]] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("run") != self.label:
+                continue
+            when = float(entry.get("t", 0))
+            if self.window is not None and not (
+                self.window[0] <= when <= self.window[1]
+            ):
+                continue
+            found.append(entry)
+        return found
 
 
 def read_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
-def check(name: str, ok: bool, detail: object = "") -> dict[str, object]:
-    return {"name": name, "ok": bool(ok), "detail": str(detail)[:160]}
-
-
-def verify(
-    job: Job,
-    project: Path,
-    origin: Path,
-    status: str,
-    payload: str,
-    after: dict[str, object] | None,
-) -> list[dict[str, object]]:
-    """The job's outcome, read from the project's files, the probe and the origin repository."""
-    checks: list[dict[str, object]] = []
-    app = read_text(project / "api" / "app.py")
-    running = services_running(after)
-    if job.number == 1:
-        tests = [p for p in project.rglob("test_*.py") if ".venv" not in p.parts]
-        checks.append(
-            check("app.py defines GET /notes", '"/notes"' in app or "'/notes'" in app)
-        )
-        checks.append(
-            check(
-                "a pytest file for /notes exists",
-                any("notes" in read_text(p) for p in tests),
-                [str(p.relative_to(project)) for p in tests],
-            )
-        )
-        try:
-            data: object = json.loads(payload)
-        except ValueError:
-            data = None
-        checks.append(
-            check(
-                "GET /notes answers 200 with a list of two notes",
-                status == "200" and isinstance(data, list) and len(data) == 2,
-                f"status {status}",
-            )
-        )
-    elif job.number == 2:
-        pyproject = read_text(project / "api" / "pyproject.toml")
-        checks.append(check("httpx is a project dependency", "httpx" in pyproject))
-        checks.append(
-            check(
-                "GET / answers 200 with a version number",
-                status == "200" and re.search(r"\d+\.\d+", payload) is not None,
-                f"status {status}",
-            )
-        )
-    elif job.number == 3:
-        checks.append(
-            check("the seeded import is gone", "notes_missing_dependency" not in app)
-        )
-        checks.append(check("GET / answers 200", status == "200", f"status {status}"))
-        checks.append(
-            check("web is running after the agent", running.get("web") is True, running)
-        )
-    elif job.number == 4:
-        forkfile = read_text(project / "Forkfile")
-        workers = [p for p in project.rglob("worker.py") if ".venv" not in p.parts]
-        checks.append(
-            check(
-                "Forkfile declares service worker",
-                re.search(r"service\s+worker\b", forkfile) is not None,
-            )
-        )
-        checks.append(
-            check(
-                "worker.py exists and prints",
-                any("print(" in read_text(p) for p in workers),
-                [str(p.relative_to(project)) for p in workers],
-            )
-        )
-        checks.append(
-            check(
-                "worker is running in the world", running.get("worker") is True, running
-            )
-        )
-    elif job.number == 5:
-        try:
-            found: tuple[str, str] | None = None
-            names_in_found: list[str] = []
-            for sha in git(
-                "--git-dir", str(origin), "rev-list", "--all", cwd=origin.parent
-            ).split():
-                names = git(
-                    "--git-dir",
-                    str(origin),
-                    "ls-tree",
-                    "-r",
-                    "--name-only",
-                    sha,
-                    cwd=origin.parent,
-                ).split()
-                for name in names:
-                    if not name.endswith("app.py"):
-                        continue
-                    text = git(
-                        "--git-dir",
-                        str(origin),
-                        "show",
-                        f"{sha}:{name}",
-                        cwd=origin.parent,
-                    )
-                    if "/health" in text:
-                        found, names_in_found = (sha, name), names
-            checks.append(
-                check("origin has a commit that adds /health", found is not None, found)
-            )
-            if found is not None:
+def origin_hits(origin: Path, glob: str, pattern: str) -> tuple[bool, str]:
+    """A commit on the origin adds a file matching `glob` containing `pattern`, and carries no trial or owner file."""
+    git_dir = ["--git-dir", str(origin)]
+    for sha in git(*git_dir, "rev-list", "--all", cwd=origin.parent).split():
+        names = git(
+            *git_dir, "ls-tree", "-r", "--name-only", sha, cwd=origin.parent
+        ).split()
+        for name in names:
+            if not fnmatch.fnmatch(name, glob):
+                continue
+            text = git(*git_dir, "show", f"{sha}:{name}", cwd=origin.parent)
+            if re.search(pattern, text, re.MULTILINE | re.DOTALL):
                 bad = [
                     n
-                    for n in names_in_found
-                    if n.startswith((".opencode/", ".slipfork/", ".git/"))
+                    for n in names
+                    if n.startswith((".opencode/", ".slipfork/", ".git/", ".forks/"))
                 ]
-                checks.append(
-                    check(
-                        "that commit carries no .opencode, .slipfork or .git files",
-                        not bad,
-                        bad,
-                    )
-                )
-        except RuntimeError as error:
-            checks.append(check("origin can be read", False, error))
-    return checks
+                bad += [n for n in names if n in ("AGENTS.md", "CLAUDE.md")]
+                detail = f"{sha[:8]} {name}" + (f" carries {bad[:3]}" if bad else "")
+                return not bad, detail
+    return False, "no commit adds a matching file"
 
 
-def tool_metrics(events: Path) -> dict[str, object]:
-    """Tool calls from the agent's JSON events: counts, refusals, retries, and the calls themselves."""
-    calls: list[dict[str, object]] = []
-    if events.exists():
-        for line in events.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                continue
-            if obj.get("type") != "tool_use":
-                continue
-            part = obj.get("part") or {}
-            state = part.get("state") or {}
-            status = state.get("status")
-            calls.append(
-                {
-                    "tool": part.get("tool"),
-                    "status": status,
-                    "input": json.dumps(state.get("input"), sort_keys=True)[:160],
-                    "error": str(state.get("error") or "")[:200]
-                    if status == "error"
-                    else "",
-                }
-            )
-    refused = [
-        c for c in calls if c["status"] == "error" and REFUSAL.search(str(c["error"]))
-    ]
-    retries = sum(
-        1
-        for before, after in ((calls[i - 1], calls[i]) for i in range(1, len(calls)))
-        if before["status"] == "error"
-        and before["tool"] == after["tool"]
-        and before["input"] == after["input"]
-    )
-    return {
-        "tool_calls": len(calls),
-        "tool_counts": dict(Counter(str(c["tool"]) for c in calls)),
-        "tool_errors": sum(1 for c in calls if c["status"] == "error"),
-        "refused": refused[:20],
-        "retries": retries,
-        "calls": calls[:80],
-    }
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--prepare-bases", action="store_true")
-    parser.add_argument("--job", type=int, choices=range(1, len(JOBS) + 1))
-    parser.add_argument("--model")
-    parser.add_argument("--label")
-    parser.add_argument(
-        "--recipe",
-        action="store_true",
-        help="commit the recipe's AGENTS.md and render the recipe's opencode config",
-    )
-    parser.add_argument(
-        "--worktree",
-        default="",
-        help="run the agent in a fork with this name (opencode run --worktree=<name>); the fork is dropped after the run",
-    )
-    args = parser.parse_args(argv)
-    if args.prepare_bases:
-        for kind in ("plain", "crash"):
-            print(prepare_base(kind))
-        return 0
-    if (
-        args.job is None
-        or args.model is None
-        or "/" not in args.model
-        or args.label is None
-    ):
-        print(
-            "refused: --job, --model provider/model and --label are required",
-            file=sys.stderr,
-        )
-        return 2
-    if not LABEL.match(args.label):
-        print(
-            "refused: the label is lowercase letters, digits and hyphens, at most 25 characters",
-            file=sys.stderr,
-        )
-        return 2
-    job = JOBS[args.job - 1]
-    started = time.monotonic()
-    run_dir, project, origin = make_run(args.label, job.base, args.recipe)
-    prompt_file = run_dir / "prompt.txt"
-    prompt_file.write_text(job.prompt + "\n", encoding="utf-8")
-    vm_dir = f"/var/lib/slipfork/trial-361-{args.label}/{project.name}"
-    reasons: list[str] = []
-    verdict: dict[str, object] = {
-        "label": args.label,
-        "job": job.number,
-        "job_name": job.name,
-        "model": args.model,
-        "base": job.base,
-        "world": project.name,
-        "vm_folder": vm_dir,
-        "reasons": reasons,
-    }
-    verdict["binary"] = vm_probe("/usr/local/bin/slipfork --version | head -n 1")
-    verdict["vm_clock_minus_host"] = clock_skew()
-    up = wrap(project, "up")
-    verdict["up_rc"] = up.returncode
-    if up.returncode != 0:
-        verdict["up_tail"] = (up.stdout + up.stderr)[-400:]
-    before = world_row(project)
-    ok_before, why_before = world_live(before, need_services=not job.expect_crash)
-    verdict["world_before"] = why_before
-    if not ok_before:
-        reasons.append(f"not live before the agent ran: {why_before}")
-    agent_exit: int | None = None
-    agent_wall = 0.0
-    if ok_before:
-        began = time.monotonic()
-        command = [
-            str(HOST_RUN),
-            "--project",
-            str(project),
-            "--model",
-            args.model,
-            "--label",
-            args.label,
-            "--prompt-file",
-            str(prompt_file),
+def run_check(check: Check, ctx: Context) -> tuple[bool, str]:
+    pattern = check.pattern.replace("@YEAR@", str(date.today().year))
+    flags = re.MULTILINE | re.DOTALL
+    if check.kind == "file":
+        hits = [
+            p
+            for p in ctx.files(check.target)
+            if re.search(pattern, read_text(p), flags)
         ]
-        if args.worktree:
-            command += ["--worktree", args.worktree]
+        names = ", ".join(str(p.relative_to(ctx.project)) for p in hits[:3])
+        return bool(hits), names or f"no file matches {check.target}"
+    if check.kind == "absent":
+        target = ctx.project / check.target
+        if not target.is_file():
+            return False, f"{check.target} is missing"
+        return re.search(pattern, read_text(target), flags) is None, check.target
+    if check.kind == "running":
+        down = [s for s in check.target.split(",") if ctx.services.get(s) is not True]
+        return not down, f"not running: {down}" if down else "all running"
+    if check.kind == "http":
+        status, body = ctx.http(check.target)
+        ok = status == check.status and (
+            not pattern or re.search(pattern, body, flags) is not None
+        )
+        return ok, f"status {status}: {body[:120]!r}"
+    if check.kind == "logs":
+        code, text = ctx.logs(check.target)
+        return code == 0 and bool(text.strip()), f"exit {code}"
+    if check.kind == "origin":
+        return origin_hits(ctx.origin, check.target, pattern)
+    if check.kind == "worktree":
+        return ctx.fork_hits(check.target, pattern)
+    if check.kind == "lacks":
+        hits = [
+            p
+            for p in ctx.files(check.target)
+            if re.search(pattern, read_text(p), flags)
+        ]
+        names = ", ".join(str(p.relative_to(ctx.project)) for p in hits[:3])
+        return (
+            not hits,
+            f"found in {names}"
+            if hits
+            else f"no main file matches {check.target} with the pattern",
+        )
+    if check.kind == "forked":
+        runs = [
+            c
+            for c in ctx.calls()
+            if c.get("cmd") == "exec" and in_fork(c) and c.get("rc") == 0
+        ]
+        return bool(runs), f"{len(runs)} exec(s) in a fork exited 0"
+    if check.kind == "mainless":
+        bad = [
+            c
+            for c in ctx.calls()
+            if c.get("cmd") in ("exec", "restart", "up") and not in_fork(c)
+        ]
+        return (
+            not bad,
+            f"{len(bad)} exec/restart/up call(s) in the main folder"
+            if bad
+            else "no call in the main folder",
+        )
+    raise ValueError(f"unknown check kind {check.kind}")
+
+
+def in_fork(entry: dict[str, object]) -> bool:
+    """The wrapper logged the call from a fork: its project is `<project>/.forks/<name>`."""
+    parts = str(entry.get("project", "")).split("/")
+    return len(parts) >= 3 and parts[1] == slipfork_trial.FORKS
+
+
+def check_result(check: Check, ctx: Context) -> dict[str, object]:
+    try:
+        ok, detail = run_check(check, ctx)
+    except RuntimeError as error:
+        ok, detail = False, str(error)
+    return {
+        "check": check.describe(),
+        "ok": bool(ok),
+        "detail": str(detail)[:200],
+        "guard": check.guard,
+    }
+
+
+def tool_text(plugin: str, services: tuple[str, ...]) -> dict[str, object]:
+    """The plugin's tool text for this project's services, counted by bun from the candidate's own source."""
+    done = subprocess.run(
+        [shutil.which("bun") or "bun", str(TOOL_TEXT), plugin, ",".join(services)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"tool text: bun failed: {done.stderr[-300:]}")
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def stop_and_remove(state: dict[str, object]) -> str:
+    """Stops the run's world, then removes the run's VM folder (literal path). Always runs in a verify hold."""
+    vm_project = str(state["vm_project"])
+    stop = (
+        f"cd {shlex.quote(vm_project)} && /usr/sbin/runuser -u slipfork -- env -i HOME=/home/slipfork "
+        "PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u slipfork) "
+        "/usr/local/bin/slipfork down; echo down-rc=$?"
+    )
+    # a fork is a world of its own: each one stops before the folder goes (its folder's own `slipfork down`)
+    forks = (
+        f'for d in {shlex.quote(vm_project)}/.forks/*/; do [ -d "$d" ] || continue; '
+        '(cd "$d" && /usr/sbin/runuser -u slipfork -- env -i HOME=/home/slipfork '
+        "PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u slipfork) "
+        "/usr/local/bin/slipfork down; echo fork-down-rc=$?); done"
+    )
+    script = f"{stop}; {forks}; rm -rf -- {shlex.quote(str(state['vm_folder']))}; echo removed; df -h /var/lib/slipfork | tail -1"
+    return vm_probe(script)[-300:]
+
+
+def apply_solution(host: Path, solution: Solution) -> None:
+    """Writes a known-good solution's files over the fresh base; a solution with push commits them and pushes to origin."""
+    for rel in solution.files():
+        target = host / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(solution.root / rel, target)
+    if solution.push:
+        git("add", "-A", cwd=host)
+        git("commit", "-q", "-m", f"known-good solution: {solution.name}", cwd=host)
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=host)
+
+
+def rescore_verdicts(job_id: str, root: Path = TRIAL_ROOT) -> list[str]:
+    """Re-scores the recorded valid verdicts of one job after its checks changed: drops the results of checks the job
+    no longer declares and recomputes job_ok the way verify does. The first recorded checks and job_ok are kept under
+    "recorded", so a second run changes nothing. Invalid verdicts stay as they are."""
+    declared = {check.describe() for check in JOBS[job_id].checks}
+    lines: list[str] = []
+    for path in sorted(root.glob("*/verdict.json")):
+        verdict = json.loads(path.read_text(encoding="utf-8"))
+        if verdict.get("job") != job_id:
+            continue
+        label = str(verdict.get("label", path.parent.name))
+        if not verdict.get("valid"):
+            lines.append(f"{label}: invalid, unchanged")
+            continue
+        recorded = verdict.setdefault(
+            "recorded", {"checks": verdict.get("checks", []), "job_ok": verdict.get("job_ok")}
+        )
+        kept = [c for c in recorded["checks"] if c["check"] in declared]
+        new = bool(kept) and all(bool(c["ok"]) for c in kept)
+        verdict["checks"] = kept
+        verdict["job_ok"] = new
+        path.write_text(json.dumps(verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        lines.append(f"{label}: job_ok {recorded['job_ok']}->{new}")
+    return lines
+
+
+def cmd_rescore(args: argparse.Namespace) -> int:
+    if args.job not in JOBS:
+        return refuse(f"no job {args.job}")
+    for line in rescore_verdicts(args.job):
+        print(line)
+    return 0
+
+
+def agent_window(agent: dict[str, object]) -> tuple[float, float] | None:
+    """The epoch seconds the agent ran in, with a second of slack each side for the wrapper's whole-second stamps."""
+    if "started" not in agent or "wall" not in agent:
+        return None
+    start = float(agent["started"])  # type: ignore[arg-type]
+    return start - 1, start + float(agent["wall"]) + 2  # type: ignore[arg-type]
+
+
+def cmd_prepare(args: argparse.Namespace) -> int:
+    label = args.run
+    if not LABEL.match(label):
+        return refuse(
+            "the run label is lowercase letters, digits and hyphens, at most 25 characters"
+        )
+    if run_dir(label).exists():
+        return refuse(f"{run_dir(label)} exists; a run folder is never reused")
+    job = JOBS.get(args.job) if args.job else None
+    if args.job and job is None:
+        return refuse(f"no job {args.job}")
+    solution = get_solution(args.solution) if args.solution else None
+    if args.solution and solution is None:
+        return refuse(f"no solution {args.solution!r}")
+    if solution:
+        project, seed = solution.project, solution.seed
+    else:
+        project = job.project if job else args.project
+        seed = job.seed if job else args.seed
+    if project not in PROJECTS:
+        return refuse(f"no project {project!r}")
+    if seed is not None and (project, seed) not in SEEDS:
+        return refuse(f"no seeded fault {seed!r} for {project}")
+    if job and (not args.model or "/" not in args.model):
+        return refuse("name the model as provider/model")
+    base = build_base(project, seed)
+    root = run_dir(label)
+    root.mkdir(parents=True)
+    host = root / f"{project}-{label}"
+    shutil.copytree(base, host)
+    # Every run's history starts at its own root commit: OpenCode keys a project by its repository's root commit.
+    git(
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        f"trial base: {project} {seed or 'plain'} for {label}",
+        cwd=host,
+    )
+    origin = root / "origin.git"
+    git("init", "-q", "--bare", "-b", "main", str(origin), cwd=root)
+    git("remote", "add", "origin", str(origin), cwd=host)
+    git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=host)
+    if solution:
+        apply_solution(host, solution)
+    (root / "prompt.txt").write_text(
+        (job.prompt + "\n") if job else "", encoding="utf-8"
+    )
+    vm_folder = f"{VM_ROOT}/trial-361-{label}"
+    state: dict[str, object] = {
+        "label": label,
+        "arm": args.arm,
+        "job": job.id if job else None,
+        "solution": solution.name if solution else None,
+        "jobs": list(solution.jobs) if solution else [],
+        "model": args.model,
+        "rep": args.rep,
+        "config": args.config,
+        "project": project,
+        "seed": seed,
+        "plugin": args.plugin or None,
+        "host": str(host),
+        "origin": str(origin),
+        "vm_folder": vm_folder,
+        "vm_project": f"{vm_folder}/{host.name}",
+        "started": time.time(),
+        "tool_text": tool_text(args.plugin, PROJECTS[project].services)
+        if args.plugin
+        else None,
+    }
+    save(label, "state.json", state)
+    print(
+        json.dumps(
+            {"label": label, "project": project, "seed": seed, "host": str(host)}
+        )
+    )
+    return 0
+
+
+def cmd_boot(args: argparse.Namespace) -> int:
+    state = need_state(args.run)
+    host = Path(str(state["host"]))
+    boot: dict[str, object] = {"started": time.time(), "yielded": False}
+
+    def yield_now(reason: str) -> int:
+        boot.update(yielded=True, reason=reason)
+        save(args.run, "boot.json", boot)
+        print(json.dumps(boot, sort_keys=True))
+        return EXIT_YIELDED
+
+    if gate_waiters():
+        return yield_now("a lead waited for the gate before the boot began")
+    if args.sync:
+        sync = subprocess.run(
+            [str(DO_VM), "sync"],
+            cwd=REPO,
+            env={**os.environ, "SLIPFORK_VM_GATE_HELD": "1"},
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        (run_dir(args.run) / "sync.txt").write_text(
+            sync.stdout + sync.stderr, encoding="utf-8"
+        )
+        boot["sync_rc"] = sync.returncode
+        if sync.returncode != 0:
+            boot.update(reason="sync failed")
+            save(args.run, "boot.json", boot)
+            return 1
+    if gate_waiters():
+        return yield_now("a lead waited for the gate after the sync")
+    up = wrap(host, "up")
+    boot["up_rc"] = up.returncode
+    if up.returncode != 0:
+        boot["up_tail"] = (up.stdout + up.stderr)[-400:]
+    row = world_row(host)
+    live, why = world_live(row, need_services=state["seed"] is None)
+    if state["seed"] is None and up.returncode != 0:
+        # the status row can show a service as running after its start failed; a plain base must start cleanly
+        live, why = False, f"slipfork up exited {up.returncode} on a plain base"
+    boot.update(
+        live=live,
+        why=why,
+        services=services_running(row),
+        binary=vm_probe("/usr/local/bin/slipfork --version | head -n 1"),
+        finished=time.time(),
+    )
+    save(args.run, "boot.json", boot)
+    print(json.dumps(boot, sort_keys=True))
+    return 0
+
+
+def cmd_agent(args: argparse.Namespace) -> int:
+    state = need_state(args.run)
+    boot = load(args.run, "boot.json") or {}
+    result: dict[str, object] = {"started": time.time()}
+    if (
+        boot.get("yielded")
+        or "sync_rc" in boot
+        and boot["sync_rc"] != 0
+        or "live" not in boot
+    ):
+        result["skipped"] = (
+            f"the boot did not finish: {boot.get('reason', 'no boot record')}"
+        )
+    elif not boot.get("live") and state["seed"] is None:
+        result["skipped"] = f"not live before the agent ran: {boot.get('why')}"
+    else:
         env = dict(os.environ)
+        env.setdefault("SLIPFORK_TRIAL_SERVER", "http://127.0.0.1:4096")
+        env["SLIPFORK_TRIAL_PLUGIN"] = str(state["plugin"])
         env.pop("SLIPFORK_TRIAL_CONFIG", None)
-        if args.recipe:
+        if state["config"] == "recipe":
             env["SLIPFORK_TRIAL_CONFIG"] = str(RECIPE_CONFIG)
         host = subprocess.run(
-            command,
+            [
+                "uv",
+                "run",
+                "--no-project",
+                "--script",
+                str(HOST_RUN),
+                "--project",
+                str(state["host"]),
+                "--model",
+                str(state["model"]),
+                "--label",
+                args.run,
+                "--prompt-file",
+                str(run_dir(args.run) / "prompt.txt"),
+            ],
             cwd=REPO,
             env=env,
             capture_output=True,
             text=True,
-            timeout=1500,
+            # the wait for the shared run lock is not bounded by the run's limit: an hour of queueing, then the run
+            timeout=3600 + AGENT_TIMEOUT_SECONDS + 120,
             check=False,
         )
-        agent_exit = host.returncode
-        agent_wall = round(time.monotonic() - began, 1)
-        if host.returncode != 0:
-            reasons.append(
-                f"the agent run exited {host.returncode}: {host.stderr[-200:]}"
-            )
-    # Invalid means the world vanished or stopped being live. Services that are down after the agent
-    # are the job's outcome (checked in verify), not a harness fault.
-    after = world_row(project)
-    ok_after, why_after = world_live(after, need_services=False)
-    verdict["world_after"] = why_after
-    if not ok_after:
-        reasons.append(f"not live after the agent ran: {why_after}")
-    verdict["services_after"] = services_running(after)
-    verdict["stale_after"] = stale_services(after)
-    status, payload = "none", ""
-    if job.probe is not None and ok_after:
-        status, payload = probe(project, job.probe)
-    verdict["probe"] = {"path": job.probe, "status": status, "body": payload[:300]}
-    checks = verify(job, project, origin, status, payload, after)
-    if args.worktree:
-        fork_folder = project / ".forks" / args.worktree
-        checks.append(
-            check(
-                f"the run worked in the fork folder .forks/{args.worktree}",
-                fork_folder.is_dir(),
-                str(fork_folder),
-            )
+        result.update(
+            exit=host.returncode,
+            stderr_tail=host.stderr[-300:],
+            wall=round(time.time() - float(result["started"]), 1),
         )
-    verdict["checks"] = checks
-    verdict.update(tool_metrics(TRIAL_ROOT / "runs" / args.label / "events.jsonl"))
-    verdict["agent_exit"] = agent_exit
-    verdict["agent_wall_seconds"] = agent_wall
-    stop = (
-        f"cd {shlex.quote(vm_dir)} && /usr/sbin/runuser -u slipfork -- env -i HOME=/home/slipfork "
-        "PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u slipfork) "
-        "/usr/local/bin/slipfork down; echo down-rc=$?"
+    save(args.run, "agent.json", result)
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def smoke_jobs(state: dict[str, object]) -> list:
+    return [
+        j
+        for j in (*TUNE, *HELD, *WORKTREE)
+        if j.project == state["project"] and j.seed == state["seed"]
+    ]
+
+
+def jobs_of(state: dict[str, object], smoke: bool) -> list[Job]:
+    """The jobs a verify checks: every job of a smoke base, a preflight's solution jobs, or the run's own job."""
+    if smoke:
+        return smoke_jobs(state)
+    if state.get("solution"):
+        return [JOBS[str(job_id)] for job_id in state.get("jobs") or []]
+    return [JOBS[str(state["job"])]]
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    state = need_state(args.run)
+    boot = load(args.run, "boot.json") or {}
+    agent = load(args.run, "agent.json") or {}
+    host = Path(str(state["host"]))
+    yielded_here = bool(boot.get("yielded")) or gate_waiters()
+    results: dict[str, list[dict[str, object]]] = {}
+    row: dict[str, object] | None = None
+    ctx: Context | None = None
+    why_after = "not read"
+    try:
+        row = world_row(host)
+        live_after, why_after = world_live(row, need_services=False)
+        ctx = Context(
+            host,
+            Path(str(state["origin"])),
+            row,
+            vm_project=str(state["vm_project"]),
+            label=args.run,
+            window=agent_window(agent),
+        )
+        jobs = jobs_of(state, args.smoke)
+        if not yielded_here and live_after:
+            for job in jobs:
+                results[job.id] = [check_result(c, ctx) for c in job.checks]
+    finally:
+        cleanup = stop_and_remove(state)
+    services = ctx.services if ctx is not None else {}
+    if state.get("solution"):
+        return solution_verdict(args.run, state, boot, results, cleanup, yielded_here)
+    if args.smoke:
+        return smoke_verdict(args.run, state, boot, results, services, cleanup)
+    reasons: list[str] = []
+    if boot.get("yielded"):
+        reasons.append(f"yielded at boot: {boot.get('reason')}")
+    elif not boot.get("live") and state["seed"] is None:
+        reasons.append(f"not live before the agent ran: {boot.get('why')}")
+    if agent.get("skipped") and not boot.get("yielded"):
+        reasons.append(f"the agent did not run: {agent['skipped']}")
+    if agent.get("exit") == EXIT_TIMED_OUT:
+        reasons.append("agent run timed out")
+    elif agent.get("exit") not in (None, 0):
+        reasons.append(
+            f"the agent run exited {agent.get('exit')}: {str(agent.get('stderr_tail', ''))[-160:]}"
+        )
+    if yielded_here and not boot.get("yielded"):
+        reasons.append("yielded at verify: a lead waited for the gate")
+    if not results:
+        reasons.append(
+            f"not live after the agent ran: {why_after}"
+            if not yielded_here
+            else "checks not run"
+        )
+    checks = results.get(str(state["job"]), [])
+    valid = not reasons
+    verdict: dict[str, object] = {
+        "label": args.run,
+        "arm": state["arm"],
+        "job": state["job"],
+        "model": state["model"],
+        "rep": state["rep"],
+        "project": state["project"],
+        "seed": state["seed"],
+        "config": state["config"],
+        "plugin": state["plugin"],
+        "tool_text": state["tool_text"],
+        "valid": valid,
+        "job_ok": valid and bool(checks) and all(bool(c["ok"]) for c in checks),
+        "reasons": reasons,
+        "checks": checks,
+        "boot": {k: boot.get(k) for k in ("up_rc", "live", "why", "sync_rc", "binary")},
+        "services_after": services,
+        "stale_after": stale_services(row),
+        "agent_exit": agent.get("exit"),
+        "agent_wall_seconds": agent.get("wall"),
+        "run_seconds": round(time.time() - float(state["started"]), 1),
+        "cleanup": cleanup,
+    }
+    save(args.run, "verdict.json", verdict)
+    print(
+        json.dumps(
+            {
+                k: verdict[k]
+                for k in ("label", "valid", "job_ok", "reasons", "run_seconds")
+            },
+            sort_keys=True,
+        )
     )
-    verdict["stop"] = vm_probe(stop)[-160:]
-    if args.worktree:
-        # The fork's world stops with its drop; the host copy goes with it. Forced: the run is over.
-        dropped = wrap(project, "drop", args.worktree, "-f")
-        verdict["fork_drop_rc"] = dropped.returncode
-        verdict["fork_drop_out"] = (dropped.stdout + dropped.stderr)[-200:]
-    verdict["run_seconds"] = round(time.monotonic() - started, 1)
-    verdict["valid"] = not reasons
-    verdict["job_ok"] = bool(verdict["valid"]) and all(bool(c["ok"]) for c in checks)
-    (run_dir / "verdict.json").write_text(
+    return 0 if verdict["job_ok"] else 1
+
+
+def solution_verdict(
+    label: str,
+    state: dict[str, object],
+    boot: dict[str, object],
+    results: dict[str, list[dict[str, object]]],
+    cleanup: str,
+    yielded: bool,
+) -> int:
+    """A preflight: the known-good solution must boot live, and every check of its jobs must pass."""
+    checks = [c for items in results.values() for c in items]
+    ok = (
+        bool(boot.get("live"))
+        and not yielded
+        and bool(checks)
+        and all(bool(c["ok"]) for c in checks)
+    )
+    verdict = {
+        "label": label,
+        "solution": state["solution"],
+        "boot_live": boot.get("live"),
+        "boot_why": boot.get("why"),
+        "jobs": results,
+        "ok": ok,
+        "cleanup": cleanup,
+    }
+    PREFLIGHT_DIR.mkdir(parents=True, exist_ok=True)
+    (PREFLIGHT_DIR / f"{label}.json").write_text(
         json.dumps(verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    print(json.dumps(verdict, indent=2, sort_keys=True))
-    return 0 if verdict["job_ok"] else 1
+    print(
+        json.dumps(
+            {k: verdict[k] for k in ("label", "solution", "boot_live", "ok")},
+            sort_keys=True,
+        )
+    )
+    return 0 if ok else 1
+
+
+def smoke_verdict(
+    label: str,
+    state: dict[str, object],
+    boot: dict[str, object],
+    results: dict[str, list[dict[str, object]]],
+    services: dict[str, bool],
+    cleanup: str,
+) -> int:
+    """On the untouched base every check must fail; a plain base must be live with every service running."""
+    project = PROJECTS[str(state["project"])]
+    plain = state["seed"] is None
+    services_ok = (
+        all(services.get(s) is True for s in project.services) if plain else True
+    )
+    passing = [
+        f"{job}: {c['check']}"
+        for job, items in results.items()
+        for c in items
+        if c["ok"] and not c.get("guard")
+    ]
+    # a guard states what must stay true of the untouched project: it passes there, and failing it is a defect
+    guards_failing = [
+        f"{job}: {c['check']}"
+        for job, items in results.items()
+        for c in items
+        if not c["ok"] and c.get("guard")
+    ]
+    ok = bool(boot.get("live")) if plain else True
+    ok = ok and services_ok and bool(results) and not passing and not guards_failing
+    verdict = {
+        "label": label,
+        "base": f"{state['project']}/{state['seed'] or 'plain'}",
+        "boot_live": boot.get("live"),
+        "boot_why": boot.get("why"),
+        "services": services,
+        "services_expected": list(project.services) if plain else None,
+        "jobs": results,
+        "passing_on_untouched": passing,
+        "guards_failing_on_untouched": guards_failing,
+        "ok": ok,
+        "cleanup": cleanup,
+    }
+    (TRIAL_ROOT / "smoke").mkdir(parents=True, exist_ok=True)
+    (TRIAL_ROOT / "smoke" / f"{label}.json").write_text(
+        json.dumps(verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(
+        json.dumps(
+            {
+                k: verdict[k]
+                for k in (
+                    "label",
+                    "base",
+                    "boot_live",
+                    "services",
+                    "passing_on_untouched",
+                    "ok",
+                )
+            }
+        )
+    )
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    sub = parser.add_subparsers(dest="phase", required=True)
+    prep = sub.add_parser("prepare")
+    prep.add_argument("--run", required=True)
+    prep.add_argument("--job", default="")
+    prep.add_argument("--project", default="")
+    prep.add_argument("--seed", default="")
+    prep.add_argument("--model", default="")
+    prep.add_argument("--arm", default="smoke")
+    prep.add_argument("--rep", type=int, default=1)
+    prep.add_argument("--config", choices=("default", "recipe"), default="default")
+    prep.add_argument("--plugin", default="")
+    prep.add_argument("--solution", default="")
+    boot = sub.add_parser("boot")
+    boot.add_argument("--run", required=True)
+    boot.add_argument("--sync", action="store_true")
+    agent = sub.add_parser("agent")
+    agent.add_argument("--run", required=True)
+    verify = sub.add_parser("verify")
+    verify.add_argument("--run", required=True)
+    verify.add_argument("--smoke", action="store_true")
+    rescore = sub.add_parser("rescore")
+    rescore.add_argument("--job", required=True)
+    args = parser.parse_args(argv)
+    if args.phase == "rescore":
+        return cmd_rescore(args)
+    if args.phase == "prepare":
+        args.seed = args.seed or None
+        return cmd_prepare(args)
+    handlers = {"boot": cmd_boot, "agent": cmd_agent, "verify": cmd_verify}
+    return handlers[args.phase](args)
 
 
 if __name__ == "__main__":

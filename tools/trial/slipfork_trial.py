@@ -40,6 +40,8 @@ import sys
 import tarfile
 import time
 import traceback
+
+import world_forward
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,6 +64,11 @@ SERVICE_LINE = re.compile(r"^\s*service\s+([a-z0-9][a-z0-9_-]*)\s*\{\s*$")
 CONTEXT = re.compile(r"^(\.|[A-Za-z0-9_][A-Za-z0-9._/-]*)$")
 REPLY_HEADER = re.compile(rb"(?m)^@@SFT rc=(\d+) out=(\d+) err=(\d+)\n")
 REFUSED_LINE = re.compile(rb"(?m)^@@SFT refused ([a-z-]+)$")
+# Installed dependencies and build caches that live on the VM between the calls of one run: never uploaded, never
+# deleted by an upload, never sent back. A world installs its dependencies into its own envs; a dev world's shell may
+# write them into the checkout, and those are the caches this list keeps.
+CACHES = ("node_modules", ".venv", ".svelte-kit", "__pycache__", ".pytest_cache")
+SPARED_TAR = " ".join(f"--exclude={name}" for name in CACHES)
 FORBIDDEN = frozenset(
     {
         ".git",
@@ -484,21 +491,40 @@ def map_paths(blob: bytes, vm_dir: str, host_dir: str) -> bytes:
 
 
 def remote_script(project: Project, args: list[str], subdir: str) -> str:
-    """The bash the VM runs as root; it hands the slipfork call to the `slipfork` user, in `subdir`."""
+    """The bash the VM runs as root; it hands the slipfork call to the `slipfork` user, in `subdir`.
+
+    The upload is incremental: it writes only the files whose content differs from the VM's copy, and deletes only
+    the files the previous upload wrote and this one does not carry. Every other file keeps its content and its
+    mtime: a running world's file watchers read a rewritten or removed file as a change.
+    """
     quote = shlex.quote
+    # the directories the upload never writes into, at any depth: a dependency tree's links (pnpm's node_modules, a
+    # venv's bin/python) are the world's own and are never entered or removed
+    prune = " -o ".join(f"-name {quote(name)}" for name in sorted(FORBIDDEN))
     command = " ".join(quote(arg) for arg in args)
     cwd_vm = project.vm_dir if subdir == "." else f"{project.vm_dir}/{subdir}"
     lines = [
         "set -u",
+        "export LC_ALL=C",
         "PROJ=" + quote(project.vm_dir),
         "TRIAL=" + quote(project.vm_run),
         'case "$(realpath -m "$PROJ")" in "$TRIAL"/*) ;; *) echo "@@SFT refused vm-path"; exit 0 ;; esac',
         'mkdir -p "$PROJ" "$TRIAL/.io" || { echo "@@SFT refused mkdir"; exit 0; }',
-        # Files are replaced, folders are kept: a running world's cwd names those folders, so deleting
-        # and recreating them breaks `exec`. The VM's .slipfork (the project's state), .git and .forks stay;
-        # a fork's folder is replaced only by a call made from inside that fork.
-        'find "$PROJ" -mindepth 1 -not -type d -not -path "$PROJ/.git/*" -not -path "$PROJ/.slipfork/*" -not -path "$PROJ/.forks/*" -delete',
-        'tar -x --no-same-owner -C "$PROJ"',
+        'STAGE="$TRIAL/.io/stage"; MANI="$TRIAL/.io/manifest"; NEW="$TRIAL/.io/manifest.new"',
+        'rm -rf "$STAGE" "$NEW"; mkdir -p "$STAGE"; tar -x --no-same-owner -C "$STAGE"',
+        '(cd "$STAGE" && find . -type f -printf "%P\\n" | sort) > "$NEW"',
+        'touch "$MANI"',
+        # links a world can plant under the project are removed before any compare or copy: cmp, cp and mkdir as root
+        # would follow them. The VM's forks, project state and repository are left alone.
+        'find "$PROJ" \\( -type d \\( '
+        + prune
+        + " \\) -prune \\) -o -type l -exec rm -f {} +",
+        # written: only the files that differ from the VM's copy
+        # the VM's own state is never written or deleted by an upload: its forks, its project state and its repository
+        'while IFS= read -r f; do case "$f" in .forks/*|.slipfork/*|.git/*) continue;; esac; if ! cmp -s "$STAGE/$f" "$PROJ/$f"; then mkdir -p "$(dirname "$PROJ/$f")" && cp -f "$STAGE/$f" "$PROJ/$f"; fi; done < "$NEW"',
+        # deleted: only what the previous upload wrote and this one does not carry
+        'sort "$MANI" | comm -23 - "$NEW" | while IFS= read -r f; do case "$f" in .forks/*|.slipfork/*|.git/*) continue;; esac; rm -f "$PROJ/$f"; done',
+        'mv -f "$NEW" "$MANI"; rm -rf "$STAGE"',
         # Git runs as the slipfork user, who owns the project the world writes, with hooks and the
         # fsmonitor off: a repository the world can write must never run its code as root.
         'GIT="/usr/sbin/runuser -u slipfork -- env -i HOME=/home/slipfork PATH=/usr/bin:/bin git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c user.name=trial -c user.email=trial@slipfork.invalid -c commit.gpgsign=false"',
@@ -519,7 +545,7 @@ def remote_script(project: Project, args: list[str], subdir: str) -> str:
         'printf "@@SFT rc=%s out=%s err=%s\\n" "$RC" "$(stat -c %s "$IO/out")" "$(stat -c %s "$IO/err")"',
         'cat "$IO/out" "$IO/err"',
         # The VM's forks stay on the VM: they are never sent back.
-        'tar -c --exclude="./.forks" --exclude="./.forks/*" -C "$PROJ" .',
+        f'tar -c --exclude="./.forks" --exclude="./.forks/*" {SPARED_TAR} -C "$PROJ" .',
         'rm -rf "$IO"',
     ]
     return "\n".join(lines)
@@ -799,6 +825,11 @@ def serve(argv: list[str]) -> int:
         # The VM's paths are named as the host's: the plugin matches the fork's checkout by its folder.
         out = map_paths(out, project.root_vm_dir, str(project.root_host))
         err = map_paths(err, project.root_vm_dir, str(project.root_host))
+    # A world's URL leaves with the host's forward port, so the agent's browser and curl reach the world.
+    port = world_forward.published_port()
+    if port is not None:
+        out = world_forward.forward_urls(out, port)
+        err = world_forward.forward_urls(err, port)
     sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(err)
     # The notes stay out of the agent's output, as a real host shows none of them: the log keeps them.

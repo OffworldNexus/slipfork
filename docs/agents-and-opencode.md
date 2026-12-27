@@ -165,7 +165,7 @@ Every session with a fork gets five tools. Each one acts on the session's own fo
 | `slipfork_up` | Boots or reconciles the fork's world, and applies a Forkfile or Dockerfile change |
 | `slipfork_restart` | Restarts one service, so it loads edited code, or all of them |
 
-Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. A service that started before your last edit is named with the restart call that loads it. The full contract is in the repository's `specs/agent-tools.md`.
+Each result starts its facts line with the exit code, and adds the service, its state, its URL and the folder it ran in when the call knows them, then at most one `next:` call. `slipfork_up` and `slipfork_restart` also list each service's state. A service that started before your last edit is named with the restart call that loads it. The full contract is in the repository's `specs/agent-tools.md`.
 
 !!! note "Who can write a fork's checkout"
 

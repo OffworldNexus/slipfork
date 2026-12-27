@@ -13,9 +13,19 @@ import * as Tool from "@opencode/schema/tool";
 import { DateTime, Effect } from "effect";
 
 import { CliSlipforkGateway, resolveBinary } from "./cli.ts";
-import { SlipforkWorktreeCoordinator, projectRootOf } from "./coordinator.ts";
+import {
+  SlipforkWorktreeCoordinator,
+  forkDirectory,
+  forkFromCheckout,
+  normalizeDirectory,
+  projectRootOf,
+} from "./coordinator.ts";
 import { readOptions } from "./options.ts";
-import { forkfileServiceIds, toolDefinitions, type SlipforkToolName } from "./tool-inputs.ts";
+import {
+  forkfileServiceIds,
+  toolDefinitions,
+  type SlipforkToolName,
+} from "./tool-inputs.ts";
 import { CliToolRunner } from "./tool-runner.ts";
 import { SlipforkTools } from "./tools.ts";
 import { gitWorktreesSince } from "./worktrees.ts";
@@ -39,7 +49,7 @@ function childEnv(): Record<string, string | undefined> {
   return env;
 }
 
-/** The Forkfile's service ids, read once at load; none when the project has no readable Forkfile. */
+/** The Forkfile's service ids: at load for the tool texts, then at each call; none when the project has no readable Forkfile. */
 function readServiceIds(projectRoot: string): string[] {
   try {
     return forkfileServiceIds(readFileSync(join(projectRoot, "Forkfile"), "utf8"));
@@ -143,13 +153,29 @@ export default Plugin.define({
         );
       // The services come from the Forkfile of the folder OpenCode gave, which is the fork's own copy.
       const serviceIds = readServiceIds(canonical);
-      const tools = new SlipforkTools(
-        projectRoot,
-        new CliToolRunner({ binary, env }),
-        sessionOf,
-        serviceIds,
-        (since) => gitWorktreesSince(projectRoot, since),
-      );
+      const runner = new CliToolRunner({ binary, env });
+      // The ids in the session's own checkout now: the agent may have added a service since load.
+      const run = async (
+        name: SlipforkToolName,
+        input: unknown,
+        context: { readonly sessionID: string; readonly signal?: AbortSignal },
+      ): Promise<string> => {
+        const directory = (await sessionOf(context.sessionID))?.directory;
+        const fork =
+          directory === undefined
+            ? undefined
+            : forkFromCheckout(projectRoot, normalizeDirectory(directory));
+        const current = readServiceIds(
+          fork === undefined ? projectRoot : forkDirectory(normalizeDirectory(projectRoot), fork),
+        );
+        return new SlipforkTools(
+          projectRoot,
+          runner,
+          sessionOf,
+          current,
+          (since) => gitWorktreesSince(projectRoot, since),
+        ).execute(name, input, context);
+      };
       const execute = (
         name: SlipforkToolName,
         input: unknown,
@@ -157,8 +183,7 @@ export default Plugin.define({
       ) =>
         Effect.tryPromise({
           try: (signal) =>
-            tools
-              .execute(name, input, { sessionID: context.sessionID, signal })
+            run(name, input, { sessionID: context.sessionID, signal })
               .then((content) => ({ content })),
           // The tool error channel is the tagged `Tool.Error`; the model sees its message.
           catch: (error) =>

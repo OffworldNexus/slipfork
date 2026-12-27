@@ -1,0 +1,25 @@
+# forkfile: 0.1
+
+postgres pg {
+    database app_db
+}
+
+env common {
+    DATABASE_URL = app_db.url
+}
+
+# one image for the web app and the worker, built from the Dockerfile at the project root
+image app . {
+    use env common
+
+    service web {
+        port 8080
+        route /
+
+        run: @go run ./cmd/web --port $port
+    }
+
+    service worker {
+        run: @go run ./cmd/worker
+    }
+}

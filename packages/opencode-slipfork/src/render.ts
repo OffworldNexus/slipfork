@@ -133,7 +133,7 @@ function renderExec(s: Situation): string {
         ...unknownNote(s),
         ...ownerCountNote(run),
         ...mainWorldNotes(s),
-        ...workdirNotes(combined(run), live),
+        ...workdirNotes(combined(run), svc === undefined ? live : [svc]),
         ...(fork?.notes ?? []),
         ...(git?.notes ?? []),
         ...(host?.notes ?? []),
@@ -165,7 +165,7 @@ function renderLogs(s: Situation): string {
         ...unknownNote(s),
         ...ownerCountNote(run),
         ...mainWorldNotes(s),
-        ...workdirNotes(combined(run), live),
+        ...workdirNotes(combined(run), svc === undefined ? live : [svc]),
       ],
       stale: stale.lines,
       facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
@@ -236,7 +236,7 @@ function renderUp(s: Situation): string {
   const facts =
     world === undefined
       ? `exit ${run.exitCode}`
-      : `exit ${run.exitCode} · world ${world.world} · url ${world.url}`;
+      : `exit ${run.exitCode} · world ${world.world} · url ${world.url}${servicesOf(live)}`;
   const failed = run.exitCode !== 0 && !noWorld;
   return finish(
     {
@@ -259,16 +259,12 @@ function renderRestart(s: Situation): string {
   const noWorld = reportsNoWorld(run);
   const live = liveOf(s);
   const stale = staleOf(live, s.services);
-  const services =
-    live.length === 0
-      ? ""
-      : ` · services ${live.map((svc) => `${svc.id} ${stateOf(svc)}`).join(", ")}`;
   return finish(
     {
       body: bodyOf(run, noWorld),
       notes: [...unknownNote(s), ...ownerCountNote(run), ...mainWorldNotes(s)],
       stale: stale.lines,
-      facts: `exit ${run.exitCode}${services}`,
+      facts: `exit ${run.exitCode}${servicesOf(live)}`,
       call: noWorld ? NO_WORLD_CALL : stale.call,
     },
     run,
@@ -357,6 +353,13 @@ function tailLines(text: string): string[] {
 
 function stateOf(svc: ServiceRow): string {
   return svc.running ? "running" : "stopped";
+}
+
+/** ` · services <id> <state>, …`, or nothing when no service is known. */
+function servicesOf(live: readonly ServiceRow[]): string {
+  return live.length === 0
+    ? ""
+    : ` · services ${live.map((svc) => `${svc.id} ${stateOf(svc)}`).join(", ")}`;
 }
 
 function factsOf(code: number, svc: ServiceRow | undefined, ran: string | undefined): string {

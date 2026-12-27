@@ -201,6 +201,31 @@ test("composition root: Plugin.define registers every hook and this binary docum
   });
 });
 
+test("a service added to the Forkfile after load: exec without service is refused with both ids, and naming the new one passes", async () => {
+  const probe = lab(scratch());
+  writeFileSync(join(probe.project, "Forkfile"), "# forkfile: 0.1\n\nservice web {\n    port 8000\n}\n");
+  const hooks = harness(probe.project);
+
+  await withPluginEnv(probe, async () => {
+    // loaded with one service: the tools are registered now
+    await Effect.runPromise(Effect.scoped(plugin.effect(hooks.ctx)));
+    writeFileSync(
+      join(probe.project, "Forkfile"),
+      "# forkfile: 0.1\n\nservice web {\n    port 8000\n}\n\nservice worker {\n    port 9000\n}\n",
+    );
+
+    // the session's own Forkfile now names two: no default, so the call names one of them
+    const refused = await answer(hooks, "slipfork_exec", { command: "true" }, probe.project);
+    expect(refused).toContain('needs "service" to be one of web, worker');
+    expect(refused).not.toContain("--- stderr ---");
+
+    // the new id passes input checking and reaches the CLI
+    const named = await answer(hooks, "slipfork_exec", { command: "true", service: "worker" }, probe.project);
+    expect(named).not.toContain('needs "service"');
+    expect(named).toContain("no world is running");
+  });
+});
+
 test("the registered tools answer a real CLI with no running world with the one step to take", async () => {
   const probe = lab(scratch());
   const feat = forkDirectory(probe.project, "feat");
