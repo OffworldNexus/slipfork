@@ -21,6 +21,7 @@ fn locked(source: &BindSource, locks: &LockPlan) -> bool {
                 .folders
                 .iter()
                 .chain(&locks.reserved_folders)
+                .chain(&locks.reserved_places)
                 .any(|dir| *dir == key)
                 || locks.locks(&key)
         }

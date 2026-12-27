@@ -154,13 +154,16 @@ impl CheckoutView {
         Ok(())
     }
 
-    /// Creates the folders and files the plan reserves on the host, empty, before they are locked.
-    /// One that cannot be created yet stays missing, so its bind records it as unbound.
+    /// Creates the empty folders the plan reserves on the host before they are locked. One that cannot
+    /// be created yet stays missing, so its bind records it as unbound.
     fn reserve(&self) -> Result<(), Fault> {
-        let folders = self.plan.reserved_folders.iter().map(|dir| (dir, false));
-        let files = self.plan.reserved_files.iter().map(|file| (file, true));
-        for (rel, file) in folders.chain(files) {
-            match self.reserve_one(Path::new(rel), file) {
+        for rel in self
+            .plan
+            .reserved_folders
+            .iter()
+            .chain(&self.plan.reserved_places)
+        {
+            match self.reserve_one(Path::new(rel)) {
                 Err(source) if !transient(&source) => {
                     return Err(Fault::cause(
                         format!("reserve `{rel}`"),
@@ -174,25 +177,18 @@ impl CheckoutView {
         Ok(())
     }
 
-    /// Creates one reserved path, and each folder above it that is missing. Whatever already sits at
+    /// Creates one reserved folder, and each folder above it that is missing. Whatever already sits at
     /// that path is kept, and locked as it is.
-    fn reserve_one(&self, rel: &Path, file: bool) -> io::Result<()> {
+    fn reserve_one(&self, rel: &Path) -> io::Result<()> {
         if self.project.handle(rel).is_ok() {
             return Ok(());
         }
-        let folder = if file { rel.parent() } else { Some(rel) };
         let mut above = PathBuf::new();
-        for part in folder.unwrap_or(Path::new("")).components() {
+        for part in rel.components() {
             above.push(part);
             self.project.ensure(&above)?;
         }
-        if !file {
-            return Ok(());
-        }
-        match self.project.create_file(rel) {
-            Err(source) if source.kind() != io::ErrorKind::AlreadyExists => Err(source),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
     /// The units of the plan in bind order: pins first, so a locked folder is never cloned from a
@@ -211,7 +207,7 @@ impl CheckoutView {
             .filter(|dir| !dir.is_empty())
             .chain(&self.plan.reserved_folders)
             .chain(&self.plan.files)
-            .chain(&self.plan.reserved_files);
+            .chain(&self.plan.reserved_places);
         self.plan
             .pins
             .iter()

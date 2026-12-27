@@ -30,6 +30,7 @@ pub(super) fn body() {
     live_replan(&lab);
     owners_verb(&lab);
     setup_hook_hint(&lab);
+    codeowners_placeholder(&lab);
 }
 
 /// `slipfork owners` answers for the host's own writes, which the pod locks never stop: a planted
@@ -472,6 +473,87 @@ fn setup_hook_hint(lab: &ForkLab) {
         shown.contains("next: stop here;") && shown.contains("--as @xowap"),
         "the failed hook gives the remedy: {shown}"
     );
+}
+
+/// A project whose `CODEOWNERS` moved from `.github/` to the root reserves `.github/CODEOWNERS` in every
+/// fork as an empty folder. Git lists no empty folder, so the fork stays clean for `git status`, `git
+/// add -A` and `drop`; the place stays locked across `down` and `up`; and an owned empty folder does too.
+fn codeowners_placeholder(lab: &ForkLab) {
+    let git = require_tool("git");
+    git_in(
+        &lab.project,
+        &git,
+        &["mv", ".github/CODEOWNERS", "CODEOWNERS"],
+    );
+    git_in(
+        &lab.project,
+        &git,
+        &["commit", "-q", "-m", "codeowners at the root"],
+    );
+
+    let fork = fork(lab, "feat-root", &[]);
+    assert_eq!(
+        git_out(&fork, &git, &["status", "--porcelain"]),
+        "",
+        "an untouched fork is clean, so drop needs no -f"
+    );
+    git_in(&fork, &git, &["add", "-A"]);
+    assert_eq!(
+        git_out(&fork, &git, &["diff", "--cached", "--name-only"]),
+        "",
+        "git add -A stages no placeholder"
+    );
+    assert!(
+        fork.join(".github/CODEOWNERS").is_dir(),
+        "the reserved place is an empty folder"
+    );
+    assert_placeholder_locks(lab, &fork);
+
+    let down = lab.run_in(&fork, &["down"]);
+    assert!(down.status.success(), "down: {}", stderr(&down));
+    let up = lab.run_in(&fork, &["up"]);
+    assert!(up.status.success(), "up: {}", stderr(&up));
+    assert_placeholder_locks(lab, &fork);
+
+    let owners = lab.run_in(&fork, &["owners"]);
+    assert!(
+        owners.status.success(),
+        "owners in an untouched fork is allowed: {}",
+        stderr(&owners)
+    );
+    let dropped = lab.run(&["drop", "feat-root"]);
+    assert!(
+        dropped.status.success(),
+        "drop accepts the untouched fork: {}",
+        stderr(&dropped)
+    );
+}
+
+/// The reserved `CODEOWNERS` folder and an owned empty folder refuse every write, removal and creation.
+fn assert_placeholder_locks(lab: &ForkLab, fork: &Path) {
+    for script in [
+        "rmdir /project/.github/CODEOWNERS",
+        "touch /project/.github/CODEOWNERS/x",
+        "touch /project/.opencode/x",
+    ] {
+        assert_locked(lab, fork, script);
+    }
+}
+
+fn git_out(directory: &Path, git: &Path, args: &[&str]) -> String {
+    let output = Command::new(git)
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}: {}",
+        directory.display(),
+        stderr(&output)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn fork(lab: &ForkLab, name: &str, flags: &[&str]) -> PathBuf {

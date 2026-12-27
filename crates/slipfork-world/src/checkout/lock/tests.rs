@@ -152,16 +152,37 @@ fn a_missing_owned_folder_is_reserved_and_a_held_one_is_not() {
     assert!(held.reserved_folders.is_empty(), "{held:?}");
 }
 
-/// The `CODEOWNERS` places GitHub reads before the one in use are reserved while they are missing.
+/// The `CODEOWNERS` places GitHub reads before the one in use are reserved as empty folders while
+/// they are missing, and a file below a reserved place is locked.
 #[test]
 fn an_earlier_codeowners_place_that_is_missing_is_reserved() {
     let rules = owners("docs/CODEOWNERS", "* @acme/team\n");
     let files = listing(&["docs/CODEOWNERS"], &["docs/CODEOWNERS", ".git"]);
     let made = plan(&rules, &["@xowap"], &files);
     assert_eq!(
-        made.reserved_files,
+        made.reserved_places,
         vec![".github/CODEOWNERS".to_owned(), "CODEOWNERS".to_owned()]
     );
+    assert!(made.locks(".github/CODEOWNERS/new.md"), "{made:?}");
+}
+
+/// A file at a place GitHub reads before the rules file, with no owner line, is locked like the rules
+/// file: a fork's leftover empty file there stays locked, and no folder is reserved over it.
+#[test]
+fn an_earlier_codeowners_file_no_line_owns_is_locked_like_the_rules_file() {
+    let rules = owners("CODEOWNERS", "/docs/ @acme/docs\n");
+    let files = listing(
+        &[".github/CODEOWNERS", "CODEOWNERS"],
+        &[".git", ".github/CODEOWNERS", "CODEOWNERS"],
+    );
+    let made = plan(&rules, &[], &files);
+    assert_eq!(
+        made.files,
+        vec![".github/CODEOWNERS".to_owned(), "CODEOWNERS".to_owned()],
+        "{made:?}"
+    );
+    assert!(made.reserved_places.is_empty(), "{made:?}");
+    assert!(made.locks(".github/CODEOWNERS"));
 }
 
 /// A rules file that no line gives an owner is locked in every fork, even though nothing else is.
@@ -176,6 +197,21 @@ fn a_codeowners_file_no_line_owns_is_locked_in_every_fork() {
     assert_eq!(made.files, vec![".github/CODEOWNERS".to_owned()]);
     assert_eq!(made.folders, vec![".git".to_owned()]);
     assert_eq!(made.read_only, 1);
+}
+
+/// An unchecked-out submodule is an empty folder: an owned literal path on it is locked by the fold
+/// and never reserved, so the plan reserves nothing over the submodule.
+#[test]
+fn an_unchecked_out_submodule_is_locked_by_the_fold_and_never_reserved() {
+    let rules = owners(".github/CODEOWNERS", "/vendor/lib/ @acme/platform\n");
+    let mut files = listing(&[], &[".git"]);
+    files.submodules.push("vendor/lib".to_owned());
+    let made = plan(&rules, &[], &files);
+    assert!(made.reserved_folders.is_empty(), "{made:?}");
+    assert_eq!(
+        made.folders,
+        vec![".git".to_owned(), "vendor/lib".to_owned()]
+    );
 }
 
 /// Over the limit, the wildcard line gets no single-file locks, and the notice names it with its
