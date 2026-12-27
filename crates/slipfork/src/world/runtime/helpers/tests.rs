@@ -13,7 +13,7 @@ fn only_a_dev_world_binds_the_live_project() {
     let checked = slipfork_forkfile::compile_unrooted(source).expect("compile the fixture");
     let dev = checked.document.default_features();
     assert!(dev.contains("dev"));
-    let binds = project_binds(&dev, std::path::Path::new("/var/tmp/demo"));
+    let binds = project_binds(&dev);
     assert_eq!(binds.len(), 1);
     assert_eq!(binds[0].destination, "/project");
 
@@ -23,7 +23,7 @@ fn only_a_dev_world_binds_the_live_project() {
         .expect("resolve an empty base");
     assert!(!bare.contains("dev"));
     assert!(
-        project_binds(&bare, std::path::Path::new("/var/tmp/demo")).is_empty(),
+        project_binds(&bare).is_empty(),
         "a non-dev world must not see the live checkout"
     );
 }

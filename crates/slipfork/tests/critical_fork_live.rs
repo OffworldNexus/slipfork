@@ -92,6 +92,8 @@ mod fork_copy;
 mod fork_cost;
 #[path = "critical_fork/mismatch_and_rollback.rs"]
 mod mismatch_and_rollback;
+#[path = "critical_fork/owners.rs"]
+mod owners;
 #[path = "critical_fork/publish.rs"]
 mod publish;
 #[path = "critical_fork/root_context.rs"]
@@ -227,6 +229,15 @@ fn up_in_a_fork_registers_its_ancestry_and_fork_from_a_fork_succeeds() {
 #[test]
 fn fork_adopts_a_root_context_image_cached_across_a_branch_switch() {
     root_context::body();
+}
+
+/// Fork identities (`specs/02` §5, `specs/03` §7.7): owned paths are locked in a fork, an identity
+/// unlocks only the paths it owns, the lock comes back after a host `git switch`, and host git never
+/// runs what a world planted in `.git`.
+#[test]
+fn owned_paths_are_locked_in_a_fork_and_only_their_identities_unlock_them() {
+    let _guard = LAB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    owners::body();
 }
 
 /// M3.133: `drop` is one two-row plan (`[1/2]`..`[2/2]`, one row per step) plus one verdict under

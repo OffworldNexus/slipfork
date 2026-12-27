@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use slipfork_world::pod_log::LogSink;
 
-use crate::{Fault, REMEDY_RUNTIME};
+use crate::view::SETTLE_BUDGET;
+use crate::{Fault, REMEDY_LOCKS, REMEDY_RUNTIME};
 
 /// Immutable facts a stream thread needs about one running pod.
 #[derive(Debug, Clone)]
@@ -43,6 +44,9 @@ pub(crate) struct WorldShared {
     /// Pod ids whose `crun run` is in flight, so concurrent `Launch` frames coalesce.
     launches: Mutex<BTreeSet<String>>,
     launches_done: Condvar,
+    /// The first lock the checkout view does not show, and why; no pod launches while there is one.
+    unbound: Mutex<Option<String>>,
+    rebound: Condvar,
     exec_pids: Mutex<Vec<i32>>,
     exec_seq: AtomicU64,
     stop: AtomicBool,
@@ -61,6 +65,8 @@ impl WorldShared {
             reaped: Mutex::new(BTreeMap::new()),
             launches: Mutex::new(BTreeSet::new()),
             launches_done: Condvar::new(),
+            unbound: Mutex::new(None),
+            rebound: Condvar::new(),
             exec_pids: Mutex::new(Vec::new()),
             exec_seq: AtomicU64::new(0),
             stop: AtomicBool::new(false),
@@ -80,6 +86,29 @@ impl WorldShared {
 
     pub(crate) fn pods_root(&self) -> &Path {
         &self.pods_root
+    }
+
+    /// Records what the last bind left out of the checkout view, and wakes the launches it held.
+    pub(crate) fn set_unbound(&self, unbound: Option<String>) {
+        if let Ok(mut slot) = self.unbound.lock() {
+            *slot = unbound;
+        }
+        self.rebound.notify_all();
+    }
+
+    /// The checkout view a pod binds, once every lock of the plan is in it. A launch waits a moment
+    /// for the main loop to bind what is missing, then fails: no pod starts on a half-locked view.
+    pub(crate) fn locked_checkout(&self) -> Result<PathBuf, Fault> {
+        let poisoned = || Fault::new("checkout lock state", REMEDY_RUNTIME);
+        let unbound = self.unbound.lock().map_err(|_| poisoned())?;
+        let (unbound, _) = self
+            .rebound
+            .wait_timeout_while(unbound, SETTLE_BUDGET, |unbound| unbound.is_some())
+            .map_err(|_| poisoned())?;
+        match unbound.as_deref() {
+            Some(unbound) => Err(Fault::new(unbound, REMEDY_LOCKS)),
+            None => Ok(self.pods_root.join(slipfork_world::VIEW_DIR)),
+        }
     }
 
     /// The canonical `<store>/logs/<world>` root, available once a pod has launched.

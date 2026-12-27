@@ -13,8 +13,8 @@ mod uv;
 pub use uv::{UV_POD_ENV, UV_PROJECT_VENV, uv_interpreter_mismatch};
 mod node;
 pub use node::{
-    NODE_CACHE_DIR, NODE_POD_ENV, NODE_TOOLS, NodeTool, node_env_name, node_mount_target,
-    node_tool, node_tool_for_command,
+    NODE_CACHE_DIR, NODE_POD_ENV, NODE_TOOLS, NodeTool, PNPM_LEGACY_POD_ENV, node_env_name,
+    node_mount_target, node_tool, node_tool_for_command, pnpm_store_moved,
 };
 mod node_workspace;
 pub use node_workspace::NodeWorkspace;

@@ -100,12 +100,23 @@ fn header_cells(world: &PsWorld, options: &Options) -> Vec<String> {
 /// The grey (`meta`) `← parent ← root` ancestry suffix; a root has none and an absent column
 /// collapses.
 fn lineage_text(world: &PsWorld) -> String {
-    world
+    let lineage = world
         .lineage
         .iter()
         .map(|name| format!("← {name}"))
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    match world.identities.as_deref() {
+        Some(identities) if !identities.is_empty() => {
+            let owned = format!("as {}", identities.join(", "));
+            if lineage.is_empty() {
+                owned
+            } else {
+                format!("{lineage}  {owned}")
+            }
+        }
+        _ => lineage,
+    }
 }
 
 fn route_cells(row: &RoutedRow) -> Vec<String> {

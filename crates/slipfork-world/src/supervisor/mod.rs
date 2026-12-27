@@ -53,6 +53,20 @@ pub struct WorldHost {
     pub resolv_conf: Option<PathBuf>,
     /// Upper bound for the handshake, pod replies, and graceful teardown.
     pub boot_timeout: Duration,
+    /// The checkout every pod binds, and the lock plan world-init applies to it; `None` for a
+    /// world that binds no checkout.
+    pub checkout: Option<CheckoutPlan>,
+}
+
+/// The checkout a world's pods bind at `/project`, and the lock plan world-init applies to it.
+#[derive(Debug, Clone)]
+pub struct CheckoutPlan {
+    /// The host checkout folder world-init holds open.
+    pub project: PathBuf,
+    /// The lock plan, as the daemon built it.
+    pub locks: crate::LockPlan,
+    /// The plan file world-init reads at boot; `None` when the plan locks nothing.
+    pub file: Option<PathBuf>,
 }
 
 impl WorldHost {
@@ -74,6 +88,7 @@ impl WorldHost {
             gid,
             resolv_conf,
             boot_timeout: Duration::from_secs(120),
+            checkout: None,
         }
     }
 
@@ -85,6 +100,12 @@ impl WorldHost {
             resolv_conf: self.resolv_conf.clone(),
             uid: self.uid,
             gid: self.gid,
+            checkout: None,
+            locks: self
+                .checkout
+                .as_ref()
+                .map(|checkout| checkout.locks.clone())
+                .unwrap_or_default(),
         }
     }
 }
@@ -169,7 +190,13 @@ impl WorldSupervisor {
     /// Pod-bundle host description, used by lock-free `run_once` and `launch` bundle writers.
     #[must_use]
     pub fn pod_host(&self) -> PodHost {
-        self.host.pod_host()
+        let mut host = self.host.pod_host();
+        host.checkout = self
+            .host
+            .checkout
+            .as_ref()
+            .map(|_| self.pods.path().join(crate::VIEW_DIR));
+        host
     }
 
     /// The configured timeout for one boot/hook request.

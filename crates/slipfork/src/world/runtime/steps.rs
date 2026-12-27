@@ -1,15 +1,16 @@
 //! Setup/hook pods and long-lived service pods, staged with zero supervisor lock held.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use slipfork_forkfile::{PrequelTool, uv_interpreter_mismatch};
+use slipfork_forkfile::{PrequelTool, node_env_name, pnpm_store_moved, uv_interpreter_mismatch};
 use slipfork_world::{BootFailure, BootState, BootStep, HeldFolder, PodSpec, StepOutcome, Stream};
 
 use super::WorldRuntime;
 use super::exit_line;
 use super::helpers::{LaunchRoots, ServiceLaunch, merge_path, shell_command, upsert_env};
-use super::nodes::{node_build_remedy, node_manifest_remedy};
+use super::nodes::{is_pnpm_install, node_build_remedy, node_manifest_remedy};
 use super::ready::{Staged, service_ready};
 use crate::world::supervise::BootSink;
 
@@ -93,6 +94,7 @@ impl WorldRuntime {
         let binds = self
             .pod_binds(step.image.as_deref(), dev.as_ref())
             .map_err(BootFailure::new)?;
+        self.forget_moved_store(step).map_err(BootFailure::new)?;
         let seq = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
         let mut env = self.pod_env_for(&step.subject, step.image.as_deref(), None);
         upsert_env(&mut env, env_refs);
@@ -159,6 +161,33 @@ impl WorldRuntime {
                 None => BootFailure::new(message),
             };
             Err(failure.with_exit_code(code))
+        }
+    }
+
+    /// Before a `pnpm install`, drops the install marker of a world-owned `node_modules` that was
+    /// filled from another store (by a build that did not pin pnpm 10's). pnpm would refuse to go on
+    /// without a terminal; with no marker it installs again over the same packages. Pods write this
+    /// folder, so the marker is reached beneath a held folder and never through a link.
+    fn forget_moved_store(&self, step: &BootStep) -> Result<(), String> {
+        let (Some(command), Some(image), Some(dir)) = (
+            step.command.as_deref(),
+            step.image.as_deref(),
+            step.setup_dir.as_deref(),
+        ) else {
+            return Ok(());
+        };
+        if !is_pnpm_install(command) || !self.has_node(Some(image)) {
+            return Ok(());
+        }
+        const MARKER: &str = ".modules.yaml";
+        let Ok(env) = HeldFolder::open(&self.env_dir(&node_env_name(image, dir))) else {
+            return Ok(());
+        };
+        match env.read_text(Path::new(MARKER)) {
+            Ok(text) if pnpm_store_moved(&text) => env.remove(MARKER).map_err(|error| {
+                format!("remove `{}`: {error}", env.path().join(MARKER).display())
+            }),
+            _ => Ok(()),
         }
     }
 

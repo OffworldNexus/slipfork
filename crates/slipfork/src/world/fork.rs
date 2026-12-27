@@ -6,11 +6,12 @@
 
 use std::process::ExitCode;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::boot::{BootTui, dropped_root_row, dropped_row};
 use crate::commands::Session;
 use crate::doctor::storage_remedy_for;
+use crate::ui::report::Palette;
 
 use super::emit::{emit_json, emit_stream};
 use super::features::WorldFeatures;
@@ -36,9 +37,15 @@ impl Session {
                 "features": args.features,
                 "no_default_features": args.no_default_features,
                 "env": self.host().env,
+                "identities": args.identities,
             })
         } else {
-            json!({ "project": project, "name": args.name, "env": self.host().env })
+            json!({
+                "project": project,
+                "name": args.name,
+                "env": self.host().env,
+                "identities": args.identities,
+            })
         };
         let mut client = match self.connect() {
             Ok(client) => client,
@@ -62,8 +69,9 @@ impl Session {
         });
         match outcome {
             Ok(reply) => {
+                tui.finish();
+                self.owner_notices(&reply);
                 if args.json {
-                    tui.finish();
                     return emit_json(&json!({
                         "fork": reply["fork"],
                         "world": reply["world"],
@@ -71,9 +79,9 @@ impl Session {
                         "url": reply["url"],
                         "elapsed_ms": reply["elapsed_ms"],
                         "snapshot_ms": reply["snapshot_ms"],
+                        "identities": reply["identities"].as_array().cloned().unwrap_or_default(),
                     }));
                 }
-                tui.finish();
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -91,6 +99,16 @@ impl Session {
                     }
                     "git-branch" | "git-missing" | "invalid-fork" => {
                         "pass a fork name: `slipfork fork <name>`".to_owned()
+                    }
+                    "bad-identity" => {
+                        "pass `--as @user`, `--as @org/team` or `--as name@example.com`".to_owned()
+                    }
+                    "owners-read" => {
+                        "make the CODEOWNERS file readable UTF-8 text, then retry `slipfork fork`"
+                            .to_owned()
+                    }
+                    "fork-hooks" => {
+                        "fix the permissions of the checkout's `.git`, or free disk space there, then retry `slipfork fork`".to_owned()
                     }
                     "git-private" => {
                         "free disk space or fix permissions under the repository's git directory, then retry `slipfork fork`".to_owned()
@@ -114,6 +132,30 @@ impl Session {
                 };
                 self.lifecycle_failure(error.failure(next), args.json, tui.failed())
             }
+        }
+    }
+
+    /// Prints each owner notice the daemon sent on stderr: a warning as `⚠ owners`, a fact as `• owners`.
+    fn owner_notices(&self, reply: &Value) {
+        let palette = Palette::new(self.color());
+        let lines: String = reply["notices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|notice| {
+                let text = notice["text"].as_str()?;
+                let line = if notice["warn"].as_bool() == Some(true) {
+                    palette.warn(&format!("⚠ owners  {text}"))
+                } else {
+                    palette.meta(&format!("• owners  {text}"))
+                };
+                Some(format!("{line}\n"))
+            })
+            .collect();
+        if !lines.is_empty() {
+            let _ = self
+                .renderer()
+                .emit_text(crate::ui::report::StreamKind::Stderr, &lines);
         }
     }
 

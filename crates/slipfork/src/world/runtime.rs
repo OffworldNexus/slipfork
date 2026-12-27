@@ -64,6 +64,8 @@ pub(super) struct WorldRuntime {
     /// The `(image, dir)` node installs this dev world overmounts, each lockfile directory then each of
     /// its workspace packages; empty outside a dev world.
     node_dirs: Vec<(String, String)>,
+    /// The images of this dev world with a pnpm install, whose pods also get pnpm 10's store settings.
+    pnpm_images: Vec<String>,
     /// The host environment `$env.KEY` reads from; a missing key fails the step closed.
     host_env: BTreeMap<String, String>,
     supervisor: Mutex<WorldSupervisor>,
@@ -99,6 +101,10 @@ pub(super) struct WorldBoot<'a> {
     pub(super) no_cache: bool,
     pub(super) env: &'a HostEnv,
     pub(super) emitter: Arc<Mutex<Emitter>>,
+    /// The lock plan of this fork, applied by world-init to the checkout view.
+    pub(super) locks: slipfork_world::LockPlan,
+    /// The file the plan was read from, which world-init reads again at its own boot.
+    pub(super) locks_file: Option<&'a Path>,
 }
 
 impl WorldRuntime {
@@ -112,6 +118,8 @@ impl WorldRuntime {
             heads,
             no_cache,
             env,
+            locks,
+            locks_file,
             emitter,
         } = boot;
         let scheme = "http";
@@ -138,6 +146,11 @@ impl WorldRuntime {
         // by its own world env. A workspace that cannot be resolved aborts the boot before any pod exists.
         let node_dirs = if features.contains("dev") {
             nodes::node_install_dirs(project, &plan.steps)?
+        } else {
+            Vec::new()
+        };
+        let pnpm_images = if features.contains("dev") {
+            nodes::pnpm_images(&plan.steps)
         } else {
             Vec::new()
         };
@@ -177,7 +190,7 @@ impl WorldRuntime {
                     pg_clones.iter().map(PathBuf::as_path),
                 )
                 .is_some();
-        let host = WorldHost::new(
+        let mut host = WorldHost::new(
             WorldTools {
                 crun,
                 unshare: env.tool("unshare")?,
@@ -190,6 +203,12 @@ impl WorldRuntime {
             env.gid,
             Some(env.resolv_conf.clone()),
         );
+        // Every world binds its checkout through the locked view, so world-init always holds it open.
+        host.checkout = Some(slipfork_world::CheckoutPlan {
+            project: project.to_path_buf(),
+            locks,
+            file: locks_file.map(Path::to_path_buf),
+        });
         // The supervisor's own `unshare`/init spawn classifies through the same path as a pod.
         let supervisor = WorldSupervisor::boot(host, &world)
             .map_err(|error| pods::boot_failure_of(env, &error))?;
@@ -285,6 +304,7 @@ impl WorldRuntime {
             resolved_env,
             uv_world,
             node_dirs,
+            pnpm_images,
             supervisor: Mutex::new(supervisor),
             pods_dir,
             pod_host,

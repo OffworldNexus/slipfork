@@ -206,10 +206,13 @@ impl Palette {
     /// off under `NO_COLOR`, pipes and `--json`. Every human renderer of the frame calls this.
     #[must_use]
     pub fn warning_block(self, text: &str, dockerignore: &str) -> String {
-        format!(
-            "{} {text}\nnext: add them to {dockerignore}",
-            self.warn("warning:")
-        )
+        self.warning_next(text, &format!("add them to {dockerignore}"))
+    }
+
+    /// The two human lines of a warning that names its own remedy.
+    #[must_use]
+    pub fn warning_next(self, text: &str, next: &str) -> String {
+        format!("{} {text}\nnext: {next}", self.warn("warning:"))
     }
 
     /// A yellow caution mark (`•` for an orphaned world).

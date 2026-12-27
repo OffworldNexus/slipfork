@@ -688,3 +688,73 @@ fn a_fork_of_a_main_checkout_with_linked_worktrees_names_none_of_them() {
         "the parent keeps its own registry: {parent_listed}"
     );
 }
+/// The head commit, the changed paths sorted, and each blob id match what git itself reports.
+#[test]
+fn work_state_reports_the_head_and_each_changed_path_with_its_blob() {
+    let (_dir, root) = repository();
+    commit_file(&root, "notes.txt", "notes");
+    let head = head_of(&root, "HEAD");
+    fs::write(root.join("README.md"), "edited\n").expect("edit the tracked file");
+    fs::write(root.join("new.txt"), "fresh\n").expect("new file");
+    fs::remove_file(root.join("notes.txt")).expect("remove the tracked file");
+
+    let state = workspace().work_state(&root).expect("work state");
+    assert_eq!(state.root, fs::canonicalize(&root).expect("canonical root"));
+    assert_eq!(state.head.as_deref(), Some(head.as_str()));
+
+    let mut changed: Vec<(String, Option<String>)> = state
+        .changed
+        .into_iter()
+        .map(|entry| (entry.path, entry.blob))
+        .collect();
+    changed.sort();
+    assert_eq!(
+        changed,
+        vec![
+            (
+                "README.md".to_owned(),
+                Some(git_stdout(&root, &["hash-object", "--", "README.md"]))
+            ),
+            (
+                "new.txt".to_owned(),
+                Some(git_stdout(&root, &["hash-object", "--", "new.txt"]))
+            ),
+            ("notes.txt".to_owned(), None),
+        ]
+    );
+}
+
+/// A checkout inside another repository, with no `.git` of its own, reports the enclosing root but
+/// no HEAD and no changes: the enclosing status is not its state.
+#[test]
+fn a_subfolder_checkout_without_its_own_git_reports_the_enclosing_root_only() {
+    let (_dir, root) = repository();
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).expect("sub dir");
+    fs::write(sub.join("edit.txt"), "edited\n").expect("sub file");
+
+    let state = workspace().work_state(&sub).expect("work state");
+    assert_eq!(state.root, fs::canonicalize(&root).expect("canonical root"));
+    assert!(state.head.is_none());
+    assert!(state.changed.is_empty());
+    assert_eq!(
+        workspace().work_root(&sub).expect("root"),
+        fs::canonicalize(&root).expect("canonical root")
+    );
+}
+
+/// Outside any repository the checkout is its own root, with no HEAD and no changes.
+#[test]
+fn a_directory_outside_a_repository_is_its_own_root() {
+    let root = tempfile::Builder::new()
+        .prefix("slipfork-vcs-plain-")
+        .tempdir_in("/var/tmp")
+        .expect("the vcs lab root must be writable disk");
+    let plain = root.path().join("plain");
+    fs::create_dir_all(&plain).expect("plain dir");
+
+    let state = workspace().work_state(&plain).expect("work state");
+    assert_eq!(state.root, plain);
+    assert!(state.head.is_none());
+    assert!(state.changed.is_empty());
+}

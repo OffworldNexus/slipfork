@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 slipfork-forkfile = { path = "../slipfork-forkfile" }
+slipfork-vcs = { path = "../slipfork-vcs" }
 subtle.workspace = true
 tokio.workspace = true
 

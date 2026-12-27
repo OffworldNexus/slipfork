@@ -168,7 +168,7 @@ impl HeldFolder {
     /// Opens the entry `rel` itself. A link at its own name is returned as a link; a link on the way
     /// to it is refused.
     pub fn entry(&self, rel: &Path) -> io::Result<HeldEntry> {
-        let probe = self.resolve(rel, libc::O_PATH | libc::O_NOFOLLOW, 0, STRICT)?;
+        let probe = self.handle(rel)?;
         let metadata = probe.metadata()?;
         let kind = if metadata.is_dir() {
             HeldKind::Folder
@@ -184,6 +184,12 @@ impl HeldFolder {
             HeldKind::Other
         };
         Ok(HeldEntry { metadata, kind })
+    }
+
+    /// Names the entry `rel` itself, whatever it is, without opening it for reading: a link at its
+    /// own name is the link, and a link on the way to it is refused. A mount is made from this.
+    pub fn handle(&self, rel: &Path) -> io::Result<File> {
+        self.resolve(rel, libc::O_PATH | libc::O_NOFOLLOW, 0, STRICT)
     }
 
     /// The names and types directly inside the folder `rel`, in directory order.
