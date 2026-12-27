@@ -238,6 +238,26 @@ pub(crate) fn reap_zombies(shared: &WorldShared) {
     }
 }
 
+/// The exit code of the child `pid` once it has ended, or `None` while it still runs.
+///
+/// A status the main loop reaped first is recovered from `reaped`. A code returned here consumes
+/// the status, so the caller must not `wait_child` for the same child afterwards.
+pub(crate) fn take_exit(shared: &WorldShared, pid: i32, child: &mut Child) -> Option<i32> {
+    if let Some(code) = shared.take_status(pid) {
+        return Some(code);
+    }
+    match child.try_wait() {
+        Ok(Some(status)) => Some(
+            status
+                .code()
+                .or_else(|| status.signal().map(|sig| 128 + sig))
+                .unwrap_or(128),
+        ),
+        Ok(None) => None,
+        Err(_) => shared.take_status(pid),
+    }
+}
+
 /// Waits for `child`, recovering an exit status that `reap_zombies` may have collected first.
 pub(crate) fn wait_child(child: &mut Child, shared: &WorldShared, pid: i32) -> i32 {
     match child.wait() {
