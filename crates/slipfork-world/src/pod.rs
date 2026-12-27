@@ -4,7 +4,10 @@
 //! `127.0.0.1`; no pod can see the host loopback. Bundles live on the mode-`0700` tmpfs runtime
 //! directory; `config.json` carries runtime `env` and is mode `0600`, never argv.
 
+mod folder;
 mod oci;
+
+pub use folder::{checkout_folder, relative_path_string};
 
 use std::fmt;
 use std::fs;

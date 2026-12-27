@@ -256,18 +256,27 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
                 pid: 4101,
                 running: true,
                 exit_code: None,
+                started_at_ms: None,
+                workdir: None,
+                folder: None,
             },
             PodStatus {
                 id: "pg".to_owned(),
                 pid: 4102,
                 running: true,
                 exit_code: None,
+                started_at_ms: None,
+                workdir: None,
+                folder: None,
             },
             PodStatus {
                 id: "uploads".to_owned(),
                 pid: 4103,
                 running: true,
                 exit_code: None,
+                started_at_ms: None,
+                workdir: None,
+                folder: None,
             },
         ],
     );
@@ -320,6 +329,9 @@ fn daemon_control_plane_and_status_tree_lifecycle() {
             pid: 4201,
             running: true,
             exit_code: None,
+            started_at_ms: None,
+            workdir: None,
+            folder: None,
         }],
     );
     let stale_project = state_root.join("stale-project");

@@ -9,7 +9,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 
-import type { ForkedWorld, SlipforkGateway, WorldRow } from "./coordinator.ts";
+import type { ForkedWorld, ServiceRow, SlipforkGateway, WorldRow } from "./coordinator.ts";
 
 const run = promisify(execFile);
 
@@ -181,7 +181,32 @@ function readWorldRow(value: unknown, what: string): WorldRow {
     ),
     ...(fork === undefined ? {} : { fork }),
     forks,
+    services: readServices(record.services),
   };
+}
+
+/** The `services` a running world reports (`status --json`), each with its folder and change facts. */
+function readServices(value: unknown): ServiceRow[] {
+  if (!Array.isArray(value)) return [];
+  const services: ServiceRow[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    // Databases, caches and images share the array; only a service is a row here.
+    if (record.kind !== "service") continue;
+    const id = presentString(record.id);
+    if (id === undefined) continue;
+    services.push({
+      id,
+      running: record.running === true,
+      folder: presentString(record.folder) ?? null,
+      workdir: presentString(record.workdir) ?? null,
+      url: presentString(record.url) ?? null,
+      changedSinceStart: presentString(record.changed_since_start) ?? null,
+      configChangedSinceUp: presentString(record.config_changed_since_up) ?? null,
+    });
+  }
+  return services;
 }
 
 function parseObject(text: string): Record<string, unknown> | undefined {

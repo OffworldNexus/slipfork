@@ -1,5 +1,5 @@
 /**
- * The CLI adapter for the tools: spawn `slipfork` in the session's fork checkout, keep its output
+ * The CLI adapter for the tools: spawn `slipfork` in the session's checkout, keep its output
  * bounded, and stop its process group before returning, including after a cancel.
  *
  * Cancellation stops the CLI. Whether the world's own processes survive a stopped CLI is not
@@ -7,7 +7,8 @@
  */
 import { spawn } from "node:child_process";
 
-import { type CapturedRun, type ToolRunner, BoundedCapture } from "./tools.ts";
+import { BoundedCapture, type CapturedRun } from "./capture.ts";
+import type { ToolRunner } from "./tools.ts";
 
 export interface CliToolRunnerOptions {
   /** The executable `src/index.ts` resolved from `options.binary` or `PATH`. */

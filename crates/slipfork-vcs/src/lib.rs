@@ -12,12 +12,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod exclude;
+mod files;
 mod keep;
 mod owners;
 mod private_git;
 mod state;
 
 pub use exclude::GitExclude;
+pub use files::FileListing;
 pub use keep::{ForkOnly, OnlyHolder};
 pub use owners::{
     Baseline, CheckoutListing, CodeOwners, Governing, LiteralPath, LockCheck, OwnedFork,
@@ -208,6 +210,11 @@ pub trait VcsWorkspace: Send + Sync {
     /// they share no history.
     fn merge_base(&self, fork: &Path, root: &Path) -> Result<Option<String>, VcsError>;
 
+    /// The files `scopes` hold in `project`, as git lists them for `status --json`: the tracked files
+    /// and the untracked ones `.gitignore` keeps, each scope a literal path. A checkout with no `.git`
+    /// of its own is [`FileListing::Plain`]; git that fails or runs past its budget is `Unknown`.
+    fn listed_files(&self, project: &Path, scopes: &[String]) -> FileListing;
+
     /// The root of the repository `project` is a subfolder of: `project` is inside a work tree but
     /// has no `.git` of its own. `None` for a repository root (a `.git` directory or file, such as a
     /// linked worktree, a submodule or a fork's private `.git`) and for a project outside every
@@ -364,6 +371,10 @@ impl VcsWorkspace for GitWorkspace {
 
     fn merge_base(&self, fork: &Path, root: &Path) -> Result<Option<String>, VcsError> {
         self.merge_base(fork, root)
+    }
+
+    fn listed_files(&self, project: &Path, scopes: &[String]) -> FileListing {
+        self.listed_files(project, scopes)
     }
 
     fn committed_paths(

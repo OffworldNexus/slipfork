@@ -177,6 +177,26 @@ fn lists(entries: &[String], name: &str) -> bool {
     entries.iter().any(|entry| entry == name)
 }
 
+/// The `status --json` row of one service of the world.
+fn service_json(run: &Run, id: &str) -> serde_json::Value {
+    let output = run.slipfork(&["status", "--json"]);
+    assert!(
+        output.status.success(),
+        "`slipfork status --json` must answer:\n{}{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let status: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("status --json parses");
+    status["worlds"][0]["services"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no `{id}` service row in {status}"))
+}
+
 /// `up` boots both subfolder contexts. Each pod's `/project` is its own context: the uv pod syncs
 /// `api/pyproject.toml` into the world-owned venv, and the pnpm pod installs `front/package.json`
 /// into the world-owned `node_modules`, while the host's `front/node_modules` and `api/.venv` keep
@@ -377,6 +397,119 @@ fn a_subfolder_context_is_the_pod_project_for_uv_and_pnpm() {
         stdout(&marker),
         stderr(&marker)
     );
+
+    // `status --json` says where each service starts and what changed since it started. The api
+    // server does not reload, so its code answer counts; the front `vite dev` reloads on its own, so
+    // its code answer stays null while its config still counts.
+    let null = serde_json::Value::Null;
+    let api_row = service_json(&run, API);
+    assert_eq!(api_row["folder"], API, "{api_row}");
+    assert_eq!(api_row["workdir"], "/project", "{api_row}");
+    assert_eq!(api_row["running"], true, "{api_row}");
+    assert_eq!(
+        api_row["url"], null,
+        "a service without a route has no URL: {api_row}"
+    );
+    assert_eq!(
+        api_row["changed_since_start"], null,
+        "the restart relaunched the api pod after its folder was rewritten: {api_row}"
+    );
+    assert_eq!(
+        api_row["config_changed_since_up"], "api/Dockerfile",
+        "the test rewrote the api Dockerfile after the last `up`, so it is the newest config: {api_row}"
+    );
+    let started = api_row["started_at_ms"]
+        .as_u64()
+        .expect("a running service reports its launch time");
+
+    // Test runs write caches into the checkout. Slipfork never counts them.
+    let caches = run.slipfork(&[
+        "exec",
+        API,
+        "--",
+        "sh",
+        "-c",
+        "mkdir -p /project/.pytest_cache /project/__pycache__ && touch /project/.pytest_cache/v /project/__pycache__/x.pyc",
+    ]);
+    assert!(
+        caches.status.success(),
+        "the api pod must write its caches:\n{}{}",
+        stdout(&caches),
+        stderr(&caches)
+    );
+    assert_eq!(
+        service_json(&run, API)["changed_since_start"],
+        null,
+        "a cache write is not an edit"
+    );
+
+    // A reloading server never reports a code edit.
+    fs::write(
+        front.join("index.html"),
+        "<!doctype html>\n<title>edited</title>\n",
+    )
+    .expect("edit the front source");
+    let front_row = service_json(&run, FRONT);
+    assert_eq!(front_row["folder"], FRONT, "{front_row}");
+    assert_eq!(front_row["workdir"], "/project", "{front_row}");
+    assert_eq!(
+        front_row["url"],
+        format!("http://{WORLD}.localhost"),
+        "the front route `/` is the world URL: {front_row}"
+    );
+    assert_eq!(
+        front_row["changed_since_start"], null,
+        "a `vite dev` edit is picked up by the reloader, never reported: {front_row}"
+    );
+
+    // A code edit under a service that does not reload is reported by path, from the checkout root.
+    fs::write(api.join("app.py"), "print('edited')\n").expect("write app.py");
+    assert_eq!(
+        service_json(&run, API)["changed_since_start"],
+        "api/app.py",
+        "the newest code file since the api pod started"
+    );
+
+    // A relaunch moves the launch time and clears the answer.
+    let restarted = run.slipfork(&["restart", "-s", API]);
+    assert!(
+        restarted.status.success(),
+        "`restart -s {API}` must relaunch the pod:\n{}{}",
+        stdout(&restarted),
+        stderr(&restarted)
+    );
+    let after = service_json(&run, API);
+    assert_eq!(after["changed_since_start"], null, "{after}");
+    let relaunched_at = after["started_at_ms"]
+        .as_u64()
+        .expect("a running service reports its launch time");
+    assert!(
+        relaunched_at > started,
+        "a relaunch must move the launch time: {started} -> {relaunched_at}"
+    );
+
+    // The Forkfile and a Dockerfile are compared with the last `up`, not with the service's start.
+    fs::write(run.project.join("Forkfile"), FORKFILE).expect("touch the Forkfile");
+    assert_eq!(
+        service_json(&run, API)["config_changed_since_up"],
+        "Forkfile",
+        "an edit that `up` has not applied is reported"
+    );
+    assert_eq!(
+        service_json(&run, FRONT)["config_changed_since_up"],
+        "Forkfile",
+        "every service sees the root Forkfile"
+    );
+    // The same Forkfile leaves the head unchanged, so this `up` is Idle and still counts as applied.
+    let reup = run.slipfork(&["up"]);
+    assert_ready_when(&reup, "after the Forkfile touch");
+    assert_eq!(
+        service_json(&run, API)["config_changed_since_up"],
+        null,
+        "`up` clears the config answer"
+    );
+    assert_eq!(service_json(&run, FRONT)["config_changed_since_up"], null);
+    println!("STATUS_JSON_SERVICE {}", service_json(&run, API));
 
     // A context that resolves outside the project refuses the next boot. The `front` folder is
     // replaced by a link to a folder beside the project: the restart must refuse and name the context

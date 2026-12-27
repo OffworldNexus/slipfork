@@ -426,6 +426,9 @@ mod tests {
             pid,
             running,
             exit_code: (!running).then_some(0),
+            started_at_ms: None,
+            workdir: None,
+            folder: None,
         }
     }
 

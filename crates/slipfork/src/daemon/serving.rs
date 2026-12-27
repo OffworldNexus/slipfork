@@ -299,7 +299,15 @@ impl Daemon {
             "ps" => {
                 // Inspection is read-only: `ps` observes liveness and never converges, sweeps,
                 // destroys, or writes. Divergence is reported with `next: slipfork up`.
-                let reply = self.core()?.ps()?;
+                // `scan` (set by `status --json`) reads the checkouts for the freshness fields. The
+                // lock covers only the facts: the scan runs after it is released.
+                let scan = request
+                    .params
+                    .get("scan")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let plan = self.core()?.ps_plan()?;
+                let reply = plan.finish(scan);
                 let value = serde_json::to_value(reply)
                     .map_err(|error| Failure::new("ps-encode", error.to_string()))?;
                 Ok(Some(value))
@@ -337,6 +345,9 @@ impl Daemon {
         params: &Value,
         emit: &mut dyn FnMut(Value),
     ) -> Result<Option<Value>, Failure> {
+        // The time this request began, taken before it reads any `Forkfile`: an edit made while it
+        // runs still reads as newer than the marker it leaves.
+        let began = crate::daemon::now_ms();
         // Refuse an unset `$env.KEY` against the request's own environment before anything starts.
         let project = lifecycle::up::project_path(params)?;
         lifecycle::up::require_env_refs(&project, &lifecycle::up::invoking_env(params)?, None)?;
@@ -367,16 +378,17 @@ impl Daemon {
         let envs_ready =
             desired.is_some() && lifecycle::up::setup_envs_ready(&host, &project, &world);
         let action = self.core()?.up_plan(params, desired.as_ref(), envs_ready)?;
-        match action {
+        let result = match action {
             lifecycle::up::UpAction::Idle(plan) => {
-                let reply = lifecycle::up::settle(*plan, emit)?;
-                emit(json!({
-                    "event": "ready",
-                    "url": reply["url"],
-                    "world": reply["world"],
-                    "elapsed_ms": reply["elapsed_ms"],
-                }));
-                Ok(Some(reply))
+                lifecycle::up::settle(*plan, emit).map(|reply| {
+                    emit(json!({
+                        "event": "ready",
+                        "url": reply["url"],
+                        "world": reply["world"],
+                        "elapsed_ms": reply["elapsed_ms"],
+                    }));
+                    Some(reply)
+                })
             }
             lifecycle::up::UpAction::Reconcile => {
                 let (project, world, no_cache) = self.up_target(params)?;
@@ -405,7 +417,13 @@ impl Daemon {
                 session.plan_already_announced();
                 session.run(self, emit).map(Some)
             }
+        };
+        if result.is_ok() {
+            // Best effort: a marker that fails to write leaves `ps` on the ledger's start time.
+            let _ =
+                lifecycle::up::last_up::record(&self.core()?.store_root(&project), &world, began);
         }
+        result
     }
 
     /// Snapshots the fork, then boots it through the same `up` path and answers its coordinates.

@@ -23,6 +23,21 @@ export interface ForkedWorld {
   readonly url: string;
 }
 
+/** One service of a world in `slipfork status --json`: where it starts and what changed since. */
+export interface ServiceRow {
+  readonly id: string;
+  readonly running: boolean;
+  /** The checkout-relative folder it starts in (`.` for the root); `null` without a mounted checkout. */
+  readonly folder: string | null;
+  /** The in-world WORKDIR, present exactly when `folder` is. */
+  readonly workdir: string | null;
+  readonly url: string | null;
+  /** The newest code file under `folder` changed since the service started, or `null`. */
+  readonly changedSinceStart: string | null;
+  /** The newest Forkfile or Dockerfile under `folder` changed since the last `up`, or `null`. */
+  readonly configChangedSinceUp: string | null;
+}
+
 /** One row of `slipfork status --json`, nested under `forks`. */
 export interface WorldRow {
   readonly world: string;
@@ -31,6 +46,7 @@ export interface WorldRow {
   readonly url: string;
   readonly fork?: string;
   readonly forks: WorldRow[];
+  readonly services: readonly ServiceRow[];
 }
 
 /** The CLI port: fork, drop, and list, each running from an explicit directory. */
@@ -103,14 +119,6 @@ export function forkDirectory(projectRoot: string, fork: string): string {
 
 function joinForks(projectRoot: string): string {
   return `${normalizeDirectory(projectRoot)}/${FORKS_DIRECTORY}`;
-}
-
-/** One line naming the world a fork checkout belongs to. */
-export function describeWorld(binding: Binding): string {
-  return (
-    `Slipfork world '${binding.world}' (fork '${binding.fork}') is this checkout's world: ` +
-    `${binding.url}. The plugin exports SLIPFORK_WORLD + SLIPFORK_URL so your shell commands and previews can target the fork.`
-  );
 }
 
 export class SlipforkWorktreeCoordinator {
@@ -200,12 +208,6 @@ export class SlipforkWorktreeCoordinator {
     event.env.SLIPFORK_WORLD = binding.world;
     event.env.SLIPFORK_URL = binding.url;
     return { kind: "routed", fork: binding.fork, world: binding.world };
-  }
-
-  /** The one line `session.hook("context")` appends for an agent inside a fork checkout. */
-  describeSession(directory: string): string | undefined {
-    const binding = this.bindingFor(directory);
-    return binding === undefined ? undefined : describeWorld(binding);
   }
 
   /**

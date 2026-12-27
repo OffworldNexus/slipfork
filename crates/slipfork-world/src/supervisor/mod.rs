@@ -145,6 +145,13 @@ pub struct PodStatus {
     pub running: bool,
     /// Exit status once the init reaped the process; `None` while it runs.
     pub exit_code: Option<i32>,
+    /// Milliseconds since the Unix epoch when this pod's current launch began; `None` when the
+    /// init never recorded one. A relaunch moves it.
+    pub started_at_ms: Option<u64>,
+    /// The in-pod working directory the pod was launched in.
+    pub workdir: Option<String>,
+    /// The checkout-relative folder the `workdir` shows; `None` when no checkout is mounted there.
+    pub folder: Option<String>,
 }
 
 /// One booted world namespace plus its init control channel.
@@ -259,6 +266,11 @@ pub fn pod_statuses(reply: &serde_json::Value) -> Result<Vec<PodStatus>> {
                 .get("running")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            let text = |key: &str| {
+                pod.get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
             Ok(PodStatus {
                 id: id.to_owned(),
                 pid,
@@ -267,6 +279,9 @@ pub fn pod_statuses(reply: &serde_json::Value) -> Result<Vec<PodStatus>> {
                     .get("exit_code")
                     .and_then(serde_json::Value::as_i64)
                     .and_then(|code| i32::try_from(code).ok()),
+                started_at_ms: pod.get("started_at_ms").and_then(serde_json::Value::as_u64),
+                workdir: text("workdir"),
+                folder: text("folder"),
             })
         })
         .collect()

@@ -10,6 +10,7 @@ mod checkout;
 mod exclude;
 mod heal;
 mod idle;
+pub(crate) mod last_up;
 mod plan;
 mod store;
 

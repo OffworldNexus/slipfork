@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use slipfork_world::control::FrameLines;
 use slipfork_world::pod_log::{CHUNK, LogSink, now_ms};
-use slipfork_world::{PodSpec, StoreLayout};
+use slipfork_world::{PodSpec, StoreLayout, checkout_folder};
 
 use super::pins::{Pin, hold, pins_of};
 use crate::shared::{LaunchClaim, PodInfo, WorldShared, exit_code, reap_zombies, wait_child};
@@ -91,6 +91,8 @@ pub(crate) fn launch_on_shared(shared: &WorldShared, pod: &PodSpec) -> Result<i3
                 log,
                 launches: 1,
                 pins,
+                started_at_ms: now_ms(),
+                folder: checkout_folder(&pod.workdir, &pod.binds),
             },
         );
     }
@@ -112,6 +114,11 @@ pub(crate) fn list_on_shared(shared: &WorldShared) -> Vec<serde_json::Value> {
             if reaped == pid {
                 shared.record_status(pid, exit_code(status));
             }
+            let info = shared
+                .pods
+                .lock()
+                .ok()
+                .and_then(|pods| pods.get(&id).cloned());
             serde_json::json!({
                 "id": id,
                 "pid": pid,
@@ -119,6 +126,9 @@ pub(crate) fn list_on_shared(shared: &WorldShared) -> Vec<serde_json::Value> {
                     && shared.peek_status(pid).is_none()
                     && Path::new(&format!("/proc/{pid}")).exists(),
                 "exit_code": shared.peek_status(pid),
+                "started_at_ms": info.as_ref().map(|info| info.started_at_ms),
+                "workdir": info.as_ref().map(|info| info.workdir.clone()),
+                "folder": info.as_ref().and_then(|info| info.folder.clone()),
             })
         })
         .collect()

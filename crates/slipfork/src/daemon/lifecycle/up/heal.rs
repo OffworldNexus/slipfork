@@ -139,6 +139,7 @@ fn down_rows(plan: &Heal, id: &str, timeout: Duration) -> Result<Vec<PsService>,
             supervisor_pid: plan.supervisor_pid,
             alive: true,
             booting: false,
+            last_up_ms: None,
         },
         &pods,
     )

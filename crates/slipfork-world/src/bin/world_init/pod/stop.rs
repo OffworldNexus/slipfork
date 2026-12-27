@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use slipfork_world::kill_group;
+use slipfork_world::pod_log::now_ms;
 
 use super::InitWorld;
 use super::launch::{crun_delete, crun_in, crun_run};
@@ -92,6 +93,8 @@ impl InitWorld {
                 && let Some(row) = pods.get_mut(id)
             {
                 row.launches += 1;
+                // A relaunch is a new launch: the service's start time moves with it.
+                row.started_at_ms = now_ms();
             }
         }
         reap_zombies(&self.shared);

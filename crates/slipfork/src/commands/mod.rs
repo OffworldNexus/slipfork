@@ -192,27 +192,29 @@ impl Session {
 
     fn render_status(&self, json: bool, verbose: bool, scoped: bool) -> ExitCode {
         let reply = match DaemonClient::connect_existing(&self.host) {
-            Ok(Some(mut client)) => match client.call_streaming("ps", json!({}), &mut |_| {}) {
-                Ok(value) => match status::parse(&value) {
-                    Ok(reply) => reply,
+            Ok(Some(mut client)) => {
+                match client.call_streaming("ps", json!({ "scan": json }), &mut |_| {}) {
+                    Ok(value) => match status::parse(&value) {
+                        Ok(reply) => reply,
+                        Err(error) => {
+                            return self.report(
+                                "status-reply",
+                                &format!("cannot decode the daemon's ps reply: {error}"),
+                                "run `slipfork status --json` and report the payload",
+                                json,
+                            );
+                        }
+                    },
                     Err(error) => {
                         return self.report(
-                            "status-reply",
-                            &format!("cannot decode the daemon's ps reply: {error}"),
-                            "run `slipfork status --json` and report the payload",
+                            &error.code,
+                            &error.message,
+                            "start it with `slipfork up` and retry",
                             json,
                         );
                     }
-                },
-                Err(error) => {
-                    return self.report(
-                        &error.code,
-                        &error.message,
-                        "start it with `slipfork up` and retry",
-                        json,
-                    );
                 }
-            },
+            }
             // No daemon answers: read `state.db` read-only and never converge or write.
             Ok(None) => match status::offline(&self.host.state_dir) {
                 Ok(reply) => reply,

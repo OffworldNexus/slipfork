@@ -13,6 +13,7 @@ run on real files and real tar bytes under TRIAL_ROOT/t361-tests, which the test
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
@@ -107,6 +108,30 @@ class Refusals(TrialCase):
                 )
 
 
+class BaseScrub(TrialCase):
+    def test_the_authors_block_is_removed_and_an_address_left_refuses_the_base(
+        self,
+    ) -> None:
+        import run_job
+
+        base = TESTS / "base"
+        (base / "api").mkdir(parents=True)
+        (base / "api" / "pyproject.toml").write_text(
+            '[project]\nname = "api"\nauthors = [\n    { name = "Someone", email = "someone@example.org" }\n]\n'
+            "dependencies = []\n",
+            encoding="utf-8",
+        )
+        run_job.scrub_personal_data(base)
+        text = (base / "api" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertNotIn("authors", text)
+        self.assertIn("dependencies = []", text)
+        (base / "README.md").write_text(
+            "contact someone@example.org\n", encoding="utf-8"
+        )
+        with self.assertRaises(RuntimeError):
+            run_job.scrub_personal_data(base)
+
+
 class Resolution(TrialCase):
     def test_maps_a_project_folder_to_its_vm_folder(self) -> None:
         project = wrapper.resolve_project(str(PROJECT))
@@ -148,6 +173,19 @@ class Resolution(TrialCase):
             wrapper.check_args(["exec", "--", "uv", "--version"]),
             ["exec", "--", "uv", "--version"],
         )
+
+
+class Serialization(TrialCase):
+    def test_a_second_slipfork_call_of_the_same_run_waits(self) -> None:
+        locks = TESTS / "locks"
+        first = wrapper.run_lock(locks, "run-a")
+        second = os.open(locks / "run-a.lock", os.O_RDWR)
+        try:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(second)
+            os.close(first)
 
 
 class CopyFilters(TrialCase):
@@ -256,21 +294,81 @@ class CopyFilters(TrialCase):
         self.assertEqual(secret.read_text(), "keep")
         self.assertGreaterEqual(len(refused), 9, refused)
 
-    def test_status_keeps_only_this_projects_world(self) -> None:
+    def test_status_keeps_only_this_projects_world_with_host_paths(self) -> None:
+        vm = "/var/lib/slipfork/trial-361-t361-tests/notes"
         document = {
             "worlds": [
+                {"world": "notes", "project": vm, "path": vm, "forks": []},
                 {
-                    "world": "notes",
-                    "path": "/var/lib/slipfork/trial-361-t361-tests/notes",
+                    "world": "lab",
+                    "project": "/home/other/lab",
+                    "path": "/home/other/lab",
+                    "forks": [],
                 },
-                {"world": "lab", "path": "/home/other/lab"},
             ]
         }
-        out = wrapper.filter_status(
-            json.dumps(document).encode(),
-            "/var/lib/slipfork/trial-361-t361-tests/notes",
-        )
-        self.assertEqual([row["world"] for row in json.loads(out)["worlds"]], ["notes"])
+        out = wrapper.filter_status(json.dumps(document).encode(), vm, str(PROJECT))
+        rows = json.loads(out)["worlds"]
+        self.assertEqual([row["world"] for row in rows], ["notes"])
+        self.assertEqual(rows[0]["project"], str(PROJECT))
+        self.assertEqual(rows[0]["path"], str(PROJECT))
+
+    def test_copy_back_keeps_the_mtime_of_unchanged_files(self) -> None:
+        TESTS.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=TESTS) as scratch:
+            project = Path(scratch) / "notes"
+            project.mkdir()
+            kept = project / "kept.txt"
+            kept.write_text("same")
+            os.utime(kept, (1_000_000, 1_000_000))
+            changed = project / "changed.txt"
+            changed.write_text("old")
+            os.utime(changed, (1_000_000, 1_000_000))
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w") as tar:
+                for name, data, mtime in (
+                    ("kept.txt", b"same", 2_000_000),
+                    ("changed.txt", b"new", 3_000_000),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    info.mtime = mtime
+                    tar.addfile(info, io.BytesIO(data))
+            written, _refused = wrapper.copy_back(buffer.getvalue(), project)
+            self.assertEqual(written, ["changed.txt"])
+            self.assertEqual(int(kept.stat().st_mtime), 1_000_000)
+            self.assertEqual(int(changed.stat().st_mtime), 3_000_000)
+            self.assertEqual(changed.read_text(), "new")
+
+    def test_copy_back_keeps_a_host_edit_the_vm_never_changed(self) -> None:
+        TESTS.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=TESTS) as scratch:
+            project = Path(scratch) / "notes"
+            project.mkdir()
+            # app.py: the agent edited it while the call ran, so the VM still holds what it was sent.
+            (project / "app.py").write_text("new")
+            # other.py: only the VM changed it. conflict.py: the host and the VM both changed it.
+            (project / "other.py").write_text("x")
+            (project / "conflict.py").write_text("host-c")
+            sent = {"app.py": b"old", "other.py": b"x", "conflict.py": b"c"}
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w") as tar:
+                for name, data in (
+                    ("app.py", b"old"),
+                    ("other.py", b"vm-x"),
+                    ("conflict.py", b"vm-c"),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    info.mtime = 2_000_000
+                    tar.addfile(info, io.BytesIO(data))
+            written, refused = wrapper.copy_back(buffer.getvalue(), project, sent)
+            self.assertEqual(written, ["other.py"])
+            self.assertEqual((project / "app.py").read_text(), "new")
+            self.assertEqual((project / "other.py").read_text(), "vm-x")
+            self.assertEqual((project / "conflict.py").read_text(), "host-c")
+            self.assertEqual(len(refused), 1)
+            self.assertIn("conflict.py", refused[0])
 
 
 if __name__ == "__main__":

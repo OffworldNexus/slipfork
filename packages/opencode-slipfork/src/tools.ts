@@ -1,45 +1,27 @@
 /**
- * The tools' run. Each call resolves its session's fork checkout, runs the `slipfork` CLI there
- * (the CLI picks the world from the working directory), and renders what came back.
+ * The tools' run. Each call resolves its session's checkout, runs the `slipfork` CLI there (the CLI
+ * picks the world from the working directory), reads that world's status, and renders both.
  *
- * Output is bounded: the head and the tail of each stream are kept and the middle is counted. The
- * CLI runner is a port; the composition root supplies the real one (`tool-runner.ts`).
+ * The status read after a call is bounded to ten seconds. A read that fails or times out is reported
+ * as an unknown service state, never as a stale or a fresh one. The CLI runner is a port; the
+ * composition root supplies the real one (`tool-runner.ts`).
  */
-import { flattenForkRows, parseStatusWorlds } from "./cli.ts";
-import { forkFromCheckout, normalizeDirectory } from "./coordinator.ts";
-import { checkInput, type Accepted, type SlipforkToolName } from "./tool-inputs.ts";
-
-/** Characters kept from the start and from the end of one command's output; the middle is elided. */
-export const OUTPUT_HEAD_CHARS = 16_384;
-export const OUTPUT_TAIL_CHARS = 16_384;
+import { buildStatusArgs, flattenForkRows, parseStatusWorlds } from "./cli.ts";
+import type { CapturedRun } from "./capture.ts";
+import {
+  type WorldRow,
+  forkDirectory,
+  forkFromCheckout,
+  normalizeDirectory,
+} from "./coordinator.ts";
+import { type Fleet, relativeFolder, renderRun, reportsNoWorld, serviceFor } from "./render.ts";
+import { type SlipforkToolName, checkInput } from "./tool-inputs.ts";
 
 /** The world name a session in the project folder itself (not a fork) reports under. */
-export const PROJECT_WORLD = "project";
+const PROJECT_WORLD = "project";
 
-/** The one step a session with no running world is told; the CLI's own output is kept above it. */
-export const NO_WORLD_NEXT = "next: call slipfork_up with {}";
-
-/**
- * The CLI's own lines for a world that is not running (`specs/03`): `exec` and `restart` say the
- * first, a `logs` for a service that is not up says the second. The tools key on these, never rewrite them.
- */
-const NO_WORLD_MARKERS = [
-  "no world is running in this project",
-  "is not running and has no captured logs",
-];
-
-/** One bounded stream and the number of characters elided from its middle. */
-export interface Captured {
-  readonly text: string;
-  readonly elidedChars: number;
-}
-
-/** One finished CLI run; both streams are already bounded. */
-export interface CapturedRun {
-  readonly exitCode: number;
-  readonly stdout: Captured;
-  readonly stderr: Captured;
-}
+/** The longest the status read after a call may take before its state is reported unknown. */
+const FLEET_TIMEOUT_MS = 10_000;
 
 /** The one port that runs the CLI: argv and a working directory in, bounded output out. */
 export interface ToolRunner {
@@ -50,86 +32,45 @@ export interface ToolRunner {
   }): Promise<CapturedRun>;
 }
 
-/** Keeps the first and the last characters of a stream and counts what it elided. */
-export class BoundedCapture {
-  private head = "";
-  private tail = "";
-  private total = 0;
-
-  append(chunk: string): void {
-    this.total += chunk.length;
-    let rest = chunk;
-    const room = OUTPUT_HEAD_CHARS - this.head.length;
-    if (room > 0) {
-      this.head += rest.slice(0, room);
-      rest = rest.slice(room);
-    }
-    if (rest.length > 0) this.tail = (this.tail + rest).slice(-OUTPUT_TAIL_CHARS);
-  }
-
-  result(): Captured {
-    const kept = this.head.length + this.tail.length;
-    const elidedChars = this.total - kept;
-    if (elidedChars === 0) return { text: this.head + this.tail, elidedChars: 0 };
-    return {
-      text: `${this.head}\n… ${elidedChars} characters elided …\n${this.tail}`,
-      elidedChars,
-    };
-  }
-}
-
-/** True when the CLI's output says the world is not running. */
-function noWorld(run: CapturedRun): boolean {
-  const text = `${run.stdout.text}\n${run.stderr.text}`;
-  return NO_WORLD_MARKERS.some((marker) => text.includes(marker));
-}
-
-/** Shape one finished CLI run into the text the agent reads. */
-export function renderRun(
-  name: SlipforkToolName,
-  forkName: string,
-  checked: Accepted,
-  run: CapturedRun,
-): string {
-  const stdout = run.stdout.text.replace(/\n+$/, "");
-  const stderr = run.stderr.text.replace(/\n+$/, "");
-  if (name === "slipfork_logs") {
-    if (run.exitCode !== 0) {
-      const detail = [stdout, stderr].filter((part) => part.length > 0).join("\n");
-      const next = noWorld(run) ? NO_WORLD_NEXT : "next: call slipfork_status with {} to see the world";
-      return `exit ${run.exitCode}\n${detail}\n${next}`;
-    }
-    return stdout.split("\n").slice(-checked.tail).join("\n");
-  }
-  if (name === "slipfork_status") {
-    try {
-      const row = flattenForkRows(parseStatusWorlds(run.stdout.text)).find((candidate) =>
-        forkName === PROJECT_WORLD ? candidate.fork === undefined : candidate.fork === forkName,
-      );
-      if (row === undefined) {
-        const who = forkName === PROJECT_WORLD ? "this project" : `fork ${forkName}`;
-        return `${who} has no running world. ${NO_WORLD_NEXT}`;
-      }
-      return `world ${row.world}\nurl ${row.url}\npath ${row.path}`;
-    } catch (error) {
-      return `slipfork_status could not read the fleet: ${(error as Error).message}\n${NO_WORLD_NEXT}`;
-    }
-  }
-  const parts = [`exit ${run.exitCode}`];
-  if (stdout.length > 0) parts.push(stdout);
-  if (stderr.length > 0) parts.push(`--- stderr ---\n${stderr}`);
-  if (run.exitCode !== 0 && noWorld(run)) parts.push(NO_WORLD_NEXT);
-  if (name === "slipfork_up" && run.exitCode !== 0) {
-    parts.push("next: fix the failure named above in the Forkfile or the service, then call slipfork_up with {}");
-  }
-  return parts.join("\n");
-}
-
 function notAForkMessage(name: SlipforkToolName): string {
   return `${name} runs only in the project folder or a Slipfork fork checkout, and this session is in neither. next: start a session in the project folder or in its fork`;
 }
 
-/** The five tools for one Slipfork project: every call resolves its session's fork first. */
+/**
+ * The world this checkout belongs to: a row of this project, at this checkout's path, else (for a fork)
+ * the row of this project with the fork's name. A row of another project is never this session's world.
+ */
+function pickWorld(
+  rows: readonly WorldRow[],
+  projectRoot: string,
+  checkoutRoot: string,
+  fork: string,
+): WorldRow | undefined {
+  const own = rows.filter((row) => normalizeDirectory(row.project) === projectRoot);
+  const byPath = own.find((row) => normalizeDirectory(row.path) === checkoutRoot);
+  if (byPath !== undefined) return byPath;
+  if (fork === PROJECT_WORLD) return own.find((row) => row.fork === undefined);
+  return own.find((row) => row.fork === fork);
+}
+
+/** Reads one `status --json` run. A run that failed or does not decode is an unknown state. */
+function readFleet(
+  run: CapturedRun,
+  projectRoot: string,
+  checkoutRoot: string,
+  fork: string,
+): Fleet {
+  if (run.exitCode !== 0) return { kind: "unknown" };
+  try {
+    const rows = flattenForkRows(parseStatusWorlds(run.stdout.text));
+    const world = pickWorld(rows, projectRoot, checkoutRoot, fork);
+    return world === undefined ? { kind: "read" } : { kind: "read", world };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+/** The five tools for one Slipfork project: every call resolves its session's checkout first. */
 export class SlipforkTools {
   constructor(
     private readonly projectRoot: string,
@@ -138,14 +79,14 @@ export class SlipforkTools {
     private readonly services: readonly string[] = [],
   ) {}
 
-  /** One tool call from one session: check the input, resolve the fork, run the CLI, render. */
+  /** One tool call from one session: check the input, resolve the checkout, run the CLI, render. */
   async execute(
     name: SlipforkToolName,
     raw: unknown,
     context: { readonly sessionID: string; readonly signal?: AbortSignal },
   ): Promise<string> {
     const checked = checkInput(name, raw, this.services);
-    if (!checked.ok) return checked.message;
+    if (!checked.ok && checked.needsService === undefined) return checked.message;
     const directory = await this.directoryOf(context.sessionID);
     if (directory === undefined) return notAForkMessage(name);
     const cwd = normalizeDirectory(directory);
@@ -153,11 +94,88 @@ export class SlipforkTools {
       forkFromCheckout(this.projectRoot, cwd) ??
       (cwd === normalizeDirectory(this.projectRoot) ? PROJECT_WORLD : undefined);
     if (fork === undefined) return notAForkMessage(name);
+    const root = normalizeDirectory(this.projectRoot);
+    const checkoutRoot = fork === PROJECT_WORLD ? root : forkDirectory(root, fork);
+    if (!checked.ok) {
+      return this.answerMissingService(checked.needsService ?? "", cwd, checkoutRoot, root, fork, context.signal);
+    }
     try {
       const run = await this.runner.run({ args: checked.args, cwd, signal: context.signal });
-      return renderRun(name, fork, checked, run);
+      const fleet = await this.fleetAfter(name, run, cwd, root, checkoutRoot, fork, context.signal);
+      return renderRun({
+        name,
+        who:
+          fork === PROJECT_WORLD
+            ? "this session's world (the project's main world)"
+            : `this session's world (fork ${fork})`,
+        cwd,
+        checkoutRoot,
+        services: this.services,
+        checked,
+        run,
+        fleet,
+      });
     } catch (error) {
       return `${name} did not finish: ${(error as Error).message}\nnext: call slipfork_status with {} to see the world`;
+    }
+  }
+
+  /**
+   * An exec with several services that names none. The session's folder picks the service it is in,
+   * as the CLI does; the answer is the call with that service filled in, or the status call when no
+   * service folder holds the session. Nothing runs.
+   */
+  private async answerMissingService(
+    command: string,
+    cwd: string,
+    checkoutRoot: string,
+    root: string,
+    fork: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    const fleet = await this.readWorld(cwd, root, checkoutRoot, fork, signal);
+    const live = fleet.kind === "read" ? (fleet.world?.services ?? []) : [];
+    const svc = serviceFor(undefined, live, relativeFolder(checkoutRoot, cwd));
+    const call =
+      svc === undefined
+        ? "slipfork_status with {}"
+        : `slipfork_exec with ${JSON.stringify({ command, service: svc.id })}`;
+    return `slipfork_exec needs "service" to be one of ${this.services.join(", ")}. next: call ${call}`;
+  }
+
+  /** The world's state after the call: the status call's own run, or a bounded second read. */
+  private async fleetAfter(
+    name: SlipforkToolName,
+    run: CapturedRun,
+    cwd: string,
+    root: string,
+    checkoutRoot: string,
+    fork: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Fleet> {
+    if (name === "slipfork_status") return readFleet(run, root, checkoutRoot, fork);
+    if (reportsNoWorld(run)) return { kind: "skipped" };
+    return this.readWorld(cwd, root, checkoutRoot, fork, signal);
+  }
+
+  /** One `status --json` read, bounded to ten seconds; a read that fails or times out is unknown. */
+  private async readWorld(
+    cwd: string,
+    root: string,
+    checkoutRoot: string,
+    fork: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Fleet> {
+    const bound = AbortSignal.timeout(FLEET_TIMEOUT_MS);
+    try {
+      const status = await this.runner.run({
+        args: buildStatusArgs(),
+        cwd,
+        signal: signal === undefined ? bound : AbortSignal.any([signal, bound]),
+      });
+      return readFleet(status, root, checkoutRoot, fork);
+    } catch {
+      return { kind: "unknown" };
     }
   }
 }

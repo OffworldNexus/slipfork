@@ -7,20 +7,19 @@
 //! converges them, so this module never rescans `.forks`.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use slipfork_world::control::{PROTOCOL_VERSION, Request};
 use slipfork_world::{PodStatus, WorldRow, WorldState};
 
 use super::core::{Core, World, ledger_failure};
+use super::up;
 use crate::daemon::Failure;
 use crate::daemon::rpc::{pid_alive, scan_supervisors, world_answers, world_call};
 use crate::daemon::view;
-use crate::ps::{
-    PsKind, PsReply, PsService, PsWorld, PsWorldState, assemble_reply, collapse_duplicate_worlds,
-    lineage,
-};
+use crate::ps::{PsKind, PsReply, PsService, PsWorld, PsWorldState, lineage};
+use plan::{Pending, PsPlan};
+use projection::Projection;
 
 /// One world this daemon owns, with the liveness it can actually prove right now.
 struct Owned {
@@ -44,7 +43,14 @@ struct Liveness {
 }
 
 impl Core {
+    /// The `ps` reply without a checkout scan, for callers that already hold the lock.
     pub(crate) fn ps(&mut self) -> Result<PsReply, Failure> {
+        Ok(self.ps_plan()?.finish(false))
+    }
+
+    /// Gathers every `ps` fact under the daemon lock. The caller releases the lock, then calls
+    /// [`PsPlan::finish`], which is where the checkouts are read.
+    pub(crate) fn ps_plan(&mut self) -> Result<PsPlan, Failure> {
         let rows = self.ledger.list().map_err(ledger_failure)?;
         let fork_names: BTreeMap<i64, String> = rows
             .forks
@@ -55,6 +61,7 @@ impl Core {
         // One `/proc` walk per `ps` proves every supervisor whose ledger pid is unknown.
         let supervisors = scan_supervisors(&self.host.runtime_dir);
         let mut built: BTreeMap<i64, PsWorld> = BTreeMap::new();
+        let mut pending: BTreeMap<i64, Pending> = BTreeMap::new();
         for row in &rows.worlds {
             // The daemon owns liveness; the ledger only supplies identity and the rows it alone
             // knows. A moved checkout is matched by world name until it is adopted.
@@ -91,7 +98,7 @@ impl Core {
                 Vec::new()
             };
             let project = fact.map_or(row.checkout_path.as_path(), |fact| fact.checkout.as_path());
-            let view = WorldView::new(
+            let mut view = WorldView::new(
                 project,
                 &row.world_name,
                 fork_names.get(&row.id).map(String::as_str),
@@ -100,6 +107,7 @@ impl Core {
                     supervisor_pid: probes.pid,
                     alive: live,
                     booting: probes.booting,
+                    last_up_ms: up::last_up::read(&row.store_root, &row.world_name),
                 },
                 &pods,
             );
@@ -116,6 +124,13 @@ impl Core {
                 world.services.clear();
             }
             world.lineage = lineage(&rows, row.id);
+            pending.insert(
+                row.id,
+                Pending {
+                    project: project.to_path_buf(),
+                    questions: std::mem::take(&mut view.questions),
+                },
+            );
             built.insert(row.id, world);
         }
         // Only a fork has an owner record; its identities come from the ledger, never the disk.
@@ -131,8 +146,12 @@ impl Core {
                 world.identities = Some(identities.get(id).cloned().unwrap_or_default());
             }
         }
-        collapse_duplicate_worlds(&rows, &mut built);
-        Ok(assemble_reply(&rows, built))
+        Ok(PsPlan {
+            rows,
+            built,
+            pending,
+            vcs: std::sync::Arc::clone(&self.vcs),
+        })
     }
 
     /// Proves one row's liveness from what the daemon owns and the one canonical [`Core::serving`]
@@ -246,6 +265,8 @@ pub(super) struct LiveFacts {
     pub(super) alive: bool,
     /// Spawned but not published yet.
     pub(super) booting: bool,
+    /// The world's last successful `up`, when one was recorded.
+    pub(super) last_up_ms: Option<u64>,
 }
 
 /// One world's evaluated rows plus the live facts the daemon can prove.
@@ -262,6 +283,8 @@ pub(super) struct WorldView {
     problem: Option<String>,
     /// The one problem a stopped row still names: a `Forkfile` that exists but cannot project.
     stopped_problem: Option<String>,
+    /// The freshness questions the running services ask of this checkout, measured on demand.
+    questions: Vec<changed::Question>,
 }
 
 impl WorldView {
@@ -277,6 +300,7 @@ impl WorldView {
             supervisor_pid,
             alive,
             booting,
+            last_up_ms,
         } = live;
         let projection = Projection::evaluate(project, fork, world);
         let problem = projection.problem().map(str::to_owned);
@@ -332,10 +356,22 @@ impl WorldView {
                         image: None,
                         command: None,
                         databases: Vec::new(),
+                        started_at_ms: None,
+                        folder: None,
+                        workdir: None,
+                        url: None,
+                        changed_since_start: None,
+                        config_changed_since_up: None,
                     });
                 }
             }
         }
+        let questions = changed::Freshness {
+            world,
+            world_started_ms: started_at_ms,
+            last_up_ms,
+        }
+        .annotate(&mut services, pods);
         Self {
             project: project.to_path_buf(),
             world: world.to_owned(),
@@ -348,6 +384,7 @@ impl WorldView {
             services,
             problem,
             stopped_problem,
+            questions,
         }
     }
 
@@ -381,71 +418,10 @@ impl WorldView {
     }
 }
 
-/// What one checkout projects to, decided once from disk by [`Projection::evaluate`].
-enum Projection {
-    /// The checkout directory is gone; its `!` problem is the checkout remedy.
-    CheckoutMissing(String),
-    /// The checkout has no `Forkfile`: a stopped row is a bare header, a live row names the read.
-    ForkfileMissing(String),
-    /// The `Forkfile` exists but does not read, compile or load: the one problem a stopped row names.
-    Invalid(String),
-    /// The `Forkfile` compiled and its `on` features resolved.
-    Projected {
-        document: Box<slipfork_forkfile::Forkfile>,
-        features: Box<slipfork_forkfile::FeatureSet>,
-    },
-}
-
-impl Projection {
-    /// Reads and compiles the project's `Forkfile` once, naming the one honest problem when it
-    /// cannot. Every later decision reads this value; nothing re-probes the disk.
-    fn evaluate(project: &Path, fork: Option<&str>, world: &str) -> Self {
-        if !project.is_dir() {
-            return Self::CheckoutMissing(crate::ps::checkout_problem(fork, world));
-        }
-        let path = project.join("Forkfile");
-        let source = match fs::read_to_string(&path) {
-            Ok(source) => source,
-            Err(error) => {
-                let problem = format!("Forkfile invalid: cannot read Forkfile: {error}");
-                return if error.kind() == std::io::ErrorKind::NotFound {
-                    Self::ForkfileMissing(problem)
-                } else {
-                    Self::Invalid(problem)
-                };
-            }
-        };
-        let document = match slipfork_forkfile::compile_in(&source, project) {
-            Ok(checked) => *checked.document,
-            Err(diagnostics) => return Self::Invalid(diagnostics.refusal_line()),
-        };
-        match crate::world::features::WorldFeatures::load_resolved(project, &document) {
-            Ok(features) => Self::Projected {
-                document: Box::new(document),
-                features: Box::new(features),
-            },
-            Err(error) => Self::Invalid(error),
-        }
-    }
-
-    /// The live row's problem: every state that projects nothing names why.
-    fn problem(&self) -> Option<&str> {
-        match self {
-            Self::Projected { .. } => None,
-            Self::CheckoutMissing(problem)
-            | Self::ForkfileMissing(problem)
-            | Self::Invalid(problem) => Some(problem.as_str()),
-        }
-    }
-
-    /// The stopped row's problem: only a `Forkfile` that is present and cannot project names one.
-    fn stopped_problem(&self) -> Option<&str> {
-        match self {
-            Self::Invalid(problem) => Some(problem.as_str()),
-            Self::CheckoutMissing(_) | Self::ForkfileMissing(_) | Self::Projected { .. } => None,
-        }
-    }
-}
+mod changed;
+mod plan;
+mod projection;
+mod scan;
 
 #[cfg(test)]
 mod tests;
@@ -466,5 +442,11 @@ fn live_service(pod: &PodStatus) -> PsService {
         image: None,
         command: None,
         databases: Vec::new(),
+        started_at_ms: None,
+        folder: None,
+        workdir: None,
+        url: None,
+        changed_since_start: None,
+        config_changed_since_up: None,
     }
 }

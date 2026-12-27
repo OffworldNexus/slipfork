@@ -19,8 +19,10 @@ from __future__ import annotations
 import argparse
 import collections
 import fcntl
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -28,11 +30,13 @@ from pathlib import Path
 
 TRIAL_ROOT = Path("/var/tmp/slipfork-sandbox-trial")
 REPO = Path(__file__).resolve().parents[2]
-PLUGIN_PACKAGE = Path(
+PLUGIN_SOURCE = Path(
     os.environ.get("SLIPFORK_TRIAL_PLUGIN", REPO / "packages/opencode-slipfork")
 )
+PLUGINS = TRIAL_ROOT / "plugins"
 # Optional: a user-written OpenCode config (absolute path). Unset, the trial uses OpenCode's defaults
-# with the plugin entry alone. The config must name the plugin itself.
+# with the plugin entry alone. Two placeholders are filled in: @PLUGIN@ (this build's plugin copy) and
+# @BINARY@ (the wrapper, or SLIPFORK_TRIAL_BINARY).
 CONFIG = os.environ.get("SLIPFORK_TRIAL_CONFIG", "")
 WRAPPER = REPO / "tools/trial/slipfork_trial.py"
 # The `slipfork` binary the plugin runs: the VM wrapper unless the environment names another binary.
@@ -41,14 +45,41 @@ SERVER = os.environ.get("SLIPFORK_TRIAL_SERVER", "")
 RUN_LOCK = TRIAL_ROOT / "host-run.lock"
 
 
-def render_config(project: Path) -> None:
+def plugin_copy() -> Path:
+    """This build's plugin sources, in a folder named by their hash. The server caches plugin modules by
+    path, so a changed plugin always gets a new path. node_modules is linked, not copied."""
+    digest = hashlib.sha256()
+    sources = sorted((PLUGIN_SOURCE / "src").glob("*.ts"))
+    for path in [*sources, PLUGIN_SOURCE / "package.json"]:
+        digest.update(path.name.encode("utf-8"))
+        digest.update(path.read_bytes())
+    target = PLUGINS / digest.hexdigest()[:12]
+    if (target / "package.json").is_file():
+        return target
+    staging = PLUGINS / f".{target.name}.tmp"
+    shutil.rmtree(staging, ignore_errors=True)
+    (staging / "src").mkdir(parents=True)
+    for path in sources:
+        shutil.copy2(path, staging / "src" / path.name)
+    shutil.copy2(PLUGIN_SOURCE / "package.json", staging / "package.json")
+    (staging / "node_modules").symlink_to(PLUGIN_SOURCE / "node_modules")
+    staging.rename(target)
+    return target
+
+
+def render_config(project: Path, plugin: Path) -> None:
     """Write <project>/.opencode/opencode.jsonc: the user's config if one is named, else the plugin entry alone."""
     target = project / ".opencode" / "opencode.jsonc"
     target.parent.mkdir(exist_ok=True)
     if CONFIG:
-        text = Path(CONFIG).read_text(encoding="utf-8")
+        text = (
+            Path(CONFIG)
+            .read_text(encoding="utf-8")
+            .replace("@PLUGIN@", str(plugin))
+            .replace("@BINARY@", BINARY)
+        )
     else:
-        entry = {"package": str(PLUGIN_PACKAGE), "options": {"binary": str(BINARY)}}
+        entry = {"package": str(plugin), "options": {"binary": BINARY}}
         text = json.dumps({"plugins": [entry]}, indent=2) + "\n"
     target.write_text(text, encoding="utf-8")
 
@@ -131,7 +162,7 @@ def main(argv: list[str]) -> int:
     except BlockingIOError:
         print("refused: another host run holds the run lock", file=sys.stderr)
         return 3
-    render_config(project)
+    render_config(project, plugin_copy())
     out_dir = TRIAL_ROOT / "runs" / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
     command = [
