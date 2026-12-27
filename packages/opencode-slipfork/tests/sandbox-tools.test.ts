@@ -145,14 +145,11 @@ describe("a foreign name is refused, and the runner never runs", () => {
 });
 
 describe("tool and MCP removal", () => {
-  test("sandbox off removes nothing", () => {
-    expect(toolsToRemove(false, ["bash", "read", "slipfork_exec", "websearch"])).toEqual([]);
-    expect(mcpServersToRemove(false, ["github", "local"])).toEqual([]);
-  });
-
-  test("sandbox on removes every tool outside the sandbox list, and every MCP server", () => {
-    expect(toolsToRemove(true, ["bash", "read", "shell", "slipfork_exec", "websearch"])).toEqual(["bash", "websearch"]);
-    expect(mcpServersToRemove(true, ["github", "local"])).toEqual(["github", "local"]);
+  test("removes every tool outside the sandbox list, and every MCP server", () => {
+    expect(toolsToRemove(["bash", "read", "shell", "slipfork_exec", "websearch"])).toEqual(["bash", "websearch"]);
+    expect(toolsToRemove(["read", "edit", "grep"])).toEqual([]);
+    expect(mcpServersToRemove(["github", "local"])).toEqual(["github", "local"]);
+    expect(mcpServersToRemove([])).toEqual([]);
   });
 });
 

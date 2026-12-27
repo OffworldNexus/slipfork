@@ -35,15 +35,14 @@ export const SANDBOX_KEPT_TOOLS: ReadonlySet<string> = new Set([
   ...SANDBOX_TOOL_NAMES,
 ]);
 
-/** The tools a session loses: with sandbox mode on, every tool outside the sandbox's list; off, none. */
-export function toolsToRemove(sandbox: boolean, toolIds: readonly string[]): string[] {
-  if (!sandbox) return [];
+/** The tools a sandboxed session loses: every tool outside the sandbox's list. */
+export function toolsToRemove(toolIds: readonly string[]): string[] {
   return toolIds.filter((id) => !SANDBOX_KEPT_TOOLS.has(id));
 }
 
-/** The MCP servers a session loses: every one with sandbox mode on, none with it off. */
-export function mcpServersToRemove(sandbox: boolean, names: readonly string[]): string[] {
-  return sandbox ? [...names] : [];
+/** The MCP servers a sandboxed session loses: all of them. */
+export function mcpServersToRemove(names: readonly string[]): string[] {
+  return [...names];
 }
 
 type Json = Record<string, unknown>;

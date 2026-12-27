@@ -128,30 +128,6 @@ export default Plugin.define({
         });
       });
 
-      const serviceIds = sandbox ? readServiceIds(projectRoot) : [];
-
-      // The filters decide from `sandbox`; off, they remove nothing and the built-in tools stay.
-      yield* ctx.tool.transform((editor) => {
-        for (const id of toolsToRemove(sandbox, editor.list().map((tool) => tool.id))) editor.remove(id);
-        if (!sandbox) return;
-        // The built-in shell keeps its id and gets the one-git-command description.
-        editor.update("shell", (tool) => {
-          tool.description = SHELL_DESCRIPTION;
-        });
-        for (const definition of sandboxDefinitions(serviceIds)) {
-          editor.add({
-            name: definition.name,
-            description: definition.description,
-            input: definition.input,
-            options: { codemode: false },
-            execute: (input, context) => sandboxExecute(definition.name, input, context),
-          });
-        }
-      });
-      yield* ctx.mcp.transform((editor) => {
-        for (const name of mcpServersToRemove(sandbox, editor.list().map(([name]) => name))) editor.remove(name);
-      });
-
       if (!sandbox) {
         yield* ctx.shell.hook("create.before", (event) =>
           absorbing(async () => {
@@ -194,6 +170,7 @@ export default Plugin.define({
             () => Effect.succeed(undefined),
           ).pipe(Effect.map((info) => info?.location.directory)),
         );
+      const serviceIds = readServiceIds(projectRoot);
       const sandboxTools = new SlipforkSandbox(
         projectRoot,
         new CliSandboxRunner({ binary, env }),
@@ -216,6 +193,27 @@ export default Plugin.define({
           catch: (error) =>
             new Tool.Error({ message: error instanceof Error ? error.message : String(error) }),
         });
+
+      // Only sandbox mode touches the tool and MCP surfaces; without it the session keeps every tool.
+      yield* ctx.tool.transform((editor) => {
+        for (const id of toolsToRemove(editor.list().map((tool) => tool.id))) editor.remove(id);
+        // The built-in shell keeps its id and gets the one-git-command description.
+        editor.update("shell", (tool) => {
+          tool.description = SHELL_DESCRIPTION;
+        });
+        for (const definition of sandboxDefinitions(serviceIds)) {
+          editor.add({
+            name: definition.name,
+            description: definition.description,
+            input: definition.input,
+            options: { codemode: false },
+            execute: (input, context) => sandboxExecute(definition.name, input, context),
+          });
+        }
+      });
+      yield* ctx.mcp.transform((editor) => {
+        for (const name of mcpServersToRemove(editor.list().map(([name]) => name))) editor.remove(name);
+      });
 
       // The floor under the profile: a tool outside the sandbox list, a shell command that is not
       // one accepted command, or a path that resolves outside the project is refused here, whatever
