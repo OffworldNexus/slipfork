@@ -34,8 +34,11 @@ pub struct LockPlan {
     pub pins: Vec<String>,
     /// `.git` when it is missing, and owned folders that do not exist yet: created empty, then locked.
     pub reserved_folders: Vec<String>,
-    /// `CODEOWNERS` places GitHub reads before the one in use, while missing: created empty, then locked.
-    pub reserved_files: Vec<String>,
+    /// `CODEOWNERS` places GitHub reads before the one in use, while missing: created as empty folders,
+    /// then locked. Git lists no empty folder, so the place never reads as a file. The key stays
+    /// `reserved_files` on the wire: a running 0.2.0 `world-init` requires it to parse the plan.
+    #[serde(rename = "reserved_files")]
+    pub reserved_places: Vec<String>,
     /// How many files are read-only in the fork, folded or single.
     pub read_only: usize,
     /// What `fork` tells the person about the plan.
@@ -68,18 +71,15 @@ impl LockPlan {
     }
 
     /// Whether `rel` (a root-relative path, `""` for the root) is read-only in the view: it lies
-    /// under a locked or reserved folder, or it is a locked or reserved file.
+    /// under a locked or reserved folder, or it is a locked file.
     #[must_use]
     pub fn locks(&self, rel: &str) -> bool {
         self.folders
             .iter()
             .chain(&self.reserved_folders)
+            .chain(&self.reserved_places)
             .any(|dir| within(rel, dir))
-            || self
-                .files
-                .iter()
-                .chain(&self.reserved_files)
-                .any(|file| file == rel)
+            || self.files.iter().any(|file| file == rel)
     }
 
     /// Decides the plan of a fork from its frozen `owners`, the `identities` that hold it, its
@@ -126,7 +126,11 @@ impl LockPlan {
 
         let mut missing = 0;
         for literal in owners.literal_paths() {
-            if !literal.anchored || listing.present.contains(&literal.path) {
+            // An unchecked-out submodule is an empty folder that the fold above already locks.
+            if !literal.anchored
+                || listing.present.contains(&literal.path)
+                || listing.submodules.contains(&literal.path)
+            {
                 continue;
             }
             if literal.folder {
@@ -139,10 +143,13 @@ impl LockPlan {
         }
         plan.reserved_folders.sort();
         plan.reserved_folders.dedup();
-        plan.reserved_files = owners
+        plan.reserved_places = owners
             .earlier_locations()
             .into_iter()
-            .filter(|place| !listing.present.contains(*place))
+            .filter(|place| {
+                !listing.present.contains(*place)
+                    && !listing.submodules.iter().any(|dir| dir.as_str() == *place)
+            })
             .map(str::to_owned)
             .collect();
 
@@ -229,7 +236,7 @@ fn pins_for(plan: &LockPlan, build_contexts: &[String]) -> Vec<String> {
         .iter()
         .chain(&plan.files)
         .chain(&plan.reserved_folders)
-        .chain(&plan.reserved_files)
+        .chain(&plan.reserved_places)
         .chain(build_contexts);
     let mut pins: BTreeSet<String> = units.flat_map(|unit| ancestors(unit)).collect();
     pins.extend(
@@ -390,14 +397,17 @@ impl<'a> Ctx<'a> {
 }
 
 /// The line that locks `file`: `Some(Some(line))` for a file a line owns and the fork does not hold,
-/// `Some(None)` for the rules file when no line gives it an owner, and `None` when the fork may
-/// change the file.
+/// `Some(None)` for the rules file, or a file at a place GitHub reads before it, when no line gives it
+/// an owner, and `None` when the fork may change the file.
 fn lock_line(owners: &CodeOwners, identities: &[String], file: &str) -> Option<Option<usize>> {
     match owners.governing(file) {
         Some(governing) if !governing.owners.is_empty() => {
             (!owners.may_change(file, identities)).then_some(Some(governing.line))
         }
-        _ => (file == owners.path()).then_some(None),
+        _ => {
+            let codeowners = file == owners.path() || owners.earlier_locations().contains(&file);
+            codeowners.then_some(None)
+        }
     }
 }
 

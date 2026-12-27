@@ -40,7 +40,7 @@ impl GitWorkspace {
     ) -> Result<CheckoutListing, VcsError> {
         let mut listing = CheckoutListing::default();
         for probe in probes.iter().map(String::as_str).chain([".git"]) {
-            if fs::symlink_metadata(root.join(probe)).is_ok() {
+            if holds_entry(&root.join(probe)) {
                 listing.present.insert(probe.to_owned());
             }
         }
@@ -202,6 +202,20 @@ impl<'a> Entries<'a> {
     }
 }
 
+/// Whether `path` is on disk as something a checkout holds: a file or a link, or a folder with one at
+/// some depth. An empty folder is a reservation, not a holding: git lists nothing in it, so it is not
+/// present. Links are never followed.
+fn holds_entry(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        return true;
+    }
+    fs::read_dir(path)
+        .is_ok_and(|entries| entries.flatten().any(|entry| holds_entry(&entry.path())))
+}
+
 /// The git pathspecs that select each literal's ignored files: an anchored path matches itself and
 /// everything under it, and an unanchored name matches at any depth.
 fn pathspecs(literals: &[LiteralPath]) -> Vec<String> {
@@ -348,6 +362,31 @@ mod tests {
         );
         assert_eq!(listing.submodules, ["vendor/lib"]);
         assert_eq!(listing.submodule_git, ["vendor/lib/.git"]);
+    }
+
+    /// A probed folder that holds no file at any depth is a reservation, not a holding, so it is not
+    /// present; a folder with a file deep inside it is, and so is a file.
+    #[test]
+    fn a_probed_folder_with_no_file_at_any_depth_is_not_present() {
+        let (_dir, root) = repository();
+        fs::write(root.join("seed.txt"), "s\n").expect("seed");
+        git(&root, &["add", "--", "seed.txt"]);
+        git(&root, &["commit", "-q", "-m", "seed"]);
+        fs::create_dir_all(root.join(".github/CODEOWNERS/nested")).expect("an empty placeholder");
+        fs::create_dir_all(root.join("docs/deep")).expect("a folder");
+        fs::write(root.join("docs/deep/a.md"), "a\n").expect("a file deep inside");
+        let probes = [".github/CODEOWNERS", "docs", "seed.txt"].map(str::to_owned);
+
+        let listing = workspace()
+            .checkout_listing(&root, &[], &probes)
+            .expect("the listing");
+        assert!(
+            !listing.present.contains(".github/CODEOWNERS"),
+            "{listing:?}"
+        );
+        assert!(listing.present.contains("docs"), "{listing:?}");
+        assert!(listing.present.contains("seed.txt"), "{listing:?}");
+        assert!(listing.files.contains(&"docs/deep/a.md".to_owned()));
     }
 
     #[test]
