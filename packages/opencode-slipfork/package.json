@@ -8,8 +8,7 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src",
-    "profiles"
+    "src"
   ],
   "scripts": {
     "test": "bun test",

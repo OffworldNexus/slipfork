@@ -25,9 +25,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use slipfork_world::control::list_pods;
 use slipfork_world::{
-    BtrfsEngine, Dirtiness, LEASE_FILE, Lease, LogStore, STORE_DIR, StoreLayout, WorldEngine,
-    WorldName, is_subvolume_path,
+    BtrfsEngine, Dirtiness, LEASE_FILE, Lease, LogStore, RuntimePods, STORE_DIR, StoreLayout,
+    WorldEngine, WorldName, is_subvolume_path,
 };
 
 #[path = "support/live_lab.rs"]
@@ -36,7 +37,7 @@ mod live_lab;
 
 use live_lab::{
     expected_store_root, live_run_root, require_registry_egress, require_tmpfs_base, require_tool,
-    require_userns, stderr, stdout, wait_until_every,
+    require_userns, stderr, stdout, wait_until_every, wait_until_or_panic,
 };
 
 const DOCKERFILE: &str = "\
@@ -87,7 +88,7 @@ postgres pg {
 valkey cache
 "#;
 
-const APP_PY: &str = r#"import os, pathlib
+const APP_PY: &str = r#"import os, pathlib, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 with pathlib.Path("order.txt").open("a") as order:
@@ -97,6 +98,15 @@ NONCE = os.urandom(8).hex()
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/die":
+            # Exits on its own after one reply, so the journey can take this service down.
+            self.send_response(200)
+            self.send_header("Content-Length", "3")
+            self.end_headers()
+            self.wfile.write(b"bye")
+            self.wfile.flush()
+            pathlib.Path("slow.txt").touch()
+            os._exit(0)
         body = ("ok " + NONCE).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -106,6 +116,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+if os.path.exists("slow.txt"):
+    # A restarted service that opens its port seconds after its pod is `running`, like a dev server.
+    time.sleep(3)
 print("api ready", flush=True)
 HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
 "#;
@@ -364,6 +377,45 @@ impl Journey {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn_explained(SLIPFORK_HINT)
+    }
+
+    /// Runs one `slipfork exec` client with its output in files under the run root, waiting at most
+    /// `limit`: a client that never returns is killed, so a regression fails instead of hanging.
+    /// Returns its exit code (`None` when killed) and its stdout and stderr.
+    fn exec_bounded(
+        &self,
+        project: &Path,
+        args: &[&str],
+        name: &str,
+        limit: Duration,
+    ) -> (Option<i32>, String, String) {
+        let stdout_path = self.run.join(format!("{name}.stdout"));
+        let stderr_path = self.run.join(format!("{name}.stderr"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_slipfork"))
+            .args(args)
+            .current_dir(project)
+            .env("NO_COLOR", "1")
+            .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("XDG_STATE_HOME", self.run.join("state"))
+            .env("XDG_DATA_HOME", &self.data_home)
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout_path).expect("create the exec stdout capture"))
+            .stderr(File::create(&stderr_path).expect("create the exec stderr capture"))
+            .spawn_explained(SLIPFORK_HINT);
+        let deadline = Instant::now() + limit;
+        let code = loop {
+            if let Some(status) = child.try_wait().expect("poll the `slipfork exec` client") {
+                break status.code();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+        (code, read(&stdout_path), read(&stderr_path))
     }
 
     /// Runs one verb with a piped stdin, as a script would.
@@ -1953,6 +2005,142 @@ fn world_up_restart_down_journey() {
         stdout(&coded)
     );
 
+    // A background process that outlives the command must not hold `exec` open: the command's
+    // result comes back at once, and the process keeps running after it writes past that point.
+    let late = "(sleep 8; echo late; exec sleep 4814) & echo ok";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", late],
+        "late",
+        Duration::from_secs(20),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a command that ends must exit 0 while a background process holds its output: {err:?}"
+    );
+    assert_eq!(out, "ok\n", "the command's own output must arrive intact");
+    assert!(
+        wait_until_every(
+            || !exact_argv_pids("sleep", "4814").is_empty(),
+            Duration::from_secs(30),
+            Duration::from_millis(100),
+        ),
+        "the background process must survive writing after exec returned"
+    );
+    for pid in exact_argv_pids("sleep", "4814") {
+        // SAFETY: `kill(2)` only signals the given pid, a `sleep` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("sleep", "4814").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("sleep", "4814")
+    );
+
+    // Everything the command wrote before it ended arrives whole while a background process holds
+    // both pipes; the background process is the test's to end.
+    // The last lines of a captured stream, for a failure message.
+    let tail = |text: &str| {
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(20)..].join("\n")
+    };
+    let bulk = "sleep 4815 & seq 1 200000; seq 1 200000 >&2; exit 0";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", bulk],
+        "bulk",
+        Duration::from_secs(60),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a command with large output must exit 0 while a background process holds its pipes; stderr tail:\n{}",
+        tail(&err)
+    );
+    assert_eq!(
+        out.lines().count(),
+        200_000,
+        "every stdout line must arrive"
+    );
+    assert_eq!(
+        out.lines().last(),
+        Some("200000"),
+        "stdout must end on the command's last line"
+    );
+    assert_eq!(
+        err.lines().count(),
+        200_000,
+        "every stderr line must arrive"
+    );
+    assert_eq!(
+        err.lines().last(),
+        Some("200000"),
+        "stderr must end on the command's last line"
+    );
+    assert!(
+        wait_until_every(
+            || !exact_argv_pids("sleep", "4815").is_empty(),
+            Duration::from_secs(10),
+            Duration::from_millis(100),
+        ),
+        "the background process must still run after exec returned"
+    );
+    for pid in exact_argv_pids("sleep", "4815") {
+        // SAFETY: `kill(2)` only signals the given pid, a `sleep` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("sleep", "4815").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("sleep", "4815")
+    );
+
+    // A background process that writes forever must not keep `exec` from returning.
+    let forever = "yes 4816 & echo ok";
+    let (code, out, err) = journey.exec_bounded(
+        &good,
+        &["exec", "--no-interactive", "api", "--", "sh", "-c", forever],
+        "forever",
+        Duration::from_secs(20),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "a background process that writes forever must not hold exec open: {err:?}"
+    );
+    assert!(
+        out.lines().any(|line| line == "ok"),
+        "the command's own output must arrive"
+    );
+    for pid in exact_argv_pids("yes", "4816") {
+        // SAFETY: `kill(2)` only signals the given pid, a `yes` this test started in the pod.
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+    }
+    assert!(
+        wait_until_every(
+            || exact_argv_pids("yes", "4816").is_empty(),
+            Duration::from_secs(5),
+            Duration::from_millis(100),
+        ),
+        "a killed background process must leave no process in the world: {:?}",
+        exact_argv_pids("yes", "4816")
+    );
+
     // The same cancel on a real kernel PTY: the client is killed while its command runs.
     let tty_shell = "sleep 4821 & sleep 4822";
     let mut tty = journey.pty(
@@ -3370,6 +3558,34 @@ fn world_up_restart_down_journey() {
         "postgres must accept on {} right after `restart -s pg`",
         pg_socket.display()
     );
+    // 5b. Heal: `up` restarts a service that is down and reports `✓ Ready` only once that service
+    // answers. `/die` makes `api` exit on its own; the wait only waits for the init to report it
+    // gone, the state `up` decides on. The one `up` that follows heals it, and the very next request
+    // must already reach the new process.
+    let _ = ingress_exchange(
+        &journey.runtime,
+        "GET /die HTTP/1.1\r\nHost: good.localhost\r\nConnection: close\r\n\r\n",
+    );
+    let good_world = WorldName::parse("good").expect("the world name is valid");
+    let pods = RuntimePods::world_root(&journey.runtime, &good_world);
+    wait_until_or_panic("`api` to exit", Duration::from_secs(30), || {
+        let listed =
+            list_pods(&pods).unwrap_or_else(|error| panic!("list the `good` pods: {error}"));
+        listed.iter().any(|pod| pod.id == "api" && !pod.running)
+    });
+    let heal = journey.slipfork(&good, &["up"]);
+    assert!(
+        heal.status.success(),
+        "{}",
+        up_failure(&journey.store_root, "heal `up` failed", &heal)
+    );
+    assert!(
+        stdout(&heal).contains("✓ Ready -> http://good.localhost"),
+        "the healing `up` must report ready:\n{}",
+        stdout(&heal)
+    );
+    assert_ingress(&journey.runtime, "good");
+    fs::remove_file(good.join("slow.txt")).expect("remove the slow-start marker");
     let down = journey.slipfork(&good, &["down"]);
     assert!(down.status.success(), "final down: {}", stderr(&down));
 

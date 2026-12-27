@@ -254,8 +254,10 @@ impl FrameLines {
             return None;
         }
         self.continued = false;
+        let bytes = self.pending.to_vec();
+        self.pending.clear();
         Some(Piece {
-            bytes: std::mem::take(&mut self.pending),
+            bytes,
             more: false,
             unterminated: true,
         })
@@ -266,39 +268,44 @@ impl FrameLines {
     /// A line that ends within the first `cap` bytes is one whole piece; a longer one is cut into
     /// `cap`-byte pieces marked `more`. Rebuilding each whole line with its `\n` and each `more`
     /// piece as-is returns the input byte for byte, whatever the cut.
+    ///
+    /// Each piece owns a copy of exactly its own bytes, so its capacity is its length and a
+    /// backlog of short lines holds no more memory than the lines themselves. The pending buffer is
+    /// walked with an offset and its consumed prefix drained once, so one call is linear in its
+    /// input however many lines it holds.
     pub fn feed_pieces(&mut self, bytes: &[u8], cap: usize) -> Vec<Piece> {
         let cap = cap.max(1);
         self.extend(bytes);
         let mut pieces = Vec::new();
+        let mut start = 0;
         loop {
-            let window = self.pending.len().min(cap);
-            if let Some(index) = self.pending[..window]
+            let window_end = self.pending.len().min(start + cap);
+            if let Some(index) = self.pending[start..window_end]
                 .iter()
                 .position(|byte| *byte == b'\n')
             {
-                let rest = self.pending.split_off(index + 1);
-                let mut line = std::mem::replace(&mut self.pending, rest);
-                line.truncate(index);
-                self.continued = false;
                 pieces.push(Piece {
-                    bytes: line,
+                    bytes: self.pending[start..start + index].to_vec(),
                     more: false,
                     unterminated: false,
                 });
-            } else if self.pending.len() >= cap {
-                let cut = char_safe_cut(&self.pending[..cap]);
-                let rest = self.pending.split_off(cut);
-                let chunk = std::mem::replace(&mut self.pending, rest);
-                self.continued = true;
+                start += index + 1;
+                self.continued = false;
+            } else if self.pending.len() - start >= cap {
+                let cut = start + char_safe_cut(&self.pending[start..start + cap]);
                 pieces.push(Piece {
-                    bytes: chunk,
+                    bytes: self.pending[start..cut].to_vec(),
                     more: true,
                     unterminated: false,
                 });
+                start = cut;
+                self.continued = true;
             } else {
-                return pieces;
+                break;
             }
         }
+        self.pending.drain(..start);
+        pieces
     }
 }
 
@@ -374,9 +381,33 @@ mod tests {
         }
         pieces.extend(lines.finish_pieces());
         assert!(pieces.iter().all(|piece| piece.bytes.len() <= 4));
+        assert!(
+            pieces.iter().all(|piece| piece.bytes.capacity() <= 4),
+            "a piece must own only its own bytes, never the buffer it was cut from"
+        );
         assert_eq!(
             rebuild(&pieces),
             b"abcdefghij\nxy\n\nwxyz\nlong-without-end"
         );
+    }
+
+    #[test]
+    fn many_short_lines_in_one_feed_keep_every_piece_its_own_size() {
+        let mut input = Vec::new();
+        for number in 0..50_000 {
+            input.extend_from_slice(format!("{number}\n").as_bytes());
+        }
+        input.extend_from_slice(b"tail-without-end");
+        let mut lines = FrameLines::new();
+        let mut pieces = lines.feed_pieces(&input, 64);
+        pieces.extend(lines.finish_pieces());
+        assert_eq!(pieces.len(), 50_001);
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.bytes.len() <= 64 && piece.bytes.capacity() <= 64),
+            "one large feed must not hand out pieces that pin the whole input"
+        );
+        assert_eq!(rebuild(&pieces), input);
     }
 }
