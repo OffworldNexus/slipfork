@@ -72,22 +72,32 @@ describe("the five tools and their inputs", () => {
     expect(checkInput("slipfork_restart", {}, ["api"])).toMatchObject({ ok: true, args: ["restart"] });
   });
 
-  test("with several services, service is an enum of the Forkfile's ids, and logs requires it", () => {
+  test("with several services, service is an enum of the Forkfile's ids, and exec and logs require it", () => {
     const exec = propertiesOf("slipfork_exec", ["web", "worker"]).service as { enum?: string[] };
     expect(exec.enum).toEqual(["web", "worker"]);
+    const execDef = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_exec");
+    expect(execDef?.input.required).toEqual(["command", "service"]);
     const logs = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_logs");
     expect(logs?.input.required).toEqual(["service"]);
+    // Restart keeps its optional service: without one, every service restarts.
+    const restart = toolDefinitions(["web", "worker"]).find((d) => d.name === "slipfork_restart");
+    expect(restart?.input.required ?? []).toEqual([]);
   });
 
-  test("exec builds argv after --, with the command kept as given", () => {
+  test("exec names its one service to the CLI, and with several it needs the one given", () => {
     expect(checkInput("slipfork_exec", { command: "pytest -q" }, ["api"])).toMatchObject({
       ok: true,
       command: "pytest -q",
-      args: ["exec", "--", "sh", "-c", "pytest -q"],
+      service: "api",
+      args: ["exec", "api", "--", "sh", "-c", "pytest -q"],
     });
     expect(checkInput("slipfork_exec", { command: "x", service: "web" }, ["web", "worker"])).toMatchObject({
       ok: true,
       args: ["exec", "web", "--", "sh", "-c", "x"],
+    });
+    expect(checkInput("slipfork_exec", { command: "pytest -q" }, ["web", "worker"])).toMatchObject({
+      ok: false,
+      needsService: "pytest -q",
     });
   });
 

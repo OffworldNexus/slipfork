@@ -381,7 +381,7 @@ describe("wrong paths: the one call that works, or a note when no call fixes it"
   test("with several services the host-path call names the service whose folder holds the path", () => {
     const out = renderRun(
       situation("slipfork_exec", runOf(1, "", "x\n"), {
-        input: { command: `pytest ${ROOT}/api/tests/test_a.py` },
+        input: { command: `pytest ${ROOT}/api/tests/test_a.py`, service: "api" },
         services: ["api", "worker"],
         world: worldWith([service(), service({ id: "worker", folder: "worker" })]),
       }),

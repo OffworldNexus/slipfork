@@ -60,6 +60,17 @@ interface Plan {
   readonly nextLine?: string;
 }
 
+/**
+ * `true` when the CLI refused the call before anything ran: a failure whose stderr is the CLI's own
+ * `error:` line with a `next:` remedy. An owner line means the command ran, so it does not count.
+ */
+export function refusedBeforeRun(run: CapturedRun): boolean {
+  if (run.exitCode === 0) return false;
+  if ([...run.stdout.pinned, ...run.stderr.pinned].some(isNextLine)) return false;
+  const lines = run.stderr.text.split("\n");
+  return lines.some((line) => line.startsWith("error:")) && lines.some(isNextLine);
+}
+
 /** `true` when the CLI said no world is running for this call. */
 export function reportsNoWorld(run: CapturedRun): boolean {
   if (run.exitCode === 0) return false;
@@ -104,7 +115,7 @@ function renderExec(s: Situation): string {
         ...(cd?.notes ?? []),
       ],
       stale: stale.lines,
-      facts: factsOf(run.exitCode, svc, svc === undefined ? undefined : ranIn(svc)),
+      facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
       call: noWorld ? NO_WORLD_CALL : (host?.call ?? cd?.call ?? stale.call),
     },
     run,
@@ -127,7 +138,7 @@ function renderLogs(s: Situation): string {
       body,
       notes: [...unknownNote(s), ...ownerCountNote(run), ...workdirNotes(combined(run), live)],
       stale: stale.lines,
-      facts: factsOf(run.exitCode, svc, svc === undefined ? undefined : ranIn(svc)),
+      facts: factsOf(run.exitCode, svc, ranFolder(run, svc)),
       call: noWorld ? NO_WORLD_CALL : stale.call,
     },
     run,
@@ -302,9 +313,10 @@ function factsOf(code: number, svc: ServiceRow | undefined, ran: string | undefi
   return parts.join(" · ");
 }
 
-/** The folder a call ran in, named as the checkout folder. */
-function ranIn(svc: ServiceRow): string | undefined {
-  return svc.folder === null ? undefined : folderLabel(svc.folder);
+/** `ran in <folder>` for a call that ran in a service's folder; none for a call the CLI refused. */
+function ranFolder(run: CapturedRun, svc: ServiceRow | undefined): string | undefined {
+  if (svc === undefined || svc.folder === null || refusedBeforeRun(run)) return undefined;
+  return folderLabel(svc.folder);
 }
 
 function folderName(folder: string): string {
@@ -312,7 +324,7 @@ function folderName(folder: string): string {
 }
 
 /** The checkout-relative folder of the session, `.` at the root, or undefined outside the checkout. */
-function relativeFolder(root: string, cwd: string): string | undefined {
+export function relativeFolder(root: string, cwd: string): string | undefined {
   if (cwd === root) return ".";
   return cwd.startsWith(`${root}/`) ? cwd.slice(root.length + 1) : undefined;
 }
@@ -325,7 +337,7 @@ function contains(folder: string, relative: string): boolean {
  * The service a call ran in: the one it names, the only one, or else the deepest service folder that
  * holds the session's folder (the CLI picks an image by the working directory).
  */
-function serviceFor(
+export function serviceFor(
   explicit: string | undefined,
   live: readonly ServiceRow[],
   relative: string | undefined,

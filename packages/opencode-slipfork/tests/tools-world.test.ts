@@ -50,7 +50,7 @@ describe("each session's call runs in the world its directory names", () => {
       { sessionID: "s" },
     );
     expect(out).toContain(`cwd=${root}/.forks/f1\n`);
-    expect(out).toContain("argv=exec -- sh -c echo hi");
+    expect(out).toContain("argv=exec api -- sh -c echo hi");
     // The status read after the call answers with no status document, so the state is unknown.
     expect(out).toContain("service state unknown");
     expect(out.endsWith("exit 0")).toBe(true);

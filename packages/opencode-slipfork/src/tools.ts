@@ -14,7 +14,7 @@ import {
   forkFromCheckout,
   normalizeDirectory,
 } from "./coordinator.ts";
-import { type Fleet, renderRun, reportsNoWorld } from "./render.ts";
+import { type Fleet, relativeFolder, renderRun, reportsNoWorld, serviceFor } from "./render.ts";
 import { type SlipforkToolName, checkInput } from "./tool-inputs.ts";
 
 /** The world name a session in the project folder itself (not a fork) reports under. */
@@ -86,7 +86,7 @@ export class SlipforkTools {
     context: { readonly sessionID: string; readonly signal?: AbortSignal },
   ): Promise<string> {
     const checked = checkInput(name, raw, this.services);
-    if (!checked.ok) return checked.message;
+    if (!checked.ok && checked.needsService === undefined) return checked.message;
     const directory = await this.directoryOf(context.sessionID);
     if (directory === undefined) return notAForkMessage(name);
     const cwd = normalizeDirectory(directory);
@@ -96,6 +96,9 @@ export class SlipforkTools {
     if (fork === undefined) return notAForkMessage(name);
     const root = normalizeDirectory(this.projectRoot);
     const checkoutRoot = fork === PROJECT_WORLD ? root : forkDirectory(root, fork);
+    if (!checked.ok) {
+      return this.answerMissingService(checked.needsService ?? "", cwd, checkoutRoot, root, fork, context.signal);
+    }
     try {
       const run = await this.runner.run({ args: checked.args, cwd, signal: context.signal });
       const fleet = await this.fleetAfter(name, run, cwd, root, checkoutRoot, fork, context.signal);
@@ -117,6 +120,29 @@ export class SlipforkTools {
     }
   }
 
+  /**
+   * An exec with several services that names none. The session's folder picks the service it is in,
+   * as the CLI does; the answer is the call with that service filled in, or the status call when no
+   * service folder holds the session. Nothing runs.
+   */
+  private async answerMissingService(
+    command: string,
+    cwd: string,
+    checkoutRoot: string,
+    root: string,
+    fork: string,
+    signal: AbortSignal | undefined,
+  ): Promise<string> {
+    const fleet = await this.readWorld(cwd, root, checkoutRoot, fork, signal);
+    const live = fleet.kind === "read" ? (fleet.world?.services ?? []) : [];
+    const svc = serviceFor(undefined, live, relativeFolder(checkoutRoot, cwd));
+    const call =
+      svc === undefined
+        ? "slipfork_status with {}"
+        : `slipfork_exec with ${JSON.stringify({ command, service: svc.id })}`;
+    return `slipfork_exec needs "service" to be one of ${this.services.join(", ")}. next: call ${call}`;
+  }
+
   /** The world's state after the call: the status call's own run, or a bounded second read. */
   private async fleetAfter(
     name: SlipforkToolName,
@@ -129,6 +155,17 @@ export class SlipforkTools {
   ): Promise<Fleet> {
     if (name === "slipfork_status") return readFleet(run, root, checkoutRoot, fork);
     if (reportsNoWorld(run)) return { kind: "skipped" };
+    return this.readWorld(cwd, root, checkoutRoot, fork, signal);
+  }
+
+  /** One `status --json` read, bounded to ten seconds; a read that fails or times out is unknown. */
+  private async readWorld(
+    cwd: string,
+    root: string,
+    checkoutRoot: string,
+    fork: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Fleet> {
     const bound = AbortSignal.timeout(FLEET_TIMEOUT_MS);
     try {
       const status = await this.runner.run({

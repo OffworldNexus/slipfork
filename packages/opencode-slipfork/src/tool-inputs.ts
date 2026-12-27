@@ -46,10 +46,14 @@ export interface Accepted {
   readonly service: string | undefined;
 }
 
-/** A refused call: one line of reason plus `next:` naming the exact call to make instead. */
+/**
+ * A refused call: one line of reason plus `next:` naming the exact call to make instead. `needsService`
+ * is set when an exec with several services names no service: the tool then fills the call itself.
+ */
 export interface Refused {
   readonly ok: false;
   readonly message: string;
+  readonly needsService?: string;
 }
 
 export type Checked = Accepted | Refused;
@@ -108,9 +112,10 @@ function objectSchema(properties: Json, required: readonly string[]): Json {
 function execDescription(services: readonly string[]): string {
   const base =
     "Run one shell command for this project's service and return its output. Tests, installs, package managers and scripts of this project run here, not in the host shell. The command starts in the service's own folder of your checkout: use relative paths, and never cd into that folder. Host paths, such as this machine's checkout path, do not exist in the world.";
-  return takesService("slipfork_exec", services)
-    ? `${base} Pass "service" to choose which service runs it.`
-    : base;
+  if (services.length > 1) {
+    return `${base} "service" is required: pass the service whose folder the command runs in.`;
+  }
+  return takesService("slipfork_exec", services) ? `${base} Pass "service" to choose which service runs it.` : base;
 }
 
 function logsDescription(services: readonly string[]): string {
@@ -145,7 +150,7 @@ export function toolDefinitions(services: readonly string[] = []): readonly Tool
           },
           ...serviceProperty("slipfork_exec"),
         },
-        ["command"],
+        ["command", ...(services.length > 1 ? ["service"] : [])],
       ),
     },
     {
@@ -311,8 +316,20 @@ export function checkInput(
           'slipfork_exec with {"command":"<shell command>"}',
         );
       }
+      // One service: the CLI cannot pick it from the project root, so the plugin always names it.
+      const only = services.length === 1 ? services[0] : undefined;
+      if (only !== undefined) {
+        return { ok: true, command, service: only, args: buildExecArgs(only, ["sh", "-c", command]) };
+      }
       const service = serviceOf(name, input, services);
       if (isRefused(service)) return service;
+      if (service === undefined && services.length > 1) {
+        return {
+          ok: false,
+          message: `${name} needs "service" to be one of ${services.join(", ")}. next: call slipfork_status with {}`,
+          needsService: command,
+        };
+      }
       return { ok: true, command, service, args: buildExecArgs(service, ["sh", "-c", command]) };
     }
     case "slipfork_logs": {

@@ -30,8 +30,8 @@ There is no second path for the checkout inside the world. An install through a 
 
 The `service` input follows the Forkfile:
 
-- **Exactly one service:** no tool has a `service` input. The tools act on that service. A call that passes `service` is refused, and the refusal repeats the call without it.
-- **Several services:** `service` is an enum of the Forkfile's ids. `slipfork_logs` requires it.
+- **Exactly one service:** no tool has a `service` input. `slipfork_exec` and `slipfork_logs` act on that service, and the plugin always names it to the CLI: the CLI cannot pick a service from the project root (its refusal there lists the ids and runs nothing). A call that passes `service` is refused, and the refusal repeats the call without it.
+- **Several services:** `service` is an enum of the Forkfile's ids. `slipfork_exec` and `slipfork_logs` require it. An exec without it runs nothing and answers with the call that names the service the session's folder is in, or with `slipfork_status with {}` when no service folder holds it. `slipfork_restart` keeps it optional: without it, every service restarts.
 - **No readable Forkfile:** `service` takes any id of the form `[a-z0-9][a-z0-9_-]{0,62}`.
 
 Only the world's services count. Databases, caches and images that the status lists beside them are not services and never appear in a result.
@@ -45,7 +45,7 @@ A result has these parts, top to bottom:
 1. **The body:** the CLI's stdout, then `--- stderr ---` and the stderr. For `slipfork_logs` it is the last 100 lines of stdout. The body is bounded: the first and last 16,384 characters of each stream are kept, and the count of characters left out is stated.
 2. **The notes:** one line each for an unknown service state, owner lines the pin cap did not pin, a WORKDIR path in the output, a host path in the command, or a failed `cd` (section 5).
 3. **The stale lines:** one line per running service that started before the last edit, or one line when the Forkfile or a Dockerfile changed since the last `up` (section 4).
-4. **The facts line:** it always starts with `exit <code>`. It names the service, its state, its URL and `ran in <folder>` only when the call knows them. A call knows them when it names a service, when the Forkfile has one service, or when the session's folder is inside a service's folder. `url` appears only when the service has a route.
+4. **The facts line:** it always starts with `exit <code>`. It names the service, its state, its URL and `ran in <folder>` only when the call knows them. A call knows them when it names a service, when the Forkfile has one service, or when the session's folder is inside a service's folder. `url` appears only when the service has a route. A call the CLI refused before anything ran (its own `error:` line and a `next:` line on stderr) never says `ran in`.
 5. **At most one `next:` line:** the exact call to make, with its arguments filled in.
 
 The `next:` rule:
@@ -92,7 +92,7 @@ The `next:` line the CLI prints under such a line is kept with it. Owner lines a
 
 ## 7. Errors
 
-Every error is one line of what happened, then one `next:` call with its arguments filled in: the agent's own command, and a real service id. A refusal for an input the tool does not take repeats the call without that input. A near-miss service id gets the call with the closest id. A service id with no near match gets `slipfork_status with {}`, which lists the ids. The CLI's own `next:` is kept, except the no-world case (section 3).
+Every error is one line of what happened, then one `next:` call with its arguments filled in: the agent's own command, and a real service id. A refusal for an input the tool does not take repeats the call without that input. An exec with several services and no `service` runs nothing and answers with the call that names one (section 2). A near-miss service id gets the call with the closest id. A service id with no near match gets `slipfork_status with {}`, which lists the ids. The CLI's own `next:` is kept, except the no-world case (section 3).
 
 ## 8. Sessions without a running world
 
