@@ -1,23 +1,23 @@
 /**
- * The CLI adapter for the sandbox tools: spawn `slipfork` in the session's fork checkout, keep its
- * output bounded, and stop its process group before returning, including after a cancel.
+ * The CLI adapter for the tools: spawn `slipfork` in the session's fork checkout, keep its output
+ * bounded, and stop its process group before returning, including after a cancel.
  *
  * Cancellation stops the CLI. Whether the world's own processes survive a stopped CLI is not
  * promised by this adapter.
  */
 import { spawn } from "node:child_process";
 
-import { type CapturedRun, type SandboxRunner, BoundedCapture } from "./sandbox.ts";
+import { type CapturedRun, type ToolRunner, BoundedCapture } from "./tools.ts";
 
-export interface CliSandboxRunnerOptions {
+export interface CliToolRunnerOptions {
   /** The executable `src/index.ts` resolved from `options.binary` or `PATH`. */
   readonly binary: string;
   /** The allowlisted child environment the composition root handed the plugin. */
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
-export class CliSandboxRunner implements SandboxRunner {
-  constructor(private readonly options: CliSandboxRunnerOptions) {}
+export class CliToolRunner implements ToolRunner {
+  constructor(private readonly options: CliToolRunnerOptions) {}
 
   run(input: {
     readonly args: readonly string[];
