@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "@slipfork/opencode",
+      "name": "@offworldnexus/opencode-slipfork",
       "dependencies": {
         "@opencode/plugin": "2.2.6",
         "@opencode/schema": "2.2.6",

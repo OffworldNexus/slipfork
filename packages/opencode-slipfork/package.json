@@ -1,8 +1,16 @@
 {
-  "name": "@slipfork/opencode",
+  "name": "@offworldnexus/opencode-slipfork",
   "version": "0.2.0",
   "description": "OpenCode plugin: every agent session forks its own copy-on-write Slipfork world",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OffworldNexus/slipfork.git",
+    "directory": "packages/opencode-slipfork"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

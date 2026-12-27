@@ -9,6 +9,7 @@ Debian               ``<base>~nightly<YYYYMMDD>.r<run>+g<sha7>``
 RPM                  ``Version: <base>`` ``Release: 0.nightly.<YYYYMMDD>.r<run>.g<sha7>``
 Alpine APK           ``pkgver=<base>_alpha<YYYYMMDD><run>`` ``pkgrel=0``
 Arch Linux           ``pkgver=<base>r<run>.g<sha7>`` ``pkgrel=1``
+npm (plugin)         ``<base>-nightly.<YYYYMMDD>.<run>.g<sha7>``
 ===================  ==========================================================
 
 The Makefile calls ``env`` and passes each value to the matching builder, so no
@@ -57,6 +58,7 @@ def stamps(
             "apk_pkgrel": "0",
             "arch_version": base,
             "arch_pkgrel": "1",
+            "npm": base,
         }
 
     if not DATE_RE.match(date):
@@ -82,6 +84,8 @@ def stamps(
         "apk_pkgrel": "0",
         "arch_version": f"{base}r{run}.g{short}",
         "arch_pkgrel": "1",
+        # npm's semver prerelease sorts below the bare `X.Y.Z` it leads up to.
+        "npm": f"{base}-nightly.{date}.{run}.g{short}",
     }
 
 
@@ -117,6 +121,7 @@ def _self_test() -> None:
         "apk_pkgrel": "0",
         "arch_version": "0.2.0r42.g90cb2db",
         "arch_pkgrel": "1",
+        "npm": "0.2.0-nightly.20261122.42.g90cb2db",
     }
     assert nightly == expected, f"nightly stamps drifted: {nightly!r}"
     assert stable == {
@@ -128,6 +133,7 @@ def _self_test() -> None:
         "apk_pkgrel": "0",
         "arch_version": "0.2.0",
         "arch_pkgrel": "1",
+        "npm": "0.2.0",
     }, f"stable stamps drifted: {stable!r}"
     # APT reads `~` as "sorts below the empty string", which is what keeps a
     # nightly below the release; the prefix before `~` must stay the base.
@@ -137,8 +143,10 @@ def _self_test() -> None:
     # RPM's release starts below `1`, so `dnf upgrade` prefers the release.
     assert nightly["rpm_release"].startswith("0.nightly.")
     assert len(nightly["rpm_release"].split(".")) == 5
+    # npm: a prerelease of the base, so the nightly sorts below `0.2.0` and never ahead of it.
+    assert nightly["npm"].split("-", 1)[0] == "0.2.0" and "-nightly." in nightly["npm"]
     print(
-        "ok   release stamps: deb/rpm/apk/arch nightly sort below stable and match the contract"
+        "ok   release stamps: deb/rpm/apk/arch/npm nightly sort below stable and match the contract"
     )
 
 
@@ -173,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
             "apk_pkgrel",
             "arch_version",
             "arch_pkgrel",
+            "npm",
         ],
     )
     sub.add_parser("self-test", help="assert the exact stamp strings")

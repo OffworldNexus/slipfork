@@ -1,6 +1,6 @@
 # Agent tools: five `slipfork_*` tools in each session
 
-The `@slipfork/opencode` plugin gives every OpenCode session five tools. Each one acts on that session's world: its fork, or the project's main world when the session is in the project folder. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
+The `@offworldnexus/opencode-slipfork` plugin gives every OpenCode session five tools. Each one acts on that session's world: its fork, or the project's main world when the session is in the project folder. The plugin adds these tools and its worktree and shell hooks. It does not configure, restrict or remove anything else in OpenCode.
 
 The tools are written for a user-level agent, including a small model. Each result says where the call ran, what state the service is in when the tool knows it, and the one call to make next. The CLI is the source of truth: the plugin reads the CLI's `--json` status and never parses a Dockerfile or a Forkfile itself.
 

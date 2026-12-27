@@ -1,5 +1,5 @@
 /**
- * Pure logic for `@slipfork/opencode`: every CLI effect flows through the injected
+ * Pure logic for `@offworldnexus/opencode-slipfork`: every CLI effect flows through the injected
  * {@link SlipforkGateway}, and every path decision is derived from the injected project root.
  *
  * The coordinator owns two rules the CLI cannot know: the plugin drops only forks it created (a
