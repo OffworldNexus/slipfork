@@ -42,7 +42,7 @@ test("lab refuses a runtime that already holds a daemon socket", () => {
 // One real-CLI journey: refusal remedies equal the binary's own document, and routing is exact.
 // ---------------------------------------------------------------------------------------------
 
-test("real CLI journey: refusals, listing, shell exports, and unload keeping a refused fork", async () => {
+test("real CLI journey: refusals, listing, shell exports, and a restart that keeps the fork", async () => {
   const probe = lab(scratch());
 
   // The refusal message must equal the CLI's own `message\nnext:` document from this binary.
@@ -132,13 +132,20 @@ test("real CLI journey: refusals, listing, shell exports, and unload keeping a r
   });
   expect(stranger.env).toEqual({});
 
-  // Unload (`releaseAll`) attempts each owned fork once and never forces. This fork has no ledger
-  // row, so the CLI refuses it: the plugin keeps the directory and warns with the CLI's `next:`.
-  const warnings = await probe.coordinator.releaseAll();
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain("kept fork 'feat'");
-  expect(warnings[0]).toContain("has commits that exist only in it");
-  expect(warnings[0]).toMatch(/\nnext: git -C /);
+  // A restart leaves the fork in place: nothing runs at unload, and the checkout is still a git
+  // repository with the commit only it holds. A fresh coordinator, with no memory of the fork, asks the
+  // CLI to drop it by directory. Without `-f` the CLI refuses the commit, so the checkout stays, and the
+  // error keeps the CLI's `next:` command.
+  expect(git(checkout, ["cat-file", "-t", "HEAD"])).toBe("commit");
+  const restarted = new SlipforkWorktreeCoordinator(
+    probe.project,
+    new CliSlipforkGateway({ binary: binary(), env: probe.env }),
+  );
+  const refused = await restarted
+    .removeFork({ directory: checkout, force: false })
+    .then(() => undefined, (failure: Error) => failure);
+  expect(refused?.message).toContain("has commits that exist only in it");
+  expect(refused?.message).toMatch(/\nnext: git -C /);
   expect(existsSync(checkout)).toBe(true);
   expect(git(checkout, ["cat-file", "-t", "HEAD"])).toBe("commit");
 }, 60_000);
@@ -173,9 +180,9 @@ test.skipIf(process.env.SLIPFORK_TEST_ROOT === undefined)(
         directory: join(project, ".forks", "feat"),
       });
       expect(created.directory).toBe(forkDirectory(project, "feat"));
-      // A coordinator that did not create the fork (a plugin loaded in it) finds its world once, from
-      // the CLI's own fork list, and exports it to the shell command.
-      const stranger = new SlipforkWorktreeCoordinator(
+      // A coordinator with no memory of the fork (a plugin loaded after a restart) finds its world once,
+      // from the CLI's own fork list, exports it to the shell command, lists it, and removes it by directory.
+      const restarted = new SlipforkWorktreeCoordinator(
         project,
         new CliSlipforkGateway({ binary: binary(), env: probe.env }),
       );
@@ -186,12 +193,12 @@ test.skipIf(process.env.SLIPFORK_TEST_ROOT === undefined)(
         shell: "/bin/sh",
         env: {},
       };
-      expect(await stranger.routeShell(event)).toMatchObject({ kind: "routed", fork: "feat" });
+      expect(await restarted.routeShell(event)).toMatchObject({ kind: "routed", fork: "feat" });
       expect(event.env.SLIPFORK_WORLD).toMatch(/^feat--/);
-      const listed = await coordinator.listForks(project);
+      const listed = await restarted.listForks(project);
       expect(listed.some((entry) => entry.directory === created.directory)).toBe(true);
-      await coordinator.removeFork({ directory: created.directory, force: true });
-      const after = await coordinator.listForks(project);
+      await restarted.removeFork({ directory: created.directory, force: true });
+      const after = await restarted.listForks(project);
       expect(after.some((entry) => entry.directory === created.directory)).toBe(false);
     } finally {
       await coordinator

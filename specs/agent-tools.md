@@ -140,7 +140,7 @@ Inside a fork, OpenCode gives the plugin the fork's folder as the session's proj
 
 When OpenCode creates a worktree, the plugin forks the project with the `slipfork` CLI. `tools.opencode.worktree_create` forks the project folder, not the session's current fork, so a worktree made from a fork is a fork of the project too. When no world runs in the project, the fork is refused, and the error's `next:` names the step that starts it: `slipfork_up` with `{}`, or `slipfork up` in the project root, then create the worktree again.
 
-At unload the plugin drops the forks it created, and it never forces a drop. When OpenCode removes a worktree, the drop passes on OpenCode's own `force` flag and no other.
+Nothing drops a fork at unload: restarting OpenCode, saving its config or updating the plugin leaves every fork in place. A fork goes only when OpenCode removes its worktree, or when the user runs `slipfork drop`. When OpenCode removes a worktree, the drop passes on OpenCode's own `force` flag and no other. `slipfork status` lists the forks that remain.
 
 A worktree made with `git worktree add` has no world. The plugin does not block git: it names such a worktree in the results of section 8.
 

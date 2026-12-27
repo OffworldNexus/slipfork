@@ -144,8 +144,9 @@ test("composition root: Plugin.define registers every hook and this binary docum
     expect(plugin.id).toBe("slipfork");
     expect(hooks.worktrees).toHaveLength(1);
     expect(hooks.shell).toHaveLength(1);
-    // No session hook: no context line, and no idle hook (OpenCode goes idle after every reply, so
-    // idle could drop a fork). The world a session works in is named by the tools' own results.
+    // No session hook: no context line, no idle hook and no unload hook. A fork goes only when OpenCode
+    // removes its worktree or the user drops it; idle, a restart and a config save never drop one.
+    // The world a session works in is named by the tools' own results.
     expect(hooks.context).toHaveLength(0);
     expect(hooks.sessionHooks).toEqual([]);
     // The five tools are registered whenever the plugin loads, with no option needed.
