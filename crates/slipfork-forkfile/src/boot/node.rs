@@ -12,12 +12,33 @@ pub const NODE_CACHE_DIR: &str = "/opt/slipfork/cache/node";
 /// store-level cache, never in a pod's ephemeral `$HOME`. The import method is explicit so pnpm
 /// never falls back to a silent hardlink attempt.
 pub const NODE_POD_ENV: &[(&str, &str)] = &[
-    ("PNPM_CONFIG_STORE_DIR", "/opt/slipfork/cache/node/pnpm"),
+    ("PNPM_CONFIG_STORE_DIR", PNPM_STORE_DIR),
     ("PNPM_CONFIG_PACKAGE_IMPORT_METHOD", "copy"),
     ("npm_config_cache", "/opt/slipfork/cache/node/npm"),
     ("YARN_CACHE_FOLDER", "/opt/slipfork/cache/node/yarn"),
     ("BUN_INSTALL_CACHE_DIR", "/opt/slipfork/cache/node/bun"),
 ];
+
+/// The same two settings as pnpm 10 and older read them: they ignore `PNPM_CONFIG_*`, and pnpm 11 and
+/// later ignore these. Without them pnpm 10 picks a store by the mount its package folder is on, so a
+/// fork, whose build contexts are mounts of their own, would not find the store its root installed
+/// from. Only the pods of an image with a pnpm install get them, because npm warns about both.
+pub const PNPM_LEGACY_POD_ENV: &[(&str, &str)] = &[
+    ("npm_config_store_dir", PNPM_STORE_DIR),
+    ("npm_config_package_import_method", "copy"),
+];
+
+/// The in-pod pnpm store every install is pinned to.
+const PNPM_STORE_DIR: &str = "/opt/slipfork/cache/node/pnpm";
+
+/// Whether pnpm's `.modules.yaml` records an install from a store other than the pinned one. pnpm
+/// refuses to install over such a `node_modules` without a terminal to confirm on.
+#[must_use]
+pub fn pnpm_store_moved(modules_yaml: &str) -> bool {
+    modules_yaml
+        .lines()
+        .any(|line| line.contains("storeDir") && !line.contains(PNPM_STORE_DIR))
+}
 
 /// The in-pod path of the checkout a dev world binds. Every overmount lives under it.
 const CHECKOUT_DIR: &str = "/project";
@@ -173,6 +194,7 @@ mod tests {
     fn every_cache_variable_lives_under_the_bound_node_cache() {
         let pins: Vec<(&str, &str)> = NODE_POD_ENV
             .iter()
+            .chain(PNPM_LEGACY_POD_ENV)
             .copied()
             .filter(|(_, value)| value.starts_with('/'))
             .collect();
@@ -189,6 +211,22 @@ mod tests {
                 .any(|(key, value)| *key == "PNPM_CONFIG_PACKAGE_IMPORT_METHOD" && *value == "copy"),
             "pnpm's import method is pinned explicitly"
         );
+    }
+
+    /// `storeDir` as pnpm 10 (YAML) and later versions (JSON) write it, folded onto the next line too.
+    #[test]
+    fn only_an_install_from_another_store_counts_as_moved() {
+        assert!(!pnpm_store_moved(
+            "layoutVersion: 5\nstoreDir: /opt/slipfork/cache/node/pnpm/v10\n"
+        ));
+        assert!(!pnpm_store_moved(
+            "{\n  \"storeDir\": \"/opt/slipfork/cache/node/pnpm/v11\"\n}"
+        ));
+        assert!(pnpm_store_moved("storeDir: /project/.pnpm-store/v10\n"));
+        assert!(pnpm_store_moved(
+            "storeDir: >-\n  /project/.pnpm-store/v10\n"
+        ));
+        assert!(!pnpm_store_moved("layoutVersion: 5\n"));
     }
 
     #[test]

@@ -4,18 +4,19 @@
 //! `127.0.0.1`; no pod can see the host loopback. Bundles live on the mode-`0700` tmpfs runtime
 //! directory; `config.json` carries runtime `env` and is mode `0600`, never argv.
 
+mod oci;
+
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::error::{Error, NameKind, Result};
 use crate::identity::Identity;
 use crate::layout::validate_name;
 use crate::pod_env::{
-    PodIdentityMapping, group_contents, materialise_home, merged_env, needs_home, passwd_contents,
+    PodIdentityMapping, group_contents, materialise_home, needs_home, passwd_contents,
 };
 use crate::secure_file::{ensure_private_dir, touch_private, write_private};
 
@@ -27,6 +28,9 @@ const MAX_ID: usize = 63;
 pub enum BindSource {
     /// A host path (the project subvolume or a world data subvolume).
     Host(PathBuf),
+    /// The checkout as world-init's locked view: every pod binds the view locked at this boot,
+    /// never the host path. Read-only when the lock plan locks the whole checkout.
+    Checkout,
     /// A file written into this pod's tmpfs bundle, named in [`PodSpec::files`].
     Bundle(String),
     /// A context folder: opened beneath `project` at each launch and bound from that descriptor
@@ -231,6 +235,11 @@ pub struct PodHost {
     pub uid: u32,
     /// Invoking gid, identity-mapped inside the world user namespace.
     pub gid: u32,
+    /// The checkout view a [`BindSource::Checkout`] bind names: `<pods>/.checkout`, where world-init
+    /// mounts the locked checkout. `None` for a world with no checkout.
+    pub checkout: Option<PathBuf>,
+    /// The lock plan of the view: a bind whose source it locks is asked for `ro`.
+    pub locks: crate::LockPlan,
 }
 
 /// A written tmpfs bundle: `<dir>/config.json` mode `0600` plus declared files.
@@ -245,6 +254,17 @@ pub struct PodBundle {
 /// Writes the bundle for `spec` into `dir` and returns the config path.
 pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBundle> {
     spec.validate()?;
+    if host.checkout.is_none()
+        && spec
+            .binds
+            .iter()
+            .any(|bind| matches!(bind.source, BindSource::Checkout))
+    {
+        return Err(Error::InvalidPod {
+            id: spec.id.clone(),
+            reason: "the checkout is not mounted for this world".to_owned(),
+        });
+    }
     ensure_private_dir(dir)?;
     for file in &spec.files {
         write_private(&dir.join(&file.name), file.contents.as_bytes())?;
@@ -281,7 +301,7 @@ pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBun
     for bind in &spec.binds {
         let destination = rooted(&spec.rootfs, &bind.destination);
         match &bind.source {
-            BindSource::Host(_) | BindSource::Context { .. } => {
+            BindSource::Host(_) | BindSource::Checkout | BindSource::Context { .. } => {
                 if !destination.is_dir() {
                     fs::create_dir_all(&destination)
                         .map_err(|source| Error::io("create", &destination, source))?;
@@ -297,7 +317,7 @@ pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBun
         }
     }
     let config = dir.join("config.json");
-    let rendered = serde_json::to_vec_pretty(&oci_config(
+    let rendered = serde_json::to_vec_pretty(&oci::config(
         spec,
         host,
         &pod,
@@ -314,132 +334,6 @@ pub fn write_bundle(spec: &PodSpec, host: &PodHost, dir: &Path) -> Result<PodBun
     Ok(PodBundle {
         dir: dir.to_path_buf(),
         config,
-    })
-}
-
-/// Renders the minimal OCI config: no `network` entry, so the world's network namespace; user,
-/// pid, mount, ipc and uts are listed as pod namespaces.
-fn oci_config(
-    spec: &PodSpec,
-    host: &PodHost,
-    pod: &PodIdentityMapping,
-    bundle: &Path,
-    passwd: Option<&Path>,
-    hosts: &Path,
-    workdir: &Path,
-) -> serde_json::Value {
-    let env = merged_env(spec, pod, host.uid);
-    let mut mounts = vec![
-        json!({"destination": "/proc", "type": "proc", "source": "proc"}),
-        json!({
-            "destination": "/dev",
-            "type": "tmpfs",
-            "source": "tmpfs",
-            "options": ["nosuid", "strictatime", "mode=755", "size=65536k"]
-        }),
-        // `crun exec --tty` allocates `/dev/ptmx` inside the pod mount namespace, so the pod
-        // needs its own devpts instance; without it every real-PTY `slipfork shell` fails with
-        // `open /dev/ptmx: No such file or directory`.
-        json!({
-            "destination": "/dev/pts",
-            "type": "devpts",
-            "source": "devpts",
-            "options": ["nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"]
-        }),
-        json!({
-            "destination": "/dev/shm",
-            "type": "tmpfs",
-            "source": "shm",
-            "options": ["nosuid", "noexec", "nodev", "mode=1777", "size=65536k"]
-        }),
-        json!({
-            "destination": "/etc/hosts",
-            "type": "bind",
-            "source": hosts,
-            "options": ["ro", "rbind"]
-        }),
-    ];
-    // Only a synthetic identity shadows the image's account database; a real account keeps the
-    // image's own `/etc/passwd` and `/etc/group` untouched.
-    if let Some(passwd) = passwd {
-        mounts.push(json!({
-            "destination": "/etc/passwd",
-            "type": "bind",
-            "source": passwd,
-            "options": ["ro", "rbind"]
-        }));
-        mounts.push(json!({
-            "destination": "/etc/group",
-            "type": "bind",
-            "source": bundle.join("group"),
-            "options": ["ro", "rbind"]
-        }));
-    }
-    if let Some(resolv_conf) = &host.resolv_conf {
-        mounts.push(json!({
-            "destination": "/etc/resolv.conf",
-            "type": "bind",
-            "source": resolv_conf,
-            "options": ["ro", "rbind"]
-        }));
-    }
-    for (index, bind) in spec.binds.iter().enumerate() {
-        let source = match &bind.source {
-            BindSource::Host(path) => path.clone(),
-            BindSource::Bundle(name) => bundle.join(name),
-            BindSource::Context { .. } => bundle.join("pins").join(index.to_string()),
-        };
-        let mut options = vec!["rbind"];
-        if bind.read_only {
-            options.push("ro");
-        }
-        mounts.push(json!({
-            "destination": bind.destination,
-            "type": "bind",
-            "source": source,
-            "options": options
-        }));
-    }
-    let capabilities = pod.identity.capabilities();
-    json!({
-        "ociVersion": "1.0.2",
-        "process": {
-            "terminal": false,
-            "user": {"uid": pod.identity.uid, "gid": pod.identity.gid},
-            "args": spec.argv,
-            "env": env,
-            // Deterministic 0022 creation modes, exactly like Docker/podman: never inherit the
-            // daemon's umask, and never express it as an `env` entry.
-            "umask": crate::identity::PROCESS_UMASK,
-            "cwd": workdir,
-            "capabilities": {
-                "bounding": capabilities,
-                "effective": capabilities,
-                "permitted": capabilities,
-                "inheritable": [],
-                "ambient": []
-            },
-            // The same always-on rule as build steps: a service never escalates through a setuid
-            // binary, while the capability set above still applies.
-            "noNewPrivileges": true
-        },
-        "root": {"path": spec.rootfs, "readonly": false},
-        "hostname": spec.id,
-        "mounts": mounts,
-        "linux": {
-            "namespaces": [
-                {"type": "user"},
-                {"type": "pid"},
-                {"type": "mount"},
-                {"type": "ipc"},
-                {"type": "uts"}
-            ],
-            "uidMappings": [{"containerID": pod.identity.uid, "hostID": host.uid, "size": 1}],
-            "gidMappings": [{"containerID": pod.identity.gid, "hostID": host.gid, "size": 1}],
-            "maskedPaths": [],
-            "readonlyPaths": []
-        },
-        "annotations": {"slipfork.pod": spec.id}
     })
 }
 

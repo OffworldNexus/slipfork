@@ -140,6 +140,16 @@ pub enum Command {
         name: Option<String>,
         #[command(flatten)]
         features: FeatureArgs,
+        /// Identities that may change the files `CODEOWNERS` gives an owner, written as
+        /// `CODEOWNERS` writes them: `@user`, `@org/team` or an email. Comma-separated and
+        /// repeatable: `--as @a,@b` is `--as @a --as @b`.
+        #[arg(
+            long = "as",
+            value_name = "IDENTITY",
+            value_delimiter = ',',
+            action = clap::ArgAction::Append
+        )]
+        identities: Vec<String>,
     },
 
     /// Stop a fork and delete its project and world-data snapshots.
@@ -334,6 +344,9 @@ pub enum Command {
         store: Option<PathBuf>,
         #[arg(long)]
         no_cache: bool,
+        /// The lock plan file the daemon wrote for this fork.
+        #[arg(long, value_name = "PATH")]
+        locks: Option<PathBuf>,
     },
 }
 
@@ -419,41 +432,4 @@ fn parse_shell(value: &str) -> Result<Shell, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use clap::Parser;
-
-    use super::{Cli, Command};
-
-    fn logs(argv: &[&str]) -> (Option<String>, Vec<String>) {
-        let cli = Cli::try_parse_from(argv).expect("the logs argv parses");
-        match cli.command.expect("logs is a command") {
-            Command::Logs { run, targets, .. } => (run, targets),
-            other => panic!("expected logs, parsed {other:?}"),
-        }
-    }
-
-    /// Bare `-r` defaults to `failed`; explicit values and `-r=<id> <target>` stay unambiguous.
-    #[test]
-    fn bare_run_defaults_to_failed_and_explicit_forms_parse_cleanly() {
-        assert_eq!(
-            logs(&["slipfork", "logs", "-r"]),
-            (Some("failed".to_owned()), Vec::new())
-        );
-        assert_eq!(
-            logs(&["slipfork", "logs", "-r", "last"]),
-            (Some("last".to_owned()), Vec::new())
-        );
-        assert_eq!(
-            logs(&["slipfork", "logs", "-r", "5be421"]),
-            (Some("5be421".to_owned()), Vec::new())
-        );
-        assert_eq!(
-            logs(&["slipfork", "logs", "-r=5be421", "api"]),
-            (Some("5be421".to_owned()), vec!["api".to_owned()])
-        );
-        assert_eq!(
-            logs(&["slipfork", "logs", "api", "-r"]),
-            (Some("failed".to_owned()), vec!["api".to_owned()])
-        );
-    }
-}
+mod tests;

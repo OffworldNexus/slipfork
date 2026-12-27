@@ -29,6 +29,8 @@ pub mod facts;
 pub mod fmt;
 mod gate;
 mod image;
+
+pub use image::build_contexts;
 mod lexer;
 pub mod migrate;
 mod parser;
@@ -44,9 +46,9 @@ mod visit;
 pub use ast::*;
 pub use boot::{
     BootPlan, DirectBin, NODE_CACHE_DIR, NODE_POD_ENV, NODE_TOOLS, NodeTool, NodeWorkspace,
-    PrequelTool, SetupNode, ToolExec, UV_POD_ENV, UV_PROJECT_VENV, boot_plan, boot_plan_with,
-    direct_bin, node_env_name, node_mount_target, node_tool, node_tool_for_command,
-    uv_interpreter_mismatch,
+    PNPM_LEGACY_POD_ENV, PrequelTool, SetupNode, ToolExec, UV_POD_ENV, UV_PROJECT_VENV, boot_plan,
+    boot_plan_with, direct_bin, node_env_name, node_mount_target, node_tool, node_tool_for_command,
+    pnpm_store_moved, uv_interpreter_mismatch,
 };
 pub use check::{CheckedForkfile, Symbol, SymbolKind, SymbolTable, check};
 pub use diag::{Diagnostic, Diagnostics};

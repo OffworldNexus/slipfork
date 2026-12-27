@@ -1,4 +1,5 @@
-//! `forks`: flat lineage for every non-root world (`specs/03` §7.2).
+//! `forks`: flat lineage for every non-root world (`specs/03` §7.2), and the owner record frozen at
+//! creation (`specs/03` §7.7).
 
 use sea_orm::entity::prelude::*;
 
@@ -19,6 +20,14 @@ pub struct Model {
     pub branch: String,
     /// Epoch milliseconds.
     pub created_at_ms: i64,
+    /// The `CODEOWNERS` path the fork froze, relative to its work-tree root; `NULL` without one.
+    pub owners_path: Option<String>,
+    /// The `CODEOWNERS` text the fork froze; `NULL` without one.
+    pub owners_text: Option<String>,
+    /// The identities `--as` gave the fork, as a JSON array of strings.
+    pub identities: String,
+    /// The frozen baseline as JSON: the fork's first commit and each owned file already changed.
+    pub owners_baseline: Option<String>,
 }
 
 /// Foreign keys live in `m0001_create_ledger`; no `sea-orm` relation is traversed.

@@ -22,6 +22,7 @@ mod respond;
 mod s3;
 mod shared;
 mod stream;
+mod view;
 
 use std::fs;
 use std::io::{self, BufRead, BufReader};
@@ -29,12 +30,14 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use slipfork_world::LockPlan;
 use slipfork_world::control::{self as wire, InitFrame, PROTOCOL_VERSION};
 use slipfork_world::namespaces::NamespaceIdentity;
+use view::CheckoutView;
 
 pub(crate) use fault::{
-    Fault, REMEDY_ARGS, REMEDY_CRUN, REMEDY_POD, REMEDY_PROTOCOL, REMEDY_RUNTIME, REMEDY_USERNS,
-    write_frame,
+    Fault, REMEDY_ARGS, REMEDY_CRUN, REMEDY_LOCKS, REMEDY_POD, REMEDY_PROTOCOL, REMEDY_RUNTIME,
+    REMEDY_USERNS, write_frame,
 };
 pub(crate) use respond::respond;
 
@@ -51,6 +54,10 @@ struct Args {
     namespaces: PathBuf,
     pods: PathBuf,
     crun: PathBuf,
+    /// The checkout to hold open as the locked view; `None` for a world with no checkout.
+    project: Option<PathBuf>,
+    /// The lock plan file the daemon wrote for this fork; `None` locks nothing.
+    locks: Option<PathBuf>,
 }
 
 fn run() -> Result<(), Fault> {
@@ -74,6 +81,15 @@ fn run() -> Result<(), Fault> {
         .build()
         .map_err(|source| Fault::cause("native S3 runtime setup", REMEDY_RUNTIME, source))?;
     let mut world = pod::InitWorld::new(args.crun, pods_root, runtime.handle().clone())?;
+    // The locked view is applied before `Ready`, so no pod can launch on an unlocked checkout.
+    world.view = match &args.project {
+        Some(project) => Some(CheckoutView::open(
+            world.pods_root(),
+            project,
+            load_plan(args.locks.as_deref())?,
+        )?),
+        None => None,
+    };
     // Bind `<pods>/control.sock` BEFORE publishing `Ready` so fast DAG roots (such as native S3
     // `ConfigureS3`, which needs no image pull or subvolume clone) can never race `bind(2)`.
     let (listener, socket_path) = control::bind(world.pods_root())?;
@@ -93,7 +109,13 @@ fn run() -> Result<(), Fault> {
         if control::handle(&listener, &mut world)? {
             break;
         }
-        let stdin_ready = reader.buffer().contains(&b'\n') || poll_channels(listener_fd, TICK)?;
+        let mount_fd = world.view.as_ref().map(CheckoutView::mount_fd);
+        let (stdin_ready, mounts_changed) = if reader.buffer().contains(&b'\n') {
+            (true, false)
+        } else {
+            poll_channels(listener_fd, mount_fd, TICK)?
+        };
+        world.relock(mounts_changed)?;
         if control::handle(&listener, &mut world)? {
             break;
         }
@@ -179,12 +201,17 @@ fn bring_loopback_up() -> io::Result<()> {
     outcome
 }
 
-/// Polls both the lifeline `stdin` and `control.sock` at once, waking in 0µs on either channel
-/// instead of stalling `Dial`/`ConfigureS3`/`RunOnce` behind a 200ms stdin sleep. Returns `true`
-/// when `stdin` is readable (or hit EOF/HUP).
-fn poll_channels(listener_fd: i32, timeout: Duration) -> Result<bool, Fault> {
+/// Polls the lifeline `stdin`, `control.sock`, and the mount table of the locked view at once,
+/// waking in 0µs on any channel instead of stalling `Dial`/`ConfigureS3`/`RunOnce` behind a 200ms
+/// stdin sleep. Returns whether `stdin` is readable (or hit EOF/HUP), and whether the mount table
+/// changed (`POLLPRI`), so a lock the host dropped is bound again.
+fn poll_channels(
+    listener_fd: i32,
+    mount_fd: Option<i32>,
+    timeout: Duration,
+) -> Result<(bool, bool), Fault> {
     let millis = i32::try_from(timeout.as_millis().max(1)).unwrap_or(i32::MAX);
-    let mut fds = [
+    let mut fds = vec![
         libc::pollfd {
             fd: libc::STDIN_FILENO,
             events: libc::POLLIN,
@@ -196,16 +223,40 @@ fn poll_channels(listener_fd: i32, timeout: Duration) -> Result<bool, Fault> {
             revents: 0,
         },
     ];
-    // SAFETY: `fds` holds two valid `pollfd` entries across the call.
-    let ret = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
+    if let Some(fd) = mount_fd {
+        fds.push(libc::pollfd {
+            fd,
+            events: libc::POLLPRI,
+            revents: 0,
+        });
+    }
+    let count = libc::nfds_t::try_from(fds.len()).unwrap_or(2);
+    // SAFETY: `fds` holds `count` valid `pollfd` entries across the call.
+    let ret = unsafe { libc::poll(fds.as_mut_ptr(), count, millis) };
     if ret < 0 {
         let error = io::Error::last_os_error();
         if error.kind() == io::ErrorKind::Interrupted {
-            return Ok(false);
+            return Ok((false, false));
         }
         return Err(Fault::cause("control channel poll", REMEDY_PROTOCOL, error));
     }
-    Ok(ret > 0 && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0)
+    let stdin = ret > 0 && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0;
+    let mounts = ret > 0
+        && fds
+            .get(2)
+            .is_some_and(|mount| mount.revents & libc::POLLPRI != 0);
+    Ok((stdin, mounts))
+}
+
+/// The lock plan world-init applies, read from the plan file the daemon wrote; no file locks nothing.
+fn load_plan(path: Option<&Path>) -> Result<LockPlan, Fault> {
+    let Some(path) = path else {
+        return Ok(LockPlan::default());
+    };
+    let bytes =
+        fs::read(path).map_err(|source| Fault::cause("lock plan read", REMEDY_RUNTIME, source))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|source| Fault::cause("lock plan decoding", REMEDY_RUNTIME, source))
 }
 
 fn set_cloexec(fd: i32) -> io::Result<()> {
@@ -249,6 +300,8 @@ fn parse_args() -> Result<Args, Fault> {
     let mut namespaces = None;
     let mut pods = None;
     let mut crun = None;
+    let mut project = None;
+    let mut locks = None;
     let mut args = argv()?.into_iter();
     while let Some(flag) = args.next() {
         let flag = flag
@@ -264,6 +317,8 @@ fn parse_args() -> Result<Args, Fault> {
             "--namespaces" => namespaces = Some(value("--namespaces")?),
             "--pods" => pods = Some(value("--pods")?),
             "--crun" => crun = Some(value("--crun")?),
+            "--project" => project = Some(value("--project")?),
+            "--locks" => locks = Some(value("--locks")?),
             other => {
                 return Err(Fault::new(
                     format!("unknown argument `{other}`"),
@@ -276,5 +331,7 @@ fn parse_args() -> Result<Args, Fault> {
         namespaces: namespaces.ok_or_else(|| Fault::new("`--namespaces` parsing", REMEDY_ARGS))?,
         pods: pods.ok_or_else(|| Fault::new("`--pods` parsing", REMEDY_ARGS))?,
         crun: crun.ok_or_else(|| Fault::new("`--crun` parsing", REMEDY_ARGS))?,
+        project,
+        locks,
     })
 }

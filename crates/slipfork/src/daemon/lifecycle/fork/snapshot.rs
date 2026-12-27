@@ -6,11 +6,13 @@ use std::time::Instant;
 use serde_json::Value;
 use slipfork_world::{
     BtrfsEngine, Dirtiness, ForkName, PostgresLauncher, StoreLayout, WorldEngine, WorldName,
+    point_hooks,
 };
 
 use super::super::core::Core;
 use super::super::plan;
 use super::failure::{btrfs_failure, first_line, vcs_failure};
+use super::owners::Notice;
 use super::target::ForkTarget;
 use crate::daemon::Failure;
 use crate::world::elapsed_ms;
@@ -32,6 +34,11 @@ pub(in crate::daemon) struct PreparedFork {
     /// Pre-fork preparation time (branch/slug resolution). No SQL runs here.
     pub(in crate::daemon) preflight_ms: u64,
     pub(in crate::daemon) started: Instant,
+    /// Owner notices for stderr (`--as` identities that own nothing, skipped lines), printed by the
+    /// client once the fork is up.
+    pub(in crate::daemon) notices: Vec<Notice>,
+    /// The `--as` identities the fork freezes, normalized; `fork --json` reports them.
+    pub(in crate::daemon) identities: Vec<String>,
 }
 
 impl Core {
@@ -114,6 +121,15 @@ impl Core {
             let _ = engine.drop_fork(&project, &world, &fork, Dirtiness::Clean, true);
             return Err(failure);
         }
+        // The fork's own `.git/config` now has a git directory that is the fork's alone, so its
+        // `core.hooksPath` is pointed at the fork's `.git/hooks`, which the world cannot write.
+        let hooks = match point_hooks(&paths.project) {
+            Ok(previous) => previous,
+            Err(error) => {
+                let _ = engine.drop_fork(&project, &world, &fork, Dirtiness::Clean, true);
+                return Err(Failure::new("fork-hooks", first_line(&error.to_string())));
+            }
+        };
         emit(git.finished(git_name.clone(), "checked out", elapsed_ms(git_started)));
         // `ForkPaths` is authoritative: the family root owns the store, the parent names the
         // lease origin, and the world snapshot's file name is the fork's world id.
@@ -142,6 +158,13 @@ impl Core {
             snapshot_ms,
             preflight_ms,
             started,
+            notices: hooks
+                .map(|previous| {
+                    Notice::info(format!("git hooks in {previous} are off in this fork"))
+                })
+                .into_iter()
+                .collect(),
+            identities: Vec::new(),
         })
     }
 }

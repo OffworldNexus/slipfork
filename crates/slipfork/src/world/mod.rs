@@ -95,6 +95,8 @@ pub struct ForkArgs {
     pub no_default_features: bool,
     /// `-v`: add the grey (`meta`) `runtime:` plumbing row between a boot verdict and its `next:`.
     pub verbose: bool,
+    /// Identities given with `--as`, in the order typed; the daemon validates and freezes them.
+    pub identities: Vec<String>,
 }
 
 /// Parsed `slipfork gc [--dry-run]` arguments.
@@ -130,6 +132,8 @@ pub struct SuperviseArgs {
     pub store: Option<PathBuf>,
     /// Ignore the trusted world stamp for this boot.
     pub no_cache: bool,
+    /// The lock plan file the daemon wrote for this fork; absent locks nothing.
+    pub locks: Option<PathBuf>,
 }
 
 impl SuperviseArgs {
@@ -145,13 +149,14 @@ impl SuperviseArgs {
             return None;
         }
         let (mut project, mut world, mut heads, mut store) = (None, None, None, None);
-        let mut no_cache = false;
+        let (mut locks, mut no_cache) = (None, false);
         while let Some(arg) = argv.next() {
             match arg.to_str()? {
                 "--project" => project = Some(PathBuf::from(argv.next()?)),
                 "--name" => world = Some(argv.next()?.to_str()?.to_owned()),
                 "--heads" => heads = Some(PathBuf::from(argv.next()?)),
                 "--store" => store = Some(PathBuf::from(argv.next()?)),
+                "--locks" => locks = Some(PathBuf::from(argv.next()?)),
                 "--no-cache" => no_cache = true,
                 _ => return None,
             }
@@ -164,6 +169,7 @@ impl SuperviseArgs {
             heads: heads?,
             store,
             no_cache,
+            locks,
         })
     }
 }

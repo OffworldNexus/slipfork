@@ -200,6 +200,9 @@ pub struct PsWorld {
     /// Why this world cannot be fully described: a missing checkout or an invalid `Forkfile`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The identities `--as` gave a fork, in the order they were given; absent on a root world.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identities: Option<Vec<String>>,
     /// Ancestor fork names of this row, immediate parent first, the root world name last.
     #[serde(default)]
     pub lineage: Vec<String>,
@@ -228,6 +231,7 @@ impl PsWorld {
             problem: None,
             lineage: Vec::new(),
             forks: Vec::new(),
+            identities: None,
         }
     }
 }

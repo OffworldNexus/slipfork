@@ -55,6 +55,8 @@ pub(crate) struct Heal {
     supervisor_pid: u32,
     started_at_ms: u64,
     fork: Option<String>,
+    /// The `warning` event of a fork whose running world cannot take its lock plan.
+    lock_warning: Option<Value>,
 }
 
 /// The `project` parameter every lifecycle request carries.
@@ -164,7 +166,9 @@ impl Core {
             envs_ready,
         };
         if gate.is_idle() {
+            let lock_warning = self.refresh_live_locks(row, &pods_dir)?;
             return Ok(UpAction::Idle(Box::new(Heal {
+                lock_warning,
                 world: row.world_name.clone(),
                 project: row.checkout_path.clone(),
                 pods_dir,
@@ -396,6 +400,7 @@ impl Core {
             )
         })?;
         let pods_dir = RuntimePods::world_root(&self.host.runtime_dir, &world);
+        let locks = self.boot_locks(&row, &world)?;
         let log = boot_log::open(&project, &row.store_root, &world)?;
         let (log_file, log_path, log_note) = log.into_parts();
         let note = exclude::note(self.vcs.as_ref(), &project, log_note);
@@ -423,6 +428,9 @@ impl Core {
             // An adopted checkout keeps the store recorded on its row (its original mount).
             .arg("--store")
             .arg(&row.store_root);
+        if let Some(locks) = &locks {
+            command.arg("--locks").arg(locks);
+        }
         if params.get("no_cache").and_then(Value::as_bool) == Some(true) {
             command.arg("--no-cache");
         }

@@ -9,6 +9,9 @@ mod model;
 mod rows;
 mod tree;
 
+#[cfg(test)]
+mod tests;
+
 pub use ledger::offline;
 pub use model::Options;
 pub use tree::{no_world_line, parse, render, scope};

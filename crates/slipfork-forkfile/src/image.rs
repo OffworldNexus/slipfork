@@ -22,6 +22,16 @@ impl Image {
     }
 }
 
+/// Every image's build context as written, relative to the `Forkfile`'s folder, in document order.
+#[must_use]
+pub fn build_contexts(doc: &Forkfile) -> Vec<PathBuf> {
+    let mut images = Vec::new();
+    for item in &doc.items.items {
+        collect_images(item, &mut images);
+    }
+    images.iter().map(|image| image.context_dir()).collect()
+}
+
 /// Refuses every implicit `image <id>` whose `./<id>` is not a folder under `project`, one
 /// diagnostic per image on its id token. Only `compile_in` calls this, so `fmt` and
 /// `compile_unrooted` never read the disk.

@@ -46,6 +46,12 @@ impl DevMount {
             .map(|(_, inside)| inside)
     }
 
+    /// Whether the live context is a subfolder overlaid at `/project` itself. That overlay is then
+    /// all of `/project`, so the checkout bind beneath it is never shown and the pod does not list it.
+    pub(super) fn owns_project(&self) -> bool {
+        !self.context_rel.is_empty() && self.overlays.iter().any(|dest| dest == CHECKOUT)
+    }
+
     /// The pod path the checkout bind shows this context at when no overlay covers it.
     fn exposed(&self) -> String {
         exposed_at(&self.context_rel)

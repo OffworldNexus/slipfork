@@ -1024,6 +1024,8 @@ fn world_pod_lifecycle() {
             resolv_conf: Some(PathBuf::from("/etc/resolv.conf")),
             uid,
             gid,
+            checkout: None,
+            locks: Default::default(),
         },
         &pg_bundle_dir,
     )

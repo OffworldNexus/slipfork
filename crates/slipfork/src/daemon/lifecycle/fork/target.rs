@@ -32,6 +32,8 @@ pub(in crate::daemon) struct ForkTarget {
     pub(super) features: Option<WorldFeatures>,
     /// The invoking shell's environment the fork's `__supervise` boots with.
     pub(super) env: BTreeMap<String, String>,
+    /// The `--as` identities the fork asked for, before they are validated and frozen.
+    pub(super) identities: Vec<String>,
 }
 
 impl ForkTarget {
@@ -123,7 +125,19 @@ impl Core {
         let features =
             WorldFeatures::from_params(params).map_err(|error| Failure::new("feature", error))?;
         let env = invoking_env(params)?;
+        let identities = params
+            .get("identities")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(ForkTarget {
+            identities,
             store_root: self.store_root(&project),
             project,
             world,
