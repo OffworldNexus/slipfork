@@ -201,10 +201,11 @@ env common {
 }
 ```
 
-`var(KEY)` reads non-secret config. `secret(KEY)` resolves the live cloud secret when paired and
-generates an offline one otherwise; `secret(KEY, <generator>)` and `var(KEY, <generator>)` name the
-generator used while unset. The generators are `random_string(n)`, `random_hex(n)`,
-`random_base64(n)`, and `random_uuid()`.
+`var(KEY)` reads non-secret config: your host environment first, then values a generator stored
+earlier. `secret(KEY)` reads the local offline secret you store with `slipfork secret set COMPONENT.KEY`;
+when nothing is stored, the variable stays unset. `secret(KEY, <generator>)` and `var(KEY, <generator>)`
+draw one value from the generator when nothing is stored, keep it locally, and reuse it on later `up`s.
+The generators are `random_string(n)`, `random_hex(n)`, `random_base64(n)`, and `random_uuid()`.
 
 A generator is valid **only** as that second argument. `??` is a deterministic fallback, so
 `secret(SECRET_KEY, random_string(50))` is right and `secret(SECRET_KEY) ?? random_string(50)` is

@@ -5,11 +5,9 @@
     No production server implements OSPP yet. The only server is the loopback reference server in the
     test suite, and `slipfork up` does not use OSPP. The wire format can still change.
 
-OSPP lets your CI/CD system export development secrets to the local environments that run Slipfork.
-A world then boots with the values CI already holds, with no pasted tokens and no clear-text files.
-
-Today it is not wired in: `slipfork up` does not talk to CI. Declare values with `secret()` in your
-Forkfile, and they stay local.
+OSPP is the wire contract for exporting CI-held development secrets to local environments. Nothing
+Slipfork ships brings CI secrets into a world yet: `slipfork up` does not talk to CI. Declare values
+with `secret()` in your Forkfile, and they stay local.
 
 ```forkfile
 # forkfile: 0.1
