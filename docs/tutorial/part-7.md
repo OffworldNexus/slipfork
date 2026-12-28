@@ -60,6 +60,7 @@ The other generated folders, such as `.venv` and `node_modules`, are already ign
 $ cd ~/notes
 $ git add .
 $ git commit -m "notes: API, database and front"
+$ git branch -M main
 ```
 
 ### 2. Create the repository
@@ -130,11 +131,11 @@ $ opencode
 
 Type `/worktrees`, press Enter, then Ctrl+A. Name the worktree `notes-api` and press Enter.
 
-A new session opens, and the path at the bottom now ends in `.forks/notes-api`. Behind that one step, Slipfork copied your code and your database, and booted them as a second world.
-
-Ask for the feature:
+A new session opens, marked `(new worktree)`. Ask for the feature:
 
 > Let people save notes in PostgreSQL. POST /api/notes takes {"text": "..."} and GET /api/notes returns the saved texts as a JSON list. Create the table at startup if it is missing. Try it in the world, then commit and push.
+
+Sending that request is what creates the fork. Slipfork copies your code and your database, boots them as a second world, and the path at the bottom now ends in `.forks/notes-api`.
 
 ### 6. Give the second agent another one
 
@@ -207,7 +208,7 @@ Your app reloads with both changes. Its list of notes is empty, because the note
 
 ### 10. Throw the forks away
 
-In OpenCode, type `/worktrees`, select a fork and press Ctrl+D twice. Do the same for the other one.
+Quit the second OpenCode. In the first one, type `/worktrees`, select a fork and press Ctrl+D twice. Do the same for the other one.
 
 That removes the checkout, its app and its data. If a fork holds changes that are not saved anywhere else, OpenCode refuses and tells you what to do.
 
