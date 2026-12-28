@@ -3,15 +3,19 @@ name: npm
 # The OpenCode plugin, `@offworldnexus/opencode-slipfork`, on npm. The tarball is packed once from
 # the checkout, proven by installing it into OpenCode, and the publish job publishes that same file.
 # Only the publish job holds `id-token: write` (npm trusted publishing); no npm token exists here.
+# `scripts/npm_plugin.py` runs under `python3`, not `uv run`: `uv run` prepends its interpreter's
+# script folder (/usr/local/bin on the runner) to PATH, shadowing the Node and npm setup-node installed.
 #
 # Channels come from `scripts/resolve-channel.sh`, the gate `packages.yml` uses too:
 #   push: tags: ['v*']        stable   -> npm tag `latest`, version X.Y.Z
 #   schedule (52 3 * * *)     nightly  -> npm tag `nightly`, version X.Y.Z-nightly.<date>.<run>.g<sha7>
 #   workflow_dispatch         rehearsal by default; `rehearsal: false` publishes this ref
-#   pull_request: develop     pack and prove only, when the plugin or its release can change
+#   pull_request: develop     pack, prove and rehearse the publish steps; never publish
 #
-# Until the owner creates the package on npm (#455), a scheduled nightly packs and proves, then
-# publishes nothing and stays green. Every other publish still fails when npm refuses it.
+# `rehearse-publish` runs the publish job's own steps, with `--dry-run`, whenever a run does not
+# publish, so a broken publish step fails before merge. Until the owner creates the package on npm
+# (#455), a scheduled nightly packs and proves, then publishes nothing and stays green. Every other
+# publish still fails when npm refuses it.
 #
 # https://docs.npmjs.com/trusted-publishers
 
@@ -103,20 +107,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: astral-sh/setup-uv@v5
       - name: Install OpenCode, the loader that proves the tarball
         run: npm install -g @opencode/cli@2.6.7
       - name: Check the package matches the workspace
-        run: uv run --no-project scripts/npm_plugin.py check
+        run: python3 scripts/npm_plugin.py check
       - name: Pack the tarball from the checkout
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: uv run --no-project scripts/npm_plugin.py pack --version "$VERSION" --out dist/npm
+        run: python3 scripts/npm_plugin.py pack --version "$VERSION" --out dist/npm
       - name: Prove OpenCode loads the tarball
         run: |
           set -euo pipefail
           tgz=$(ls dist/npm/*.tgz)
-          uv run --no-project scripts/npm_plugin.py prove "$tgz"
+          python3 scripts/npm_plugin.py prove "$tgz"
       - uses: actions/upload-artifact@v4
         with:
           name: npm-plugin
@@ -138,7 +141,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    steps:
+    steps: &publish_steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -147,7 +150,6 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - uses: astral-sh/setup-uv@v5
       - uses: actions/download-artifact@v4
         with:
           name: npm-plugin
@@ -156,6 +158,7 @@ jobs:
         env:
           CHANNEL: ${{ needs.version.outputs.channel }}
           EVENT_NAME: ${{ github.event_name }}
+          SHOULD_PUBLISH: ${{ needs.version.outputs.should_publish }}
         run: |
           set -euo pipefail
           tag=latest
@@ -164,4 +167,17 @@ jobs:
           args=(publish "$tgz" --tag "$tag")
           # Only the schedule may stay green while the package name is absent from npm (#455).
           if [ "$EVENT_NAME" = schedule ]; then args+=(--scheduled); fi
-          uv run --no-project scripts/npm_plugin.py "${args[@]}"
+          # Only a run that publishes uploads; every other run rehearses with --dry-run.
+          if [ "$SHOULD_PUBLISH" != true ]; then args+=(--dry-run); fi
+          python3 scripts/npm_plugin.py "${args[@]}"
+
+  rehearse-publish:
+    name: rehearse the publish steps (${{ needs.version.outputs.channel }})
+    needs: [version, pack]
+    if: needs.version.outputs.should_publish != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The publish job's steps, run with --dry-run: no environment and no OIDC token, so nothing uploads.
+    permissions:
+      contents: read
+    steps: *publish_steps

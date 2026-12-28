@@ -8,7 +8,9 @@
 
 V is the workspace version (stable, tag `latest`) or a prerelease of it (nightly, tag `nightly`).
 `scripts/release_stamp.py stamp --field npm` computes the nightly one. CI packs once, proves that
-same tarball and publishes it. Run as `uv run --no-project scripts/npm_plugin.py <command>`.
+same tarball and publishes it. Run as `python3 scripts/npm_plugin.py <command>` (stdlib only), not
+`uv run`: it prepends its interpreter's script folder (/usr/local/bin on the runner) to PATH, shadowing
+the Node and npm setup-node installed.
 """
 
 from __future__ import annotations
@@ -40,8 +42,9 @@ OPENCODE_VERSION = "2.6.7"
 REPO = Path(__file__).resolve().parent.parent
 PACKAGE_REL = "packages/opencode-slipfork"
 PACKAGE_DIR = REPO / PACKAGE_REL
-# npm's minimum for trusted publishing (OIDC).
+# npm's and Node's minimums for trusted publishing (OIDC), per https://docs.npmjs.com/trusted-publishers.
 MIN_NPM = (11, 5, 1)
+MIN_NODE = (22, 14, 0)
 # OpenCode loads a project's plugins when a client first asks about that project.
 LOAD_TIMEOUT = 90.0
 
@@ -471,16 +474,32 @@ def prove(tarball: Path, opencode: str) -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def semver(text: str) -> tuple[int, ...] | None:
+    match = re.match(r"v?(\d+)\.(\d+)\.(\d+)", text.strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
 def check_npm() -> None:
+    """npm and the node it runs under (`#!/usr/bin/env node`, so the node on PATH) must accept OIDC."""
     proc = run(["npm", "--version"])
     must_succeed(proc, "npm --version", "install Node.js 24, which bundles npm")
-    text = proc.stdout.strip()
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", text)
-    if not match or tuple(int(part) for part in match.groups()) < MIN_NPM:
+    npm = proc.stdout.strip()
+    npm_version = semver(npm)
+    if npm_version is None or npm_version < MIN_NPM:
         raise Failure(
-            f"npm {text} predates trusted publishing",
+            f"npm {npm} predates trusted publishing",
             "npm install -g npm@^11.5.1, then rerun",
         )
+    proc = run(["node", "--version"])
+    must_succeed(proc, "node --version", "install Node.js 24")
+    node = proc.stdout.strip().removeprefix("v")
+    node_version = semver(node)
+    if node_version is None or node_version < MIN_NODE:
+        raise Failure(
+            f"node {node} predates trusted publishing",
+            "install Node.js 24, which CI uses, then rerun",
+        )
+    print(f"ok   npm {npm} on node {node} accept trusted publishing")
 
 
 def package_absent(name: str) -> bool:
