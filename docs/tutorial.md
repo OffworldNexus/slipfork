@@ -47,6 +47,6 @@ If it isn't installed yet, follow [the install guide](install.md) first.
 * [Part 4 – Fork the world](tutorial/part-4.md): fork the running world and run two changes side by side.
 * [Part 5 – Dev and production](tutorial/part-5.md): build a production stage for the API and switch between the two shapes with features.
 * [Part 6 – The front in production](tutorial/part-6.md): build the front for production and serve it with dev off.
-* [Part 7 – Let an agent work in a world](tutorial/part-7.md): configure OpenCode so an agent works in its own fork and opens a pull request.
+* [Part 7 – Let an agent work in a world](tutorial/part-7.md): run two AI agents at once, each in its own copy of the app and its data.
 
 [Start with part 1.](tutorial/part-1.md)

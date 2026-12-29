@@ -362,4 +362,4 @@ export const variables = defineEnvVars({
 
 You have one Forkfile that runs the API and the front in two shapes, and a fork that tests a change beside them.
 
-[Part 7](part-7.md) lets an agent make a change in a fork and open a pull request. When you're ready for more, read the [Forkfile reference](../forkfile.md) for resources, routes, hooks and secrets, or the [CLI reference](../cli.md) for every verb.
+[Part 7](part-7.md) puts two AI agents to work on `notes` at once, each in a fork of its own. When you're ready for more, read the [Forkfile reference](../forkfile.md) for resources, routes, hooks and secrets, or the [CLI reference](../cli.md) for every verb.

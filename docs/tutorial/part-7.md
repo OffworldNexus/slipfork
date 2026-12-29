@@ -1,273 +1,229 @@
 # Writing your first Slipfork world, part 7
 
-In this part, an OpenCode agent changes the `notes` API in its own fork, and you merge the change on GitHub. A worktree made in OpenCode is a fork, with its own checkout, world and data. The session in that worktree works on the fork, and a session in `~/notes` works on the main world. The [big picture](../agents-and-opencode.md#the-big-picture) explains how this works.
+This tutorial begins where part 6 left off. In this part we put two AI agents to work on `notes` at the same time, without letting either of them near the app you are running.
 
-Checked with OpenCode 2.6.7.
+## Why give an agent its own world?
+
+An agent is most useful when you let it get on with the job: change the code, run it, try things, fix what broke. In your own checkout, that means it can also break the app you are using or leave junk in your database.
+
+Two agents make it worse. They overwrite each other's files, restart each other's server and share one set of data.
+
+A fork solves both. Each agent gets the whole project to itself: its own copy of the code, its own running app, its own copy of the database and its own URL. It can experiment freely, and you decide afterwards what comes back.
 
 ```mermaid
 flowchart LR
-  A["Make a worktree in OpenCode: .forks/health"] --> B["The agent edits, commits and pushes in the fork"]
-  B --> C["Pull request on GitHub"]
-  C --> D["You merge, then remove the fork"]
+  you["notes<br/>your app and data<br/>notes.localhost"]
+  you -->|fork| a["Agent 1: save notes<br/>code, app and data<br/>notes-api--notes.localhost"]
+  you -->|fork| b["Agent 2: change the page<br/>code, app and data<br/>tagline--notes.localhost"]
+  a -->|pull request| gh["GitHub<br/>you review and merge"]
+  b -->|pull request| gh
+  gh -->|git pull| you
 ```
+
+Here is what we will do:
+
+1. Put `notes` on GitHub, so the agents' work comes back as pull requests.
+2. Teach OpenCode about Slipfork, with one plugin.
+3. Start two agents side by side and try their work before accepting it.
+
+## What you need
+
+| Tool | What it is, and why we need it | Get it |
+| :--- | :--- | :--- |
+| OpenCode | The coding agent we drive in this part. Connect it to a model with `/connect`. | [OpenCode docs](https://opencode.ai/docs/) |
+| A GitHub account | Where the agents push their branches and where you review them. | [github.com](https://github.com/signup) |
+| `gh` | GitHub's command line tool. We use it to create the repository, and the agents use it to open pull requests. | [cli.github.com](https://cli.github.com/), or `sudo apt install gh` on Debian or Ubuntu |
+
+Sign `gh` in to your account. It asks a few questions and opens your browser:
+
+```console
+$ gh auth login
+```
+
+`gh auth status` then shows `Logged in to github.com` with your account name.
 
 ## Put notes on GitHub
 
-### 1. Ignore Python caches
+An agent should not write into your project directly. It commits on its own branch, pushes it and asks you to merge it, which is a pull request. For that, `notes` needs a first commit and a home on GitHub.
 
-Python writes `__pycache__` folders while the API runs, and they do not belong in git. Add this line to `.gitignore`:
+### 1. Make the first commit
+
+Git records every file you do not tell it to ignore. Running the API leaves Python's `__pycache__/` folders behind, which are not source code, so create `.gitignore` in `~/notes`:
 
 ```text title=".gitignore"
 __pycache__/
 ```
 
-uv and the SvelteKit tooling write their own ignore files. `slipfork up` already keeps `.slipfork/` and `.forks/` out of git.
-
-### 2. Commit the project
+The other generated folders, such as `.venv` and `node_modules`, are already ignored by the tools that made them. Commit the project:
 
 ```console
 $ cd ~/notes
 $ git add .
-$ git commit -m "notes"
+$ git commit -m "notes: API, database and front"
+$ git branch -M main
 ```
 
-### 3. Check your GitHub login
+### 2. Create the repository
 
-```console
-$ gh auth status
-```
-
-```text
-github.com
-  ✓ Logged in to github.com account you (~/.config/gh/hosts.yml)
-  - Active account: true
-```
-
-`gh` uses this login to create the repository, and later to open the pull request.
-
-### 4. Create the repository and push
+This creates a private repository called `notes` on your account, and pushes your commit to it:
 
 ```console
 $ gh repo create notes --private --source . --push
 ```
 
-This creates a private repository named `notes` under your account. It pushes your commit to that repository.
+`--source .` says that the repository is the folder you are in, and `--push` uploads it right away.
 
-## Install the plugin
+## Teach OpenCode about Slipfork
 
-### 5. Clone Slipfork and install the plugin
+Out of the box, OpenCode knows nothing about worlds: it would edit a copy of your files and run them on your machine. The Slipfork plugin changes two things:
 
-```console
-$ cd ~
-$ git clone https://github.com/OffworldNexus/slipfork
-$ cd slipfork/packages/opencode-slipfork
-$ bun install
-```
+* **A new worktree is a fork.** When you ask OpenCode for one, you get a checkout with its own running app and data.
+* **The agent can work inside that world.** It gets tools to run tests and commands there, read its logs and restart its services.
 
-The plugin drives the `slipfork` binary on your `PATH`, so it adds no second CLI. Keep the clone where it is, because the config points at it.
+### 3. Add the plugin
 
-## Write the config and owners
-
-### 6. Write the config
-
-Create `.opencode/opencode.jsonc` in `~/notes` with this file. Replace the path with the absolute path of your clone, such as `/home/you/slipfork/packages/opencode-slipfork`.
+Create `.opencode/opencode.jsonc` in `~/notes`:
 
 ```jsonc title=".opencode/opencode.jsonc"
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/absolute/path/to/slipfork/packages/opencode-slipfork"],
+  "plugins": ["@offworldnexus/opencode-slipfork"],
   "permissions": [
-    {"action": "shell", "resource": "*", "effect": "ask"},
-    {"action": "edit", "resource": ".opencode/**", "effect": "ask"},
-    {"action": "edit", "resource": "opencode.json*", "effect": "ask"}
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "edit", "resource": ".opencode/**", "effect": "ask" },
+    { "action": "edit", "resource": "opencode.json*", "effect": "ask" }
   ]
 }
 ```
 
-The `plugins` line loads the Slipfork plugin. The three rules make OpenCode ask you first:
+`plugins` is the whole installation: OpenCode downloads the plugin from npm by itself.
 
-| Rule | What it does |
-| :--- | :--- |
-| `shell` `*` `ask` | Every shell command waits for your answer. |
-| `edit` `.opencode/**` `ask` | An edit to the OpenCode config folder waits for your answer. |
-| `edit` `opencode.json*` `ask` | An edit to `opencode.json` or `opencode.jsonc` waits for your answer. |
+`permissions` decides what the agent may do on **your** machine without asking. It can edit the project's files freely, but every shell command, and every change to these rules, waits for your yes.
 
-Edits to other files need no prompt. If `slipfork` is not on your `PATH`, use the object form in the [agents page](../agents-and-opencode.md#install).
-
-Check that OpenCode loads the plugin. Run this in `~/notes`:
+### 4. Check it and commit it
 
 ```console
 $ opencode plugin list
 ```
 
-The list shows a row named `slipfork`. Right after the server starts, `No plugins found` can appear. Run the command again.
+The list has a row named `slipfork`. If it says `No plugins found`, the plugin is still downloading, so run the command again.
 
-The plugin adds five tools: `slipfork_exec`, `slipfork_logs`, `slipfork_status`, `slipfork_up` and `slipfork_restart`. The [agents page](../agents-and-opencode.md#agent-tools) says what each one does.
-
-### 7. Protect the owners' files
-
-Create `.github/CODEOWNERS`, and replace `@you` with your GitHub user name:
-
-```text title=".github/CODEOWNERS"
-/.github/ @you
-/.opencode/ @you
-```
-
-GitHub reads this file from `.github/` before the root, so it goes there. Code that runs in the fork's world cannot write these files, unless the fork's maker names the owner with `--as`.
-
-Commit the two files, and push them:
+Commit the file, so every fork starts with the same setup:
 
 ```console
-$ git add .opencode/opencode.jsonc .github/CODEOWNERS
-$ git commit -m "Let an agent work in a fork"
+$ git add .opencode/opencode.jsonc
+$ git commit -m "Let agents work in forks"
 $ git push
 ```
 
-## How to answer a prompt
+## Start two agents
 
-OpenCode stops at each prompt, and it shows the whole command. A command is often several commands joined together, so read every part. A read stops being a read when it redirects into a file with `>` or `>>` (`2>&1` and `2>/dev/null` are fine), passes `--output`, or runs `find` with `-exec`, `-delete`, `-fprint`, `-fprint0` or `-fls`. Then choose:
+Your world from part 6 should still be running. If it is not, run `slipfork up`.
 
-* `Allow once` when every part only reads, such as `ls`, `cat`, `head`, `echo`, `find`, `git status`, `git diff`, `git log`, `git ls-files`, `git remote -v`, or `cd` into your project; or is a `git add`, `git commit` or `git push` of your own change. Also choose it for `gh pr create` when you asked for the pull request.
-* `Reject` when any part writes a file (other than your `git add` and `git commit`), runs the project's code or a script, reaches the network (other than `git push` and `gh pr create`), or changes git's configuration.
-* Do not choose `Always allow`. It saves a rule for the project.
+### 5. Give the first agent a feature
 
-`Reject` stops the agent. Type what you want instead. For the project's own commands, type "use slipfork_exec".
-
-## Check the rules
-
-Part 6 left the world running. If it is not, run `slipfork up` first.
-
-Start the OpenCode interface in `~/notes`:
+`notes` cannot save a note yet. Open OpenCode in your project:
 
 ```console
 $ cd ~/notes
 $ opencode
 ```
 
-Type each request, then press Enter.
+Type `/worktrees`, press Enter, then Ctrl+A. Name the worktree `notes-api` and press Enter.
 
-### 8. Ask for a command that needs a prompt
+A new session opens, marked `(new worktree)`. Ask for the feature:
 
-Type this request:
+> Let people save notes in PostgreSQL. POST /api/notes takes {"text": "..."} and GET /api/notes returns the saved texts as a JSON list. Create the table at startup if it is missing. Try it in the world, then commit and push.
 
-> Run `ls -la` in the shell and show me what it prints.
+Sending that request is what creates the fork. Slipfork copies your code and your database, boots them as a second world, and the path at the bottom now ends in `.forks/notes-api`.
 
-A **Permission required** prompt shows `$ ls -la`. Choose `Reject`. The agent stops.
+### 6. Give the second agent another one
 
-### 9. Ask the agent to use the world
-
-Type this request:
-
-> Check that the API works: call the /api/db route from inside the world and tell me what it answers.
-
-The `slipfork_*` tools raise no prompt, so the agent answers without asking you.
-
-## Make a change in a fork
-
-### 10. Create the fork
-
-In `~/notes`, type `/worktrees` and press Enter. Press Ctrl+A, name the worktree `health`, and press Enter.
-
-A new session opens in the fork. The path at the bottom ends in `.forks/health:health`.
-
-If creating the worktree shows "no world is running in this project", run `slipfork up` in a terminal, then create it again.
-
-### 11. Ask for the feature
-
-In the new session, type this request:
-
-> Add a GET /api/health endpoint that returns {"ok": true}. Commit the change and push it to origin.
-
-In a real run, the agent asked three times, and each prompt was one joined command: reading the files, committing, and pushing. The wording and the number of prompts vary between runs. Answer each one as described in [How to answer a prompt](#how-to-answer-a-prompt).
-
-### 12. Open the fork's URL
-
-The fork answers at its own URL:
+Do not wait for the first agent. Open a second terminal:
 
 ```console
-$ curl -s http://health--notes.localhost/api/health
+$ cd ~/notes
+$ opencode
 ```
 
-```text
-{"ok":true}
-```
+Make another worktree the same way, call it `tagline`, and ask:
 
-The parent does not have the route, because the change lives in the fork's checkout:
+> Under the heading on the front page, add the line: Notes that fork with your code. Commit and push.
+
+Both agents now work at once, each in its own files, app and database.
+
+### Answering the agents
+
+The agent's work inside its world raises no question: that world is a copy, made to be experimented on. When it wants to run a command on your machine, such as `git commit`, OpenCode shows it to you first.
+
+Choose `Allow once` if the command only reads files, or commits and pushes the agent's own change. Otherwise choose `Reject`, and say what you want instead.
+
+## Try the work before you accept it
+
+When an agent says it is done, you do not have to take its word for it. Its app is running, so use it.
+
+### 7. Open both forks
+
+Save a note in the first fork, then list its notes:
 
 ```console
-$ curl -s http://notes.localhost/api/health
+$ curl -s -X POST http://notes-api--notes.localhost/api/notes -H 'content-type: application/json' -d '{"text": "only in the fork"}'
+$ curl -s http://notes-api--notes.localhost/api/notes
+```
+
+Your note is in the list, next to anything the agent saved while trying its work. Now ask your own app:
+
+```console
+$ curl -s http://notes.localhost/api/notes
 ```
 
 ```text
 {"detail":"Not Found"}
 ```
 
-### 13. Check which files the fork may change
+Your app has never heard of notes: the new code and the new table exist only in the fork.
 
-Ask which files the fork may change. Run these in a terminal, in the fork's folder:
+Then open <http://tagline--notes.localhost> in your browser to see the second agent's line, and compare it with <http://notes.localhost>.
 
-```console
-$ cd .forks/health
-$ slipfork owners .opencode/opencode.jsonc .github/CODEOWNERS api/app.py
-```
+## Bring it home
 
-```text
-✗ .opencode/opencode.jsonc  owned by @you  refused
-✗ .github/CODEOWNERS        owned by @you  refused
-✓ api/app.py                no owner
-error: this fork may not change 2 paths
-next: stop here; only the person who made this fork can allow it, by running `slipfork fork <new-name> --as @you` themselves
-```
+### 8. Open the pull requests
 
-The change to `api/app.py` is allowed, because that file has no owner. The two rule files are refused, and only the person who made the fork can allow them, with the `--as` form the output names.
-
-`slipfork owners` is a check you run yourself. No git command runs it for you.
-
-## Open a pull request
-
-### 14. Ask the agent to open it
-
-In the same session, type this request:
+In each OpenCode session, ask:
 
 > Open a pull request for this branch with gh pr create --fill.
 
-Choose `Allow once` for the `gh pr create` command. The command prints the pull request's URL, such as:
+Allow the command. It prints the address of the pull request.
 
-```text
-https://github.com/you/notes/pull/1
-```
+### 9. Merge them
 
-### 15. Merge, then remove the fork
-
-Read the diff on GitHub, and merge the pull request there. Then pull the merge into `~/notes`:
+Read each diff on GitHub, as you would a colleague's, and merge the ones you like. Then fetch the result:
 
 ```console
 $ cd ~/notes
 $ git pull
 ```
 
-Remove the fork in OpenCode. Type `/worktrees` and press Enter, select `.forks/health`, and press Ctrl+D twice. OpenCode refuses a fork with uncommitted changes, and it shows the reason and a `next:` line. Removing the worktree you are in takes you back to `~/notes`.
+Your app reloads with both changes. Its list of notes is empty, because the notes you saved belong to the fork.
 
-Instead of OpenCode, you can remove the fork in a terminal with `slipfork drop health`:
+### 10. Throw the forks away
 
-```console
-$ slipfork drop health
-```
+Quit the second OpenCode. In the first one, type `/worktrees`, select a fork and press Ctrl+D twice. Do the same for the other one.
 
-The fork's commit is on GitHub, so neither removal needs force.
+That removes the checkout, its app and its data. If a fork holds changes that are not saved anywhere else, OpenCode refuses and tells you what to do.
 
-## What this does not protect
+## What a fork does not protect
 
-!!! warning "Limits you accept"
+!!! warning "Know the limits"
 
-    * Permission rules match command text, so they are not a security boundary. You are the check on every prompt.
-    * The world has internet access.
-    * `git push` and `gh` act with your login.
+    * The permission rules match the text of commands. They are not a security boundary: you are the check on every prompt.
+    * A world can reach the internet.
+    * `git push` and `gh` act with your GitHub login.
 
-    Protect the `main` branch on GitHub, so that a change reaches it only through a pull request you approve. GitHub offers this on private repositories with a paid plan.
+    Protect your `main` branch on GitHub, so that nothing reaches it without a pull request. On a private repository, this needs a paid GitHub plan.
 
 ## What's next?
 
-You have one recipe that lets an agent work in a fork and open a pull request. For every setting OpenCode offers, read the [Agents & OpenCode](../agents-and-opencode.md) reference.
+That is the end of the tutorial: from an empty folder to two agents working on your app, each in a copy of it that you can throw away.
 
-For every verb, read the [CLI reference](../cli.md).
+[Agents & OpenCode](../agents-and-opencode.md) goes further into forks, the agents' tools and what to do when something is refused. The [Forkfile reference](../forkfile.md) covers everything a world can contain.
